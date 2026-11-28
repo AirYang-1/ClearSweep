@@ -1,6 +1,6 @@
 # Third-party notices / 第三方声明
 
-ClearSweep v2.0.6 includes unmodified third-party runtime components. ClearSweep application sources are private; the licenses and rights of the following third-party components remain applicable.
+ClearSweep v2.1.0 includes unmodified third-party runtime components. ClearSweep application sources are private. The licenses and rights of the following third-party components remain applicable.
 
 | Component | Version | License / notice | Corresponding upstream source |
 | --- | --- | --- | --- |
