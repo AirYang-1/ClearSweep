@@ -1,6 +1,6 @@
 # Third-party notices / 第三方声明
 
-ClearSweep v2.1.2 includes the following third-party runtime components. The [MIT License](LICENSE) covers ClearSweep's own code. Each third-party component retains its respective license.
+ClearSweep uses the third-party runtime components listed below. Each component retains its respective license. The main branch's own code is licensed under [GPL-3.0-only](LICENSE).
 
 | Component | Version | License / notice | Corresponding upstream source |
 | --- | --- | --- | --- |
@@ -15,4 +15,4 @@ The Qt/PySide libraries are dynamically loaded from the one-file program's tempo
 
 Full primary license texts are in `licenses/` and the downloadable `ThirdPartyNotices.txt`. Qt's component and bundled third-party notices are documented at https://doc.qt.io/qt-6/licenses-used-in-qt.html and the corresponding upstream module sources. Python's included license file contains additional bundled-runtime notices. Microsoft Windows and .NET Framework are system prerequisites and remain subject to their respective Microsoft licenses.
 
-ClearSweep 自有代码采用 MIT 许可证，第三方组件继续适用各自的许可条款。
+各版本的应用许可证以对应源码中的 `LICENSE` 为准，第三方组件继续适用各自的许可条款。

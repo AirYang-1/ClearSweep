@@ -32,8 +32,8 @@ py -3.14 -m venv .venv-qt
 
 ## 发布
 
-源码、[使用说明](USER_GUIDE.md)、[更新日志](../CHANGELOG.md) 和 [单文件下载](https://github.com/AirYang-1/ClearSweep/releases) 统一由公开仓库提供。现有 v2.1.2 的源码以 [`v2.1.2-source`](https://github.com/AirYang-1/ClearSweep/tree/v2.1.2-source) 标记。
+源码、[使用说明](USER_GUIDE.md)、[更新日志](../CHANGELOG.md) 和 [单文件下载](https://github.com/AirYang-1/ClearSweep/releases) 统一由公开仓库提供。主分支采用 [GPL v3](../LICENSE)。已发布的 v2.1.2 源码和当时适用的 MIT 许可证见 [`v2.1.2-source`](https://github.com/AirYang-1/ClearSweep/tree/v2.1.2-source)。
 
 1. 更新 `app_meta.py`、更新日志和第三方声明。从准备发布的源码构建 `ClearSweep.exe` 并运行 `verify_package.py`。
 2. 运行 `python tools/prepare_publication.py` 生成校验文件及第三方声明。审阅并提交计划中的文件，再将 `main` 推送到公开仓库。
-3. 使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 并匿名验证 EXE 的 SHA-256。
+3. 使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`，并在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。

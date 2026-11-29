@@ -55,7 +55,8 @@ def release_notes(tag, digest):
 
 下载后可用 SHA256SUMS.txt 校验 EXE。第三方许可见 ThirdPartyNotices.txt。
 
-[源码]({site}/tree/{tag}) · [MIT 许可证]({site}/blob/{tag}/LICENSE)
+[对应源码]({site}/tree/{tag}) · [下载源码 ZIP]({site}/archive/refs/tags/{tag}.zip)
+· [GPL v3 许可证]({site}/releases/download/{tag}/LICENSE)
 · [使用说明]({site}/blob/{tag}/docs/USER_GUIDE.md) · [更新日志]({site}/blob/{tag}/CHANGELOG.md)
 
 SHA-256 (ClearSweep.exe): `{digest}`
@@ -144,6 +145,8 @@ def main():
         public = json.load(response)
     if public["tag_name"] != tag or public["draft"] or public["prerelease"]:
         raise RuntimeError("The latest public Release does not match the published version")
+    if verify_assets(public["assets"], expected) != set(ASSETS):
+        raise RuntimeError("Incomplete public release assets")
     binary = next(asset for asset in public["assets"] if asset["name"] == ASSETS[0])
     digest = hashlib.sha256()
     size = 0

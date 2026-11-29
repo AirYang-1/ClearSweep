@@ -53,6 +53,8 @@ Get-FileHash .\ClearSweep.exe -Algorithm SHA256
 
 ## 源码与反馈
 
-ClearSweep 自有源码和构建脚本采用 [MIT 许可证](LICENSE)。Qt/PySide6、Python 等组件适用各自的许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+ClearSweep 主分支的自有源码和构建脚本采用 [GNU GPL v3（GPL-3.0-only）](LICENSE)，版权归 AirYang-1 所有。你可以使用、修改和商用。分发修改版时，须按 GPL v3 授权并向接收者提供对应源码。Qt/PySide6、Python 等组件适用各自的许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+
+已发布的 v2.1.2 对应 [此前的 MIT 源码快照](https://github.com/AirYang-1/ClearSweep/tree/v2.1.2-source)。后续 GPL v3 版本会在各自的 Release 中提供对应源码和许可证。
 
 [提交问题或功能建议](https://github.com/AirYang-1/ClearSweep/issues)

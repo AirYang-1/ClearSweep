@@ -1,4 +1,4 @@
-"""Prepare the three Release assets and list the files approved for publication."""
+"""Prepare Release assets and list the files approved for publication."""
 from pathlib import Path
 import hashlib
 import json
@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 from app_meta import VERSION
 
 REPOSITORY = "AirYang-1/ClearSweep"
-ASSETS = ("ClearSweep.exe", "SHA256SUMS.txt", "ThirdPartyNotices.txt")
+ASSETS = ("ClearSweep.exe", "SHA256SUMS.txt", "ThirdPartyNotices.txt", "LICENSE")
 LICENSE_FILES = (
     "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt", "licenses/OpenSSL-Apache-2.0.txt",
     "licenses/PyInstaller-COPYING.txt", "licenses/Python-LICENSE.txt",
@@ -46,7 +46,7 @@ def sha256(path):
 
 
 def prepare():
-    for name in sorted(set(PUBLIC_FILES) - set(ASSETS)):
+    for name in sorted(set(PUBLIC_FILES) - {"SHA256SUMS.txt", "ThirdPartyNotices.txt"}):
         if not (ROOT / name).is_file():
             raise FileNotFoundError(ROOT / name)
 
