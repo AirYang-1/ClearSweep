@@ -1,0 +1,37 @@
+"""Small JSON client shared by background operations and native file dialogs."""
+from pathlib import Path
+import json,subprocess,sys
+
+BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
+LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
+LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-reference':'备份并移除失效引用'})
+LABELS['space-recycle']='回收所选大文件'
+LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记'})
+
+def invoke(action,**payload):
+    label=LABELS.get(action,'执行操作')
+    try:
+        process=subprocess.run([str(BASE/'ClearSweep.Engine.exe')],input=json.dumps(dict(action=action,**payload),ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=None if action=='uninstall' else 180)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(label+'超时。请稍后重试；本次未自动重试。') from error
+    except OSError as error:
+        raise RuntimeError(label+'失败，无法启动 Windows 操作引擎。\n\n'+str(error)) from error
+    try:
+        result=json.loads(process.stdout.lstrip('\ufeff').rsplit('\nCLEARSWEEP_RESULT:',1)[-1])
+    except (ValueError,TypeError) as error:
+        detail=process.stderr.strip()[-2000:]
+        raise RuntimeError(label+f'失败，操作引擎未返回有效结果（退出代码 0x{process.returncode & 0xffffffff:08X}）。'+('\n\n'+detail if detail else '')) from error
+    if not isinstance(result,dict) or type(result.get('ok')) is not bool:
+        raise RuntimeError(label+'失败，操作引擎返回了不支持的数据。')
+    if not result['ok']:raise RuntimeError(str(result.get('error') or label+'未完成。'))
+    if process.returncode or 'data' not in result:
+        raise RuntimeError(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
+    data=result['data']
+    collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review') else None
+    if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
+        raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
+    if action=='uninstall' and (not isinstance(data,dict) or type(data.get('exitCode')) is not int or type(data.get('canReview')) is not bool):
+        raise RuntimeError(label+'失败，未能确认卸载结果；未启动残留清理。')
+    if action in ('recycle','remove-registry','disable','restore','cache-recycle','remove-reference','space-recycle','shell-change') and not isinstance(data,str):
+        raise RuntimeError(label+'失败，操作结果不完整。')
+    return data

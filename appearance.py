@@ -1,0 +1,329 @@
+"""Validated, per-user appearance preferences and optional Windows backdrop."""
+from __future__ import annotations
+import ctypes
+from functools import lru_cache
+import json
+import math
+import os
+from pathlib import Path
+import re
+
+from PySide6.QtCore import QObject, Property, QSaveFile, QIODevice, QTimer, QUrl, Signal, Slot, QRect
+from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegion
+
+
+from app_meta import THEMES
+
+
+@lru_cache(maxsize=1024)
+def traditional(text):
+    try:
+        mapper = ctypes.windll.kernel32.LCMapStringEx
+        length = mapper("zh-TW", 0x04000000, text, -1, None, 0, None, None, 0)
+        if length:
+            buffer = ctypes.create_unicode_buffer(length)
+            if mapper("zh-TW", 0x04000000, text, -1, buffer, length, None, None, 0):
+                return buffer.value.replace("軟件","軟體").replace("文件夾","資料夾")
+    except (OSError,AttributeError):
+        pass
+    return text
+
+
+def system_animations() -> bool:
+    try:
+        value = ctypes.c_int(1)
+        if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(value), 0):
+            return bool(value.value)
+    except (AttributeError, OSError):
+        pass
+    return True
+
+
+def fit_window(saved, available):
+    """Use one monitor's work area; never center on the virtual desktop union."""
+    limit_w=max(300,available.width()-24);limit_h=max(300,available.height()-24)
+    width=min(max(min(1120,limit_w),saved.get('width',1380)),limit_w)
+    height=min(max(min(700,limit_h),saved.get('height',860)),limit_h)
+    if saved:
+        x=max(available.x()+12,min(saved['x'],available.x()+available.width()-width-12))
+        y=max(available.y()+12,min(saved['y'],available.y()+available.height()-height-12))
+    else:
+        x=available.x()+(available.width()-width)//2
+        y=available.y()+(available.height()-height)//2
+    return QRect(x,y,width,height)
+
+
+class Appearance(QObject):
+    changed = Signal()
+    backdropChanged = Signal()
+
+    def __init__(self, path=None, picker=None):
+        super().__init__()
+        self._file_picker = picker
+        self.path = Path(path) if path else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ClearSweep' / 'appearance.json'
+        self._defaults = dict(themeId='smoke', accentColor='#B66BFF', windowOpacity=1.0, glassOpacity=0.91,
+                              glowStrength=0.7, animationsEnabled=True, backdropEnabled=True, compactRows=False,
+                              windowGeometry={}, maximized=False, fontScale=1.0,
+                              wallpaper="", wallpaperMode=0, wallpaperStrength=0.28, language="zh-CN")
+        self._values = dict(self._defaults)
+        self._dirty = False
+        self._message = '设置会自动保存'
+        self._backdrop_available = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(300)
+        self._timer.timeout.connect(self.save)
+        try:
+            raw = json.loads(self.path.read_text(encoding='utf-8'))
+            if not isinstance(raw, dict): raise ValueError('Invalid preferences')
+            for key, value in raw.items():
+                valid = self._validate(key, value)
+                if valid is not None: self._values[key] = valid
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError):
+            self._message = '已使用默认外观；原设置文件未改动'
+
+    @staticmethod
+    def _validate(key, value):
+        if key == 'themeId': return value if isinstance(value,str) and value in {t['id'] for t in THEMES} else None
+        if key == 'accentColor': return value.upper() if isinstance(value, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', value) else None
+        if key in ('fontScale','wallpaperStrength','windowOpacity', 'glassOpacity', 'glowStrength'):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value): return None
+            low, high = {'windowOpacity': (0.75, 1), 'glassOpacity': (0.65, 1), 'glowStrength': (0, 1),
+                         'fontScale': (0.9, 1.15), 'wallpaperStrength': (0.0, 0.55)}[key]
+            return max(low, min(high, float(value)))
+        if key == 'wallpaper':
+            if value == "": return value
+            if not isinstance(value,str) or len(value)>1024: return None
+            path=Path(value)
+            if not path.is_absolute() or len(path.drive)!=2 or path.suffix.lower() not in ('.jpg','.jpeg','.png','.webp'):
+                return None
+            return str(path)
+        if key == 'wallpaperMode':
+            return value if type(value) is int and value in (0,1,2) else None
+        if key == 'language':
+            return value if value in ("zh-CN","zh-TW") else None
+        if key in ('animationsEnabled', 'backdropEnabled', 'compactRows', 'maximized'):
+            return value if isinstance(value, bool) else None
+        if key == 'windowGeometry':
+            if value == {}: return {}
+            if not isinstance(value, dict) or set(value) != {'x','y','width','height'}: return None
+            if not all(isinstance(v, int) and not isinstance(v, bool) for v in value.values()): return None
+            if not (300<=value['width']<=12000 and 300<=value['height']<=12000 and abs(value['x'])<=100000 and abs(value['y'])<=100000): return None
+            return dict(value)
+        return None
+
+    @Property('QVariantList', constant=True)
+    def themes(self): return THEMES
+    @Property('QVariantMap', notify=changed)
+    def palette(self):
+        theme = next(t for t in THEMES if t['id'] == self._values['themeId'])
+        return dict(background=theme['background'], sidebar=theme['sidebar'], panel=theme['panel'],
+                    text='#F1EDF5', muted='#AAA4B5', line='#36333E')
+    @Property(str, notify=changed)
+    def themeId(self): return self._values['themeId']
+    @Property(str, notify=changed)
+    def accentColor(self): return self._values['accentColor']
+    @Property(float, notify=changed)
+    def windowOpacity(self): return self._values['windowOpacity']
+    @Property(float, notify=changed)
+    def glassOpacity(self): return self._values['glassOpacity']
+    @Property(float, notify=changed)
+    def glowStrength(self): return self._values['glowStrength']
+    @Property(bool, notify=changed)
+    def animationsEnabled(self): return self._values['animationsEnabled']
+    @Property(bool, notify=changed)
+    def backdropEnabled(self): return self._values['backdropEnabled']
+    @Property(bool, notify=changed)
+    def compactRows(self): return self._values['compactRows']
+    @Property(float, notify=changed)
+    def fontScale(self): return self._values['fontScale']
+    @Property(str, notify=changed)
+    def wallpaperSource(self):
+        filename=self._values['wallpaper']
+        return QUrl.fromLocalFile(filename).toString() if filename and Path(filename).is_file() else ""
+    @Property(int, notify=changed)
+    def wallpaperMode(self): return self._values['wallpaperMode']
+    @Property(float, notify=changed)
+    def wallpaperStrength(self): return self._values['wallpaperStrength']
+    @Property(str, notify=changed)
+    def language(self): return self._values['language']
+
+    @Slot(str,str,result=str)
+    def localized(self, text, language):
+        return traditional(text) if language == "zh-TW" else text
+    @Property(str, notify=changed)
+    def saveMessage(self): return self._message
+    @Property(bool, notify=changed)
+    def backdropAvailable(self): return self._backdrop_available
+
+    @Slot(str, 'QVariant', result=bool)
+    def setOption(self, key, value):
+        valid = self._validate(key, value)
+        if valid is None: return False
+        if self._values.get(key) == valid: return True
+        self._values[key] = valid
+        self._schedule()
+        if key == 'backdropEnabled': self.backdropChanged.emit()
+        return True
+
+    @Slot(str)
+    def selectTheme(self, identity):
+        theme = next((t for t in THEMES if t['id'] == identity), None)
+        if not theme: return
+        self._values.update(themeId=identity, accentColor=theme['accent'])
+        self._schedule()
+
+    @Slot()
+    def reset(self):
+        geometry=self._values['windowGeometry'];maximized=self._values['maximized']
+        self._values = dict(self._defaults,windowGeometry=geometry,maximized=maximized)
+        self._schedule()
+        self.backdropChanged.emit()
+
+    @Slot(str, result=bool)
+    def exportFile(self, path):
+        try:
+            data=dict(format='ClearSweep.Appearance',version=1,appearance={k:v for k,v in self._values.items() if k not in ('windowGeometry','maximized','wallpaper','language')})
+            target=QSaveFile(path)
+            if not target.open(QIODevice.WriteOnly): raise OSError(target.errorString())
+            blob=json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8')
+            if target.write(blob)!=len(blob) or not target.commit(): raise OSError(target.errorString())
+            self._message='主题已导出';self.changed.emit();return True
+        except OSError as error:
+            self._message='导出失败：'+str(error);self.changed.emit();return False
+
+    @Slot(str, result=bool)
+    def importFile(self, path):
+        try:
+            file=Path(path)
+            if file.stat().st_size>65536: raise ValueError('文件超过 64 KB')
+            data=json.loads(file.read_text(encoding='utf-8-sig'))
+            if not isinstance(data,dict) or data.get('format')!='ClearSweep.Appearance' or type(data.get('version')) is not int or data['version']!=1: raise ValueError('主题格式或版本不支持')
+            raw=data.get('appearance')
+            if not isinstance(raw,dict) or not raw: raise ValueError('主题内容为空')
+            incoming={}
+            for key,value in raw.items():
+                if key not in self._defaults or key in ('windowGeometry','maximized','wallpaper','language'): continue
+                valid=self._validate(key,value)
+                if valid is None: raise ValueError('无效设置：'+key)
+                incoming[key]=valid
+            if not incoming: raise ValueError('未找到可导入的外观设置')
+            self._values.update(incoming);self._schedule();self.backdropChanged.emit();return True
+        except (OSError,ValueError,TypeError) as error:
+            self._message='导入失败：'+str(error);self.changed.emit();return False
+
+    @Slot()
+    def exportTheme(self):
+        if self._file_picker is not None:
+            self._file_picker.request("save", "导出外观主题", self.exportFile,
+                                      extension=".json", filename="ClearSweep-theme.json")
+
+    @Slot()
+    def importTheme(self):
+        if self._file_picker is not None:
+            self._file_picker.request("open", "导入外观主题", self.importFile, extension=".json")
+
+    @Slot()
+    def chooseWallpaper(self):
+        if self._file_picker is not None:
+            self._file_picker.request("open", "选择壁纸（PNG、JPEG 或 WebP）", self._use_wallpaper)
+
+    def _use_wallpaper(self, filename):
+        try:
+            if not self._validate("wallpaper",filename) or Path(filename).stat().st_size>48*1024**2:
+                raise ValueError("请选择本机 JPG、PNG 或 WebP 图片，最大 48 MB。")
+            reader=QImageReader(filename)
+            size=reader.size()
+            if not size.isValid() or size.width()*size.height()>48_000_000:
+                raise ValueError("图片无法解码或像素数超过限制。")
+            self.setOption("wallpaper",filename)
+            return True
+        except (OSError,ValueError) as error:
+            self._message=str(error)
+            self.changed.emit()
+            return False
+
+    def remember_window(self, window):
+        visible=window.visibility()
+        if visible not in (QWindow.Windowed,QWindow.Maximized):return
+        maximized=visible==QWindow.Maximized
+        values={'maximized':maximized}
+        if not maximized:
+            values['windowGeometry']=dict(x=window.x(),y=window.y(),width=window.width(),height=window.height())
+        if any(self._values[k]!=v for k,v in values.items()):
+            self._values.update(values);self._dirty=True;self._timer.start()
+
+    def restore_window(self, window):
+        saved=self._values['windowGeometry']
+        screen=QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen() or window.screen()
+        if saved:
+            rectangle=QRect(saved['x'],saved['y'],saved['width'],saved['height'])
+            screen=next((s for s in QGuiApplication.screens() if s.availableGeometry().contains(rectangle.center())),screen)
+        available=screen.availableGeometry()
+        placement=fit_window(saved,available)
+        window.setScreen(screen)
+        window.setMinimumWidth(min(1120,placement.width()))
+        window.setMinimumHeight(min(700,placement.height()))
+        window.setGeometry(placement)
+        if self._values['maximized']:window.showMaximized()
+
+    def _schedule(self):
+        self._dirty = True
+        self._message = '正在保存外观…'
+        self.changed.emit()
+        self._timer.start()
+
+    @Slot()
+    def save(self):
+        if not self._dirty: return
+        self._timer.stop()
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            target = QSaveFile(str(self.path))
+            if not target.open(QIODevice.WriteOnly): raise OSError(target.errorString())
+            data = json.dumps(self._values, ensure_ascii=False, indent=2).encode('utf-8')
+            if target.write(data) != len(data) or not target.commit(): raise OSError(target.errorString())
+            self._dirty = False
+            self._message = '外观已保存'
+        except OSError as error:
+            self._message = '保存失败：' + str(error)
+        self.changed.emit()
+
+    def apply_window_mask(self, window):
+        # Integer HRGNs cut off Qt's partially transparent antialias pixels.
+        # With native backdrop/shadow disabled, the QML alpha mask is sufficient.
+        if not window.mask().isEmpty():window.setMask(QRegion())
+
+    def attach_window(self, window):
+        self._chrome_timer=QTimer(self)
+        self._chrome_timer.setSingleShot(True)
+        self._chrome_timer.timeout.connect(lambda:self.apply_backdrop(window))
+        for signal in (window.widthChanged,window.heightChanged,window.visibilityChanged,window.screenChanged,window.opacityChanged):
+            signal.connect(lambda *_:self._chrome_timer.start(0))
+        self.backdropChanged.connect(lambda:self._chrome_timer.start(0))
+        self.apply_backdrop(window)
+
+    def apply_backdrop(self, window):
+        # Glass lighting is rendered inside the QML mask. DWM's full-window
+        # backdrop ignores custom alpha corners on affected Windows 11 builds.
+        # Suppress both that layer and the separate native rectangular shadow.
+        self.apply_window_mask(window)
+        try:
+            api=ctypes.windll.dwmapi.DwmSetWindowAttribute
+            api.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_void_p,ctypes.c_uint]
+            handle=ctypes.c_void_p(int(window.winId()))
+            for attribute,value in ((38,1),(20,1),(33,1),(2,1)):
+                data=ctypes.c_int(value)
+                api(handle,attribute,ctypes.byref(data),ctypes.sizeof(data))
+            border=ctypes.c_uint(0xFFFFFFFE)
+            api(handle,34,ctypes.byref(border),ctypes.sizeof(border))
+            margins=(ctypes.c_int*4)(0,0,0,0)
+            extend=ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea
+            extend.argtypes=[ctypes.c_void_p,ctypes.c_void_p]
+            extend(handle,ctypes.byref(margins))
+        except (AttributeError,OSError):pass
+        if self._backdrop_available:
+            self._backdrop_available=False
+            self.changed.emit()

@@ -1,0 +1,445 @@
+"""Exercise the actual QML with isolated preferences and inert software records."""
+from pathlib import Path
+import json
+from datetime import date
+import sys
+import tempfile
+from unittest.mock import patch
+
+from PySide6.QtCore import QPointF, Qt, QUrl, QObject, QMetaObject
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from appearance import Appearance, THEMES
+from app_meta import VERSION
+from qt_app import Backend
+from updates import newest_release
+from verify_layout import visual_items, inspect_buttons
+
+
+def main():
+    app=QApplication(sys.argv);font=QFont('Microsoft YaHei UI');font.setPixelSize(13);app.setFont(font)
+    QQuickStyle.setStyle('Basic')
+    root=Path(__file__).resolve().parent
+    output=Path(sys.argv[1] if len(sys.argv)>1 else root/'glass-ui-verification');output.mkdir(parents=True,exist_ok=True)
+    preferences=output/'isolated-appearance.json'
+    if preferences.exists():preferences.unlink()
+    backend=Backend()
+    appearance=Appearance(preferences, picker=backend.picker)
+    # Keep UI regression checks reproducible without publishing machine inventory.
+    snapshot=[]
+    for index,(name,category) in enumerate([('Diodos','apps'),('Example Desktop','apps'),('Example Runtime','components'),('Example System','system'),('Example Hidden','hidden')]):
+        snapshot.append(dict(id='ui-fixture-'+str(index),name=name,publisher='ClearSweep UI fixture',version='1.0',category=category,readOnly=category in ('system','hidden'),size='12 MB',sizeMB=12,date=date.today().isoformat(),dateEstimated=True,dateSource='卸载登记更新时间（参考）',location=r'C:\Program Files\ClearSweep UI Fixture',command=r'"C:\Program Files\ClearSweep UI Fixture\uninstall.exe"',source='自建测试数据',view='Registry64',icon='',iconUrl='',ownIcon=False))
+    backend._all=snapshot;backend._filter()
+    backend._store_loaded=True
+    backend._store=[dict(snapshot[0],id='fixture-store',name='Store preview',category='store',command='',readOnly=True)]
+    backend._startup_loaded=True
+    backend._startup=[dict(name='Current user example',command='Inert example command',scope='当前用户',state='已注册',manage=True,disabled=False),dict(name='System example',command='Inert system command',scope='所有用户',state='只读',manage=False,disabled=False)]
+    operations=[]
+    backend._submit=lambda action,**payload:operations.append((action,payload))
+    engine=QQmlApplicationEngine();engine.rootContext().setContextProperty('backend',backend);engine.rootContext().setContextProperty('appearance',appearance)
+    warnings=[]
+    engine.warnings.connect(lambda values:warnings.extend(str(v.toString()) for v in values))
+    engine.load(QUrl.fromLocalFile(str(root/'Main.qml')))
+    assert engine.rootObjects(),warnings
+    window=engine.rootObjects()[0]
+    window.setProperty('nativeWindowMoveEnabled',False)
+    appearance.apply_backdrop(window)
+    window.setWidth(1380);window.setHeight(860);QTest.qWait(200)
+    window.requestActivate()
+    assert QTest.qWaitForWindowActive(window), 'Test window could not gain focus'
+    drag_requests=[]
+    window.systemMoveRequested.connect(lambda:drag_requests.append(True))
+    for point in ((95,45),(520,8),(window.width()-60,72)):
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,QPointF(*point).toPoint());QTest.qWait(20)
+    assert len(drag_requests)==3,'Top bar and logo must both request native movement'
+
+    def find(name):
+        items=[i for i in visual_items(window.contentItem()) if i.objectName()==name]
+        assert items,name
+        return items[0]
+
+    def click(name):
+        if not window.isActive():
+            window.requestActivate()
+            assert QTest.qWaitForWindowActive(window), f'Could not activate window before {name}'
+        target=find(name)
+        point=target.mapToScene(QPointF(target.width()/2,target.height()/2)).toPoint()
+        assert 0<=point.x()<window.width() and 0<=point.y()<window.height(),(name,point)
+        QTest.mouseMove(window,point);QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point);QTest.qWait(240)
+        if not window.isActive():
+            window.requestActivate()
+            assert QTest.qWaitForWindowActive(window), f'Could not restore window focus after {name}'
+
+    lazy_settings=find('appearancePageLoader')
+    assert not lazy_settings.property('active') and lazy_settings.property('item') is None,'Settings loaded before first visit'
+    backend.navigate(3);QTest.qWait(100);settings_item=lazy_settings.property('item')
+    assert settings_item is not None,'Settings did not load on first visit'
+    backend.navigate(0);backend.navigate(3);QTest.qWait(30)
+    assert lazy_settings.property('item')==settings_item,'Settings were recreated after navigation'
+    backend.navigate(0)
+
+    # A mouse category click must retire the previous navigation button's focus.
+    focus_transitions=[]
+    for source_page in (1,2,3,4):
+        for category in (0,5,4):
+            click('navPage'+str(source_page))
+            retired=find('navPage'+str(source_page))
+            assert retired.hasActiveFocus(), (source_page, category, backend.page, window.isActive())
+            click('categoryTab'+str(category))
+            if backend.page!=0 or backend.category!=category:
+                window.grabWindow().save(str(output/'navigation-failure.png'))
+            assert backend.page==0 and backend.category==category, (source_page, category, backend.page, backend.category)
+            assert not retired.hasActiveFocus(),('Stale navigation focus',source_page,category)
+            assert [i for i in range(5) if find('navPage'+str(i)).property('selected')]==[0]
+            focus_transitions.append([source_page,category])
+    keyboard_target=find('navPage1')
+    keyboard_target.forceActiveFocus(Qt.TabFocusReason);QTest.qWait(20)
+    assert keyboard_target.property('visualFocus'),'Keyboard focus cue disappeared'
+    QTest.keyClick(window,Qt.Key_Space);QTest.qWait(220)
+    assert backend.page==1,'Keyboard navigation activation failed'
+    click('categoryTab0');assert not keyboard_target.property('visualFocus')
+
+    # Every category dispatches its own stable ID, including the moved driver category.
+    for category in [5,1,2,3,4,0]:
+        click('categoryTab'+str(category))
+        if backend.category!=category:
+            window.grabWindow().save(str(output/'click-failure.png'))
+        assert backend.category==category,(category,backend.category,find('categoryTab'+str(category)).width(),find('categoryTab'+str(category)).height())
+    diodos=next(a for a in backend._all if a['name']=='Diodos')
+    backend.select(diodos['id'])
+    index=next(i for i,a in enumerate(backend.apps) if a['id']==diodos['id'])
+    find('applicationList').setProperty('contentY',index*67)
+    QTest.qWait(150);window.grabWindow().save(str(output/'software-management.png'))
+    assert VERSION in find('appVersionLabel').property('text')
+
+    # The destructive action only opens its confirmation; reject it through the real button.
+    appearance.setOption('windowOpacity',.83)
+    click('uninstallAction')
+    dialog=window.findChild(QObject,'confirmationDialog')
+    assert dialog.property('visible') and backend._pending[0]=='uninstall'
+    assert window.opacity()==1
+    click('confirmCancel')
+    assert not backend._pending and not operations
+    assert abs(window.opacity()-.83)<.001
+    appearance.setOption('windowOpacity',1.0)
+
+    backend._completed('recycle',None,'C:\\Example\\Locked fixture\nWindows error 0x80270028')
+    QTest.qWait(120)
+    error=window.findChild(QObject,'operationErrorDialog')
+    assert error.property('visible') and '0x80270028' in error.property('message')
+    assert not backend._pending and not operations
+    click('operationErrorClose')
+    assert not error.property('visible') and not operations
+
+    click('navPage2')
+    startup=find('startupList')
+    # A system entry may be selected but the UI must keep it read-only.
+    backend.selectStartup(1);QTest.qWait(20)
+    protected=[i.parentItem().parentItem() for i in visual_items(window.contentItem()) if i.objectName()=='actionLabelGroup' and i.isVisible() and i.parentItem().parentItem().property('text')=='备份并禁用…']
+    assert protected and not protected[0].isEnabled()
+    window.grabWindow().save(str(output/'startup-management.png'))
+    backend._target=dict(diodos)
+    backend._residuals=[dict(kind='文件夹',path=r'C:\Example\Review-only-fixture',evidence='只用于界面检查',canClean=True,selected=False,size='1 MB',bytes=1048576)]
+    backend.residualsChanged.emit();click('navPage1')
+    assert backend.cleanCount==0
+    click('residualCheckbox');assert backend.cleanCount==1
+    click('residualCheckbox');assert backend.cleanCount==0
+    window.grabWindow().save(str(output/'residual-review.png'))
+    click('maintenanceTab')
+    assert backend.maintenanceView
+    click('maintenanceScan')
+    assert operations.pop()==('maintenance',{})
+    backend._completed('maintenance',dict(items=[
+        dict(kind='历史安装目录',id='historical-fixture',name='测试软件',path=r'C:\Example\TestApp',
+             target='',scope='原登记与卸载程序均已不存在',canReview=True,canRemove=False,revision=''),
+        dict(kind='App Paths',id='test-app.exe',name='test-app.exe',path=r'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\test-app.exe',
+             target=r'C:\Example\TestApp\test-app.exe',scope='当前用户 / 64 位',canReview=False,canRemove=True,revision='sample'),
+        dict(kind='App Paths',id='protected-test',name='setup.exe',path=r'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\setup.exe',
+             target=r'C:\Example\Diodos\setup.exe',scope='系统 / 64 位',canReview=False,canRemove=False,revision='',
+             ownerName=diodos['name'],ownerId=diodos['id'],reason='目标 EXE 已丢失，但路径仍关联 Diodos'),
+    ]),'')
+    QTest.qWait(80)
+    assert backend.maintenanceActionCount==2 and backend.maintenanceDiagnosticCount==1
+    assert len(backend.maintenanceRows)==2
+    assert window.grabWindow().save(str(output/'maintenance-review.png'))
+    click('removeAppPath')
+    assert backend._pending[0]=='remove-reference'
+    click('confirmCancel')
+    assert not operations
+    click('maintenanceDiagnostics')
+    assert len(backend.maintenanceRows)==1 and backend.maintenanceRows[0]['id']=='protected-test'
+    click('maintenanceDetails')
+    dialog=window.findChild(QObject,'informationDialog')
+    assert dialog.property('visible') and '路径仍关联 Diodos' in dialog.property('message')
+    clipboard=QGuiApplication.clipboard()
+    previous_text=clipboard.text()
+    try:
+        click('copyMaintenanceDetails')
+        assert 'HKEY_LOCAL_MACHINE' in clipboard.text()
+    finally:
+        clipboard.setText(previous_text)
+    assert window.grabWindow().save(str(output/'maintenance-diagnostics.png'))
+    click('locateMaintenanceOwner')
+    assert backend.page==0 and backend.selected['id']==diodos['id']
+    assert find('appSearch').property('text')=='Diodos'
+    find('appSearch').setProperty('text','')
+    click('navPage1')
+    click('maintenanceActionable')
+    click('reviewHistory')
+    assert not backend.maintenanceView
+    assert operations.pop()==('cleanup',dict(historyId='historical-fixture'))
+    backend.showMaintenance(True)
+    for mode, expected in [(1,('shell-review',{'mode':'verbs'})),(2,('shell-review',{'mode':'icons'})),(3,('drivers',{}))]:
+        click('maintenanceTools')
+        click('maintenanceMode'+str(mode))
+        assert backend.maintenanceMode==mode
+        click('maintenanceScan')
+        assert operations.pop()==expected
+        if mode == 2:
+            backend._completed('shell-review',dict(items=[],ignored=12),'')
+            assert not backend.maintenanceRows and '已略过 12 条正常图标登记' in backend.maintenanceMessage
+        if mode == 3:
+            backend._completed('drivers',dict(items=[
+                dict(kind='第三方驱动包',id='oem1.inf',name='oem1.inf · Fixture',
+                     path=r'C:\Example\test.inf',target='Display · 1.2',scope='已关联设备',
+                     canReview=False,canRemove=False,revision='',canExport=True)
+            ]),'')
+            click('removeAppPath')
+            assert backend.picker.active
+            backend.picker.cancel()
+            assert not operations
+    backend.setMaintenanceMode(4)
+    QTest.qWait(80)
+    assert window.grabWindow().save(str(output/'windows-maintenance.png'))
+    backend.setMaintenanceMode(0)
+    backend.showMaintenance(False)
+
+    click('navPage3')
+    assert backend.page==3
+    for theme in THEMES:
+        click('theme-'+theme['id'])
+        assert appearance.themeId==theme['id']
+        window.grabWindow().save(str(output/('theme-'+theme['id']+'.png')))
+        frame=window.grabWindow()
+        assert frame.pixelColor(5,5).alpha()==0 and frame.pixelColor(5,frame.height()-6).alpha()==0
+    click('theme-smoke')
+    window.grabWindow().save(str(output/'appearance-settings.png'))
+    click('accentColorSwatch')
+    picker=window.findChild(QObject,'accentColorPicker')
+    assert picker.property('visible')
+    hue=find('hueSlider')
+    huepoint=hue.mapToScene(QPointF(hue.width()*.35,hue.height()/2)).toPoint()
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,huepoint);QTest.qWait(60)
+    assert appearance.accentColor!='#B66BFF'
+    window.grabWindow().save(str(output/'color-picker.png'))
+    QMetaObject.invokeMethod(picker,'close');QTest.qWait(80)
+
+    # Real slider hit testing must change a persisted value, not merely its label.
+    slider=find('windowOpacitySlider')
+    start=slider.mapToScene(QPointF(slider.width()*.95,slider.height()/2)).toPoint()
+    end=slider.mapToScene(QPointF(slider.width()*.4,slider.height()/2)).toPoint()
+    QTest.mousePress(window,Qt.LeftButton,Qt.NoModifier,start);QTest.mouseMove(window,end,40);QTest.mouseRelease(window,Qt.LeftButton,Qt.NoModifier,end);QTest.qWait(120)
+    assert .77<appearance.windowOpacity<.94,appearance.windowOpacity
+    appearance.setOption('accentColor','#5FD9B7');appearance.setOption('glowStrength',.48);appearance.save()
+    restored=Appearance(preferences)
+    assert restored.accentColor=='#5FD9B7' and restored.glowStrength==.48
+    assert abs(restored.windowOpacity-appearance.windowOpacity)<.001
+    def assert_appearance_feedback(expected):
+        assert find('appearanceSaveStatus').property('text').startswith(expected)
+        assert [item.objectName() for item in visual_items(window.contentItem())
+                if item.isVisible() and str(item.property('text') or '').startswith(expected)]==['appearanceSaveStatus']
+    assert_appearance_feedback('外观已保存')
+    assert window.grabWindow().save(str(output/'appearance-saved.png'))
+    with tempfile.TemporaryDirectory(dir=root/'fixtures') as folder:
+        assert appearance.exportFile(str(Path(folder)/'theme.json'))
+        assert_appearance_feedback('主题已导出')
+        with patch.object(appearance,'path',Path(folder)):
+            appearance.setOption('glowStrength',.45)
+            appearance.save()
+            assert_appearance_feedback('保存失败')
+
+    # Reset UI must restore a readable opacity even after a customized appearance.
+    click('restoreAppearance')
+    assert appearance.themeId=='smoke' and appearance.windowOpacity==1
+    assert appearance.glowStrength==.7
+    appearance.setOption('animationsEnabled',False)
+    click('categoryTab0')
+    assert backend.page==0
+    action=find('uninstallAction')
+    QTest.mouseMove(window,action.mapToScene(QPointF(18,20)).toPoint());QTest.qWait(30)
+    assert abs(action.property('spotX')-action.width()/2)<.1
+    QTest.mouseMove(window,action.mapToScene(QPointF(action.width()-18,20)).toPoint());QTest.qWait(30)
+    assert abs(action.property('spotX')-action.width()/2)<.1
+
+    # Off-screen geometry is brought back onto an attached display.
+    appearance._values['windowGeometry']=dict(x=90000,y=90000,width=1120,height=700)
+    appearance.restore_window(window);QTest.qWait(50)
+    assert window.screen().availableGeometry().contains(window.geometry().center())
+    appearance.remember_window(window);appearance.save()
+    assert Appearance(preferences)._values['windowGeometry']['x']<90000
+    # Verify first launch placement against every real attached monitor.
+    displays=[]
+    for screen in QGuiApplication.screens():
+        appearance._values['windowGeometry']={}
+        with patch('appearance.QCursor') as cursor:
+            cursor.pos.return_value=screen.geometry().center()
+            appearance.restore_window(window)
+        QTest.qWait(40)
+        assert screen.availableGeometry().contains(window.geometry()),(screen.name(),window.geometry())
+        displays.append(screen.name())
+    for width,height in [(1120,700),(900,600)]:
+        window.setMinimumWidth(900);window.setMinimumHeight(600);window.resize(width,height);QTest.qWait(60)
+        assert find('detailMetadataScroll').height()>=75
+        inspect_buttons(window)
+        window.grabWindow().save(str(output/f'compact-{width}.png'))
+    click('navPage4')
+    with tempfile.TemporaryDirectory(dir=root/'fixtures') as folder:
+        test_root=Path(folder)
+        child=test_root/'测试目录'
+        child.mkdir()
+        (child/'sample.bin').write_bytes(b'12345678')
+        backend.space.choose()
+        backend.picker.browse(str(test_root))
+        QTest.qWait(220)
+        assert backend.picker.active
+        assert find('pickerEntries').property('count')==1
+        assert find('pickerAddress').property('text')==str(test_root)
+        window.grabWindow().save(str(output/'directory-picker.png'))
+        click('pickerAccept')
+        for _ in range(100):
+            if not backend.space.busy:
+                break
+            QTest.qWait(20)
+        assert not backend.space.busy
+        assert find('spaceResults').property('count')==1
+        assert backend.space.directories[0]['path']==str(child)
+        window.grabWindow().save(str(output/'space-analysis.png'))
+        baseline=test_root/'isolated-baseline.json'
+        with patch.object(backend.space,'_snapshot_file',return_value=baseline):
+            click('saveSnapshotAction')
+            assert baseline.is_file()
+            saved=baseline.read_bytes()
+            (child/'growth.bin').write_bytes(b'larger than before')
+            backend.space.scan(str(backend.space.path))
+            for _ in range(100):
+                if not backend.space.busy:
+                    break
+                QTest.qWait(20)
+            click('compareSnapshotAction')
+            assert any(row['name']==child.name and row['size'].startswith('+') for row in backend.space.changes)
+            click('saveSnapshotAction')
+            assert backend._pending[0]=='replace-snapshot'
+            click('confirmCancel')
+            assert baseline.read_bytes()==saved
+            assert window.grabWindow().save(str(output/'snapshot-comparison.png'))
+
+        click('cacheTab')
+        backend._completed('cache-scan', dict(items=[
+            dict(app="Edge · Default", type="Cache", path=r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\Cache",
+                 reason="应用可重建的缓存", size="284.1 MB", bytes=297900000, canBrowse=True, canClean=True, selected=False),
+            dict(app="Cursor", type="GPUCache", path=r"C:\Users\Demo\AppData\Roaming\Cursor\GPUCache",
+                 reason="应用仍在运行，请退出后重新扫描", size="46.8 MB", bytes=49070000, canBrowse=True, canClean=False, selected=False),
+            dict(app="微信", type="聊天数据目录", path=r"C:\Users\Demo\Documents\xwechat_files",
+                 reason="聊天记录与附件目录，仅供空间分析", size="—", bytes=0, canBrowse=True, canClean=False, selected=False),
+        ]),'')
+        assert not backend.cacheCount
+        backend.toggleCache(2,True)
+        assert not backend.cacheCount
+        backend.toggleCache(0,True)
+        backend.recycleCaches()
+        assert backend._pending[1]['paths']==[backend.caches[0]['path']]
+        click('confirmCancel')
+        QTest.qWait(160)
+        window.grabWindow().save(str(output/'application-caches.png'))
+
+        theme=test_root/'主题.json'
+        appearance.selectTheme('ice')
+        appearance.exportTheme()
+        backend.picker.browse(str(test_root))
+        QTest.qWait(220)
+        find('pickerFilename').setProperty('text',theme.name)
+        click('pickerAccept')
+        assert theme.is_file()
+        appearance.selectTheme('smoke')
+        appearance.importTheme()
+        backend.picker.browse(str(test_root))
+        QTest.qWait(220)
+        find('pickerFilename').setProperty('text',theme.name)
+        click('pickerAccept')
+        assert appearance.themeId=='ice'
+        image=QImage(20,20,QImage.Format_RGB32)
+        image.fill(QColor("#2F82A1"))
+        wallpaper=test_root/'壁纸.png'
+        assert image.save(str(wallpaper))
+        appearance.chooseWallpaper()
+        backend.picker.browse(str(test_root))
+        QTest.qWait(220)
+        find('pickerFilename').setProperty('text',wallpaper.name)
+        click('pickerAccept')
+        assert not backend.picker.active
+        assert appearance.setOption("fontScale",1.15)
+        assert appearance.setOption("language","zh-TW")
+        QTest.qWait(160)
+        assert find('desktopWallpaper').isVisible()
+        assert appearance.localized("软件管理",appearance.language)=="軟體管理"
+        assert window.grabWindow().save(str(output/'customized-interface.png'))
+        appearance.setOption("language","zh-CN")
+        appearance.setOption("fontScale",1.0)
+        appearance.setOption("wallpaper","")
+
+    updates=backend.updates
+    window.requestActivate()
+    assert QTest.qWaitForWindowActive(window), 'Update test requires the window to be active'
+    update_dialog=window.findChild(QObject,'availableUpdateDialog')
+    def discover(tag):
+        updates._version, updates._url=newest_release(dict(tag_name=tag,draft=False,prerelease=False,
+            assets=[dict(name='ClearSweep.exe',state='uploaded',size=100)]))
+        updates.changed.emit()
+        QTest.qWait(220)
+
+    assert not update_dialog.property('visible')
+    backend.confirmation.emit('确认测试','关闭后显示更新提示')
+    discover('v99.0.0')
+    assert not update_dialog.property('visible'), 'Update interrupted a confirmation'
+    click('confirmCancel')
+    QTest.qWait(200)
+    assert update_dialog.property('visible'), 'Update reminder did not open after confirmation'
+    assert window.grabWindow().save(str(output/'update-reminder.png'))
+    with patch('updates.QDesktopServices.openUrl',return_value=True) as open_release:
+        click('availableUpdateLater')
+        assert not update_dialog.property('visible') and not open_release.called
+        discover('v99.0.0')
+        assert not update_dialog.property('visible'), 'Dismissed release was shown twice'
+
+    version_label=find('appVersionLabel')
+    update_button=find('updateAction')
+    local_status=find('localRunStatus')
+    assert version_label.mapToScene(QPointF(version_label.width(),0)).x()<=update_button.mapToScene(QPointF(0,0)).x()
+    assert abs(version_label.mapToScene(QPointF(0,version_label.height()/2)).y()
+               -update_button.mapToScene(QPointF(0,update_button.height()/2)).y())<=1
+    assert local_status.mapToScene(QPointF(0,0)).y()>update_button.mapToScene(QPointF(0,update_button.height())).y()
+    assert not find('updateFeedback').isVisible()
+    assert window.grabWindow().save(str(output/'update-card.png'))
+    assert update_button.property('text')=='下载更新'
+    with patch('updates.QDesktopServices.openUrl',return_value=True) as open_release:
+        click('updateAction')
+        assert open_release.call_args.args[0].toString().endswith('/releases/tag/v99.0.0')
+        open_release.reset_mock()
+        discover('v99.0.1')
+        assert update_dialog.property('visible')
+        click('availableUpdateDownload')
+        assert not update_dialog.property('visible')
+        assert open_release.call_args.args[0].toString().endswith('/releases/tag/v99.0.1')
+    # No read-only mock exercise was allowed to dispatch a native write.
+    assert not operations,operations
+    assert not warnings,warnings
+    report=dict(categories=6,themes=len(THEMES),pages=5,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),roundedThemeCorners=True,modalCancel=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
+    (output/'ui-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(json.dumps(report,ensure_ascii=True));window.close()
+
+
+if __name__=='__main__':main()

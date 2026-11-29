@@ -1,0 +1,313 @@
+import unittest
+from unittest.mock import patch
+from datetime import date, timedelta
+from pathlib import Path
+import uuid
+import subprocess
+import csv
+import tempfile
+from qt_app import Backend, native
+
+
+def entry(identity, category, name, size=0, days=0):
+    return dict(id=identity, category=category, name=name, publisher="Example",
+                sizeMB=size, date=(date.today()-timedelta(days=days)).isoformat())
+
+
+class FilterTests(unittest.TestCase):
+    def setUp(self):
+        self.backend=Backend()
+        self.backend._all=[
+            entry("a","apps","Normal A",12,0), entry("b","apps","Normal B",8,50),
+            entry("h","hidden","Hidden"), entry("s","system","System"),
+        ]
+        self.backend._filter()
+
+    def test_regular_excludes_system_and_hidden(self):
+        self.assertEqual([a["id"] for a in self.backend.apps],["a","b"])
+
+    def test_categories_and_recent_dates(self):
+        for category, expected in [(1,["s"]),(2,["h"]),(3,["a"])]:
+            self.backend.setCategory(category)
+            self.assertEqual([a["id"] for a in self.backend.apps],expected)
+
+    def test_search_is_literal_and_sort_is_numeric(self):
+        self.backend.sort(1)
+        self.assertEqual([a["sizeMB"] for a in self.backend.apps],[12,8])
+        self.backend.search("*")
+        self.assertEqual(self.backend.visibleCount,0)
+        self.backend.search("Normal")
+        self.assertEqual(self.backend.visibleCount,2)
+
+    def test_selection_survives_sort(self):
+        self.backend.select("b")
+        self.backend.sort(1)
+        self.assertEqual(self.backend.selected["id"],"b")
+
+    def test_empty_category_has_no_stale_selection(self):
+        self.backend._all=[]
+        self.backend._filter()
+        self.assertEqual(self.backend.selected,{})
+
+    def test_category_switch_replaces_store_status(self):
+        self.backend._status='90 个当前用户商店应用 · 通过 Windows 设置管理'
+        self.backend._category=4
+        self.backend.setCategory(0)
+        self.assertIn('应用程序',self.backend.status)
+        self.assertIn('2 / 2',self.backend.status)
+        self.assertNotIn('商店应用',self.backend.status)
+
+    def test_count_and_size_follow_category_not_search(self):
+        self.assertEqual(self.backend.count,4)
+        self.assertEqual(self.backend.categoryCount,2)
+        self.assertEqual(self.backend.totalSize,'20.0 MB')
+        self.backend.search('Normal A')
+        self.assertEqual(self.backend.visibleCount,1)
+        self.assertEqual(self.backend.categoryCount,2)
+        self.assertIn('1 / 2',self.backend.status)
+
+    def test_completion_does_not_publish_other_page_status(self):
+        self.backend._page=2
+        self.backend._startup_loaded=True
+        self.backend._completed('store',{'apps':[]},'')
+        self.assertIn('启动管理',self.backend.status)
+        self.assertNotIn('商店应用',self.backend.status)
+
+    def test_startup_navigation_while_loading_is_not_lost(self):
+        self.backend._busy=True
+        self.backend.navigate(2)
+        with patch.object(self.backend,'_submit') as submit:
+            self.backend._completed('store',{'apps':[]},'')
+            submit.assert_called_once_with('startup')
+
+    def test_refresh_preserves_category_and_visible_selection(self):
+        self.backend.setCategory(2)
+        apps=[dict(a,icon='') for a in self.backend._all]
+        self.backend._completed('inventory',{'apps':apps,'warnings':[]},'')
+        self.assertEqual(self.backend.selected['id'],'h')
+        self.assertIn('隐藏项目',self.backend.status)
+
+    def test_unknown_dates_sort_last_when_newest_first(self):
+        self.backend._all.append(dict(entry('u','apps','Unknown'),date='未提供'))
+        self.backend.sort(3)
+        self.assertEqual(self.backend.apps[-1]['id'],'u')
+
+    def test_new_cleanup_target_does_not_reuse_old_candidates(self):
+        self.backend._residuals=[dict(kind='文件夹',path='old app',selected=True)]
+        with patch.object(self.backend,'_submit'):
+            self.backend.scan()
+        self.assertEqual(self.backend._target['id'],'a')
+        self.assertEqual(self.backend.residuals,[])
+
+    def test_same_name_versions_are_identifiable(self):
+        self.backend._all=[dict(entry('old','apps','WeChat'),version='3.9'),dict(entry('new','apps','WeChat'),version='4.1')]
+        self.backend._filter()
+        self.assertEqual(self.backend.visibleCount,2)
+        self.assertTrue(all(a['version'] in a['listSubtitle'] for a in self.backend.apps))
+
+    def test_same_name_record_numbers_stay_stable_when_sorting(self):
+        self.backend._all=[dict(entry('one','apps','Example',20),version='1'),dict(entry('two','apps','Example',10),version='1')]
+        self.backend._filter()
+        labels={a['id']:a['listSubtitle'] for a in self.backend.apps}
+        self.assertEqual(len(set(labels.values())),2)
+        self.backend.sort(1)
+        self.assertEqual(labels,{a['id']:a['listSubtitle'] for a in self.backend.apps})
+
+    def test_tooltip_exposes_source_and_installation(self):
+        self.backend._all=[dict(entry('one','apps','Example'),version='1',source='HKCU\\Uninstall\\Example',location='C:\\Example',view='Registry64')]
+        self.backend._filter()
+        self.assertIn('HKCU\\Uninstall\\Example',self.backend.apps[0]['listTooltip'])
+        self.assertIn('C:\\Example',self.backend.apps[0]['listTooltip'])
+
+    def test_components_have_separate_category_and_statistics(self):
+        self.backend._all.append(entry('driver','components','Audio Driver',100))
+        self.backend._filter()
+        self.assertEqual(self.backend.visibleCount,2)
+        self.assertEqual(self.backend.totalSize,'20.0 MB')
+        self.backend.setCategory(5)
+        self.assertEqual(self.backend.categoryLabel,'驱动与运行库')
+        self.assertEqual([a['id'] for a in self.backend.apps],['driver'])
+        self.assertEqual(self.backend.totalSize,'100.0 MB')
+        self.backend.search('Audio')
+        self.assertEqual(self.backend.visibleCount,1)
+        self.backend.setCategory(0)
+        self.assertEqual(self.backend.visibleCount,0)
+        self.assertEqual(self.backend.selected,{})
+
+    def test_recent_apps_excludes_drivers_and_runtime(self):
+        self.backend._all.append(entry('runtime','components','Runtime',100))
+        self.backend.setCategory(3)
+        self.assertEqual([a['id'] for a in self.backend.apps],['a'])
+
+    def test_refresh_keeps_component_filter(self):
+        apps=[dict(entry('driver','components','Audio Driver'),icon=''),dict(entry('app','apps','Daily App'),icon='')]
+        self.backend.setCategory(5)
+        self.backend._completed('inventory',dict(apps=apps,warnings=[]),'')
+        self.assertEqual(self.backend.selected['id'],'driver')
+        self.assertIn('驱动与运行库',self.backend.status)
+
+    def test_recent_includes_reference_dates_with_explanation(self):
+        self.backend._all=[dict(entry('diodos','apps','Diodos'),dateEstimated=True,dateSource='卸载登记更新时间（参考）')]
+        self.backend.setCategory(3)
+        self.assertEqual(self.backend.visibleCount,1)
+        self.assertTrue(self.backend.apps[0]['dateDisplay'].endswith(' *'))
+        self.assertIn('参考',self.backend.apps[0]['listTooltip'])
+        self.assertIn('参考',self.backend.dateHint)
+
+    def test_recent_excludes_unknown_and_future_dates(self):
+        self.backend._all=[dict(entry('unknown','apps','Unknown'),date='未提供'),entry('future','apps','Future',days=-2)]
+        self.backend.setCategory(3)
+        self.assertEqual(self.backend.visibleCount,0)
+
+    def test_recent_defaults_to_newest_first(self):
+        self.backend._all=[entry('old','apps','A older',days=5),entry('new','apps','Z newer')]
+        self.backend.setCategory(3)
+        self.assertEqual(self.backend.sortMode,3)
+        self.assertEqual([a['id'] for a in self.backend.apps],['new','old'])
+
+    def test_csv_preserves_date_evidence(self):
+        self.backend._all=[dict(entry('date','apps','日期示例'),size='1 MB',version='1',location='',command='',source='HKCU',dateSource='卸载登记更新时间（参考）',dateEstimated=True)]
+        self.backend._filter()
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent/'fixtures') as directory:
+            path=Path(directory)/'dates.csv'
+            self.backend.export()
+            self.backend.picker.accept(str(path))
+            self.assertTrue(path.read_bytes().startswith(b'\xef\xbb\xbf'))
+            with path.open(encoding='utf-8-sig',newline='') as stream:
+                rows=list(csv.DictReader(stream))
+            self.assertEqual(rows[0]['日期依据'],'卸载登记更新时间（参考）')
+
+    def test_csv_cancel_and_overwrite_require_explicit_selection(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent/'fixtures') as directory:
+            path=Path(directory)/'existing.csv'
+            path.write_text('original',encoding='utf-8')
+            self.backend.export()
+            self.backend.picker.accept(str(path))
+            self.assertTrue(self.backend.picker.overwriting)
+            self.assertEqual(path.read_text(encoding='utf-8'),'original')
+            self.backend.picker.cancel()
+            self.assertEqual(path.read_text(encoding='utf-8'),'original')
+            self.backend.export()
+            self.backend.picker.accept(str(path))
+            self.backend.picker.accept(str(path))
+            self.assertTrue(path.read_bytes().startswith(b'\xef\xbb\xbf'))
+
+    def test_appearance_page_does_not_start_inventory_jobs(self):
+        with patch.object(self.backend,'_submit') as submit:
+            self.backend.navigate(3);self.backend.refresh()
+            submit.assert_not_called()
+        self.assertIn('外观设置',self.backend.status)
+
+    def test_sidebar_counts_keep_category_ids_and_store_unknown(self):
+        counts={item['category']:item['count'] for item in self.backend.categoryItems}
+        self.assertEqual(set(counts),{0,1,2,3,4,5})
+        self.assertEqual(counts[0],2)
+        self.assertEqual(counts[4],-1)
+        self.backend._store_loaded=True
+        self.assertEqual(next(i['count'] for i in self.backend.categoryItems if i['category']==4),0)
+
+
+class NativeBridgeTests(unittest.TestCase):
+    def test_shared_view_deduplication_with_mock_records(self):
+        root=Path(__file__).parent
+        result=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'VerifyInventory.ps1')],capture_output=True,text=True,errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)
+        self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+        self.assertEqual(result.stdout.count('PASS:'),47)
+
+    def test_inventory_icons_and_categories(self):
+        data=native("inventory")
+        self.assertGreater(len(data["apps"]),0)
+        self.assertEqual(len({a["id"] for a in data["apps"]}),len(data["apps"]))
+        self.assertTrue(all(a["icon"] for a in data["apps"]))
+        self.assertTrue(all(a["category"] in ("apps","hidden","system","components") for a in data["apps"]))
+        self.assertTrue(all(a["readOnly"] for a in data["apps"] if a["category"] in ('hidden','system')))
+
+    def test_store_is_read_only(self):
+        data=native("store")
+        self.assertTrue(all(a["readOnly"] and not a["command"] for a in data["apps"]))
+
+    def mock_uninstall_app(self, argument):
+        root=Path(__file__).parent
+        exe=root/'fixtures'/'FakeUninstaller.exe'
+        self.assertTrue(exe.is_file(), 'Compile fixtures/FakeUninstaller.cs first')
+        return dict(name='ClearSweep mock uninstaller',publisher='Fixture',version='1',location=str(root/'fixtures'/'nonexistent-app'),command=f'"{exe}" {argument}',key='Software\\ClearSweepVerification\\Missing-'+uuid.uuid4().hex,hive='CurrentUser',view='Registry64',category='apps',readOnly=False)
+
+    def test_uninstall_waits_for_bootstrapper_child(self):
+        marker=Path(__file__).parent/'fixtures'/('finished-'+uuid.uuid4().hex+'.txt')
+        data=native('uninstall',app=self.mock_uninstall_app(f'"{marker}"'))
+        self.assertTrue(marker.is_file(), 'Returned before mock child completed')
+        self.assertEqual(data['exitCode'],0)
+        self.assertTrue(data['canReview'])
+        marker.unlink()
+
+    def test_cancelled_uninstall_does_not_offer_cleanup(self):
+        data=native('uninstall',app=self.mock_uninstall_app('--cancel'))
+        self.assertEqual(data['exitCode'],1602)
+        self.assertFalse(data['canReview'])
+
+    def test_already_removed_registry_key_is_not_a_residual(self):
+        app=self.mock_uninstall_app('--cancel')
+        app['key']='SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClearSweep-Missing-'+uuid.uuid4().hex
+        app['command']='"'+str(Path(__file__).parent/'fixtures'/'nonexistent-app'/'uninstall.exe')+'"'
+        result=native('cleanup',app=app)
+        self.assertFalse(any(item['kind']=='注册表' for item in result['items']))
+
+
+class UninstallFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.backend=Backend()
+        self.target=dict(entry('removed','apps','Original software'),icon='')
+        self.backend._uninstall_target=dict(self.target)
+
+    def test_scan_and_refresh_then_confirm_original_target(self):
+        b=self.backend
+        with patch.object(b,'_submit') as submit:
+            b._completed('uninstall',{'exitCode':0,'canReview':True},'')
+            submit.assert_called_with('cleanup',app=self.target)
+            self.assertIsNone(b._pending)
+            b._completed('cleanup',{'items':[dict(kind='注册表',canClean=True,selected=False,path='mock key')]},'')
+            submit.assert_called_with('inventory')
+            self.assertIsNone(b._pending)
+            other=dict(entry('other','apps','Other software'),icon='')
+            b._completed('inventory',{'apps':[other],'warnings':[]},'')
+            self.assertEqual(b._pending[0],'show-cleanup')
+            self.assertEqual(b._pending[1]['app']['id'],'removed')
+            self.assertEqual(b.confirmAcceptText,'查看残留')
+            submit.reset_mock()
+            b.accept()
+            submit.assert_not_called()
+            self.assertEqual(b.page,1)
+            self.assertEqual(b._target['id'],'removed')
+
+    def test_rejecting_review_never_deletes(self):
+        b=self.backend
+        with patch.object(b,'_submit') as submit:
+            b._confirm('show-cleanup','Review?','Mock',app=self.target)
+            b.cancel()
+            submit.assert_not_called()
+            self.assertIsNone(b._pending)
+
+    def test_cancelled_or_unconfirmed_result_does_not_scan(self):
+        for code in (1602,1):
+            with patch.object(self.backend,'_submit') as submit:
+                self.backend._completed('uninstall',{'exitCode':code,'canReview':False},'')
+                submit.assert_not_called()
+                self.assertIsNone(self.backend._pending)
+
+
+class OperationErrorTests(unittest.TestCase):
+    def test_recycle_failure_exposes_path_without_retry_or_pending_action(self):
+        backend=Backend();messages=[]
+        backend.operationFailed.connect(lambda title,message:messages.append((title,message)))
+        detail='C:\\Example\\长目录\\locked.txt\nWindows error 0x80270028'
+        with patch.object(backend,'_submit') as submit:
+            backend._completed('recycle',None,detail)
+            submit.assert_not_called()
+        self.assertEqual(messages,[('移入回收站未完成',detail)])
+        self.assertFalse(backend.busy)
+        self.assertIsNone(backend._pending)
+
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)
+

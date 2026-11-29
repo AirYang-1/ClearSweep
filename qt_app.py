@@ -1,0 +1,1131 @@
+"""Qt Quick desktop shell; all Windows mutations use the native checked engine."""
+from __future__ import annotations
+
+from time import perf_counter
+PYTHON_STARTED = perf_counter()
+
+from startup_feedback import report_stage, close_splash
+report_stage('components')
+IMPORT_CHECKPOINTS={'feedbackReady':perf_counter()}
+
+import csv
+from http.client import HTTPConnection
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import traceback
+from datetime import date, timedelta
+import xml.etree.ElementTree as ET
+IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
+
+from PySide6.QtCore import QIODevice, QObject, Property, QRunnable, QSaveFile, QThreadPool, QTimer, QUrl, Signal, Slot, Qt
+IMPORT_CHECKPOINTS['qtCoreReady']=perf_counter()
+from PySide6.QtGui import QDesktopServices, QFont, QIcon, QGuiApplication
+IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
+from PySide6.QtQml import QQmlApplicationEngine
+IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
+from file_dialogs import FilePicker
+from bridge_client import invoke
+from appearance import Appearance
+from app_meta import VERSION
+from updates import Updates, verify_download
+from space_analysis import SpaceAnalysis
+IMPORTS_READY = perf_counter()
+
+BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+ENGINE = BASE / "ClearSweep.Engine.exe"
+
+
+def store_inventory():
+    command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } | Select-Object Name,PackageFullName,InstallLocation,Publisher,Version,Architecture) | ConvertTo-Json -Compress"
+    result = subprocess.run([str(Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'), '-NoProfile', '-NonInteractive', '-Command', command], capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW, timeout=90)
+    if result.returncode:
+        raise RuntimeError("无法读取当前用户的商店应用：" + result.stderr.strip())
+    records = json.loads(result.stdout.lstrip('\ufeff') or '[]')
+    if isinstance(records, dict): records = [records]
+    apps = []
+    for package in records or []:
+        location = package.get('InstallLocation') or ''
+        name, icon = package['Name'], ''
+        try:
+            root = ET.parse(Path(location) / 'AppxManifest.xml').getroot()
+            for item in root.iter():
+                if item.tag.endswith('DisplayName') and item.text and not item.text.startswith('ms-resource:'):
+                    name = item.text
+                if item.tag.endswith('Logo') and item.text:
+                    candidate = Path(location) / item.text.replace('\\', '/')
+                    if candidate.resolve().is_relative_to(Path(location).resolve()):
+                        choices = [candidate] + sorted(candidate.parent.glob(candidate.stem + '.scale-*.png'))
+                        icon = next((str(p) for p in choices if p.is_file()), '')
+        except (OSError, ET.ParseError): pass
+        apps.append(dict(id=package['PackageFullName'], name=name, publisher=package.get('Publisher') or 'Windows 应用', version=str(package.get('Version') or '—'), location=location, command='', source='当前用户 Appx 软件包', size='未提供', sizeMB=0, date='未提供', category='store', readOnly=True, view='Appx', icon=icon, iconUrl=QUrl.fromLocalFile(icon).toString() if icon else '', ownIcon=bool(icon)))
+    return {'apps': apps}
+
+
+def driver_inventory():
+    command = r"""
+    $ErrorActionPreference='Stop'
+    [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+    $devices=@(Get-CimInstance Win32_PnPSignedDriver)
+    $used=@($devices | ForEach-Object { $_.InfName })
+    try {
+      $rows=@(Get-WindowsDriver -Online | ForEach-Object {
+        [pscustomobject]@{ inf=$_.Driver; provider=$_.ProviderName; type=$_.ClassName; file=$_.OriginalFileName
+                           version=[string]$_.Version; referenced=($used -contains $_.Driver) }
+      })
+    } catch {
+      $listed=& (Join-Path $env:WINDIR 'System32/pnputil.exe') /enum-drivers
+      if($LASTEXITCODE -ne 0) { throw 'PnPUtil could not enumerate driver packages.' }
+      $names=@([regex]::Matches(($listed -join "`n"), '(?i)\boem[0-9]+\.inf\b') |
+          ForEach-Object { $_.Value.ToLowerInvariant() } | Sort-Object -Unique)
+      $rows=@(foreach($name in $names) {
+        $driver=$devices | Where-Object InfName -eq $name | Select-Object -First 1
+        [pscustomobject]@{ inf=$name; provider=$driver.DriverProviderName; type=$driver.DeviceClass
+                           file=(Join-Path $env:WINDIR ('INF/'+$name)); version=[string]$driver.DriverVersion
+                           referenced=($used -contains $name) }
+      })
+    }
+    ConvertTo-Json -InputObject $rows -Depth 3 -Compress
+    """
+    powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    process = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=100,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+    if process.returncode:
+        raise RuntimeError("未能核对第三方驱动包和设备关联。\n"+process.stderr[-1500:])
+    drivers = json.loads(process.stdout.lstrip("\ufeff") or "[]")
+    if isinstance(drivers, dict):
+        drivers = [drivers]
+    return dict(items=[dict(kind="第三方驱动包", id=a["inf"], name=a["inf"]+" · "+(a["provider"] or ""),
+                            path=a["file"] or "", target=(a["type"] or "")+" · "+a["version"],
+                            scope="已关联设备" if a["referenced"] else "未在当前设备清单中关联",
+                            canReview=False, canRemove=False, revision="", canExport=True)
+                       for a in drivers if re.fullmatch(r"oem[0-9]+\.inf", a.get("inf") or "", re.IGNORECASE)])
+
+
+def export_driver(inf, folder):
+    if not re.fullmatch(r"oem[0-9]+\.inf", inf, re.IGNORECASE):
+        raise ValueError("驱动包编号无效。")
+    executable = Path(os.environ["WINDIR"]) / "System32/pnputil.exe"
+    process = subprocess.run([str(executable), "/export-driver", inf, str(Path(folder).resolve(strict=True))],
+                             capture_output=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
+    if process.returncode:
+        raise RuntimeError(f"Windows 未能备份 {inf}（退出代码 {process.returncode}）。")
+    return "已备份驱动包 "+inf
+
+
+def ask_local_model(model, question, context):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,95}", model):
+        raise ValueError("请输入有效的 Ollama 模型名称。")
+    if not 1 <= len(question) <= 600:
+        raise ValueError("请输入 1 到 600 个字的问题。")
+    prompt = dict(model=model, stream=False, messages=[
+        dict(role="system", content="用中文解释 Windows 清理候选的用途、删除影响和核对方法。"
+             "根据给定信息回答，无法确认时说明原因。你只提供解释，不能执行系统操作。"),
+        dict(role="user", content=f"候选类型和说明：{context}\n我的问题：{question}")])
+    connection = HTTPConnection("127.0.0.1", 11434, timeout=45)
+    try:
+        connection.request("POST", "/api/chat", body=json.dumps(prompt,ensure_ascii=False).encode("utf-8"),
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"Ollama 返回 {response.status}。请确认指定模型已安装。")
+        body = response.read(262145)
+        if len(body) > 262144:
+            raise RuntimeError("本机模型的回复超过长度限制。")
+        reply = json.loads(body)["message"]["content"]
+        if not isinstance(reply, str) or not reply.strip():
+            raise ValueError("本机模型未返回答复。")
+        return reply.strip()
+    except TimeoutError as error:
+        raise RuntimeError("等待本机模型超时，请稍后重试或使用较小的模型。") from error
+    except OSError as error:
+        raise RuntimeError("无法连接本机 Ollama，请确认服务正在运行。") from error
+    finally:
+        connection.close()
+
+
+def native(action: str, **payload):
+    if action == 'store': return store_inventory()
+    if action == "drivers": return driver_inventory()
+    if action == "export-driver": return export_driver(**payload)
+    if action == "verify-download": return verify_download(**payload)
+    if action == "ask-local-model": return ask_local_model(**payload)
+    return invoke(action,**payload)
+
+
+def size_label(mb: float) -> str:
+    return f"{mb / 1024:.2f} GB" if mb >= 1024 else f"{mb:.1f} MB"
+
+
+class Signals(QObject):
+    done = Signal(str, object, str)
+
+
+class Job(QRunnable):
+    def __init__(self, action, payload):
+        super().__init__()
+        self.action, self.payload = action, payload
+        self.signals = Signals()
+
+    @Slot()
+    def run(self):
+        try:
+            self.signals.done.emit(self.action, native(self.action, **self.payload), "")
+        except Exception as error:
+            self.signals.done.emit(self.action, None, str(error))
+
+
+class Backend(QObject):
+    changed = Signal()
+    confirmation = Signal(str, str)
+    operationFailed = Signal(str, str)
+    loaded = Signal()
+    appsChanged = Signal()
+    startupsChanged = Signal()
+    residualsChanged = Signal()
+    information = Signal(str, str)
+    maintenanceDetailRequested = Signal(str, str, bool, bool)
+    maintenanceOwnerSearch = Signal(str)
+    explanation = Signal(str)
+    assistantReply = Signal(str)
+    cachesChanged = Signal()
+
+    @Property(str, constant=True)
+    def appVersion(self): return VERSION
+
+    def __init__(self):
+        super().__init__()
+        self._updates = Updates(self)
+        self._picker = FilePicker(self)
+        self._space = SpaceAnalysis(self, picker=self._picker)
+        self._all, self._filtered, self._startup, self._residuals, self._store = [], [], [], [], []
+        self._category = 0
+        self._store_loaded = False
+        self._startup_loaded = False
+        self._selected = {}
+        self._target = {}
+        self._startup_index = -1
+        self._query = ""
+        self._sort = 0
+        self._page = 0
+        self._busy = False
+        self._status = "准备读取应用…"
+        self._pending = None
+        self._jobs = []
+        self._uninstall_target = {}
+        self._post_uninstall_stage = None
+        self._residuals_scanned = False
+        self._residuals_complete = True
+        self._maintenance_view = False
+        self._maintenance_rows = []
+        self._maintenance_message = ""
+        self._maintenance_mode = 0
+        self._maintenance_diagnostics = False
+        self._maintenance_detail = {}
+        self._maintenance_detail_text = ""
+        self._explanation_context = ""
+        self._space_section = 0
+        self._caches = []
+        self._caches_scanned = False
+        self._cache_roots = {}
+
+    @Property(int, notify=cachesChanged)
+    def spaceSection(self):
+        return self._space_section
+
+    @Slot(int)
+    def setSpaceSection(self, section):
+        if self._busy or section == self._space_section or not 0 <= section <= 3:
+            return
+        self._space_section = section
+        self._caches = []
+        self._caches_scanned = False
+        self.cachesChanged.emit()
+
+    def _cache_section(self):
+        return {2:"system",3:"models"}.get(self._space_section,"apps")
+
+    @Property("QVariantList", notify=cachesChanged)
+    def caches(self):
+        return self._caches
+
+    @Property(bool, notify=cachesChanged)
+    def cachesScanned(self):
+        return self._caches_scanned
+
+    @Property(int, notify=cachesChanged)
+    def cacheCount(self):
+        return sum(row["selected"] for row in self._caches)
+
+    @Property(str, notify=cachesChanged)
+    def cacheSize(self):
+        return size_label(sum(row["bytes"] for row in self._caches if row["selected"]) / 1048576)
+
+    @Slot()
+    def scanCaches(self):
+        if not self._busy:
+            self._caches = []
+            self._caches_scanned = False
+            self.cachesChanged.emit()
+            section=self._cache_section()
+            self._submit("cache-scan", section=section, custom=self._cache_roots.get(section,""))
+
+    @Slot()
+    def chooseCacheRoot(self):
+        section=self._cache_section()
+        if self._busy or section not in ("apps","models"): return
+        valid=("models",) if section=="models" else ("xwechat_files","wechat files","tencent files")
+        def selected(folder):
+            if Path(folder).name.casefold() not in valid:
+                self.information.emit("目录名称不匹配","请选择以下目录之一："+"、".join(valid))
+                return
+            self._cache_roots[section]=folder
+            self.scanCaches()
+        self._picker.request("folder","选择 ComfyUI 的 models 目录" if section=="models" else "选择微信或 QQ 的数据根目录",
+                             selected,folder=self._cache_roots.get(section,""))
+
+    @Slot(int, bool)
+    def toggleCache(self, index, checked):
+        if not self._busy and 0 <= index < len(self._caches) and self._caches[index]["canClean"]:
+            self._caches[index]["selected"] = checked
+            self.cachesChanged.emit()
+
+    @Slot()
+    def recycleCaches(self):
+        paths = [row["path"] for row in self._caches if row["selected"] and row["canClean"]]
+        if paths:
+            section=self._cache_section()
+            self._confirm("cache-recycle", "将选中项目移入回收站？",
+                          f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n" + "\n".join(paths),
+                          paths=paths, section=section, custom=self._cache_roots.get(section,""))
+
+    @Slot(int)
+    def inspectCacheSpace(self, index):
+        if 0 <= index < len(self._caches) and self._caches[index]["canBrowse"] and not self._space.busy:
+            row = self._caches[index]
+            self.setSpaceSection(0)
+            self._space.scan(row.get("browsePath") or row["path"])
+
+    @Slot(str)
+    def recycleSpaceFile(self, path):
+        row = next((item for item in self._space.files if item["path"] == path), None)
+        if row and row.get("modified") and not self._space.busy:
+            self._confirm("space-recycle","将此文件移入回收站？",
+                          f"{row['size']}\n\n{path}",path=path,bytes=row["bytes"],modified=row["modified"])
+
+    @Property(QObject, constant=True)
+    def updates(self):
+        return self._updates
+
+    @Property(QObject, constant=True)
+    def space(self):
+        return self._space
+
+    @Property(QObject, constant=True)
+    def picker(self):
+        return self._picker
+
+    @Property(str, notify=changed)
+    def cleanupSummary(self):
+        if not self._target:
+            return "在软件详情中选择「审阅残留」"
+        if not self._residuals_scanned:
+            return "正在核验关联路径…" if self._busy else "可刷新以重新审阅关联路径"
+        eligible = sum(row["canClean"] and row["kind"] != "注册表" for row in self._residuals)
+        readonly = sum(not row["canClean"] for row in self._residuals)
+        registry = sum(row["canClean"] and row["kind"] == "注册表" for row in self._residuals)
+        summary = f"{eligible} 个可审阅目录 · {readonly} 项仅供查看 · {registry} 条可备份登记"
+        return summary if self._residuals_complete else summary + " · 清单读取不完整"
+
+    @Property("QVariantList", notify=appsChanged)
+    def apps(self): return self._filtered
+    @Property("QVariantList", notify=startupsChanged)
+    def startups(self): return self._startup
+    @Property("QVariantList", notify=residualsChanged)
+    def residuals(self): return self._residuals
+
+    @Property(bool, notify=changed)
+    def maintenanceView(self): return self._maintenance_view
+
+    @Property("QVariantList", notify=changed)
+    def maintenanceRows(self):
+        return [row for row in self._maintenance_rows
+                if self._has_maintenance_action(row) != self._maintenance_diagnostics]
+
+    @staticmethod
+    def _has_maintenance_action(row):
+        return bool(row.get("canReview") or row.get("canRemove") or row.get("canExport"))
+
+    @Property(bool, notify=changed)
+    def maintenanceDiagnostics(self): return self._maintenance_diagnostics
+
+    @Property(int, notify=changed)
+    def maintenanceActionCount(self):
+        return sum(self._has_maintenance_action(row) for row in self._maintenance_rows)
+
+    @Property(int, notify=changed)
+    def maintenanceDiagnosticCount(self):
+        return len(self._maintenance_rows)-self.maintenanceActionCount
+
+    @Slot(bool)
+    def showMaintenanceDiagnostics(self, show):
+        if not self._busy:
+            self._maintenance_diagnostics = show
+            self.changed.emit()
+
+    @Property(str, notify=changed)
+    def maintenanceMessage(self): return self._maintenance_message
+
+    @Property(int, notify=changed)
+    def maintenanceMode(self): return self._maintenance_mode
+    @Property("QVariantMap", notify=changed)
+    def selected(self): return self._selected
+    @Property("QVariantMap", notify=changed)
+    def startupSelected(self):
+        return self._startup[self._startup_index] if 0 <= self._startup_index < len(self._startup) else {}
+    @Property(str, notify=changed)
+    def cleanupName(self): return self._target.get("name", "尚未选择应用")
+    @Property(int, notify=changed)
+    def count(self): return len(self._all)
+    @Property(int, notify=changed)
+    def categoryCount(self): return len(self._category_records())
+    @Property(str, notify=changed)
+    def categoryLabel(self): return ['应用程序', '系统组件', '隐藏项目', '最近安装', '商店应用', '驱动与运行库'][self._category]
+    @Property(int, notify=changed)
+    def visibleCount(self): return len(self._filtered)
+    @Property(str, notify=changed)
+    def dateHint(self):
+        return '近 30 天安装 / 维护 · * 为登记更新参考' if self._category == 3 else '* 为登记更新参考日期' if any(a.get('dateEstimated') for a in self._filtered) else ''
+    @Property(str, notify=changed)
+    def totalSize(self): return size_label(sum(a.get("sizeMB", 0) for a in self._category_records()))
+    @Property(int, notify=changed)
+    def category(self): return self._category
+    @Property(int, notify=changed)
+    def sortMode(self): return self._sort
+    @Property('QVariantList', notify=changed)
+    def categoryItems(self):
+        recent=(date.today()-timedelta(days=30)).isoformat()
+        counts={key:sum(a.get('category')==key for a in self._all) for key in ('apps','components','hidden','system')}
+        counts['recent']=sum(a.get('category')=='apps' and recent<=a.get('date','')<=date.today().isoformat() for a in self._all)
+        counts['store']=len(self._store) if self._store_loaded else -1
+        return [dict(label=label,category=index,icon=icon,count=counts[key]) for label,index,icon,key in [
+            ('应用程序',0,'apps','apps'),('驱动与运行库',5,'chip','components'),('系统组件',1,'layers','system'),
+            ('隐藏项目',2,'eye','hidden'),('最近安装',3,'clock','recent'),('商店应用',4,'store','store')]]
+    @Property(int, notify=changed)
+    def page(self): return self._page
+    @Property(bool, notify=changed)
+    def busy(self): return self._busy
+    @Property(str, notify=changed)
+    def status(self): return self._status
+    @Property(int, notify=changed)
+    def cleanCount(self): return sum(bool(x.get("selected")) and x.get("kind") != "注册表" for x in self._residuals)
+    @Property(str, notify=changed)
+    def cleanSize(self): return size_label(sum(x.get("bytes", 0) for x in self._residuals if x.get("selected")) / 1048576)
+    @Property(bool, notify=changed)
+    def canRegistry(self): return any(x["kind"] == "注册表" and x["canClean"] for x in self._residuals)
+    @Property(str, notify=changed)
+    def confirmAcceptText(self):
+        action = self._pending[0] if self._pending else ''
+        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'disable':'备份并禁用', 'restore':'恢复入口'}.get(action, '确认执行')
+    @Property(str, notify=changed)
+    def confirmCancelText(self):
+        return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
+
+    def _category_records(self):
+        recent = (date.today() - timedelta(days=30)).isoformat()
+        source = self._store if self._category == 4 else self._all
+        category = ['apps', 'system', 'hidden', 'recent', 'store', 'components'][self._category]
+        return [a for a in source if category == 'store' or a.get('category') == category or (category == 'recent' and a.get('category') == 'apps' and a['date'] != '未提供' and recent <= a['date'] <= date.today().isoformat())]
+
+    def _context_status(self):
+        if self._page == 4:
+            return "空间分析 · 按文件大小统计"
+        if self._page == 3:
+            return '外观设置 · 即时预览，自动保存'
+        if self._page == 1:
+            return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
+        if self._page == 2:
+            return f'启动管理 · {len(self._startup)} 个入口 · 系统范围只读'
+        scope = '当前用户 Appx 清单' if self._category == 4 else f'桌面记录共 {self.count} 条'
+        return f'{self.categoryLabel} · 显示 {self.visibleCount} / {self.categoryCount} 项 · {scope}'
+
+    def _filter(self):
+        q = self._query.casefold()
+        records = self._category_records()
+        groups = {}
+        for a in records:
+            groups.setdefault(a['name'].casefold(), []).append(a)
+        for group in groups.values():
+            versions = [a.get('version', '—') for a in group]
+            for index, a in enumerate(sorted(group, key=lambda x: x['id']), 1):
+                parts = [a['publisher']]
+                version = a.get('version', '—')
+                if len(group) > 1:
+                    if version not in ('', '—'):
+                        parts.append(version)
+                    if versions.count(version) > 1:
+                        parts.append(f'同名登记 {index}/{len(group)}')
+                a['listSubtitle'] = ' · '.join(parts)
+                a['dateDisplay'] = a['date'] + (' *' if a.get('dateEstimated') else '')
+                date_info = f"日期：{a['date']}" + (f" · {a['dateSource']}" if a.get('dateSource') else '')
+                a['listTooltip'] = '\n'.join(filter(None, [a['name'], f'版本：{version}', date_info, a.get('location'), a.get('source'), a.get('view')]))
+        self._filtered = [a for a in records if not q or q in a["name"].casefold() or q in a["publisher"].casefold()]
+        keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(), lambda a: a["date"] if a['date'] != '未提供' else '']
+        self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
+        if self._selected.get('id') not in {a['id'] for a in self._filtered}:
+            self._selected = self._filtered[0] if self._filtered else {}
+        if not self._busy:
+            self._status = self._context_status()
+        self.appsChanged.emit()
+        self.changed.emit()
+
+    @Slot(str)
+    def search(self, text):
+        self._query = text.strip()
+        self._filter()
+
+    @Slot(int)
+    def sort(self, mode):
+        self._sort = min(3, max(0, mode))
+        self._filter()
+
+    @Slot(int)
+    def setCategory(self, category):
+        if self._busy: return
+        next_category = max(0, min(5, category))
+        if next_category == 3 and self._category != 3:
+            self._sort = 3
+        self._category = next_category
+        self._filter()
+        if self._category == 4 and not self._store_loaded:
+            self._submit('store')
+
+    @Slot(str)
+    def select(self, identity):
+        self._selected = next((a for a in self._all + self._store if a["id"] == identity), {})
+        self.changed.emit()
+
+    @Slot(int)
+    def selectStartup(self, index):
+        self._startup_index = index
+        self.changed.emit()
+
+    @Slot(int)
+    def navigate(self, page):
+        self._page = max(0, min(4, page))
+        if not self._busy:
+            self._status = self._context_status()
+        self.changed.emit()
+        if self._page == 2 and not self._startup_loaded:
+            self._submit("startup")
+
+    @Slot()
+    def refresh(self):
+        if self._page == 1 and self._maintenance_view:
+            self.scanMaintenance()
+            return
+        if self._page == 4:
+            if self._space_section:
+                self.scanCaches()
+            else:
+                self._space.scan(self._space.path)
+            return
+        if self._page == 3:
+            self._status=self._context_status();self.changed.emit();return
+        if self._page == 1 and not self._target:
+            self._status = self._context_status()
+            self.changed.emit()
+            return
+        self._submit("store" if self._page == 0 and self._category == 4 else "startup" if self._page == 2 else "cleanup" if self._page == 1 and self._target else "inventory",
+                     **(self._cleanup_payload() if self._page == 1 and self._target else {}))
+
+    def _submit(self, action, **payload):
+        if self._busy: return
+        self._busy = True
+        if action == 'uninstall':
+            self._uninstall_target = dict(payload['app'])
+            self._post_uninstall_stage = None
+        self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…"}.get(action, "正在执行已确认的操作…")
+        if action == "cache-scan":
+            self._status = "正在扫描应用缓存…"
+        if action == "maintenance":
+            self._status = "正在核对历史安装记录和 App Paths…"
+        if action == "drivers":
+            self._status = "正在读取第三方驱动和设备关联…"
+        self.changed.emit()
+        job = Job(action, payload)
+        self._jobs.append(job)
+        job.signals.done.connect(self._completed)
+        QThreadPool.globalInstance().start(job)
+
+    @Slot(str, object, str)
+    def _completed(self, action, data, error):
+        finished=next((job for job in self._jobs if job.action==action),None)
+        if finished is not None:
+            self._jobs.remove(finished)
+            finished.signals.deleteLater()
+        self._busy = False
+        if error:
+            self._post_uninstall_stage = None
+            self._last_error=error
+            self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
+            title={'recycle':'移入回收站未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败'}.get(action,'操作未完成')
+            if action == "cache-recycle":
+                self._caches = []
+                self._caches_scanned = False
+                self.cachesChanged.emit()
+            if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers"):
+                self._maintenance_rows = []
+                self._maintenance_message = "操作未完成，可重新扫描"
+            self.operationFailed.emit(title,error)
+            self.changed.emit()
+            return
+        if action == "inventory":
+            self._all = data["apps"]
+            for a in self._all:
+                a["iconUrl"] = QUrl.fromLocalFile(a["icon"]).toString()
+            self._filter()
+            warn = len(data.get("warnings", []))
+            self._status = self._context_status() + (f" · {warn} 项读取受限" if warn else "")
+            self.loaded.emit()
+        elif action == 'store':
+            self._store = data['apps']
+            self._store_loaded = True
+            self._filter()
+            self._status = self._context_status()
+        elif action == "startup":
+            self._startup = data["items"]
+            self._startup_loaded = True
+            self._startup_index = -1
+            self.startupsChanged.emit()
+            self._status = self._context_status()
+        elif action == "cleanup":
+            self._residuals = data["items"]
+            self._residuals_scanned = True
+            self._residuals_complete = data.get("inventoryComplete", True)
+            self.residualsChanged.emit()
+            self._status = self._context_status()
+        elif action in ("maintenance", "shell-review", "drivers"):
+            self._maintenance_rows = data["items"]
+            self._maintenance_message = (f"可处理 {self.maintenanceActionCount} 项"
+                                         if self.maintenanceActionCount else "没有可处理的项目")
+            if self.maintenanceDiagnosticCount:
+                self._maintenance_message += f" · {self.maintenanceDiagnosticCount} 项可查看诊断"
+            if data.get("ignored", 0):
+                self._maintenance_message += f" · 已略过 {data['ignored']} 条正常图标登记"
+            if data.get("warnings"):
+                self._maintenance_message += " · 部分记录未能读取"
+            self._status = self._maintenance_message
+        elif action in ("remove-reference", "shell-change"):
+            if finished and action == "shell-change":
+                self._maintenance_rows = [r for r in self._maintenance_rows
+                                          if r["path"] != finished.payload["path"]]
+            elif finished:
+                self._maintenance_rows = [r for r in self._maintenance_rows
+                    if not (r["kind"] == "App Paths" and r["canRemove"]
+                            and r["name"] == finished.payload["name"] and r["revision"] == finished.payload["revision"])]
+            self._maintenance_message = "已备份并移除 1 条登记"
+            self._status = str(data)
+        elif action == "space-recycle":
+            self._status = str(data)
+            self._space.scan(self._space.path)
+        elif action == "verify-download":
+            self._status = str(data)
+            self.information.emit("官方文件校验",self._status)
+        elif action == "ask-local-model":
+            self._status = "本机模型已回复"
+            self.assistantReply.emit(str(data))
+        elif action == "cache-scan":
+            self._caches = data["items"]
+            self._caches_scanned = True
+            self.cachesChanged.emit()
+            self._status = f"共发现 {len(self._caches)} 个缓存或数据目录"
+        elif action == "cache-recycle":
+            self._caches = []
+            self._caches_scanned = False
+            self.cachesChanged.emit()
+            self._status = str(data)
+        elif action == 'uninstall':
+            if data.get('canReview'):
+                if data.get("previousPaths"):
+                    self._uninstall_target["previousPaths"] = data["previousPaths"]
+                self._set_cleanup_target(self._uninstall_target)
+                self._post_uninstall_stage = 'scanning'
+                self._submit('cleanup', app=self._target)
+                return
+            code=data.get('exitCode')
+            if code not in (0,1602,3010):
+                self._last_error=f"{self._uninstall_target.get('name','此软件')}\n\n卸载程序返回错误代码：{code}\n\n未启动残留清理。请查看原卸载器的提示。"
+                self.operationFailed.emit('卸载未完成',self._last_error)
+            self._status = '卸载已取消，未启动清理。' if code == 1602 else '卸载程序提示需要重启；可重启后再审阅残留。' if code == 3010 else f'卸载程序返回错误代码 {code}，未启动清理。' if code != 0 else '卸载程序已结束，但尚未确认软件移除。可稍后刷新清单；未自动清理。'
+        else:
+            self._status = str(data)
+        self.changed.emit()
+        if action == 'cleanup' and self._post_uninstall_stage == 'scanning':
+            self._post_uninstall_stage = 'refreshing'
+            self._submit('inventory')
+            return
+        if action == 'inventory' and self._post_uninstall_stage == 'refreshing':
+            self._post_uninstall_stage = None
+            name = self._uninstall_target.get('name', '此软件')
+            folders = sum(x['kind'] != '注册表' for x in self._residuals)
+            keys = sum(x['kind'] == '注册表' for x in self._residuals)
+            self._confirm('show-cleanup', f'查看“{name}”的关联残留？',
+                          f'卸载程序已结束，清单已刷新。\n\n发现 {folders} 个关联目录、{keys} 条孤立卸载记录。\n\n将先打开残留审阅页面，由你选择需要处理的项目；本步骤不会删除任何内容。', app=dict(self._uninstall_target))
+        if action in ("disable", "restore"): self._submit("startup")
+        elif action == "recycle":
+            if self._target.get("historyId"):
+                self._set_cleanup_target({})
+                self._maintenance_view = True
+                self._maintenance_rows = []
+                self._maintenance_message = "清理完成，可重新扫描"
+                self.changed.emit()
+            else:
+                self._submit("cleanup", app=self._target)
+        elif action == "remove-registry":
+            self._residuals = []
+            self.residualsChanged.emit()
+            self.changed.emit()
+        if not self._busy and self._page == 2 and not self._startup_loaded:
+            self._submit('startup')
+
+    def _confirm(self, action, title, message, **payload):
+        if self._busy: return
+        self._pending = (action, payload)
+        self.changed.emit()
+        self.confirmation.emit(title, message)
+
+    @Slot()
+    def accept(self):
+        pending, self._pending = self._pending, None
+        if pending and pending[0] == "replace-snapshot":
+            if pending[1]["path"] == self._space.path:
+                self._space.saveSnapshot()
+            return
+        if pending and pending[0] == 'show-cleanup':
+            self._target = pending[1]['app']
+            self._page = 1
+            self._status = self._context_status()
+            self.changed.emit()
+            return
+        if pending: self._submit(pending[0], **pending[1])
+
+    @Slot()
+    def cancel(self):
+        self._pending = None
+        self.changed.emit()
+
+    @Slot()
+    def saveSpaceSnapshot(self):
+        if not self._space.canSnapshot or self._busy:
+            return
+        if self._space.has_saved_snapshot():
+            self._confirm("replace-snapshot","替换已有的基线快照？",
+                          "将用本次扫描结果更新此目录的基线。\n\n"+self._space.path,path=self._space.path)
+        else:
+            self._space.saveSnapshot()
+
+    @Slot()
+    def copyErrorDetails(self):
+        QGuiApplication.clipboard().setText(getattr(self,'_last_error',''))
+
+    @Slot()
+    def uninstall(self):
+        a = self._selected
+        if a.get('category') == 'store':
+            os.startfile('ms-settings:appsfeatures')
+            return
+        if a.get('readOnly'): return
+        if a and a.get("command"):
+            self._confirm("uninstall", f"卸载 {a['name']}？",
+                          "将启动此软件自带的卸载程序。后续选项由你确认。\n\n" + a["command"], app=a)
+
+    @Slot()
+    def copyCommand(self):
+        if self._selected:
+            QGuiApplication.clipboard().setText(self._selected["command"])
+            self._status = "已复制卸载命令"
+            self.changed.emit()
+
+    @Slot()
+    def openFolder(self):
+        location = self._selected.get("location", "")
+        if location and Path(location).is_dir():
+            os.startfile(location)
+        else:
+            self._status = "此应用没有提供可用的安装位置"
+            self.changed.emit()
+
+    @Slot()
+    def scan(self):
+        if self._selected and self._selected.get('category') != 'store':
+            self._set_cleanup_target(self._selected)
+            self._page = 1
+            self.changed.emit()
+            self._submit("cleanup", app=self._target)
+
+    def _set_cleanup_target(self, target):
+        self._target = dict(target)
+        self._maintenance_view = False
+        self._residuals = []
+        self._residuals_scanned = False
+        self._residuals_complete = True
+        self.residualsChanged.emit()
+
+    def _cleanup_payload(self):
+        if self._target.get("historyId"):
+            return {"historyId": self._target["historyId"]}
+        return {"app": self._target}
+
+    @Slot(bool)
+    def showMaintenance(self, enabled):
+        if not self._busy:
+            self._maintenance_view = enabled
+            self._status = self._maintenance_message if enabled else self._context_status()
+            self.changed.emit()
+
+    @Slot()
+    def scanMaintenance(self):
+        if not self._busy:
+            self._maintenance_rows = []
+            self._maintenance_diagnostics = False
+            if self._maintenance_mode in (1, 2):
+                self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
+            elif self._maintenance_mode == 3:
+                self._submit("drivers")
+            elif self._maintenance_mode == 0:
+                self._submit("maintenance")
+
+    @Slot(int)
+    def setMaintenanceMode(self, mode):
+        if not self._busy and 0 <= mode <= 4 and mode != self._maintenance_mode:
+            self._maintenance_mode = mode
+            self._maintenance_rows = []
+            self._maintenance_diagnostics = False
+            self._maintenance_message = ""
+            self.changed.emit()
+
+    @Slot(int)
+    def openSystemTool(self, index):
+        try:
+            if index in (0,1):
+                os.startfile(("ms-settings:optionalfeatures","ms-settings:storagesense")[index])
+            elif index == 2:
+                control=Path(os.environ["WINDIR"])/"System32/control.exe"
+                subprocess.Popen([str(control),"/name","Microsoft.IndexingOptions"],creationflags=subprocess.CREATE_NO_WINDOW)
+        except OSError as error:
+            self._last_error=str(error)
+            self.operationFailed.emit("无法打开 Windows 维护入口",self._last_error)
+
+    @Slot(int)
+    def reviewMaintenanceRow(self, index):
+        rows = self.maintenanceRows
+        if self._busy or not 0 <= index < len(rows): return
+        row = rows[index]
+        if row.get("canExport"):
+            self._picker.request("folder","选择驱动包备份目录",
+                                 lambda folder:self._submit("export-driver",inf=row["id"],folder=folder))
+        elif row["canReview"]:
+            self._set_cleanup_target({"name": row["name"], "historyId": row["id"]})
+            self._submit("cleanup", **self._cleanup_payload())
+        elif row["canRemove"] and self._maintenance_mode in (1,2):
+            self._confirm("shell-change", "备份并移除这条失效登记？",
+                          "程序会先导出 .reg 备份。移除后，可用该文件恢复登记。\n\n"
+                          + row["path"] + "\n\n" + row["target"],
+                          mode="icons" if self._maintenance_mode==2 else "verbs",
+                          path=row["path"],revision=row["revision"])
+        elif row["canRemove"]:
+            self._confirm("remove-reference", "备份并移除这条 App Paths 登记？",
+                          "程序会先导出 .reg 备份，再移除这一条失效的程序路径登记。\n\n"
+                          + row["path"] + "\n\n目标文件已不存在：\n" + row["target"],
+                          name=row["name"], revision=row["revision"])
+
+    def _maintenance_folder(self):
+        for key in ("target","path"):
+            value = self._maintenance_detail.get(key)
+            if not value:
+                continue
+            path = Path(value)
+            if path.is_absolute() and len(path.drive)==2:
+                if path.is_dir():
+                    return path
+                if path.parent.is_dir():
+                    return path.parent
+        return None
+
+    @Slot(int)
+    def showMaintenanceDetails(self, index):
+        rows = self.maintenanceRows
+        if not 0 <= index < len(rows):
+            return
+        row = self._maintenance_detail = dict(rows[index])
+        facts = [f"{row['kind']} · {row['scope']}",
+                 row.get("reason") or row["scope"],
+                 f"位置\n{row['path']}"]
+        if row.get("target"):
+            facts.append(f"目标\n{row['target']}")
+        self._maintenance_detail_text = "\n\n".join(facts)
+        self.maintenanceDetailRequested.emit(row["name"], self._maintenance_detail_text,
+            self._maintenance_folder() is not None, bool(row.get("ownerId")))
+
+    @Slot()
+    def copyMaintenanceDetails(self):
+        if self._maintenance_detail_text:
+            QGuiApplication.clipboard().setText(self._maintenance_detail_text)
+
+    @Slot()
+    def explainMaintenanceDetails(self):
+        row = self._maintenance_detail
+        if row:
+            self.explainResult(row["kind"],row["scope"])
+
+    @Slot()
+    def openMaintenanceFolder(self):
+        folder = self._maintenance_folder()
+        if not folder or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.information.emit("找不到可打开的目录","目标可能已被移动。可复制诊断信息核对原始位置。")
+
+    @Slot()
+    def locateMaintenanceOwner(self):
+        identity = self._maintenance_detail.get("ownerId")
+        owner = next((app for app in self._all if app["id"] == identity), None)
+        if self._busy or not owner:
+            self.information.emit("未找到关联软件","软件清单可能已变化。刷新后可按软件名称重新搜索。")
+            return
+        self.navigate(0)
+        self.setCategory({"apps":0,"system":1,"hidden":2,"components":5}.get(owner.get("category"),0))
+        self.search(owner["name"])
+        self.select(owner["id"])
+        self.maintenanceOwnerSearch.emit(owner["name"])
+
+    @Slot(str, str)
+    def explainResult(self, kind, reason):
+        self._explanation_context = (kind+" · "+reason)[:600]
+        self.explanation.emit(self._explanation_context)
+
+    @Slot(str, str)
+    def askAssistant(self, model, question):
+        if self._explanation_context and model.strip() and question.strip():
+            self._submit("ask-local-model", model=model.strip(), question=question.strip(),
+                         context=self._explanation_context)
+
+    @Slot()
+    def verifyDownload(self):
+        if not self._busy:
+            self._picker.request("open","选择要校验的 ClearSweep EXE",
+                                 lambda filename:self._submit("verify-download",filename=filename),extension=".exe")
+
+    @Slot(int, bool)
+    def toggleResidual(self, index, checked):
+        if 0 <= index < len(self._residuals) and self._residuals[index]["canClean"] and self._residuals[index]["kind"] != "注册表":
+            self._residuals[index]["selected"] = checked
+            self.residualsChanged.emit()
+            self.changed.emit()
+
+    @Slot()
+    def recycle(self):
+        paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] != "注册表"]
+        if paths:
+            self._confirm("recycle", "将选中目录移入回收站？",
+                          f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths),
+                          paths=paths, **self._cleanup_payload())
+
+    @Slot()
+    def removeRegistry(self):
+        rows = [x for x in self._residuals if x["kind"] == "注册表" and x["canClean"]]
+        if len(rows) == 1:
+            self._confirm("remove-registry", "备份并移除这条记录？",
+                          "先导出 .reg 备份，成功后移除孤立卸载记录。\n\n" + rows[0]["path"], app=self._target)
+
+    @Slot()
+    def changeStartup(self):
+        item = self.startupSelected
+        if item and item["manage"]:
+            restore = item["disabled"]
+            self._confirm("restore" if restore else "disable", "恢复启动入口？" if restore else "备份并禁用启动入口？",
+                          item["name"] + "\n\n" + item["command"] + "\n\n同名恢复冲突时将停止并保留备份。",
+                          item=item)
+
+    @Slot()
+    def export(self):
+        if not self._busy:
+            self._picker.request("save", "导出应用清单", self._export_csv,
+                                 extension=".csv", filename="ClearSweep-apps.csv")
+
+    def _export_csv(self, file):
+        try:
+            stream = io.StringIO(newline="")
+            writer = csv.writer(stream)
+            writer.writerow(["应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据"])
+            for app in self._filtered:
+                keys = ("name", "publisher", "version", "size", "date", "location", "command", "source")
+                values = [app.get(key, "") for key in keys] + [app.get("dateSource", "未提供")]
+                writer.writerow(["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@"))
+                                 else value for value in values])
+            data = stream.getvalue().encode("utf-8-sig")
+            output = QSaveFile(file)
+            if not output.open(QIODevice.WriteOnly):
+                raise OSError(output.errorString())
+            if output.write(data) != len(data) or not output.commit():
+                raise OSError(output.errorString())
+            self._status = f"已导出 {len(self._filtered)} 个应用"
+        except Exception as error: self._status = str(error)
+        self.changed.emit()
+
+
+class Startup(QObject):
+    """Finish startup on the GUI thread after a real rendered frame."""
+    def __init__(self, window, backend):
+        super().__init__(window)
+        self.window, self.backend = window, backend
+        self.painted = False
+        self.timings = {"pythonStarted": PYTHON_STARTED, **IMPORT_CHECKPOINTS, "importsReady": IMPORTS_READY}
+        window.frameSwapped.connect(self.first_frame, Qt.ConnectionType.QueuedConnection)
+        backend.loaded.connect(self.inventory_ready)
+
+    @Slot()
+    def first_frame(self):
+        if self.painted:
+            return
+        self.painted = True
+        self.timings["firstFrame"] = perf_counter()
+        close_splash()
+        self.write_report()
+        QTimer.singleShot(0, lambda: self.backend._submit("inventory"))
+        if "--exit-after-startup" not in sys.argv and "--smoke" not in sys.argv:
+            QTimer.singleShot(1500, self.backend.updates, self.backend.updates.checkOnStartup)
+
+    @Slot()
+    def inventory_ready(self):
+        self.timings["inventoryReady"] = perf_counter()
+        if '--check-tls' in sys.argv:
+            from PySide6.QtNetwork import QSslSocket
+            self.runtime_check=dict(tlsBackends=QSslSocket.availableBackends(),activeTlsBackend=QSslSocket.activeBackend(),tlsSupported=QSslSocket.supportsSsl())
+        self.write_report()
+        if "--exit-after-startup" in sys.argv:
+            QTimer.singleShot(350, QGuiApplication.instance().quit)
+
+    def write_report(self):
+        if "--startup-report" not in sys.argv:
+            return
+        origin = float(sys.argv[sys.argv.index("--launch-clock") + 1]) if "--launch-clock" in sys.argv else PYTHON_STARTED
+        report = {key + "Ms": round((value-origin)*1000, 1) for key, value in self.timings.items()}
+        report["includesBootloader"] = "--launch-clock" in sys.argv
+        report['quickPythonBindingsLoaded']='PySide6.QtQuick' in sys.modules
+        report['openGLPythonBindingsLoaded']='PySide6.QtOpenGL' in sys.modules
+        if hasattr(self,'runtime_check'):report.update(self.runtime_check)
+        try:
+            Path(sys.argv[sys.argv.index("--startup-report") + 1]).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def main():
+    app_started = perf_counter()
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            ctypes.c_wchar_p("AirYang.ClearSweep.Desktop")
+        )
+    app = QGuiApplication(sys.argv)
+    ui_font = QFont('Microsoft YaHei UI')
+    ui_font.setPixelSize(13)
+    app.setFont(ui_font)
+    app.setApplicationName("ClearSweep")
+    app.setOrganizationName("ClearSweep")
+    if getattr(sys, "frozen", False):
+        import resources_rc
+        icon = QIcon(":/ClearSweep/ClearSweep.png")
+        qml_url = QUrl("qrc:/ClearSweep/Main.qml")
+    else:
+        icon_file = BASE / "ClearSweep.png"
+        icon = QIcon(str(icon_file if icon_file.is_file() else BASE / "ClearSweep.ico"))
+        qml_url = QUrl.fromLocalFile(str(BASE / "Main.qml"))
+    app.setWindowIcon(icon)
+    # QML loads the native Quick renderer; Python Quick bindings are unused.
+    os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'
+    engine = QQmlApplicationEngine()
+    backend = Backend()
+    settings_path=sys.argv[sys.argv.index('--appearance-file')+1] if '--appearance-file' in sys.argv else None
+    appearance=Appearance(settings_path, picker=backend.picker)
+    engine.rootContext().setContextProperty("backend", backend)
+    engine.rootContext().setContextProperty("appearance", appearance)
+    qml_started = perf_counter()
+    report_stage('interface')
+    engine.load(qml_url)
+    if not engine.rootObjects(): return 1
+    window = engine.rootObjects()[0]
+    window.setIcon(icon)
+    startup = Startup(window, backend)
+    startup.timings.update(appStarted=app_started, qmlStarted=qml_started, qmlLoaded=perf_counter())
+    appearance.restore_window(window)
+    appearance.attach_window(window)
+    report_stage('window')
+    for signal in (window.xChanged,window.yChanged,window.widthChanged,window.heightChanged,window.visibilityChanged):
+        signal.connect(lambda *_:appearance.remember_window(window))
+    app.aboutToQuit.connect(lambda:(appearance.remember_window(window),appearance.save()))
+    app.aboutToQuit.connect(backend.space.cancel)
+    if "--size" in sys.argv:
+        width, height = map(int, sys.argv[sys.argv.index("--size") + 1].split("x"))
+        window.setWidth(width)
+        window.setHeight(height)
+    if "--smoke" in sys.argv:
+        output = Path(sys.argv[sys.argv.index("--smoke") + 1]); output.mkdir(parents=True, exist_ok=True)
+        def capture():
+            try:
+                if not backend._all: raise AssertionError("Inventory is empty")
+                original = backend.visibleCount
+                backend.search("Adobe")
+                assert all("adobe" in a["name"].casefold() or "adobe" in a["publisher"].casefold() for a in backend.apps)
+                backend.search("")
+                assert backend.visibleCount == original
+                backend.sort(1)
+                assert [a["sizeMB"] for a in backend.apps] == sorted((a["sizeMB"] for a in backend.apps), reverse=True)
+                backend.sort(0)
+                screenshots = []
+                def capture_page(index=0):
+                    if index >= 4:
+                        result = {"apps": backend.count, "ownIcons": sum(a["ownIcon"] for a in backend._all), "startup": len(backend._startup), "screenshots": screenshots}
+                        (output / "qt-verification.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+                        app.exit(0)
+                        return
+                    if index == 3:
+                        backend.navigate(4)
+                        backend.space.choose()
+                        backend.picker.browse(str(output.resolve()))
+                    elif index == 1:
+                        backend.scan()
+                    else:
+                        backend.navigate(index)
+                    def snap():
+                        if backend.busy: QTimer.singleShot(150, snap); return
+                        if index == 3:
+                            picker = window.findChild(QObject, "clearSweepFilePicker")
+                            if picker is None or not picker.property("visible") or icon.pixmap(32).isNull():
+                                (output / "qt-error.txt").write_text("Packaged file picker or icon unavailable", encoding="utf-8")
+                                app.exit(2)
+                                return
+                        path = output / f"Qt-page-{index}.png"
+                        if not window.screen().grabWindow(int(window.winId())).save(str(path)): raise AssertionError("Screenshot failed")
+                        screenshots.append(str(path))
+                        QTimer.singleShot(150, lambda: capture_page(index + 1))
+                    QTimer.singleShot(700, snap)
+                capture_page()
+            except Exception:
+                (output / "qt-error.txt").write_text(traceback.format_exc(), encoding="utf-8"); app.exit(2)
+        backend.loaded.connect(lambda: QTimer.singleShot(700, capture))
+        QTimer.singleShot(60000, lambda: app.exit(3))
+    return app.exec()
+
+
+if __name__ == "__main__":
+    try: sys.exit(main())
+    except Exception:
+        (Path(os.environ.get("LOCALAPPDATA", ".")) / "ClearSweep-Qt-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        raise
+

@@ -1,0 +1,613 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Xml.Linq;
+
+namespace ClearSweep
+{
+    public sealed class AppEntry
+    {
+        public ImageSource Icon { get; set; }
+        public bool HasOwnIcon { get; set; }
+        public string Name { get; set; }
+        public string Publisher { get; set; }
+        public string Version { get; set; }
+        public double SizeMB { get; set; }
+        public string Size { get { return SizeMB > 0 ? Util.Size((long)(SizeMB * 1048576)) : "未提供"; } }
+        public string Date { get; set; }
+        public string DateSource { get; set; }
+        public bool DateEstimated { get; set; }
+        public string Location { get; set; }
+        public string Command { get; set; }
+        public string IconLocation { get; set; }
+        public string Category { get; set; }
+        public bool ReadOnly { get; set; }
+        public string[] PreviousPaths { get; set; }
+        internal bool Historical { get; set; }
+        public bool SharedUserRecord { get; set; }
+        public string Details { get { return Name+"\n"+Location+"\n"+NativeKey; } }
+        public RegistryHive Hive;
+        public RegistryView View;
+        public string Key;
+        public string Source { get { return Hive.ToString() + " / " + View.ToString(); } }
+        public string Id { get { return Source + "/" + Key; } }
+        public string NativeKey { get { return (Hive == RegistryHive.LocalMachine ? "HKEY_LOCAL_MACHINE\\" : "HKEY_CURRENT_USER\\") + Key; } }
+    }
+    public sealed class Candidate
+    {
+        public bool Selected { get; set; }
+        public string Kind { get; set; }
+        public string Path { get; set; }
+        public string Evidence { get; set; }
+        public string Risk { get; set; }
+        public long Bytes { get; set; }
+        public bool Measured { get; set; }
+        public string Size { get { return Kind == "注册表" ? "—" : Util.Size(Bytes); } }
+        public bool CanClean { get; set; }
+        public string State { get { return CanClean ? "可审阅清理" : "仅供查看"; } }
+        public string Details { get { return Path+"\n"+Evidence; } }
+    }
+    public sealed class StartupEntry
+    {
+        public string Name { get; set; }
+        public string Command { get; set; }
+        public string Source { get; set; }
+        public string Scope { get; set; }
+        public string State { get; set; }
+        public bool Manage { get; set; }
+        public bool Disabled { get; set; }
+        public string Kind;
+        public string Path;
+        public string Record;
+        public RegistryValueKind ValueKind;
+        public string Details { get { return Name+"\n"+Command+"\n"+Scope; } }
+    }
+    internal static class Util
+    {
+        public static readonly string DataRoot = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClearSweep");
+        public static string Size(long n) { return n >= 1073741824 ? (n / 1073741824d).ToString("N2") + " GB" : n >= 1048576 ? (n / 1048576d).ToString("N1") + " MB" : (n / 1024d).ToString("N1") + " KB"; }
+        public static string Text(object value) { return value == null ? "" : Convert.ToString(value, CultureInfo.InvariantCulture); }
+        public static string Quote(string value) { if (value.Contains("\"")) throw new InvalidOperationException("路径包含不支持的引号。"); return "\"" + value + "\""; }
+        public static bool LocalPath(string p) { return !String.IsNullOrWhiteSpace(p) && p.Length > 2 && Char.IsLetter(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/'); }
+        public static string Full(string p) { return LocalPath(p) ? System.IO.Path.GetFullPath(p).TrimEnd('\\') : ""; }
+        public static bool Under(string p, string parent) { return !String.IsNullOrEmpty(parent) && (p.Equals(parent, StringComparison.OrdinalIgnoreCase) || p.StartsWith(parent.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)); }
+        public static string FilePath(string value) { return Environment.ExpandEnvironmentVariables((value ?? "").Trim().Trim('"')); }
+
+        public static void SplitCommand(string command, out string exe, out string arguments)
+        {
+            exe = ""; arguments = ""; command = Environment.ExpandEnvironmentVariables(command ?? "").Trim();
+            if (command.StartsWith("\"")) {
+                int end = command.IndexOf('"', 1); if (end < 0) return;
+                exe = command.Substring(1, end - 1); arguments = command.Substring(end + 1).TrimStart();
+            } else {
+                Match m = Regex.Match(command, @"^(.+?\.exe)(?=\s|$)", RegexOptions.IgnoreCase);
+                if (!m.Success) return; exe = m.Groups[1].Value; arguments = command.Substring(m.Length).TrimStart();
+            }
+            if (exe.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+                exe = System.IO.Path.Combine(Environment.SystemDirectory, "msiexec.exe");
+        }
+
+        public static Process LaunchUninstaller(AppEntry app)
+        {
+            string exe, args; SplitCommand(app.Command, out exe, out args);
+            if (!LocalPath(exe) || !File.Exists(exe)) throw new InvalidOperationException("无法定位卸载程序。请在 Windows“已安装的应用”中处理此项。");
+            return Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true, WorkingDirectory=System.IO.Path.GetDirectoryName(exe) });
+        }
+        public static void ExportCsv(string path, IEnumerable<AppEntry> items)
+        {
+            Func<string,string> q = s => {
+                s = s ?? ""; if (Regex.IsMatch(s, @"^\s*[=+\-@]")) s = "'" + s;
+                return "\"" + s.Replace("\"", "\"\"") + "\"";
+            };
+            var lines = new List<string> { "应用,发布者,版本,估算大小,安装或维护日期,安装位置,卸载命令,注册表来源,日期依据" };
+            lines.AddRange(items.Select(a => String.Join(",", new [] { a.Name,a.Publisher,a.Version,a.Size,a.Date,a.Location,a.Command,a.NativeKey + " [" + a.View + "]",a.DateSource }.Select(q))));
+            File.WriteAllLines(path, lines, new UTF8Encoding(true));
+        }
+    }
+
+    internal static class Icons
+    {
+        [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr handle);
+        public static ImageSource Default
+        {
+            get {
+                using (System.Drawing.Icon icon = (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone()) {
+                    var result = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); result.Freeze(); return result;
+                }
+            }
+        }
+        public static bool Parse(string source, out string path, out int index)
+        {
+            index = 0; source = Environment.ExpandEnvironmentVariables(source ?? "").Trim();
+            var match = Regex.Match(source, @"^(.*),\s*(-?\d+)\s*$");
+            if (match.Success) { source = match.Groups[1].Value; Int32.TryParse(match.Groups[2].Value, out index); }
+            path = source.Trim().Trim('"');
+            return Util.LocalPath(path) && File.Exists(path);
+        }
+        public static ImageSource Extract(string source)
+        {
+            string path; int index;
+            if (!Parse(source, out path, out index)) return null;
+            IntPtr[] large = new IntPtr[1], small = new IntPtr[1];
+            try {
+                if (ExtractIconEx(path,index,large,small,1) == 0) return null;
+                IntPtr handle = large[0] != IntPtr.Zero ? large[0] : small[0];
+                if (handle == IntPtr.Zero) return null;
+                var result = Imaging.CreateBitmapSourceFromHIcon(handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions()); result.Freeze(); return result;
+            } catch { return null; }
+            finally { if(large[0]!=IntPtr.Zero)DestroyIcon(large[0]); if(small[0]!=IntPtr.Zero)DestroyIcon(small[0]); }
+        }
+        public static void Load(AppEntry app)
+        {
+            string exe,args; Util.SplitCommand(app.Command,out exe,out args);
+            ImageSource icon = Extract(app.IconLocation);
+            if(icon == null && Directory.Exists(app.Location) && Util.LocalPath(app.Location)) {
+                try {
+                    // Only top-level application executables; never recurse through an installation.
+                    var candidates = Directory.GetFiles(app.Location,"*.exe").Take(50).OrderBy(p => System.IO.Path.GetFileName(p).StartsWith("unins",StringComparison.OrdinalIgnoreCase));
+                    foreach(var p in candidates) { icon=Extract(p); if(icon!=null)break; }
+                } catch {}
+            }
+            if(icon==null && !String.Equals(System.IO.Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)) icon=Extract(exe);
+            app.HasOwnIcon=icon!=null; app.Icon=icon??Default;
+        }
+    }
+
+    internal static class Inventory
+    {
+        public const string UninstallKey=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        [DllImport("advapi32.dll",EntryPoint="RegQueryInfoKeyW")]
+        static extern int RegQueryInfoKey(Microsoft.Win32.SafeHandles.SafeRegistryHandle key,
+            IntPtr className,IntPtr classLength,IntPtr reserved,IntPtr subkeys,IntPtr maxSubkey,
+            IntPtr maxClass,IntPtr values,IntPtr maxValueName,IntPtr maxValueData,IntPtr security,out long lastWrite);
+
+        public static void SetDate(AppEntry app,string reported,DateTime? registered)
+        {
+            DateTime date;
+            if(DateTime.TryParseExact((reported??"").Trim(),new[]{"yyyyMMdd","yyyy-MM-dd","yyyy/MM/dd"},CultureInfo.InvariantCulture,DateTimeStyles.None,out date)) {
+                app.Date=date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+                app.DateSource="安装器登记 InstallDate";app.DateEstimated=false;
+            } else if(registered.HasValue && registered.Value.Date>=new DateTime(1970,1,1) && registered.Value.Date<=DateTime.Today) {
+                app.Date=registered.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+                app.DateSource="卸载登记更新时间（参考）";app.DateEstimated=true;
+            } else {
+                app.Date="未提供";app.DateSource="未提供可用日期";app.DateEstimated=false;
+            }
+        }
+        static void LoadDate(AppEntry app,RegistryKey key)
+        {
+            string reported=Util.Text(key.GetValue("InstallDate"));
+            SetDate(app,reported,null);
+            if(app.Date!="未提供")return;
+            try {
+                long fileTime;
+                if(RegQueryInfoKey(key.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,
+                    IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out fileTime)==0 && fileTime>0)
+                    SetDate(app,reported,DateTime.FromFileTimeUtc(fileTime).ToLocalTime());
+            }catch(ArgumentException){}catch(System.Security.SecurityException){}catch(IOException){}
+        }
+        public static string Classify(string name,string publisher,bool hidden,bool system)
+        {
+            if(hidden)return "hidden";
+            if(system)return "system";
+            name=name??"";publisher=publisher??"";
+            Func<string,bool> vendor=s=>publisher.IndexOf(s,StringComparison.OrdinalIgnoreCase)>=0;
+            Func<string,bool> match=pattern=>Regex.IsMatch(name,pattern,RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            bool component=
+                (vendor("Microsoft")&&match(@"^Microsoft (?:\.NET(?: Core)? .*\b(?:Runtime|Host|Host FX Resolver)\b|\.NET Framework\s+\d|Windows Desktop Runtime\b|ASP\.NET Core\b|Visual C\+\+ .*\b(?:Redistributable|Runtime)\b|XNA Framework Redistributable\b|Games for Windows - LIVE Redistributable\b|DirectX\b|Edge WebView2 Runtime\b)"))||
+                (vendor("Intel")&&match(@"^Intel.*(?:Chipset Device Software|Management Engine Components|Serial IO|Rapid Storage|Wireless Bluetooth|PROSet/Wireless|Thunderbolt.*Driver)"))||
+                (vendor("Creative")&&match(@"^Creative .*\b(?:Drivers?|ASIO)\b"))||
+                (vendor("NVIDIA")&&match(@"^NVIDIA (?:.*(?:驱动|\bDriver\b)|PhysX\b|FrameView SDK\b)"))||
+                (vendor("Realtek")&&match(@"^Realtek .*Audio(?:\s+Driver)?$") )||
+                (vendor("AMD")&&match(@"^AMD (?:Chipset Software|.*\bDriver\b)"))||
+                (vendor("Epic")&&match(@"^UE Prerequisites\b"))||
+                (vendor("Sony")&&match(@"^PlayStation.*PC SDK Runtime$"))||
+                (vendor("LunarG")&&match(@"^Vulkan Run ?Time Libraries\b"))||
+                String.Equals(name,"OpenAL",StringComparison.OrdinalIgnoreCase);
+            return component?"components":"apps";
+        }
+        // HKCU uninstall keys can be shared by both WOW64 views. Keep one stable
+        // registry identity only when every relevant value agrees; distinct installs
+        // and conflicting records must remain individually addressable.
+        public static List<AppEntry> ConsolidateSharedViews(IEnumerable<AppEntry> records)
+        {
+            var result=new List<AppEntry>();
+            var users=new Dictionary<string,List<AppEntry>>(StringComparer.OrdinalIgnoreCase);
+            foreach(var app in records) {
+                if(app.Hive==RegistryHive.CurrentUser) {
+                    List<AppEntry> siblings;
+                    if(!users.TryGetValue(app.Key,out siblings))users[app.Key]=siblings=new List<AppEntry>();
+                    var shared=siblings.FirstOrDefault(a=>a.View!=app.View &&
+                        a.Name==app.Name && a.Publisher==app.Publisher && a.Version==app.Version &&
+                        a.Location==app.Location && a.Command==app.Command && a.Category==app.Category &&
+                        a.ReadOnly==app.ReadOnly && a.SizeMB==app.SizeMB && a.Date==app.Date &&
+                        a.DateSource==app.DateSource && a.DateEstimated==app.DateEstimated && a.IconLocation==app.IconLocation);
+                    if(shared!=null){shared.SharedUserRecord=true;continue;}
+                    siblings.Add(app);
+                }
+                result.Add(app);
+            }
+            return result;
+        }
+        public static List<AppEntry> Scan(List<string> warnings,bool includeHidden=false,bool loadIcons=true)
+        {
+            var result=new List<AppEntry>(); var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var hive in new[]{RegistryHive.LocalMachine,RegistryHive.CurrentUser})
+            foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32}) {
+                try {
+                    using(var root=RegistryKey.OpenBaseKey(hive,view))
+                    using(var parent=root.OpenSubKey(UninstallKey)) {
+                        if(parent==null)continue;
+                        foreach(string child in parent.GetSubKeyNames()) {
+                            try {
+                                using(var key=parent.OpenSubKey(child)) {
+                                    if(key==null)continue; var name=Util.Text(key.GetValue("DisplayName"));
+                                    bool hidden=Util.Text(key.GetValue("SystemComponent"))=="1";
+                                    bool system=key.GetValue("ParentKeyName")!=null||!String.IsNullOrWhiteSpace(Util.Text(key.GetValue("ReleaseType")));
+                                    if(String.IsNullOrWhiteSpace(name)||(!includeHidden&&(hidden||system)))continue;
+                                    double kb; Double.TryParse(Util.Text(key.GetValue("EstimatedSize")),out kb);
+                                    var app=new AppEntry{Name=name,Publisher=Util.Text(key.GetValue("Publisher")),Version=Util.Text(key.GetValue("DisplayVersion")),SizeMB=Math.Max(0,kb/1024d),Location=Util.FilePath(Util.Text(key.GetValue("InstallLocation"))),Command=Util.Text(key.GetValue("UninstallString")),IconLocation=Util.Text(key.GetValue("DisplayIcon")),Hive=hive,View=view,Key=UninstallKey+"\\"+child};
+                                    LoadDate(app,key);
+                                    app.Category=Classify(name,app.Publisher,hidden,system);
+                                    app.ReadOnly=hidden||system||Util.Text(key.GetValue("NoRemove"))=="1";
+                                    if(String.IsNullOrWhiteSpace(app.Publisher))app.Publisher="未知发布者"; if(String.IsNullOrWhiteSpace(app.Version))app.Version="—";
+                                    if(!seen.Add(app.Id))continue;
+                                    if(loadIcons)Icons.Load(app);
+                                    result.Add(app);
+                                }
+                            } catch(Exception e) {warnings.Add(child+": "+e.Message);}
+                        }
+                    }
+                } catch(Exception e) {warnings.Add(hive+"/"+view+": "+e.Message);}
+            }
+            return ConsolidateSharedViews(result).OrderBy(a=>a.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+    }
+
+    internal static class Cleanup
+    {
+        public static bool IsOrphan(AppEntry app)
+        {
+            string exe,args; Util.SplitCommand(app.Command,out exe,out args);
+            // Missing metadata or an MSI maintenance entry is not evidence that the app is gone.
+            if(!(Util.LocalPath(app.Location) && !Directory.Exists(app.Location) && Util.LocalPath(exe) && !File.Exists(exe)
+                && !String.Equals(System.IO.Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)))return false;
+            if(String.IsNullOrEmpty(app.Key)||!app.Key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase))return false;
+            using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
+            using(var key=root.OpenSubKey(app.Key))return MatchesRegistration(key,app);
+        }
+
+        static bool MatchesRegistration(RegistryKey key,AppEntry app)
+        {
+            return key!=null&&Util.Text(key.GetValue("DisplayName"))==app.Name
+                &&String.Equals(Util.FilePath(Util.Text(key.GetValue("InstallLocation"))),app.Location,StringComparison.OrdinalIgnoreCase)
+                &&String.Equals(Util.Text(key.GetValue("UninstallString")),app.Command,StringComparison.Ordinal)
+                &&Util.Text(key.GetValue("SystemComponent"))!="1"&&Util.Text(key.GetValue("NoRemove"))!="1"
+                &&key.GetValue("ParentKeyName")==null&&String.IsNullOrWhiteSpace(Util.Text(key.GetValue("ReleaseType")));
+        }
+        public static bool AllowedPath(string path)
+        {
+            if(!Util.LocalPath(path))return false; path=Util.Full(path);
+            var protectedRoots=new[]{System.IO.Path.GetPathRoot(path),Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)};
+            foreach(var root in protectedRoots)if(path.Equals(root.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))return false;
+            string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if(Util.Under(path,Util.Full(windows)))return false;
+            if(Util.Under(Util.Full(AppDomain.CurrentDomain.BaseDirectory),path)||Util.Under(path,Util.Full(Util.DataRoot)))return false;
+            string common=Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
+            if(Util.Under(path,Util.Full(common)))return false;
+            string common86=Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86);
+            if(Util.Under(path,Util.Full(common86)))return false;
+            // Deny reparse points in the entire ancestor chain.
+            for(string p=path;!String.IsNullOrEmpty(p);p=System.IO.Path.GetDirectoryName(p)) {
+                if(Directory.Exists(p)&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)return false;
+            }
+            return true;
+        }
+        public static bool HasLinks(string path)
+        {
+            var queue=new Stack<string>(); queue.Push(path); int visited=0;
+            while(queue.Count>0) {
+                string current=queue.Pop();
+                foreach(string p in Directory.EnumerateFileSystemEntries(current)) {
+                    if(++visited>25000)throw new IOException("目录项目超过 25000 个，请通过资源管理器审阅。");
+                    var attrs=File.GetAttributes(p); if((attrs&FileAttributes.ReparsePoint)!=0)return true;
+                    if((attrs&FileAttributes.Directory)!=0)queue.Push(p);
+                }
+            }return false;
+        }
+        public static long Measure(string path)
+        {
+            long bytes=0;int count=0;var queue=new Stack<string>();queue.Push(path);
+            while(queue.Count>0)foreach(string p in Directory.EnumerateFileSystemEntries(queue.Pop())) {
+                if(++count>25000)throw new IOException("目录过大，需要人工审阅。");
+                var attrs=File.GetAttributes(p);if((attrs&FileAttributes.ReparsePoint)!=0)continue;
+                if((attrs&FileAttributes.Directory)!=0)queue.Push(p);else bytes+=new FileInfo(p).Length;
+            }return bytes;
+        }
+        static bool Shared(string path, AppEntry app, IEnumerable<AppEntry> all)
+        {
+            return all.Any(other=>!String.Equals(other.Id,app.Id,StringComparison.OrdinalIgnoreCase)
+                && ReferencesPath(other,path));
+        }
+
+        internal static bool ReferencesPath(AppEntry app,string path)
+        {
+            return Overlaps(path,app.Location)||Overlaps(path,CommandDirectory(app.Command));
+        }
+
+        static bool Overlaps(string path,string other)
+        {
+            if(!Util.LocalPath(other))return false;
+            try {
+                other=Util.Full(other);
+                return Util.Under(other,path)||Util.Under(path,other);
+            } catch(ArgumentException) {return false;}
+            catch(NotSupportedException) {return false;}
+            catch(IOException) {return false;}
+        }
+
+        static string CommandDirectory(string command)
+        {
+            string exe,args;
+            Util.SplitCommand(command,out exe,out args);
+            if(!Util.LocalPath(exe))return "";
+            try {return System.IO.Path.GetDirectoryName(exe);}
+            catch(ArgumentException) {return "";}
+            catch(NotSupportedException) {return "";}
+            catch(IOException) {return "";}
+        }
+
+        static bool ProductName(string name)
+        {
+            return !String.IsNullOrWhiteSpace(name)&&name.Trim()==name&&name!="."&&name!=".."
+                &&!name.EndsWith(".")&&name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars())<0
+                &&!new[]{"app","bin","cache","data","logs","temp","tmp","update","updater","uninstall","setup",
+                    "Microsoft","Windows","Packages","Programs","Common Files","未知发布者"}
+                    .Contains(name,StringComparer.OrdinalIgnoreCase);
+        }
+
+        sealed class LocationHint
+        {
+            public string Path, Source;
+            public bool Direct;
+        }
+
+        static IEnumerable<LocationHint> Locations(AppEntry app)
+        {
+            yield return new LocationHint{Path=app.Location,Source="卸载登记的安装目录",Direct=true};
+            yield return new LocationHint{Path=CommandDirectory(app.Command),Source="卸载程序所在目录",Direct=true};
+            if(!ProductName(app.Name))yield break;
+            string installName=Util.LocalPath(app.Location)?app.Location.TrimEnd('\\','/').Split('\\','/').Last():"";
+            foreach(var scope in new[]{Environment.SpecialFolder.ApplicationData,Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolder.CommonApplicationData}) {
+                string root=Environment.GetFolderPath(scope);
+                if(!Util.LocalPath(root))continue;
+                bool userScope=scope!=Environment.SpecialFolder.CommonApplicationData;
+                string label=userScope?"当前用户 AppData":"共享 ProgramData";
+                yield return new LocationHint{Path=System.IO.Path.Combine(root,app.Name),Source=label+"中的应用全名",Direct=userScope};
+                if(ProductName(app.Publisher)&&!String.Equals(app.Publisher,app.Name,StringComparison.OrdinalIgnoreCase))
+                    yield return new LocationHint{Path=System.IO.Path.Combine(root,app.Publisher,app.Name),Source=label+"中的发布者 / 应用名"};
+                if(ProductName(installName)&&!String.Equals(installName,app.Name,StringComparison.OrdinalIgnoreCase)
+                    &&!String.Equals(installName,app.Publisher,StringComparison.OrdinalIgnoreCase))
+                    yield return new LocationHint{Path=System.IO.Path.Combine(root,installName),Source=label+"中的安装目录名称"};
+            }
+        }
+
+        public static string[] CapturePaths(AppEntry app)
+        {
+            var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var hint in Locations(app))
+                try {
+                    if(Directory.Exists(hint.Path)&&AllowedPath(hint.Path))paths.Add(Util.Full(hint.Path));
+                } catch(ArgumentException) {}
+                catch(NotSupportedException) {}
+                catch(IOException) {}
+                catch(UnauthorizedAccessException) {}
+            return paths.ToArray();
+        }
+
+        public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true)
+        {
+            var result=new List<Candidate>();
+            var previous=new HashSet<string>(app.PreviousPaths??new string[0],StringComparer.OrdinalIgnoreCase);
+            string exe,args;Util.SplitCommand(app.Command,out exe,out args);
+            bool executableExists=Util.LocalPath(exe)&&File.Exists(exe);
+            bool orphan=IsOrphan(app);
+            var current=all.FirstOrDefault(other=>String.Equals(other.Id,app.Id,StringComparison.OrdinalIgnoreCase));
+            bool confirmedGone=current==null || (orphan&&!current.ReadOnly
+                &&String.Equals(current.Command,app.Command,StringComparison.Ordinal)
+                &&String.Equals(current.Location,app.Location,StringComparison.OrdinalIgnoreCase));
+            foreach(var group in Locations(app).Where(x=>Util.LocalPath(x.Path)&&Directory.Exists(x.Path))
+                .GroupBy(x=>Util.Full(x.Path),StringComparer.OrdinalIgnoreCase)) {
+                string path=group.Key;
+                if(app.Historical&&!path.Equals(app.Location,StringComparison.OrdinalIgnoreCase))continue;
+                string evidence=String.Join("、",group.Select(x=>x.Source).Distinct());
+                if(app.Historical)evidence+="；来自本机历史清单，原卸载登记及卸载程序已不存在";
+                else if(previous.Contains(path))evidence+="；卸载前已记录该目录";
+                bool knownPath=group.Any(x=>x.Direct);
+                bool allowed=false, measured=false;
+                long bytes=0;
+                string reason;
+                try {
+                    if(!AllowedPath(path))reason="受保护路径，或路径经过链接";
+                    else if(HasLinks(path))reason="目录内包含链接";
+                    else {
+                        bytes=Measure(path); measured=true;
+                        if(!inventoryComplete)reason="软件清单读取不完整";
+                        else if(app.ReadOnly)reason="系统或隐藏条目";
+                        else if(executableExists||!confirmedGone)reason="应用可能仍在使用，或卸载登记已变化";
+                        else if(Shared(path,app,all))reason="与其他已安装软件的安装或卸载路径重叠";
+                        else if(!knownPath)reason="仅按目录名称发现，归属待确认";
+                        else {allowed=true;reason="可由你审阅后移入回收站";}
+                    }
+                } catch(Exception e) {reason="无法完整核验目录："+e.Message;}
+                result.Add(new Candidate{Kind="文件夹",Path=path,Evidence=evidence,Risk=reason,Bytes=bytes,CanClean=allowed,Measured=measured});
+            }
+            if(orphan&&!app.ReadOnly)result.Add(new Candidate{Kind="注册表",Path=app.NativeKey+" ["+app.View+"]",
+                Evidence="卸载记录中的安装路径和卸载程序均已不存在",Risk="单项确认，先备份再移除",CanClean=inventoryComplete&&confirmedGone});
+            return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
+        }
+        public static void Recycle(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen)
+        {
+            chosen=chosen.Where(c=>c.Selected&&c.CanClean&&c.Kind=="文件夹").ToArray();
+            if(!chosen.Any())return;
+            var fresh=Scan(app,all);
+            foreach(var c in chosen) {
+                if(c.Kind!="文件夹"||!fresh.Any(x=>x.CanClean&&x.Kind=="文件夹"&&x.Path.Equals(c.Path,StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("路径状态已改变，请重新扫描："+c.Path);
+            }
+            // Process parents once when two candidates overlap.
+            var paths=chosen.Select(c=>c.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            int completed=0;
+            foreach(var path in paths) {
+                if(paths.Any(other=>other!=path&&Util.Under(path,other)))continue;
+                try {ShellRecycle.Move(path);completed++;}
+                catch(Exception e){throw new IOException("移入回收站未完成。\n路径："+path+"\n"+e.Message+"\n本次已完成 "+completed+" 个目录，已完成项可从回收站恢复。",e);}
+            }
+        }
+        public static string RemoveOrphan(AppEntry app)
+        {
+            if(!IsOrphan(app)||!app.Key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("当前状态不符合孤立卸载记录条件。");
+            using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
+            using(var current=root.OpenSubKey(app.Key)) {
+                if(!MatchesRegistration(current,app))throw new InvalidOperationException("注册表项已改变。");
+            }
+            string file=ExportRegistry(app.NativeKey, app.View);
+            if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
+            using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
+            return file;
+        }
+        internal static string ExportRegistry(string key,RegistryView view)
+        {
+            var dir=System.IO.Path.Combine(Util.DataRoot,"Backups");Directory.CreateDirectory(dir);
+            string file=System.IO.Path.Combine(dir,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".reg");
+            var args="export "+Util.Quote(key)+" "+Util.Quote(file)+" /y /reg:"+(view==RegistryView.Registry64?"64":"32");
+            using(var process=Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory,"reg.exe"),args)
+                {UseShellExecute=false,CreateNoWindow=true})) {
+                process.WaitForExit();
+                if(process.ExitCode!=0||!File.Exists(file)||new FileInfo(file).Length==0)
+                    throw new IOException("注册表备份失败，已取消删除。");
+            }
+            return file;
+        }
+    }
+
+    internal static class StartupStore
+    {
+        const string Run=@"Software\Microsoft\Windows\CurrentVersion\Run";
+        internal static string TestFolder;
+        internal static string TestStartup;
+        static string UserStartup {get{return TestStartup??Environment.GetFolderPath(Environment.SpecialFolder.Startup);}}
+        static string Folder {get{return TestFolder??System.IO.Path.Combine(Util.DataRoot,"DisabledStartupV2");}}
+        public static List<StartupEntry> Scan(List<string> warnings)
+        {
+            var list=new List<StartupEntry>();
+            foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
+            foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32}) {
+                if(hive==RegistryHive.CurrentUser && view==RegistryView.Registry32)continue;
+                try {
+                    using(var root=RegistryKey.OpenBaseKey(hive,view))
+                    using(var key=root.OpenSubKey(Run)) {
+                        if(key==null)continue;
+                        foreach(var name in key.GetValueNames()) {
+                            var kind=key.GetValueKind(name); if(kind!=RegistryValueKind.String&&kind!=RegistryValueKind.ExpandString)continue;
+                            list.Add(new StartupEntry{Name=name,Command=Util.Text(key.GetValue(name,"",RegistryValueOptions.DoNotExpandEnvironmentNames)),Source="Run / "+view,Scope=hive==RegistryHive.CurrentUser?"当前用户":"所有用户（只读）",State="已注册",Manage=hive==RegistryHive.CurrentUser,Kind="Registry",Path=Run,ValueKind=kind});
+                        }
+                    }
+                }catch(Exception e){warnings.Add("启动项 "+hive+"/"+view+"："+e.Message);}
+            }
+            foreach(var folder in new[]{Environment.SpecialFolder.Startup,Environment.SpecialFolder.CommonStartup}) {
+                try{
+                    string path=Environment.GetFolderPath(folder);if(!Directory.Exists(path))continue;
+                    foreach(string p in Directory.GetFiles(path)) {
+                        if(!p.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))continue;
+                        list.Add(new StartupEntry{Name=System.IO.Path.GetFileName(p),Command=p,Path=p,Kind="File",Scope=folder==Environment.SpecialFolder.Startup?"当前用户":"所有用户（只读）",Source="启动文件夹",State="已注册",Manage=folder==Environment.SpecialFolder.Startup});
+                    }
+                }catch(Exception e){warnings.Add(e.Message);}
+            }
+            if(Directory.Exists(Folder))foreach(string file in Directory.GetFiles(Folder,"*.xml")) {
+                try {
+                    var x=XElement.Load(file);
+                    list.Add(new StartupEntry{Name=(string)x.Element("Name"),Command=(string)x.Element("Command"),Path=(string)x.Element("Path"),Kind=(string)x.Element("Kind"),Source="ClearSweep 备份",Scope="当前用户",State="已禁用 / 可恢复",Manage=true,Disabled=true,Record=file});
+                }catch(Exception e){warnings.Add("备份不可读："+e.Message);}
+            }
+            return list.OrderBy(i=>i.Name).ToList();
+        }
+        public static void Disable(StartupEntry item)
+        {
+            if(!item.Manage||item.Disabled)throw new InvalidOperationException("仅能禁用当前用户已注册项目。");
+            Directory.CreateDirectory(Folder);
+            string record=System.IO.Path.Combine(Folder,Guid.NewGuid().ToString("N")+".xml");
+            var x=new XElement("Startup",new XElement("Name",item.Name),new XElement("Command",item.Command),new XElement("Path",item.Path),new XElement("Kind",item.Kind),new XElement("ValueKind",item.ValueKind.ToString()));
+            if(item.Kind=="Registry") {
+                if(item.Path!=Run)throw new InvalidOperationException("启动项来源不匹配。");
+                using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
+                using(var key=root.OpenSubKey(Run,true)) {
+                    if(key==null||key.GetValue(item.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string!=item.Command
+                        ||key.GetValueKind(item.Name)!=item.ValueKind)
+                        throw new InvalidOperationException("启动项已改变，请刷新。");
+                    SaveRecord(x,record);
+                    try {key.DeleteValue(item.Name);}
+                    catch {
+                        if(key.GetValue(item.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!=null)
+                            File.Delete(record);
+                        throw;
+                    }
+                }
+            } else if(item.Kind=="File") {
+                string original=Util.Full(item.Path),startup=Util.Full(UserStartup);
+                if(System.IO.Path.GetDirectoryName(original)!=startup||!original.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("启动文件夹来源不匹配。");
+                if(!File.Exists(original)||(File.GetAttributes(original)&FileAttributes.ReparsePoint)!=0)
+                    throw new InvalidOperationException("启动快捷方式已改变，请刷新。");
+                string target=System.IO.Path.ChangeExtension(record,".lnk");
+                x.Add(new XElement("DisabledPath",target));SaveRecord(x,record);
+                try {File.Move(original,target);}
+                catch {
+                    if(!File.Exists(target))File.Delete(record);
+                    throw;
+                }
+            }else throw new InvalidOperationException("不支持的启动项来源。");
+        }
+
+        static void SaveRecord(XElement data,string record)
+        {
+            string temporary=System.IO.Path.ChangeExtension(record,".tmp");
+            try {data.Save(temporary);File.Move(temporary,record);}
+            finally {if(File.Exists(temporary))File.Delete(temporary);}
+        }
+        public static void Restore(StartupEntry item)
+        {
+            if(!item.Disabled||!Util.Under(Util.Full(item.Record),Util.Full(Folder)))throw new InvalidOperationException("无效的备份位置。");
+            var x=XElement.Load(item.Record);
+            string kind=(string)x.Element("Kind"),path=(string)x.Element("Path"),name=(string)x.Element("Name"),command=(string)x.Element("Command");
+            if(kind=="Registry") {
+                if(path!=Run)throw new InvalidOperationException("备份中的原始位置无效。");
+                RegistryValueKind valueKind;
+                if(!Enum.TryParse((string)x.Element("ValueKind"),out valueKind)||(valueKind!=RegistryValueKind.String&&valueKind!=RegistryValueKind.ExpandString))throw new InvalidOperationException("备份类型无效。");
+                using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
+                using(var key=root.CreateSubKey(Run)) {
+                    if(key.GetValueNames().Contains(name,StringComparer.OrdinalIgnoreCase))throw new InvalidOperationException("原位置已有同名启动项，恢复已停止；备份保留。");
+                    key.SetValue(name,command,valueKind);
+                }
+            }else if(kind=="File") {
+                string original=Util.Full(path),disabled=Util.Full((string)x.Element("DisabledPath"));
+                if(System.IO.Path.GetDirectoryName(original)!=Util.Full(UserStartup)||!Util.Under(disabled,Util.Full(Folder)))throw new InvalidOperationException("备份路径无效。");
+                if(File.Exists(original))throw new IOException("原位置已有同名文件，恢复已停止；备份保留。");
+                File.Move(disabled,original);
+            }else throw new InvalidOperationException("无效备份。");
+            File.Delete(item.Record);
+        }
+    }
+}
+

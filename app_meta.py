@@ -1,0 +1,11 @@
+VERSION = '2.1.2'
+APP_NAME = 'ClearSweep'
+
+THEMES = [
+    dict(id='smoke', name='烟黑紫', description='烟黑玻璃 · 柔紫光晕', accent='#B66BFF', background='#101013', sidebar='#151518', panel='#1D1D22'),
+    dict(id='ice', name='冰川蓝', description='冷灰面板 · 冰蓝高光', accent='#76BAFF', background='#10141A', sidebar='#141A22', panel='#1A222D'),
+    dict(id='jade', name='深林青', description='深绿灰调 · 清透青光', accent='#6BDCC0', background='#101715', sidebar='#141D19', panel='#1B2722'),
+    dict(id='amber', name='琥珀金', description='暖炭黑 · 琥珀微光', accent='#E9B76D', background='#171410', sidebar='#1D1914', panel='#28221B'),
+    dict(id='rose', name='玫瑰粉', description='深玫瑰灰 · 柔粉边光', accent='#ED95BC', background='#181217', sidebar='#1E171D', panel='#292029'),
+    dict(id='graphite', name='石墨银', description='中性石墨 · 银白细光', accent='#C2CAD8', background='#131416', sidebar='#191A1D', panel='#222429'),
+]

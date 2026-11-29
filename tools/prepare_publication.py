@@ -1,0 +1,71 @@
+"""Prepare the three Release assets and list the files approved for publication."""
+from pathlib import Path
+import hashlib
+import json
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from app_meta import VERSION
+
+REPOSITORY = "AirYang-1/ClearSweep"
+ASSETS = ("ClearSweep.exe", "SHA256SUMS.txt", "ThirdPartyNotices.txt")
+LICENSE_FILES = (
+    "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt", "licenses/OpenSSL-Apache-2.0.txt",
+    "licenses/PyInstaller-COPYING.txt", "licenses/Python-LICENSE.txt",
+    "licenses/Tcl-license.terms", "licenses/Tk-license.terms",
+)
+PUBLIC_FILES = (
+    ".gitattributes", ".gitignore", "README.md", "LICENSE", "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md", "SHA256SUMS.txt", "ThirdPartyNotices.txt",
+    "docs/DEVELOPMENT.md", "docs/USER_GUIDE.md",
+    "requirements-qt.txt", "BuildQt.ps1", "BuildFixtures.ps1", "VerifyInventory.ps1",
+    "qt_app.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
+    "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ShellRecycle.cs",
+    "UninstallWatch.cs", "CacheReview.cs", "Maintenance.cs", "ShellReview.cs",
+    "Main.qml", "ClearSweepQt.spec", "make_icon.py", "make_splash.py", "make_version.py",
+    "make_resources.py", "startup_feedback.py", "startup_splash.py", "startup_activity.tcl",
+    "startup_theme.tcl", "test_qt.py", "test_appearance.py", "test_compatibility.py",
+    "test_startup_feedback.py", "test_update_and_space.py", "verify_core_workflow.py",
+    "verify_layout.py", "verify_glass_ui.py", "verify_chrome.py", "verify_antialias.py",
+    "verify_corner_symmetry.py", "verify_settings_rows.py", "verify_startup_animation.py",
+    "verify_package.py", "benchmark_startup.py", "tools/prepare_publication.py",
+    "tools/publish_github.py", "fixtures/FakeUninstaller.cs", "fixtures/InstalledFixture.cs",
+    "fixtures/InventoryVerification.cs", "fixtures/RecycleVerification.cs",
+    "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/DarkTip.qml",
+    "ui/FilePickerDialog.qml", "ui/GlassButton.qml", "ui/GlassPanel.qml", "ui/GlassSlider.qml",
+    "ui/GlassSwitch.qml", "ui/Glow.qml", "ui/LineIcon.qml", "ui/MaintenancePage.qml",
+    "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml",
+    *LICENSE_FILES,
+)
+
+
+def sha256(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def prepare():
+    for name in sorted(set(PUBLIC_FILES) - set(ASSETS)):
+        if not (ROOT / name).is_file():
+            raise FileNotFoundError(ROOT / name)
+
+    digest = sha256(ROOT / ASSETS[0])
+    (ROOT / ASSETS[1]).write_bytes(f"{digest}  {ASSETS[0]}\n".encode("ascii"))
+
+    notices = [(ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8").rstrip()]
+    for name in LICENSE_FILES:
+        path = ROOT / name
+        separator = "=" * 72
+        notices.append(f"{separator}\n{path.name}\n{separator}\n{path.read_text(encoding='utf-8-sig').rstrip()}")
+    (ROOT / ASSETS[2]).write_bytes(("\n\n".join(notices) + "\n").encode("utf-8"))
+
+    plan = dict(version=VERSION, repository=REPOSITORY, sha256=digest, publicFiles=sorted(PUBLIC_FILES))
+    (ROOT / "publication-plan.json").write_text(
+        json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return plan
+
+
+if __name__ == "__main__":
+    print(json.dumps(prepare(), ensure_ascii=False, indent=2))

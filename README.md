@@ -8,9 +8,9 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 
 [全部版本与更新说明](https://github.com/AirYang-1/ClearSweep/releases) · [SHA-256 校验](https://github.com/AirYang-1/ClearSweep/releases/latest/download/SHA256SUMS.txt)
 
-**[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)**
+**[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)** · [从源码构建](docs/DEVELOPMENT.md)
 
-当前版本 **v2.1.2**，Windows 10/11 x64，约 46.4 MiB。
+支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 
 下载 EXE 后双击运行，无需安装 Python、Qt SDK，也不需要把源码放在旁边。首次打开会出现 Windows 管理员权限提示。
 依赖 Windows 的 .NET Framework 4.8。单文件启动会先解包运行组件，随后显示软件清单。
@@ -51,9 +51,8 @@ Get-FileHash .\ClearSweep.exe -Algorithm SHA256
 
 将结果与同一 Release 的 `SHA256SUMS.txt` 对照。
 
-## 关于此仓库
+## 源码与反馈
 
-此公开仓库用于程序下载、更新说明和问题反馈。ClearSweep 应用源码保存在私有仓库，没有在此公开。
-Qt/PySide6、Python 等第三方组件的许可继续适用，详见 [第三方声明](THIRD_PARTY_NOTICES.md) 和 Release 的 `ThirdPartyNotices.txt`。
+ClearSweep 自有源码和构建脚本采用 [MIT 许可证](LICENSE)。Qt/PySide6、Python 等组件适用各自的许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-程序由独立代码实现，不包含商业卸载器的代码或素材。
+[提交问题或功能建议](https://github.com/AirYang-1/ClearSweep/issues)

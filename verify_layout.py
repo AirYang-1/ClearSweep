@@ -1,0 +1,146 @@
+"""Geometric regression checks for the actual QML, without user-data mutations."""
+from __future__ import annotations
+import json
+import os
+from pathlib import Path
+import sys
+import ctypes
+
+from PySide6.QtCore import QPointF, Qt, QUrl
+from PySide6.QtGui import QFont
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem
+from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtWidgets import QApplication
+
+from qt_app import Backend
+from appearance import Appearance
+
+
+def visual_items(root):
+    yield root
+    for child in root.childItems():
+        yield from visual_items(child)
+
+
+def inspect_buttons(window):
+    results = []
+    for group in visual_items(window.contentItem()):
+        if group.objectName() != "actionLabelGroup":
+            continue
+        if not group.isVisible():
+            continue
+        button = group.parentItem().parentItem()
+        center = group.mapToItem(button, QPointF(group.width()/2, group.height()/2))
+        dx, dy = center.x()-button.width()/2, center.y()-button.height()/2
+        assert (button.property('alignLeft') or abs(dx) <= .75) and abs(dy) <= .75, (button.property("text"), dx, dy)
+        assert group.width() <= button.width()+.75, (button.property("text"), "label overflow")
+        origin = button.mapToScene(QPointF(0, 0))
+        if origin.y()>=window.height() or origin.y()+button.height()<=0:
+            continue
+        assert origin.y() >= -.75 and origin.y()+button.height() <= window.height()+.75, (button.property("text"), "button clipped vertically", origin.y(), button.height(), window.height())
+        results.append(dict(text=button.property("text"), dx=round(dx, 3), dy=round(dy, 3)))
+    return results
+
+
+def main():
+    app = QApplication(sys.argv)
+    font=QFont("Microsoft YaHei UI"); font.setPixelSize(13); app.setFont(font)
+    QQuickStyle.setStyle("Basic")
+    backend=Backend()
+    appearance=Appearance(Path(sys.argv[1])/'layout-preferences.json')
+    appearance._values['animationsEnabled']=False
+    fixture=dict(id="fixture",name="包含非常长名称的软件 / Long Application Name 2026 企业桌面管理版",
+                 publisher="Long Publisher / 软件发布者",version="2026.11.08.12345-extended-build",
+                 size="1.23 GB",sizeMB=1259,date="2026-11-08",location=r"C:\Program Files\Example\VeryLongFolder\Application",
+                 command=r'"C:\Program Files\Example\uninstall.exe" /remove',category="apps",
+                 readOnly=False,view="Registry32",iconUrl="")
+    component=dict(fixture,id='component',name='Creative USB Native ASIO',category='components')
+    backend._all=[fixture,component];backend._filter()
+    backend._startup_loaded=True
+    backend._startup=[dict(name="Fixture Startup",command="Not executed",manage=True,disabled=False,scope="当前用户",state="已注册")]
+    backend._residuals=[dict(kind="文件夹",path=fixture["location"],evidence="只用于布局检查",canClean=True,selected=True,size="1.2 MB",bytes=1234567)]
+    backend._target=fixture
+    engine=QQmlApplicationEngine();engine.rootContext().setContextProperty("backend",backend);engine.rootContext().setContextProperty('appearance',appearance)
+    engine.load(QUrl.fromLocalFile(str(Path(__file__).parent/"Main.qml")))
+    assert engine.rootObjects(), "QML failed to load"
+    window=engine.rootObjects()[0]
+    appearance.apply_backdrop(window)
+    for signal in (window.widthChanged,window.heightChanged,window.visibilityChanged,window.screenChanged):
+        signal.connect(lambda *_:appearance.apply_window_mask(window))
+    output=Path(sys.argv[1]);output.mkdir(parents=True,exist_ok=True)
+    results=[]
+    for width,height in [(1380,860),(1120,700)]:
+        window.setWidth(width);window.setHeight(height)
+        for page in range(5):
+            backend.navigate(page)
+            if page==2:backend.selectStartup(0)
+            for _ in range(4):app.processEvents()
+            assert window.grabWindow().save(str(output/f'layout-{width}-page-{page}.png'))
+            buttons=inspect_buttons(window)
+            assert buttons, "No visible action buttons"
+            if page==0:
+                items=list(visual_items(window.contentItem()))
+                tabs=[i for i in items if i.objectName().startswith('categoryTab')]
+                assert len(tabs)==6, 'All six category tabs must be present'
+                for tab in tabs:
+                    origin=tab.mapToScene(QPointF(0,0))
+                    assert tab.width()>20, 'Category must have a clickable area'
+                    assert origin.x()>=0 and origin.x()+tab.width()<=window.width()+.75, 'Category tab clipped horizontally'
+                name=next(i for i in items if i.objectName()=='appNameCell')
+                size=next(i for i in items if i.objectName()=='appSizeCell')
+                assert name.mapToScene(QPointF(name.width(),0)).x()<=size.mapToScene(QPointF(0,0)).x(), 'Long application name overlaps size column'
+                identity=next(i for i in items if i.objectName()=='detailIdentityName')
+                metadata=next(i for i in items if i.objectName()=='detailMetadataScroll')
+                assert metadata.height() >= 75, ('Detail metadata viewport too small', metadata.height())
+                folder=next(i for i in items if i.objectName()=='folderAction')
+                assert identity.mapToScene(QPointF(0,identity.height())).y() < folder.mapToScene(QPointF(0,0)).y(), 'Detail title overlaps actions'
+            file=output/f"layout-{width}-page-{page}.png"
+            assert window.grabWindow().save(str(file))
+            frame=window.grabWindow()
+            step=max(1,round(5*frame.width()/window.width()))
+            assert all(frame.pixelColor(x,y).alpha()==0 for x,y in [(step,step),(frame.width()-step-1,step),(step,frame.height()-step-1),(frame.width()-step-1,frame.height()-step-1)]),'Content leaked outside rounded window corners'
+            results.append(dict(width=width,height=height,page=page,buttons=buttons))
+            if page==0:
+                backend.setCategory(5)
+                for _ in range(4):app.processEvents()
+                assert window.grabWindow().save(str(output/f'layout-{width}-components.png'))
+                assert backend.selected['id']=='component' and backend.categoryCount==1
+                results.append(dict(width=width,height=height,page=0,category=5,buttons=inspect_buttons(window)))
+                backend.setCategory(0)
+    # Exercise confirmation UI, then reject it. No native action is dispatched.
+    backend.navigate(0)
+    backend._confirm("uninstall","长路径确认框","用于检查的长路径\n"+(fixture["location"]+"\n")*15,app=fixture)
+    for _ in range(4):app.processEvents()
+    results.append(dict(dialog=inspect_buttons(window)))
+    assert window.grabWindow().save(str(output/"confirmation.png"))
+    assert window.grabWindow().pixelColor(5,5).alpha()==0,'Modal overlay leaked outside rounded corners'
+    # Check actual maximize/restore glyph state.
+    window.showMaximized()
+    for _ in range(4):app.processEvents()
+    glyph=next(item for item in visual_items(window.contentItem()) if item.objectName()=="maximizeGlyph")
+    assert glyph.property("text")=="\uE923", "Maximized window still shows maximize glyph"
+    assert window.grabWindow().pixelColor(5,5).alpha()>100,'Maximized window should use square corners'
+    window.showNormal()
+    for _ in range(4):app.processEvents()
+    assert glyph.property("text")=="\uE922", "Restored window glyph incorrect"
+    assert window.grabWindow().pixelColor(5,5).alpha()==0,'Rounded corner mask was not restored'
+    assert window.mask().isEmpty(),'A hard native region would clip antialiased corner pixels'
+    gdi=ctypes.windll.gdi32;user=ctypes.windll.user32
+    gdi.CreateRectRgn.argtypes=[ctypes.c_int]*4;gdi.CreateRectRgn.restype=ctypes.c_void_p
+    user.GetWindowRgn.argtypes=[ctypes.c_void_p,ctypes.c_void_p]
+    gdi.PtInRegion.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_int]
+    gdi.DeleteObject.argtypes=[ctypes.c_void_p]
+    region=gdi.CreateRectRgn(0,0,0,0)
+    try:
+        assert user.GetWindowRgn(int(window.winId()),region)==0,'Windows still has an aliased clipping region'
+    finally:gdi.DeleteObject(region)
+    (output/"layout-results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
+    print(json.dumps({"layouts":sum('page' in r for r in results),"centeredButtonChecks":sum(len(r.get("buttons",[])) for r in results),"maxRestore":"PASS","scale":os.environ.get("QT_SCALE_FACTOR","1")},ensure_ascii=False))
+    window.close()
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
+

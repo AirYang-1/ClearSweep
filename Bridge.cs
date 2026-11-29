@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Media.Imaging;
+
+namespace ClearSweep
+{
+    internal static class Bridge
+    {
+        static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=16000000};
+        static string S(Dictionary<string,object> d,string name){return d.ContainsKey(name)?Util.Text(d[name]):"";}
+        static AppEntry App(Dictionary<string,object> d) {
+            var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
+            return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
+        }
+        static string SaveIcon(AppEntry a) {
+            string root=Path.Combine(Util.DataRoot,"IconCache");Directory.CreateDirectory(root);
+            string key;
+            using(var hash=SHA256.Create())key=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(a.Id+"|"+a.Version+"|"+a.IconLocation))).Replace("-","");
+            string file=Path.Combine(root,key+".png");
+            if(!File.Exists(file)) {
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create((BitmapSource)a.Icon));
+                using(var stream=File.Create(file))encoder.Save(stream);
+            }return file;
+        }
+        static object Pack(AppEntry a) {
+            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=SaveIcon(a),ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
+        }
+        static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings)
+        {
+            string id=S(input,"historyId");
+            if(id.Length==0)return App((Dictionary<string,object>)input["app"]);
+            if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
+            return Maintenance.Resolve(id,all);
+        }
+        [STAThread]static int Main() {
+            Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
+            try {
+                var input=Json.Deserialize<Dictionary<string,object>>(Console.In.ReadToEnd());
+                var action=S(input,"action");var warnings=new List<string>();
+                object data;
+                if(action=="cache-scan") {
+                    data=new {items=CacheReview.Scan(S(input,"section"),S(input,"custom")).Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
+                        reason=item.Reason,size=item.Size,bytes=item.Bytes,canClean=item.CanClean,canBrowse=item.CanBrowse,selected=false}).ToArray()};
+                } else if(action=="cache-recycle") {
+                    data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
+                } else if(action=="space-recycle") {
+                    data=CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")));
+                } else if(action=="inventory") {
+                    var apps=Inventory.Scan(warnings,true);
+                    if(warnings.Count==0)try { Maintenance.Remember(apps); }
+                    catch(Exception e) { Console.Error.WriteLine("Install history: "+e.Message); }
+                    data=new {apps=apps.Select(a=>Pack(a)).ToArray(),warnings=warnings.ToArray()};
+                } else if(action=="shell-review") {
+                    bool icon=S(input,"mode")=="icons";
+                    var findings=ShellReview.Scan(icon,warnings).ToArray();
+                    data=new {items=findings.Where(r=>!r.Registered).Select(r=>new {kind=icon?"此电脑图标":"右键菜单",
+                        id=r.Path,name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,canReview=false,
+                        canRemove=r.CanRemove,revision=r.Revision,reason=r.Reason}).ToArray(),
+                        ignored=findings.Count(r=>r.Registered),warnings=warnings.ToArray()};
+                } else if(action=="shell-change") {
+                    data="已备份："+ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"));
+                } else if(action=="maintenance") {
+                    var apps=Inventory.Scan(warnings,true,false);
+                    bool complete=warnings.Count==0;
+                    var items=new List<object>();
+                    if(complete)try {
+                        items.AddRange(Maintenance.MissingApps(apps).Select(r=>(object)new {kind="历史安装目录",
+                            id=r.Id,name=r.Name,path=r.Location,target="",scope="原登记与卸载程序均已不存在",
+                            canReview=true,canRemove=false,revision=""}).ToList());
+                    } catch(Exception e) { warnings.Add("历史清单："+e.Message); }
+                    items.AddRange(Maintenance.ScanReferences(apps,warnings).Select(r=>(object)new {kind="App Paths",
+                        id=r.Path+" ["+r.Scope+"]",name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,
+                        canReview=false,canRemove=complete&&r.CanRemove,revision=r.Revision,
+                        reason=complete?r.Reason:r.Reason+"。软件清单读取不完整",
+                        ownerName=r.OwnerName,ownerId=r.OwnerId}));
+                    data=new {items,warnings=warnings.ToArray()};
+                } else if(action=="remove-reference") {
+                    var apps=Inventory.Scan(warnings,true,false);
+                    if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
+                    data="已备份："+Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps);
+                } else if(action=="startup") {
+                    data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
+                } else if(action=="cleanup") {
+                    var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
+                    data=new {items=Cleanup.Scan(app,all,warnings.Count==0).Select(c=>new{kind=c.Kind,path=c.Path,evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=warnings.Count==0};
+                } else if(action=="uninstall") {
+                    var app=App((Dictionary<string,object>)input["app"]);
+                    if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");
+                    var previousPaths=Cleanup.CapturePaths(app);
+                    int exitCode;
+                    using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
+                    bool present=true;
+                    for(int attempt=0;attempt<6;attempt++) {
+                        using(var root=Microsoft.Win32.RegistryKey.OpenBaseKey(app.Hive,app.View))
+                        using(var key=root.OpenSubKey(app.Key))present=key!=null;
+                        if(!present||exitCode!=0)break;
+                        System.Threading.Thread.Sleep(500);
+                    }
+                    bool canReview=(exitCode==0||exitCode==3010)&&(!present||Cleanup.IsOrphan(app));
+                    data=new{exitCode=exitCode,recordPresent=present,canReview=canReview,name=app.Name,previousPaths=previousPaths};
+                } else if(action=="recycle") {
+                    var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
+                    if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
+                    if(warnings.Count>0)throw new IOException("软件清单读取不完整，请关闭受限环境后重试。");
+                    var selected=((System.Collections.ArrayList)input["paths"]).Cast<string>().ToArray();
+                    var candidates=Cleanup.Scan(app,all).Where(c=>c.CanClean&&c.Kind=="文件夹"&&selected.Contains(c.Path,StringComparer.OrdinalIgnoreCase)).ToArray();
+                    if(candidates.Length!=selected.Distinct(StringComparer.OrdinalIgnoreCase).Count())throw new IOException("路径状态已改变，请重新扫描。");
+                    foreach(var c in candidates)c.Selected=true;
+                    Cleanup.Recycle(app,all,candidates);data="已移入回收站。";
+                } else if(action=="remove-registry") {
+                    var app=App((Dictionary<string,object>)input["app"]);if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");data="已备份："+Cleanup.RemoveOrphan(app);
+                } else if(action=="disable"||action=="restore") {
+                    var i=(Dictionary<string,object>)input["item"];
+                    var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
+                    Microsoft.Win32.RegistryValueKind kind;if(Enum.TryParse(S(i,"valueKind"),out kind))entry.ValueKind=kind;
+                    if(action=="disable")StartupStore.Disable(entry);else StartupStore.Restore(entry);
+                    data=action=="disable"?"已备份并禁用启动入口。":"已恢复启动入口。";
+                } else throw new InvalidOperationException("未知操作。");
+                Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=true,data=data}));return 0;
+            }catch(Exception e){Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=false,error=e.Message}));return 1;}
+        }
+    }
+}

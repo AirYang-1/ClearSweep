@@ -1,0 +1,198 @@
+"""Exercise actual HKCU registration/uninstall/recycle/restore using only an owned test app."""
+from pathlib import Path
+from datetime import datetime
+import json,os,shutil,subprocess,time,uuid,winreg
+from PySide6.QtCore import QCoreApplication
+from qt_app import Backend,native
+from space_analysis import scan_space
+from threading import Event
+
+base=Path(__file__).parent;identity=uuid.uuid4().hex
+run=base/'workflow-verification'/('ClearSweep-E2E-'+identity);install=run/'installed';install.mkdir(parents=True)
+(run/'fixture-owner.txt').write_text(identity,encoding='ascii');(install/'fixture-data.txt').write_text(identity,encoding='ascii')
+for target in (run/'helper.exe',install/'uninstall.exe'):shutil.copyfile(base/'fixtures/InstalledFixture.exe',target)
+prefix=r'Software\Microsoft\Windows\CurrentVersion\Uninstall'+'\\'
+keys=[prefix+'ClearSweep.E2E.'+identity,prefix+'ClearSweep.E2E.Orphan.'+identity]
+app_path_name='ClearSweep.E2E.'+identity+'.exe'
+app_path_key=r'Software\Microsoft\Windows\CurrentVersion\App Paths'+'\\'+app_path_name
+shell_key=r'Software\Classes\Directory\Background\shell'+'\\ClearSweep.E2E.'+identity
+startup_key=r'Software\Microsoft\Windows\CurrentVersion\Run'
+startup_name='ClearSweep.E2E.'+identity
+startup_command='"'+str(run/'helper.exe')+'"'
+checks=[]
+app=QCoreApplication([]);backend=Backend();errors=[];backend.operationFailed.connect(lambda title,message:errors.append(message))
+def check(condition,name):
+    assert condition,name
+    checks.append(name)
+def exists(key):
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY):return True
+    except FileNotFoundError:return False
+def register(key,name,location,command):
+    assert not exists(key),'Fixture key already exists'
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
+        for field,value in dict(DisplayName=name,DisplayVersion='1.0',Publisher='ClearSweep verification',InstallLocation=str(location),UninstallString=command,InstallDate=datetime.now().strftime('%Y%m%d'),ClearSweepFixture=identity).items():winreg.SetValueEx(record,field,0,winreg.REG_SZ,value)
+def startup_value():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,startup_key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as record:
+            return winreg.QueryValueEx(record,startup_name)
+    except FileNotFoundError:
+        return None
+def set_startup(kind):
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,startup_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
+        winreg.SetValueEx(record,startup_name,0,kind,startup_command)
+def wait_until(predicate):
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        app.processEvents();time.sleep(.02)
+        if errors:raise AssertionError(errors)
+        if predicate():return
+    raise AssertionError('Workflow timed out: '+backend.status)
+def inventory():
+    data=native('inventory');check(not data['warnings'],'unrestricted inventory read')
+    backend._completed('inventory',data,'');return data['apps']
+try:
+    register(keys[0],'ClearSweep Verification '+identity,install,'"'+str(install/'uninstall.exe')+'" --uninstall "'+str(run)+'"')
+    target=next(item for item in inventory() if item['key'].casefold()==keys[0].casefold())
+    data_file=next(row for row in scan_space(str(install),Event(),lambda _:None)['files'] if Path(row['path']).name=='fixture-data.txt')
+    try:
+        native('space-recycle',path=data_file['path'],bytes=data_file['bytes'],modified=data_file['modified'])
+    except RuntimeError as error:
+        check('已安装软件' in str(error) and (install/'fixture-data.txt').exists(),'disk cleanup protects files in registered installation directories')
+    else:
+        raise AssertionError('disk cleanup removed a registered app file')
+    backend.select(target['id']);backend.uninstall();check(backend._pending[0]=='uninstall','uninstall requires confirmation')
+    backend.cancel();check(exists(keys[0]) and (install/'uninstall.exe').exists(),'cancel leaves fixture installed')
+    backend.uninstall();backend.accept();wait_until(lambda:not backend.busy and backend._pending and backend._pending[0]=='show-cleanup')
+    check((run/'uninstalled.receipt').read_text()==identity and not exists(keys[0]) and not (install/'uninstall.exe').exists(),'child uninstaller completes and unregisters owned app')
+    backend.accept();check(backend.page==1 and backend._target['id']==target['id'],'review retains original app after inventory refresh')
+    folder=next(i for i,candidate in enumerate(backend._residuals) if Path(candidate['path'])==install)
+    check("卸载前已记录" in backend._residuals[folder]["evidence"], 'uninstall retains evidence for the owned directory')
+    check(backend._residuals[folder]["canClean"] and backend._residuals[folder]["bytes"] == len(identity), 'validated residual reports actual file size')
+    check(all(not candidate['selected'] for candidate in backend._residuals),'residuals are unselected by default')
+    backend.recycle();check(backend._pending is None and install.exists(),'unselected residue is not processed')
+    backend.toggleResidual(folder,True);backend.recycle();backend.cancel();check(install.exists(),'cancel keeps selected residue')
+    backend.recycle();backend.accept();wait_until(lambda:not backend.busy and not install.exists())
+    check(not install.exists(),'confirmed residue enters Recycle Bin')
+    restore=subprocess.run([str(run/'helper.exe'),'--restore',str(run)],capture_output=True,text=True,timeout=15)
+    check(restore.returncode==0 and (install/'fixture-data.txt').read_text()==identity,'recover original directory and bytes from Recycle Bin: '+restore.stderr)
+    backend.showMaintenance(True)
+    backend.scanMaintenance()
+    wait_until(lambda:not backend.busy)
+    index=next(i for i,row in enumerate(backend.maintenanceRows) if row['id']==target['id'])
+    check(backend.maintenanceRows[index]['path']==str(install),'independent scan identifies previously inventoried directory')
+    backend.reviewMaintenanceRow(index);wait_until(lambda:not backend.busy)
+    check(not backend.maintenanceView and len(backend.residuals)==1,'historical review only includes the recorded installation directory')
+    check(backend.residuals[0]['canClean'] and not backend.residuals[0]['selected'],'historical directory is eligible and unchecked')
+    register(keys[0],target['name'],install,target['command'])
+    check(not any(row['id']==target['id'] for row in native('maintenance')['items']),'reappearing installation suppresses stale history')
+    backend.toggleResidual(0,True);backend.recycle()
+    check(backend._pending[1]['historyId']==target['id'],'historical cleanup confirmation is bound to the saved identity')
+    pending=backend._pending[1]
+    backend.cancel()
+    try:
+        native('recycle',**pending)
+    except RuntimeError:
+        check(install.exists(),'reappearing registration also blocks a stale cleanup request')
+    else:
+        raise AssertionError('stale historical cleanup should be rejected')
+    inventory()
+    winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,keys[0],winreg.KEY_WOW64_64KEY)
+    check(any(row['id']==target['id'] for row in native('maintenance')['items']),'refresh preserves matching history through a partial uninstall')
+
+    app_path_target=run/app_path_name
+    check(not exists(app_path_key),'registry fixture does not overwrite a real entry')
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,app_path_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
+        winreg.SetValueEx(record,'',0,winreg.REG_SZ,str(app_path_target))
+        winreg.SetValueEx(record,'Path',0,winreg.REG_SZ,str(run))
+    backend.showMaintenance(True);backend.scanMaintenance();wait_until(lambda:not backend.busy)
+    index=next(i for i,row in enumerate(backend.maintenanceRows) if row['name']==app_path_name)
+    broken=backend.maintenanceRows[index]
+    check(broken['canRemove'] and broken['target']==str(app_path_target),'detect missing same-name App Paths executable')
+    backend.reviewMaintenanceRow(index);check(backend._pending[0]=='remove-reference','App Paths removal requires confirmation')
+    backend.cancel();check(exists(app_path_key),'cancel leaves App Paths entry intact')
+    app_path_target.write_bytes(b'fixture')
+    try:
+        native('remove-reference',name=app_path_name,revision=broken['revision'])
+    except RuntimeError:
+        check(exists(app_path_key),'target reappearing after scan prevents removal')
+    else:
+        raise AssertionError('restored executable reference should not be removed')
+    app_path_target.unlink()
+    backend.reviewMaintenanceRow(index);backend.accept()
+    wait_until(lambda:not backend.busy and not exists(app_path_key))
+    app_path_backup=Path(backend.status.split('已备份：',1)[1])
+    check('[HKEY_CURRENT_USER\\'+app_path_key+']' in app_path_backup.read_text(encoding='utf-16'),'backup contains the exact App Paths key')
+    restored=subprocess.run([str(Path(os.environ['WINDIR'])/'System32/reg.exe'),'import',str(app_path_backup),'/reg:64'],capture_output=True,timeout=10)
+    check(restored.returncode==0 and exists(app_path_key),'App Paths key restored from backup')
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,shell_key,0,winreg.KEY_WRITE) as record:
+        winreg.SetValueEx(record,'',0,winreg.REG_SZ,identity)
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,shell_key+'\\command',0,winreg.KEY_WRITE) as command:
+        winreg.SetValueEx(command,'',0,winreg.REG_SZ,'"'+str(app_path_target)+'"')
+    verb=next(row for row in native('shell-review',mode='verbs')['items'] if row['name']==identity)
+    check(verb['canRemove'],'missing static current-user menu command can be reviewed')
+    message=native('shell-change',mode='verbs',path=verb['path'],revision=verb['revision'])
+    check(not exists(shell_key),'only the owned menu command was removed')
+    shell_backup=message.split('已备份：',1)[1]
+    restored=subprocess.run([str(Path(os.environ['WINDIR'])/'System32/reg.exe'),'import',shell_backup,'/reg:64'],capture_output=True,timeout=10)
+    check(restored.returncode==0 and exists(shell_key+'\\command'),'static command restored from backup')
+    large=run/'fixture-large.bin'
+    large.write_bytes(b'large file test')
+    row=next(row for row in scan_space(str(run),Event(),lambda _:None)['files'] if row['path']==str(large))
+    native('space-recycle',path=row['path'],bytes=row['bytes'],modified=row['modified'])
+    check(not large.exists(),'a verified file can be recycled from the disk listing')
+    missing=run/'orphan-missing'
+    register(keys[1],'ClearSweep Orphan Verification '+identity,missing,'"'+str(missing/'uninstall.exe')+'"')
+    orphan=next(item for item in inventory() if item['key'].casefold()==keys[1].casefold())
+    backend._set_cleanup_target(orphan);backend._residuals=native('cleanup',app=orphan)['items']
+    check(any(c['kind']=='注册表' and c['canClean'] for c in backend._residuals),'owned orphan registration is identified')
+    backend.removeRegistry();check(backend._pending[0]=='remove-registry','registry removal requires its own confirmation')
+    backend.cancel();check(exists(keys[1]),'cancel preserves orphan registration')
+    backend.removeRegistry();backend.accept();wait_until(lambda:not backend.busy and not exists(keys[1]))
+    backup=Path(backend.status.split('已备份：',1)[1]);content=backup.read_text(encoding='utf-16')
+    headers=[line for line in content.splitlines() if line.startswith('[')]
+    expected='['+'HKEY_CURRENT_USER'+chr(92)+keys[1]+']'
+    check(len(headers)==1 and headers[0].casefold()==expected.casefold(),'backup is restricted to the owned registry record')
+    imported=subprocess.run([str(Path(os.environ['WINDIR'])/'System32/reg.exe'),'import',str(backup),'/reg:64'],capture_output=True,timeout=10)
+    check(imported.returncode==0 and exists(keys[1]),'exported registry backup can be restored')
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,keys[1]) as record:check(winreg.QueryValueEx(record,'DisplayName')[0]==orphan['name'],'restored registration preserves metadata')
+    check(startup_value() is None,'startup verification uses an unused name')
+    set_startup(winreg.REG_EXPAND_SZ)
+    item=next(row for row in native('startup')['items'] if row['name']==startup_name)
+    set_startup(winreg.REG_SZ)
+    try:
+        native('disable',item=item)
+    except RuntimeError:
+        check(startup_value()==(startup_command,winreg.REG_SZ),'stale startup selection cannot change value type')
+    else:
+        raise AssertionError('changed startup value should remain untouched')
+    set_startup(winreg.REG_EXPAND_SZ)
+    native('disable',item=item)
+    check(startup_value() is None,'startup registry value moves into backup')
+    disabled=next(row for row in native('startup')['items'] if row['name']==startup_name)
+    check(disabled['disabled'] and Path(disabled['record']).is_file(),'registry backup is shown as recoverable')
+    native('restore',item=disabled)
+    check(startup_value()==(startup_command,winreg.REG_EXPAND_SZ),'restore preserves raw startup command and registry value type')
+    report=dict(checks=checks,passed=len(checks),ownedFixtureOnly=True,fixtureDirectory=str(run),registryBackup=str(backup),userSoftwareModified=False)
+    (run/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=True))
+finally:
+    if startup_value() is not None:
+        assert startup_value()[0]==startup_command
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,startup_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
+            winreg.DeleteValue(record,startup_name)
+    if exists(shell_key):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,shell_key) as record:assert winreg.QueryValueEx(record,'')[0]==identity
+        if exists(shell_key+'\\command'):
+            winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,shell_key+'\\command',winreg.KEY_WOW64_64KEY)
+        winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,shell_key,winreg.KEY_WOW64_64KEY)
+    if exists(app_path_key):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,app_path_key) as record:
+            assert winreg.QueryValueEx(record,'Path')[0]==str(run)
+        winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,app_path_key,winreg.KEY_WOW64_64KEY)
+    for key in keys:
+        if exists(key):
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as record:assert winreg.QueryValueEx(record,'ClearSweepFixture')[0]==identity
+            winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,key,winreg.KEY_WOW64_64KEY)
+    if install.is_dir() and {p.name for p in install.iterdir()}=={'fixture-data.txt'}:
+        (install/'fixture-data.txt').unlink()
+        install.rmdir()

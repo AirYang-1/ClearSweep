@@ -1,0 +1,170 @@
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+from space_analysis import compare_snapshot, scan_space
+from bridge_client import invoke
+from qt_app import ask_local_model, driver_inventory
+from updates import Updates, newest_release, verify_download
+
+
+def release(tag, **changes):
+    return dict({"tag_name": tag, "draft": False, "prerelease": False,
+                 "assets": [{"name": "ClearSweep.exe", "state": "uploaded", "size": 48_822_211}]},
+                **changes)
+
+
+class UpdateTests(unittest.TestCase):
+    def test_download_verifier_matches_only_expected_file_hash(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            filename=Path(folder)/"ClearSweep.exe"
+            filename.write_bytes(b"expected build")
+            manifest=(sha256(b"expected build").hexdigest()+"  ClearSweep.exe\n").encode()
+            with patch("updates.executable_version",return_value="2.1.1"), patch("updates.urlopen") as opener:
+                response=opener.return_value.__enter__.return_value
+                response.read.return_value=manifest
+                response.geturl.return_value="https://github.com/download"
+                self.assertIn("SHA-256",verify_download(filename))
+                filename.write_bytes(b"modified")
+                with self.assertRaisesRegex(ValueError,"不一致"):
+                    verify_download(filename)
+    def test_numeric_comparison_and_fixed_official_destination(self):
+        data = release("v2.10.0", html_url="https://example.com/incorrect")
+        version, url = newest_release(data, installed="2.9.9")
+        self.assertEqual((version, url),
+                         ("2.10.0", "https://github.com/AirYang-1/ClearSweep/releases/tag/v2.10.0"))
+        for installed in ("2.10.0", "3.0.0"):
+            self.assertEqual(newest_release(data, installed=installed), ("", ""))
+
+    def test_invalid_or_unavailable_releases_do_not_offer_download(self):
+        for data in (release("v3.0.0", draft=True), release("v3.0.0", prerelease=True),
+                     release("v3.0.0", assets=[]), release("v3.0.0/../elsewhere"), []):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                newest_release(data, installed="2.0.6")
+
+    def test_download_opens_release_in_browser_only_after_selection(self):
+        updates = Updates()
+        with patch("updates.QDesktopServices.openUrl", return_value=True) as opener:
+            updates.download()
+            opener.assert_not_called()
+            updates._version, updates._url = newest_release(release("v3.0.0"))
+            updates.download()
+            self.assertEqual(opener.call_args.args[0].toString(),
+                             "https://github.com/AirYang-1/ClearSweep/releases/tag/v3.0.0")
+
+
+class MaintenanceTests(unittest.TestCase):
+    def test_driver_reader_keeps_only_store_packages_and_reports_device_association(self):
+        rows=[
+            dict(inf="oem42.inf",provider="Fixture",type="Display",file="",version="1.2",referenced=True),
+            dict(inf="shell.inf",provider="Microsoft",type="System",file="",version="1.0",referenced=False),
+        ]
+        with patch("qt_app.subprocess.run") as process:
+            process.return_value.returncode=0
+            process.return_value.stdout=json.dumps(rows)
+            items=driver_inventory()["items"]
+        self.assertEqual([row["id"] for row in items],["oem42.inf"])
+        self.assertEqual(items[0]["scope"],"已关联设备")
+
+    def test_optional_model_uses_loopback_and_reports_timeout(self):
+        with patch("qt_app.HTTPConnection") as connection:
+            client=connection.return_value
+            response=client.getresponse.return_value
+            response.status=200
+            response.read.return_value=b'{"message":{"content":"fixture answer"}}'
+            self.assertEqual(ask_local_model("fixture:1","what is this","cache"),"fixture answer")
+            connection.assert_called_once_with("127.0.0.1",11434,timeout=45)
+            self.assertEqual(client.request.call_args.args[:2],("POST","/api/chat"))
+            body=json.loads(client.request.call_args.kwargs["body"])
+            self.assertIn("cache",body["messages"][1]["content"])
+            client.getresponse.side_effect=TimeoutError()
+            with self.assertRaisesRegex(RuntimeError,"模型超时"):
+                ask_local_model("fixture:1","what is this","cache")
+
+
+class SpaceTests(unittest.TestCase):
+    def test_catalog_distinguishes_custom_comfy_model_and_chat_data(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root=Path(folder)
+            models=root/"models"
+            (models/"checkpoints").mkdir(parents=True)
+            model=models/"checkpoints"/"sample.safetensors"
+            model.write_bytes(b"test")
+            rows=invoke("cache-scan",section="models",custom=str(models))["items"]
+            match=next(row for row in rows if Path(row["path"])==model)
+            self.assertEqual(match["bytes"],4)
+            self.assertFalse(match["selected"])
+            social=root/"xwechat_files"
+            cache=social/"wxid_fixture"/"cache"/"GPUCache"
+            cache.mkdir(parents=True)
+            (cache/"sample").write_bytes(b"cache")
+            (social/"chat.db").write_bytes(b"owned fixture")
+            rows=invoke("cache-scan",section="apps",custom=str(social))["items"]
+            parent=next(row for row in rows if Path(row["path"])==social)
+            self.assertFalse(parent["canClean"])
+            self.assertTrue(any(Path(row["path"])==cache for row in rows))
+
+    def test_partial_snapshot_compares_only_observed_entries(self):
+        before=dict(entries={"known":5,"never visited":10},omitted=[],complete=True)
+        after=dict(entries={"known":8,"other":20},omitted=[],complete=False)
+        result=compare_snapshot(Path("C:/Example"),before,after)
+        self.assertEqual([(row["name"],row["size"]) for row in result],[("known","+3.0 B")])
+
+    def test_snapshot_shows_deltas_without_guessing_unread_directories(self):
+        before=dict(entries={"photo":3,"unread":10,"removed":8},omitted=["not scanned"])
+        after=dict(entries={"photo":7,"not scanned":20},omitted=["unread"])
+        result=compare_snapshot(Path("C:/Example"),before,after)
+        self.assertEqual([(row["name"],row["size"]) for row in result],[("removed","−8.0 B"),("photo","+4.0 B")])
+
+    def test_large_file_changed_since_scan_is_not_recycled(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path=Path(folder)/"fixture.bin"
+            path.write_bytes(b"original")
+            entry=scan_space(folder,Event(),lambda _:None)["files"][0]
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError,"目标文件已变化"):
+                invoke("space-recycle",path=entry["path"],bytes=entry["bytes"],modified=entry["modified"])
+            self.assertEqual(path.read_bytes(),b"changed")
+
+    def test_cache_engine_rejects_unlisted_directory(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            cache = Path(folder) / "Cache"
+            cache.mkdir()
+            item = cache / "private.bin"
+            item.write_bytes(b"owned fixture")
+            with self.assertRaisesRegex(RuntimeError, "请重新扫描"):
+                invoke("cache-recycle", paths=[str(cache)])
+            self.assertEqual(item.read_bytes(), b"owned fixture")
+
+    def test_totals_drill_down_and_read_only(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            sub = root / "中文 目录"
+            sub.mkdir()
+            small = root / "small.txt"
+            large = sub / "large.txt"
+            small.write_bytes(b"123")
+            large.write_bytes(b"45678")
+            result = scan_space(root, Event(), lambda count: None)
+            self.assertEqual(result["total"], 8)
+            self.assertEqual(result["directories"][0]["bytes"], 5)
+            self.assertEqual([entry["bytes"] for entry in result["files"]], [5, 3])
+            self.assertEqual(scan_space(sub, Event(), lambda count: None)["total"], 5)
+            self.assertEqual(large.read_bytes(), b"45678")
+            self.assertEqual(small.read_bytes(), b"123")
+
+    def test_cancelled_and_limited_results_are_explicitly_partial(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            (root / "a").write_bytes(b"a")
+            (root / "b").write_bytes(b"b")
+            stop = Event()
+            limited = scan_space(root, stop, lambda count: None, max_entries=1)
+            self.assertEqual((limited["entries"], limited["reason"]), (1, "已达扫描上限"))
+            stop.set()
+            cancelled = scan_space(root, stop, lambda count: None)
+            self.assertEqual((cancelled["entries"], cancelled["reason"]), (0, "已取消"))
