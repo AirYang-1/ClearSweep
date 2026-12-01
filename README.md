@@ -8,7 +8,7 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 
 [全部版本与更新说明](https://github.com/AirYang-1/ClearSweep/releases) · [SHA-256 校验](https://github.com/AirYang-1/ClearSweep/releases/latest/download/SHA256SUMS.txt)
 
-**[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)** · [从源码构建](docs/DEVELOPMENT.md)
+**[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)** · **[开发路线图](docs/ROADMAP.md)** · [从源码构建](docs/DEVELOPMENT.md)
 
 支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 
