@@ -108,6 +108,23 @@ namespace ClearSweep
                 && !location.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads"),StringComparison.OrdinalIgnoreCase);
         }
 
+        public static object MeasureScope(string id, string originalLocation, string version)
+        {
+            var warnings = new List<string>();
+            var installed = Inventory.Scan(warnings, true, false);
+            if (warnings.Count != 0)
+                throw new IOException("应用清单读取不完整，暂时无法核对目录归属。");
+            var target = installed.FirstOrDefault(app => app.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (target == null || target.Version != version ||
+                !String.Equals(target.Location, originalLocation, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("应用登记或安装目录已改变。刷新清单后重试。");
+            string location = Util.Full(target.Location);
+            if (!AllowedInstallLocation(location) || !Directory.Exists(location))
+                throw new IOException("应用未提供可测量的专用本机目录。");
+            bool shared = installed.Any(app => app != target && Cleanup.ReferencesPath(app, location));
+            return new { path = location, shared };
+        }
+
         internal static bool IsMissingExecutable(string file)
         {
             try

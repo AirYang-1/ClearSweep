@@ -28,6 +28,9 @@ namespace ClearSweep
         public string Date { get; set; }
         public string DateSource { get; set; }
         public bool DateEstimated { get; set; }
+        public string ReportedDate { get; set; }
+        public string RegistryUpdated { get; set; }
+        public string Website { get; set; }
         public string Location { get; set; }
         public string Command { get; set; }
         public string IconLocation { get; set; }
@@ -176,11 +179,18 @@ namespace ClearSweep
         public static void SetDate(AppEntry app,string reported,DateTime? registered)
         {
             DateTime date;
-            if(DateTime.TryParseExact((reported??"").Trim(),new[]{"yyyyMMdd","yyyy-MM-dd","yyyy/MM/dd"},CultureInfo.InvariantCulture,DateTimeStyles.None,out date)) {
-                app.Date=date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+            app.RegistryUpdated = registered.HasValue && registered.Value.Date >= new DateTime(1970, 1, 1)
+                && registered.Value.Date <= DateTime.Today
+                ? registered.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "";
+            app.ReportedDate = DateTime.TryParseExact((reported ?? "").Trim(),
+                new[] {"yyyyMMdd", "yyyy-MM-dd", "yyyy/MM/dd"}, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out date) && date.Date >= new DateTime(1970, 1, 1) && date.Date <= DateTime.Today
+                ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "";
+            if (app.ReportedDate.Length != 0) {
+                app.Date=app.ReportedDate;
                 app.DateSource="安装器登记 InstallDate";app.DateEstimated=false;
-            } else if(registered.HasValue && registered.Value.Date>=new DateTime(1970,1,1) && registered.Value.Date<=DateTime.Today) {
-                app.Date=registered.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+            } else if (app.RegistryUpdated.Length != 0) {
+                app.Date=app.RegistryUpdated;
                 app.DateSource="卸载登记更新时间（参考）";app.DateEstimated=true;
             } else {
                 app.Date="未提供";app.DateSource="未提供可用日期";app.DateEstimated=false;
@@ -190,7 +200,6 @@ namespace ClearSweep
         {
             string reported=Util.Text(key.GetValue("InstallDate"));
             SetDate(app,reported,null);
-            if(app.Date!="未提供")return;
             try {
                 long fileTime;
                 if(RegQueryInfoKey(key.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,
@@ -233,7 +242,8 @@ namespace ClearSweep
                         a.Name==app.Name && a.Publisher==app.Publisher && a.Version==app.Version &&
                         a.Location==app.Location && a.Command==app.Command && a.Category==app.Category &&
                         a.ReadOnly==app.ReadOnly && a.SizeMB==app.SizeMB && a.Date==app.Date &&
-                        a.DateSource==app.DateSource && a.DateEstimated==app.DateEstimated && a.IconLocation==app.IconLocation);
+                        a.DateSource==app.DateSource && a.DateEstimated==app.DateEstimated && a.IconLocation==app.IconLocation &&
+                        a.ReportedDate==app.ReportedDate && a.RegistryUpdated==app.RegistryUpdated && a.Website==app.Website);
                     if(shared!=null){shared.SharedUserRecord=true;continue;}
                     siblings.Add(app);
                 }
@@ -260,6 +270,7 @@ namespace ClearSweep
                                     double kb; Double.TryParse(Util.Text(key.GetValue("EstimatedSize")),out kb);
                                     var app=new AppEntry{Name=name,Publisher=Util.Text(key.GetValue("Publisher")),Version=Util.Text(key.GetValue("DisplayVersion")),SizeMB=Math.Max(0,kb/1024d),Location=Util.FilePath(Util.Text(key.GetValue("InstallLocation"))),Command=Util.Text(key.GetValue("UninstallString")),IconLocation=Util.Text(key.GetValue("DisplayIcon")),Hive=hive,View=view,Key=UninstallKey+"\\"+child};
                                     LoadDate(app,key);
+                                    app.Website = Util.Text(key.GetValue("URLInfoAbout"));
                                     app.Category=Classify(name,app.Publisher,hidden,system);
                                     app.ReadOnly=hidden||system||Util.Text(key.GetValue("NoRemove"))=="1";
                                     if(String.IsNullOrWhiteSpace(app.Publisher))app.Publisher="未知发布者"; if(String.IsNullOrWhiteSpace(app.Version))app.Version="—";

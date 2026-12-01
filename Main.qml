@@ -311,6 +311,7 @@ ApplicationWindow {
                     }
                     GlassPanel {
                         id:inspector;objectName:"appInspector";readonly property bool compact:height<550
+                        property bool moreActions:false
                         Layout.preferredWidth:win.inspectorWidth;Layout.fillHeight:true
                         ColumnLayout {
                             anchors.fill:parent;anchors.margins:inspector.compact?16:23;spacing:0
@@ -330,8 +331,11 @@ ApplicationWindow {
                                     width:detailScroll.availableWidth;spacing:inspector.compact?12:18
                                     MetaRow {label:"版本";value:backend.selected.version||"—";Layout.fillWidth:true}
                                     MetaRow {label:"估算大小";value:backend.selected.size||"—";Layout.fillWidth:true}
-                                    MetaRow {label:"安装 / 维护";value:backend.selected.dateDisplay||backend.selected.date||"—";Layout.fillWidth:true}
-                                    MetaRow {visible:!!backend.selected.dateSource;label:"日期依据";value:backend.selected.dateSource||"—";Layout.fillWidth:true}
+                                    MetaRow {visible:!!backend.selected.measurement;label:"实测逻辑大小";value:backend.selected.measurement||"";Layout.fillWidth:true}
+                                    MetaRow {label:"安装器申报日期";value:backend.selected.reportedDate||"未提供";Layout.fillWidth:true}
+                                    MetaRow {visible:!!backend.selected.registryUpdated;label:"登记更新时间";value:backend.selected.registryUpdated||"";Layout.fillWidth:true}
+                                    MetaRow {visible:!!backend.selected.firstSeen;label:backend.selected.firstCatalog?"首次入库":"首次发现";value:backend.selected.firstSeen||"";Layout.fillWidth:true}
+                                    MetaRow {visible:!!backend.selected.versionChanged;label:"观察到版本变化";value:backend.selected.versionChanged||"";Layout.fillWidth:true}
                                     MetaRow {label:"登记来源";value:backend.selected.sharedUserRecord?"用户共享登记":backend.selected.view==="Registry32"?"32 位注册表":backend.selected.view==="Registry64"?"64 位注册表":backend.selected.view==="Appx"?"当前用户 Appx":"—";Layout.fillWidth:true}
                                     Rule {Layout.fillWidth:true;Layout.topMargin:8;Layout.bottomMargin:4}
                                     SmallText {text:appearance.localized("安装位置", appearance.language)}
@@ -340,6 +344,34 @@ ApplicationWindow {
                                         Text {id:locationText;x:11;y:11;width:parent.width-22;text:backend.selected.location||"软件未提供安装位置";color:win.muted;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText;wrapMode:Text.WrapAnywhere;maximumLineCount:4;elide:Text.ElideMiddle}
                                         HoverHandler {id:locationHover}
                                         DarkTip {visible:locationHover.hovered&&!!backend.selected.location;text:backend.selected.location||""}
+                                    }
+                                    GlassButton {
+                                        objectName:"measureAppAction";visible:!!backend.selected.location&&backend.selected.category!=="store"
+                                        text:backend.selected.measurement?"重新计算目录大小":"计算目录大小"
+                                        iconName:"disk";alignLeft:true;quiet:true;Layout.fillWidth:true;implicitHeight:35
+                                        enabled:!backend.busy;onClicked:backend.measureApp()
+                                    }
+                                    GlassButton {
+                                        objectName:"moreAppActions";visible:!!backend.selected.id
+                                        text:inspector.moreActions?"收起更多操作":"更多操作"
+                                        iconName:"layers";alignLeft:true;quiet:true;Layout.fillWidth:true;implicitHeight:35
+                                        onClicked:inspector.moreActions=!inspector.moreActions
+                                    }
+                                    GlassButton {
+                                        visible:inspector.moreActions&&!!backend.selected.registryLocation
+                                        text:"定位注册表";iconName:"list";alignLeft:true;quiet:true
+                                        Layout.fillWidth:true;implicitHeight:35;onClicked:backend.openRegistry()
+                                    }
+                                    GlassButton {
+                                        visible:inspector.moreActions&&!!backend.selected.productWebsite
+                                        text:"打开登记中的产品网站";iconName:"link";alignLeft:true;quiet:true
+                                        Layout.fillWidth:true;implicitHeight:35;onClicked:backend.openProductWebsite()
+                                        DarkTip {visible:parent.hovered;text:backend.selected.productWebsite||""}
+                                    }
+                                    GlassButton {
+                                        visible:inspector.moreActions&&!!backend.selected.name
+                                        text:"按名称搜索";iconName:"search";alignLeft:true;quiet:true
+                                        Layout.fillWidth:true;implicitHeight:35;onClicked:backend.searchProduct()
                                     }
                                 }
                             }

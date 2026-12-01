@@ -67,6 +67,7 @@ internal static class InventoryVerification
         var dated=new AppEntry();
         Inventory.SetDate(dated,"20240102",DateTime.Today);
         Check(dated.Date=="2024-01-02"&&!dated.DateEstimated,"reported date takes precedence over registry write");
+        Check(dated.ReportedDate=="2024-01-02"&&dated.RegistryUpdated==DateTime.Today.ToString("yyyy-MM-dd"),"reported date and registry write are both available");
         Inventory.SetDate(dated,"2024-02-03",null);
         Check(dated.Date=="2024-02-03"&&!dated.DateEstimated,"ISO installer date supported");
         Inventory.SetDate(dated,"2024/02/03",null);

@@ -28,7 +28,7 @@ namespace ClearSweep
             }return file;
         }
         static object Pack(AppEntry a) {
-            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=SaveIcon(a),ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
+            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=SaveIcon(a),ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
         }
         static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings)
         {
@@ -55,6 +55,8 @@ namespace ClearSweep
                     if(warnings.Count==0)try { Maintenance.Remember(apps); }
                     catch(Exception e) { Console.Error.WriteLine("Install history: "+e.Message); }
                     data=new {apps=apps.Select(a=>Pack(a)).ToArray(),warnings=warnings.ToArray()};
+                } else if(action=="app-size-scope") {
+                    data = Maintenance.MeasureScope(S(input, "id"), S(input, "location"), S(input, "version"));
                 } else if(action=="shell-review") {
                     bool icon=S(input,"mode")=="icons";
                     var findings=ShellReview.Scan(icon,warnings).ToArray();

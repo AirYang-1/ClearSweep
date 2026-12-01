@@ -10,6 +10,8 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 
 **[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)** · **[开发路线图](docs/ROADMAP.md)** · [从源码构建](docs/DEVELOPMENT.md)
 
+主分支正在开发 v2.2.0。最新版下载为 v2.1.2，使用时可参阅 [该版本的功能说明](https://github.com/AirYang-1/ClearSweep/blob/v2.1.2-source/docs/USER_GUIDE.md)。
+
 支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 
 下载 EXE 后双击运行，无需安装 Python、Qt SDK，也不需要把源码放在旁边。首次打开会出现 Windows 管理员权限提示。

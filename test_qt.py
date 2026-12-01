@@ -6,12 +6,61 @@ import uuid
 import subprocess
 import csv
 import tempfile
-from qt_app import Backend, native
+from qt_app import Backend, native, observe_inventory, product_url, registry_location
 
 
 def entry(identity, category, name, size=0, days=0):
     return dict(id=identity, category=category, name=name, publisher="Example",
                 sizeMB=size, date=(date.today()-timedelta(days=days)).isoformat())
+
+
+class InventoryDetailsTests(unittest.TestCase):
+    def test_first_catalog_is_distinct_from_a_later_new_app_and_version_change(self):
+        old = dict(entry("LocalMachine/Registry64/Example", "apps", "Example"), date="未提供", version="1")
+        new = dict(entry("CurrentUser/Registry64/Example", "apps", "Example"), date="未提供", version="1")
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            directory = Path(directory)
+            today = date.today()
+            previous = today - timedelta(days=190)
+            first = observe_inventory({"apps": [dict(old)]}, directory, previous)["apps"][0]
+            self.assertTrue(first["firstCatalog"])
+            second = observe_inventory({"apps": [dict(old), dict(new)]}, directory, today)["apps"]
+            self.assertEqual(second[0]["firstSeen"], previous.isoformat())
+            self.assertFalse(second[1]["firstCatalog"])
+            backend = Backend()
+            backend._all = second
+            backend.setCategory(3)
+            self.assertEqual([app["id"] for app in backend.apps], [new["id"]])
+            updated = observe_inventory({"apps": [dict(old, version="2"), dict(new)]}, directory, today)["apps"]
+            self.assertEqual(updated[0]["versionChanged"], today.isoformat())
+            self.assertEqual(updated[0]["firstSeen"], previous.isoformat())
+
+    def test_incomplete_inventory_does_not_replace_a_timeline(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            directory = Path(directory)
+            scan = {"warnings": ["读取受限"], "apps": []}
+            self.assertIs(observe_inventory(scan, directory), scan)
+            self.assertFalse((directory / "InventoryTimeline.json").exists())
+
+    def test_registry_navigation_respects_view_and_product_urls_have_web_schemes(self):
+        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Example"
+        app = dict(hive="LocalMachine", view="Registry32", key=key)
+        self.assertEqual(registry_location(app), r"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Example")
+        self.assertEqual(registry_location(dict(app, hive="CurrentUser")), "HKEY_CURRENT_USER\\" + key)
+        self.assertEqual(registry_location(dict(app, key="Software\\Other")), "")
+        self.assertFalse(product_url("https://example.com/product").isEmpty())
+        for invalid in ("file:///C:/test.exe", "https://some-site@example.com", "https:///missing-host"):
+            self.assertTrue(product_url(invalid).isEmpty(), invalid)
+
+    def test_measured_directory_keeps_shared_scope_and_skipped_count(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            (Path(directory) / "fixture.bin").write_bytes(b"clear")
+            with patch("qt_app.invoke", return_value={"path": directory, "shared": True}) as scope:
+                measured = native("app-size", id="fixture", location=directory, version="1")
+            scope.assert_called_once_with("app-size-scope", id="fixture", location=directory, version="1")
+            self.assertEqual(measured["total"], 5)
+            self.assertTrue(measured["shared"])
+            self.assertEqual(measured["skipped"], 0)
 
 
 class FilterTests(unittest.TestCase):
@@ -212,7 +261,7 @@ class NativeBridgeTests(unittest.TestCase):
         root=Path(__file__).parent
         result=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'VerifyInventory.ps1')],capture_output=True,text=True,errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)
         self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
-        self.assertEqual(result.stdout.count('PASS:'),47)
+        self.assertEqual(result.stdout.count('PASS:'),48)
 
     def test_inventory_icons_and_categories(self):
         data=native("inventory")

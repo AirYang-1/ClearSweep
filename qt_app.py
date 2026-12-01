@@ -18,11 +18,13 @@ import re
 import subprocess
 import sys
 import traceback
+import winreg
 from datetime import date, timedelta
+from threading import Event
 import xml.etree.ElementTree as ET
 IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
 
-from PySide6.QtCore import QIODevice, QObject, Property, QRunnable, QSaveFile, QThreadPool, QTimer, QUrl, Signal, Slot, Qt
+from PySide6.QtCore import QIODevice, QLockFile, QObject, Property, QRunnable, QSaveFile, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
 IMPORT_CHECKPOINTS['qtCoreReady']=perf_counter()
 from PySide6.QtGui import QDesktopServices, QFont, QIcon, QGuiApplication
 IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
@@ -33,7 +35,7 @@ from bridge_client import invoke
 from appearance import Appearance
 from app_meta import VERSION
 from updates import Updates, verify_download
-from space_analysis import SpaceAnalysis
+from space_analysis import SpaceAnalysis, scan_space, size_text
 IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -149,8 +151,89 @@ def ask_local_model(model, question, context):
         connection.close()
 
 
+def observe_inventory(result, data_dir=None, today=None):
+    if result.get("warnings"):
+        return result
+    directory = data_dir or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep"
+    current = today or date.today()
+    observed = current.isoformat()
+    path = directory / "InventoryTimeline.json"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(path) + ".lock")
+        if not lock.tryLock(250):
+            raise OSError("另一实例正在保存清单记录")
+        try:
+            try:
+                records = json.loads(path.read_text(encoding="utf-8"))["records"]
+                initial = False
+                if not isinstance(records, dict):
+                    raise ValueError("清单记录格式无效")
+            except FileNotFoundError:
+                records, initial = {}, True
+            cutoff = (current - timedelta(days=180)).isoformat()
+            observed_apps = []
+            for app in result["apps"]:
+                key = app["id"].casefold()
+                record = records.get(key)
+                if record is None:
+                    record = dict(firstSeen=observed, initial=initial, versionChanged="", version="")
+                version = app.get("version", "")
+                if version not in ("", "—"):
+                    if record["version"] and record["version"] != version:
+                        record["versionChanged"] = observed
+                    record["version"] = version
+                record["lastSeen"] = observed
+                records[key] = record
+                observed_apps.append((app, dict(firstSeen=record["firstSeen"], firstCatalog=record["initial"],
+                                                versionChanged=record["versionChanged"])))
+            records = {key: value for key, value in records.items() if value["lastSeen"] >= cutoff}
+            payload = json.dumps({"records": records}, ensure_ascii=False).encode("utf-8")
+            output = QSaveFile(str(path))
+            if not output.open(QIODevice.WriteOnly):
+                raise OSError(output.errorString())
+            if output.write(payload) != len(payload) or not output.commit():
+                raise OSError(output.errorString())
+            for app, fields in observed_apps:
+                app.update(fields)
+        finally:
+            lock.unlock()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        result["timelineWarning"] = "本次未能保存清单时间记录：" + str(error)
+    return result
+
+
+def activity_date(app, today):
+    dates = (app.get("date", ""), app.get("registryUpdated", ""),
+             app.get("versionChanged", ""), "" if app.get("firstCatalog") else app.get("firstSeen", ""))
+    return max((day for day in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day or "") and day <= today),
+               default="")
+
+
+def product_url(value):
+    url = QUrl((value or "").strip(), QUrl.StrictMode)
+    return url if url.isValid() and url.scheme() in ("https", "http") and url.host() and not url.userInfo() else QUrl()
+
+
+def registry_location(app):
+    roots = {"LocalMachine": "HKEY_LOCAL_MACHINE", "CurrentUser": "HKEY_CURRENT_USER"}
+    root = roots.get(app.get("hive"))
+    key = app.get("key", "")
+    if not root or not key.casefold().startswith("software\\microsoft\\windows\\currentversion\\uninstall\\"):
+        return ""
+    if root == "HKEY_LOCAL_MACHINE" and app.get("view") == "Registry32":
+        key = "SOFTWARE\\WOW6432Node" + key[len("SOFTWARE"):]
+    return root + "\\" + key
+
+
 def native(action: str, **payload):
     if action == 'store': return store_inventory()
+    if action == "inventory":
+        return observe_inventory(invoke(action, **payload))
+    if action == "app-size":
+        scope = invoke("app-size-scope", **payload)
+        result = scan_space(scope["path"], Event(), lambda _: None)
+        return {**scope, "total": result["total"], "skipped": result["skipped"], "reason": result["reason"]}
     if action == "drivers": return driver_inventory()
     if action == "export-driver": return export_driver(**payload)
     if action == "verify-download": return verify_download(**payload)
@@ -208,6 +291,7 @@ class Backend(QObject):
         self._store_loaded = False
         self._startup_loaded = False
         self._selected = {}
+        self._app_measurements = {}
         self._target = {}
         self._startup_index = -1
         self._query = ""
@@ -384,7 +468,14 @@ class Backend(QObject):
     @Property(int, notify=changed)
     def maintenanceMode(self): return self._maintenance_mode
     @Property("QVariantMap", notify=changed)
-    def selected(self): return self._selected
+    def selected(self):
+        if not self._selected:
+            return {}
+        app = self._selected
+        key = tuple(app.get(name, "") for name in ("id", "location", "version"))
+        return {**app, "measurement": self._app_measurements.get(key, ""),
+                "productWebsite": product_url(app.get("website", "")).toString(),
+                "registryLocation": registry_location(app)}
     @Property("QVariantMap", notify=changed)
     def startupSelected(self):
         return self._startup[self._startup_index] if 0 <= self._startup_index < len(self._startup) else {}
@@ -400,7 +491,7 @@ class Backend(QObject):
     def visibleCount(self): return len(self._filtered)
     @Property(str, notify=changed)
     def dateHint(self):
-        return '近 30 天安装 / 维护 · * 为登记更新参考' if self._category == 3 else '* 为登记更新参考日期' if any(a.get('dateEstimated') for a in self._filtered) else ''
+        return '近 30 天安装、维护或新发现 · * 为登记更新参考' if self._category == 3 else '* 为登记更新参考日期' if any(a.get('dateEstimated') for a in self._filtered) else ''
     @Property(str, notify=changed)
     def totalSize(self): return size_label(sum(a.get("sizeMB", 0) for a in self._category_records()))
     @Property(int, notify=changed)
@@ -411,7 +502,8 @@ class Backend(QObject):
     def categoryItems(self):
         recent=(date.today()-timedelta(days=30)).isoformat()
         counts={key:sum(a.get('category')==key for a in self._all) for key in ('apps','components','hidden','system')}
-        counts['recent']=sum(a.get('category')=='apps' and recent<=a.get('date','')<=date.today().isoformat() for a in self._all)
+        today = date.today().isoformat()
+        counts['recent']=sum(a.get('category')=='apps' and recent<=activity_date(a,today) for a in self._all)
         counts['store']=len(self._store) if self._store_loaded else -1
         return [dict(label=label,category=index,icon=icon,count=counts[key]) for label,index,icon,key in [
             ('应用程序',0,'apps','apps'),('驱动与运行库',5,'chip','components'),('系统组件',1,'layers','system'),
@@ -438,9 +530,11 @@ class Backend(QObject):
 
     def _category_records(self):
         recent = (date.today() - timedelta(days=30)).isoformat()
+        today = date.today().isoformat()
         source = self._store if self._category == 4 else self._all
         category = ['apps', 'system', 'hidden', 'recent', 'store', 'components'][self._category]
-        return [a for a in source if category == 'store' or a.get('category') == category or (category == 'recent' and a.get('category') == 'apps' and a['date'] != '未提供' and recent <= a['date'] <= date.today().isoformat())]
+        return [a for a in source if category == 'store' or a.get('category') == category
+                or (category == 'recent' and a.get('category') == 'apps' and recent <= activity_date(a, today))]
 
     def _context_status(self):
         if self._page == 4:
@@ -457,6 +551,7 @@ class Backend(QObject):
     def _filter(self):
         q = self._query.casefold()
         records = self._category_records()
+        today = date.today().isoformat()
         groups = {}
         for a in records:
             groups.setdefault(a['name'].casefold(), []).append(a)
@@ -472,13 +567,20 @@ class Backend(QObject):
                         parts.append(f'同名登记 {index}/{len(group)}')
                 a['listSubtitle'] = ' · '.join(parts)
                 a['dateDisplay'] = a['date'] + (' *' if a.get('dateEstimated') else '')
+                if self._category == 3:
+                    latest = activity_date(a, today)
+                    if latest and (a['date'] == '未提供' or latest > a['date']):
+                        a['dateDisplay'] = latest + (' *' if latest == a.get("registryUpdated") else '')
                 date_info = f"日期：{a['date']}" + (f" · {a['dateSource']}" if a.get('dateSource') else '')
                 a['listTooltip'] = '\n'.join(filter(None, [a['name'], f'版本：{version}', date_info, a.get('location'), a.get('source'), a.get('view')]))
         self._filtered = [a for a in records if not q or q in a["name"].casefold() or q in a["publisher"].casefold()]
-        keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(), lambda a: a["date"] if a['date'] != '未提供' else '']
+        keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(),
+                lambda a: activity_date(a, today) if self._category == 3 else a["date"] if a['date'] != '未提供' else '']
         self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
         if self._selected.get('id') not in {a['id'] for a in self._filtered}:
             self._selected = self._filtered[0] if self._filtered else {}
+        else:
+            self._selected = next(a for a in self._filtered if a['id'] == self._selected['id'])
         if not self._busy:
             self._status = self._context_status()
         self.appsChanged.emit()
@@ -557,6 +659,8 @@ class Backend(QObject):
             self._status = "正在核对历史安装记录和 App Paths…"
         if action == "drivers":
             self._status = "正在读取第三方驱动和设备关联…"
+        if action == "app-size":
+            self._status = "正在核对安装目录并统计文件大小…"
         self.changed.emit()
         job = Job(action, payload)
         self._jobs.append(job)
@@ -592,7 +696,18 @@ class Backend(QObject):
             self._filter()
             warn = len(data.get("warnings", []))
             self._status = self._context_status() + (f" · {warn} 项读取受限" if warn else "")
+            if data.get("timelineWarning"):
+                self._status += " · " + data["timelineWarning"]
             self.loaded.emit()
+        elif action == "app-size":
+            if finished:
+                key = tuple(finished.payload[name] for name in ("id", "location", "version"))
+                detail = "共享目录" if data["shared"] else "登记安装目录"
+                if data["reason"] or data["skipped"]:
+                    detail += " · 部分统计"
+                label = size_text(data["total"]) + " · " + detail
+                self._app_measurements[key] = label
+                self._status = "目录逻辑大小：" + label
         elif action == 'store':
             self._store = data['apps']
             self._store_loaded = True
@@ -755,11 +870,64 @@ class Backend(QObject):
     @Slot()
     def openFolder(self):
         location = self._selected.get("location", "")
-        if location and Path(location).is_dir():
-            os.startfile(location)
-        else:
+        try:
+            if location and Path(location).is_dir():
+                os.startfile(location)
+                return
             self._status = "此应用没有提供可用的安装位置"
+        except OSError as error:
+            self._status = "无法打开安装目录：" + str(error)
+        self.changed.emit()
+
+    @Slot()
+    def measureApp(self):
+        app = self._selected
+        if not self._busy and app.get("id") and app.get("location") and app.get("category") != "store":
+            self._submit("app-size", id=app["id"], location=app["location"], version=app["version"])
+
+    @Slot()
+    def openProductWebsite(self):
+        url = product_url(self._selected.get("website", ""))
+        if not url.isEmpty() and not QDesktopServices.openUrl(url):
+            self._status = "无法打开产品网站"
             self.changed.emit()
+
+    @Slot()
+    def searchProduct(self):
+        if not self._selected:
+            return
+        name = self._selected["name"]
+        publisher = self._selected.get("publisher", "")
+        url = QUrl("https://www.bing.com/search")
+        query = QUrlQuery()
+        query.addQueryItem("q", (name + " " + publisher).strip())
+        url.setQuery(query)
+        if not QDesktopServices.openUrl(url):
+            self._status = "无法打开网页搜索"
+            self.changed.emit()
+
+    @Slot()
+    def openRegistry(self):
+        location = registry_location(self._selected)
+        if not location:
+            return
+        QGuiApplication.clipboard().setText(location)
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit",
+                                    0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as key:
+                try:
+                    previous = str(winreg.QueryValueEx(key, "LastKey")[0])
+                except FileNotFoundError:
+                    previous = ""
+                prefix = previous.split("\\", 1)[0] if "\\" in previous else "Computer"
+                if prefix.startswith("HKEY_"):
+                    prefix = "Computer"
+                winreg.SetValueEx(key, "LastKey", 0, winreg.REG_SZ, prefix + "\\" + location)
+            subprocess.Popen([str(Path(os.environ["WINDIR"]) / "regedit.exe"), "/m"])
+            self._status = "已打开注册表编辑器，并复制登记路径"
+        except OSError:
+            self._status = "已复制登记路径，可粘贴到注册表编辑器地址栏"
+        self.changed.emit()
 
     @Slot()
     def scan(self):
@@ -961,10 +1129,14 @@ class Backend(QObject):
         try:
             stream = io.StringIO(newline="")
             writer = csv.writer(stream)
-            writer.writerow(["应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据"])
+            writer.writerow(["应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据",
+                             "安装器申报日期", "登记更新时间", "首次发现", "发现类型", "最后一次观察到的版本变化"])
             for app in self._filtered:
                 keys = ("name", "publisher", "version", "size", "date", "location", "command", "source")
                 values = [app.get(key, "") for key in keys] + [app.get("dateSource", "未提供")]
+                values += [app.get("reportedDate", ""), app.get("registryUpdated", ""), app.get("firstSeen", ""),
+                           ("首次入库" if app.get("firstCatalog") else "新发现") if app.get("firstSeen") else "",
+                           app.get("versionChanged", "")]
                 writer.writerow(["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@"))
                                  else value for value in values])
             data = stream.getvalue().encode("utf-8-sig")
