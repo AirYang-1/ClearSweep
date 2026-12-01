@@ -10,6 +10,7 @@
 !/BuildFixtures.ps1
 !/VerifyInventory.ps1
 !/qt_app.py
+!/operations.py
 !/appearance.py
 !/app_meta.py
 !/bridge_client.py

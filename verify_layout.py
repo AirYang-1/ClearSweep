@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import ctypes
 
-from PySide6.QtCore import QPointF, Qt, QUrl
+from PySide6.QtCore import QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QFont
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickItem
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from qt_app import Backend
 from appearance import Appearance
+from operations import OperationJournal
 
 
 def visual_items(root):
@@ -61,6 +62,10 @@ def main():
     backend._startup=[dict(name="Fixture Startup",command="Not executed",manage=True,disabled=False,scope="当前用户",state="已注册")]
     backend._residuals=[dict(kind="文件夹",path=fixture["location"],evidence="只用于布局检查",canClean=True,selected=True,size="1.2 MB",bytes=1234567)]
     backend._target=fixture
+    backend._journal = OperationJournal(Path(sys.argv[1]) / "history-fixtures")
+    sample = backend._journal.start("recycle", {"paths": [fixture["location"]]}, fixture, "")
+    backend._journal.complete(sample, {"message": "回收完成", "items": [
+        {"path": fixture["location"], "recycledPath": "fixture-receipt"}]}, "")
     engine=QQmlApplicationEngine();engine.rootContext().setContextProperty("backend",backend);engine.rootContext().setContextProperty('appearance',appearance)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent/"Main.qml")))
     assert engine.rootObjects(), "QML failed to load"
@@ -72,13 +77,30 @@ def main():
     results=[]
     for width,height in [(1380,860),(1120,700)]:
         window.setWidth(width);window.setHeight(height)
-        for page in range(5):
+        for page in range(6):
             backend.navigate(page)
             if page==2:backend.selectStartup(0)
             for _ in range(4):app.processEvents()
             assert window.grabWindow().save(str(output/f'layout-{width}-page-{page}.png'))
             buttons=inspect_buttons(window)
             assert buttons, "No visible action buttons"
+            if page == 5:
+                history = next(item for item in visual_items(window.contentItem())
+                               if item.objectName() == "operationHistoryPage")
+                search = history.findChild(QObject, "historySearch")
+                export = history.findChild(QObject, "historyExportAction")
+                assert export.property("enabled"), "Selected history record cannot be exported"
+                search.setProperty("text", "no matching record")
+                app.processEvents()
+                assert not export.property("enabled"), "History export still targets a hidden record"
+                search.setProperty("text", "")
+                app.processEvents()
+                assert export.property("enabled"), "Clearing the filter did not restore export"
+                history.setProperty("recovery", True)
+                for _ in range(4): app.processEvents()
+                assert history.property("recovery") and backend.selectedHistory["state"] == "完成"
+                assert window.grabWindow().save(str(output / f"layout-{width}-recovery.png"))
+                buttons += inspect_buttons(window)
             if page==0:
                 items=list(visual_items(window.contentItem()))
                 tabs=[i for i in items if i.objectName().startswith('categoryTab')]

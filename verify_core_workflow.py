@@ -4,6 +4,7 @@ from datetime import datetime
 import json,os,shutil,subprocess,time,uuid,winreg
 from PySide6.QtCore import QCoreApplication
 from qt_app import Backend,native
+from operations import OperationJournal
 from space_analysis import scan_space
 from threading import Event
 
@@ -21,6 +22,7 @@ startup_name='ClearSweep.E2E.'+identity
 startup_command='"'+str(run/'helper.exe')+'"'
 checks=[]
 app=QCoreApplication([]);backend=Backend();errors=[];backend.operationFailed.connect(lambda title,message:errors.append(message))
+backend._journal = OperationJournal(run / 'Operations')
 def check(condition,name):
     assert condition,name
     checks.append(name)
@@ -74,6 +76,13 @@ try:
     backend.toggleResidual(folder,True);backend.recycle();backend.cancel();check(install.exists(),'cancel keeps selected residue')
     backend.recycle();backend.accept();wait_until(lambda:not backend.busy and not install.exists())
     check(not install.exists(),'confirmed residue enters Recycle Bin')
+    entries, skipped = backend._journal.list_entries()
+    recovered, uninstalled = entries
+    check(skipped == 0 and uninstalled['action'] == 'uninstall' and recovered['action'] == 'recycle'
+          and recovered['group'] == uninstalled['id'], 'uninstall history links the actual recycle result')
+    check(recovered['state'] == '完成' and len(recovered['items']) == 1
+          and recovered['items'][0]['path'] == str(install) and recovered['items'][0]['backup'],
+          'native recycle receipt is available in recovery history')
     restore=subprocess.run([str(run/'helper.exe'),'--restore',str(run)],capture_output=True,text=True,timeout=15)
     check(restore.returncode==0 and (install/'fixture-data.txt').read_text()==identity,'recover original directory and bytes from Recycle Bin: '+restore.stderr)
     backend.showMaintenance(True)

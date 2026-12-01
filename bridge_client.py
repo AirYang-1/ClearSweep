@@ -32,6 +32,10 @@ def invoke(action,**payload):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
     if action=='uninstall' and (not isinstance(data,dict) or type(data.get('exitCode')) is not int or type(data.get('canReview')) is not bool):
         raise RuntimeError(label+'失败，未能确认卸载结果；未启动残留清理。')
-    if action in ('recycle','remove-registry','disable','restore','cache-recycle','remove-reference','space-recycle','shell-change') and not isinstance(data,str):
+    if action == 'recycle' and payload.get('receipts'):
+        if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not isinstance(data.get('error'),str) or not isinstance(data.get('message'),str) or not all(
+            isinstance(item,dict) and all(isinstance(item.get(key),str) for key in ('path','recycledPath')) for item in data['items']):
+            raise RuntimeError(label+'失败，回收操作结果不完整。请在回收站核对。')
+    elif action in ('recycle','remove-registry','disable','restore','cache-recycle','remove-reference','space-recycle','shell-change') and not isinstance(data,str):
         raise RuntimeError(label+'失败，操作结果不完整。')
     return data

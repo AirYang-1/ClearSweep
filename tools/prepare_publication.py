@@ -20,7 +20,7 @@ PUBLIC_FILES = (
     "THIRD_PARTY_NOTICES.md", "SHA256SUMS.txt", "ThirdPartyNotices.txt",
     "docs/DEVELOPMENT.md", "docs/ROADMAP.md", "docs/USER_GUIDE.md",
     "requirements-qt.txt", "BuildQt.ps1", "BuildFixtures.ps1", "VerifyInventory.ps1",
-    "qt_app.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
+    "qt_app.py", "operations.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
     "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ShellRecycle.cs",
     "UninstallWatch.cs", "CacheReview.cs", "Maintenance.cs", "ShellReview.cs",
     "Main.qml", "ClearSweepQt.spec", "make_icon.py", "make_splash.py", "make_version.py",
@@ -34,7 +34,7 @@ PUBLIC_FILES = (
     "fixtures/InventoryVerification.cs", "fixtures/RecycleVerification.cs",
     "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/DarkTip.qml",
     "ui/FilePickerDialog.qml", "ui/GlassButton.qml", "ui/GlassPanel.qml", "ui/GlassSlider.qml",
-    "ui/GlassSwitch.qml", "ui/Glow.qml", "ui/LineIcon.qml", "ui/MaintenancePage.qml",
+    "ui/GlassSwitch.qml", "ui/Glow.qml", "ui/HistoryPage.qml", "ui/LineIcon.qml", "ui/MaintenancePage.qml",
     "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml",
     *LICENSE_FILES,
 )

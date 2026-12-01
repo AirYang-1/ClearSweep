@@ -95,11 +95,11 @@ ApplicationWindow {
                 id:mainNav;x:17;y:win.height<760?83:111;width:parent.width-34;spacing:win.height<760?5:9
                 Repeater {
                     model:[{label:"软件管理",icon:"apps",page:0},{label:"残留审阅",icon:"layers",page:1},{label:"启动管理",icon:"power",page:2},{label:"空间分析",icon:"disk",page:4}]
-                    delegate:GlassButton {required property var modelData;objectName:"navPage"+modelData.page;text:modelData.label;iconName:modelData.icon;selected:backend.page===modelData.page;quiet:!selected;alignLeft:true;Layout.fillWidth:true;implicitHeight:win.height<760?36:45;onClicked:backend.navigate(modelData.page)}
+                    delegate:GlassButton {required property var modelData;objectName:"navPage"+modelData.page;text:modelData.label;iconName:modelData.icon;selected:backend.page===modelData.page||(backend.page===5&&modelData.page===0);quiet:!selected;alignLeft:true;Layout.fillWidth:true;implicitHeight:win.height<760?36:45;onClicked:backend.navigate(modelData.page)}
                 }
             }
             Rectangle {
-                x:7;y:(win.height<760?92:125)+(backend.page===4?3:backend.page)*(win.height<760?41:54);width:3;height:18;radius:2;visible:backend.page!==3;color:win.accent
+                x:7;y:(win.height<760?92:125)+(backend.page===5?0:backend.page===4?3:backend.page)*(win.height<760?41:54);width:3;height:18;radius:2;visible:backend.page!==3;color:win.accent
                 Behavior on y {NumberAnimation {duration:appearance.animationsEnabled?280:0;easing.type:Easing.OutCubic}}
                 Glow {anchors.centerIn:parent;width:40;height:40;opacity:appearance.glowStrength*.9}
             }
@@ -214,7 +214,7 @@ ApplicationWindow {
             id:workspace;x:win.sideWidth+25;y:14;width:parent.width-x-24;height:parent.height-y-36
             RowLayout {
                 id:commandbar;x:0;y:0;width:parent.width-118;height:51;spacing:15
-                SmallText {visible:win.width>=1100||backend.page!==0;text:appearance.localized("工作空间  /  ", appearance.language)+["软件管理","残留审阅","启动管理","外观设置","空间分析"][backend.page];Layout.preferredWidth:170;color:"#C7BFCE"}
+                SmallText {visible:win.width>=1100||backend.page!==0;text:appearance.localized("工作空间  /  ", appearance.language)+["软件管理","残留审阅","启动管理","外观设置","空间分析","卸载历史"][backend.page];Layout.preferredWidth:170;color:"#C7BFCE"}
                 Item {Layout.fillWidth:true}
                 TextField {
                     id:searchBox;objectName:"appSearch";visible:backend.page===0
@@ -228,6 +228,9 @@ ApplicationWindow {
                 }
                 Item {Layout.fillWidth:true;Layout.maximumWidth:10}
                 GlassButton {objectName:"exportAction";visible:backend.page===0;iconName:"export";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.export();DarkTip {visible:parent.hovered;text:appearance.localized("导出当前筛选清单", appearance.language)}}
+                GlassButton {objectName:"exportHtmlAction";visible:backend.page===0;iconName:"file";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.exportAppsHtml();DarkTip {visible:parent.hovered;text:"导出应用清单 HTML"}}
+                GlassButton {objectName:"historyAction";visible:backend.page===0;iconName:"clock";text:win.width>=1250?"卸载历史":"";quiet:true;onClicked:backend.navigate(5);DarkTip {visible:parent.hovered;text:"卸载历史与恢复中心"}}
+                GlassButton {visible:backend.page===5;text:"返回软件管理";iconName:"apps";quiet:true;onClicked:backend.navigate(0)}
                 GlassButton {visible:backend.page!==3;iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
             }
             Rule {y:63;width:parent.width}
@@ -511,6 +514,11 @@ ApplicationWindow {
                         Component {id:diskSection;SpaceAnalysisPage {analysis:backend.space}}
                         Component {id:cacheSection;CacheReviewPage {}}
                     }
+                }
+                Loader {
+                    anchors.fill: parent
+                    active: backend.page === 5
+                    sourceComponent: HistoryPage {}
                 }
             }
         }

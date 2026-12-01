@@ -103,7 +103,7 @@ namespace ClearSweep
                         if(!present||exitCode!=0)break;
                         System.Threading.Thread.Sleep(500);
                     }
-                    bool canReview=(exitCode==0||exitCode==3010)&&(!present||Cleanup.IsOrphan(app));
+                    bool canReview=exitCode==0&&(!present||Cleanup.IsOrphan(app));
                     data=new{exitCode=exitCode,recordPresent=present,canReview=canReview,name=app.Name,previousPaths=previousPaths};
                 } else if(action=="recycle") {
                     var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
@@ -113,7 +113,20 @@ namespace ClearSweep
                     var candidates=Cleanup.Scan(app,all).Where(c=>c.CanClean&&c.Kind=="文件夹"&&selected.Contains(c.Path,StringComparer.OrdinalIgnoreCase)).ToArray();
                     if(candidates.Length!=selected.Distinct(StringComparer.OrdinalIgnoreCase).Count())throw new IOException("路径状态已改变，请重新扫描。");
                     foreach(var c in candidates)c.Selected=true;
-                    Cleanup.Recycle(app,all,candidates);data="已移入回收站。";
+                    if (input.ContainsKey("receipts") && input["receipts"] is bool && (bool)input["receipts"]) {
+                        var receipts = new List<object>();
+                        string error = "";
+                        try {
+                            Cleanup.Recycle(app, all, candidates,
+                                (path, recycledPath) => receipts.Add(new {path, recycledPath}));
+                        } catch (IOException e) {
+                            error = e.Message;
+                        }
+                        data = new {items = receipts.ToArray(), message = "已移入回收站。", error};
+                    } else {
+                        Cleanup.Recycle(app, all, candidates);
+                        data = "已移入回收站。";
+                    }
                 } else if(action=="remove-registry") {
                     var app=App((Dictionary<string,object>)input["app"]);if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");data="已备份："+Cleanup.RemoveOrphan(app);
                 } else if(action=="disable"||action=="restore") {

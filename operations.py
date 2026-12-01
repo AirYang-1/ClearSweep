@@ -1,0 +1,114 @@
+"""Local operation records and export formatting for the history page."""
+from datetime import datetime
+from html import escape
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+from PySide6.QtCore import QIODevice, QSaveFile
+
+
+TRACKED = {
+    "uninstall": "卸载软件",
+    "recycle": "回收残留",
+    "remove-registry": "移除孤立登记",
+    "disable": "禁用启动入口",
+    "restore": "恢复启动入口",
+}
+
+
+def write_atomic(path, data):
+    file = QSaveFile(str(path))
+    if not file.open(QIODevice.WriteOnly):
+        raise OSError(file.errorString())
+    if file.write(data) != len(data) or not file.commit():
+        raise OSError(file.errorString())
+
+
+class OperationJournal:
+    def __init__(self, directory=None):
+        self.root = directory or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "Operations"
+
+    def _save(self, record):
+        self.root.mkdir(parents=True, exist_ok=True)
+        write_atomic(self.root / (record["id"] + ".json"),
+                     json.dumps(record, ensure_ascii=False).encode("utf-8"))
+
+    def start(self, action, payload, target, related):
+        time = datetime.now().astimezone()
+        identity = time.strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid4().hex
+        record = {
+            "id": identity, "group": related or identity, "action": action, "label": TRACKED[action],
+            "time": time.isoformat(timespec="seconds"), "state": "待核对",
+            "app": target.get("name") or "未命名目标", "version": target.get("version") or "",
+            "source": target.get("source") or "", "location": target.get("location") or target.get("path") or "",
+            "items": [], "requested": payload.get("paths", []),
+            "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
+        }
+        self._save(record)
+        return record
+
+    def complete(self, record, data, error):
+        result = data if isinstance(data, dict) else {}
+        state, message = ("失败", error) if error else ("完成", str(data or "操作已完成。"))
+        attachments = []
+        action = record["action"]
+        if action == "uninstall" and not error:
+            code = result.get("exitCode")
+            state = {1602: "已取消", 3010: "待重启", 1641: "待重启"}.get(
+                code, "完成" if result.get("canReview") else "待核对" if code == 0 else "失败")
+            message = f"原卸载器退出代码 {code}。卸载登记" + ("仍存在。" if result.get("recordPresent") else "已不存在。")
+        elif action == "recycle":
+            for item in result.get("items", []):
+                attachments.append(dict(kind="回收站", path=item["path"], backup=item["recycledPath"]))
+            if error and attachments:
+                state = "部分完成"
+            message = error or result.get("message", message)
+        elif action == "remove-registry" and not error:
+            prefix = "已备份："
+            if message.startswith(prefix):
+                attachments.append(dict(kind="注册表备份", path=record["source"], backup=message[len(prefix):]))
+        elif action == "disable" and not error:
+            attachments.append(dict(kind="启动项备份", path=record["location"], backup=""))
+        record = {**record, "state": state, "message": message, "items": attachments}
+        self._save(record)
+        return record
+
+    def list_entries(self):
+        records = []
+        skipped = 0
+        for path in sorted(self.root.glob("*.json"), reverse=True):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(record, dict) or not (
+                    record.get("id") == path.stem and all(isinstance(record.get(field), str) for field in
+                        ("group", "app", "action", "label", "time", "state", "message", "version", "source", "location"))
+                    and isinstance(record.get("items"), list)
+                    and isinstance(record.get("requested"), list)
+                    and all(isinstance(item, dict) and all(isinstance(item.get(key), str)
+                            for key in ("kind", "path", "backup")) for item in record["items"])
+                    and all(isinstance(item, str) for item in record["requested"])
+                ):
+                    raise ValueError("记录格式无效")
+                records.append(record)
+            except (OSError, ValueError):
+                skipped += 1
+            if len(records) >= 250:
+                break
+        return records, skipped
+
+
+def html_table(title, headings, rows):
+    def cells(tag, row):
+        return "<tr>" + "".join(f"<{tag}>{escape(str(value))}</{tag}>" for value in row) + "</tr>"
+
+    return ('<!doctype html><html lang="zh"><meta charset="utf-8">'
+            + f'<title>{escape(title)}</title>'
+            + "<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#202332}"
+              "table{border-collapse:collapse;width:100%;table-layout:fixed}"
+              "td,th{padding:.7rem .5rem;border-bottom:1px solid #d9ddea;text-align:left;"
+              "overflow-wrap:anywhere;white-space:pre-wrap;vertical-align:top}"
+              "th{background:#edf0fa}</style>"
+            + f"<h1>{escape(title)}</h1><table><thead>{cells('th', headings)}</thead><tbody>"
+            + "".join(cells("td", row) for row in rows) + "</tbody></table></html>").encode("utf-8")

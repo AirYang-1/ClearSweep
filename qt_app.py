@@ -34,8 +34,9 @@ from file_dialogs import FilePicker
 from bridge_client import invoke
 from appearance import Appearance
 from app_meta import VERSION
+from operations import OperationJournal, TRACKED, html_table, write_atomic
 from updates import Updates, verify_download
-from space_analysis import SpaceAnalysis, scan_space, size_text
+from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -292,6 +293,10 @@ class Backend(QObject):
         self._startup_loaded = False
         self._selected = {}
         self._app_measurements = {}
+        self._journal = OperationJournal()
+        self._history, self._selected_history = [], ""
+        self._history_warning = ""
+        self._cleanup_group = ""
         self._target = {}
         self._startup_index = -1
         self._query = ""
@@ -510,6 +515,18 @@ class Backend(QObject):
             ('隐藏项目',2,'eye','hidden'),('最近安装',3,'clock','recent'),('商店应用',4,'store','store')]]
     @Property(int, notify=changed)
     def page(self): return self._page
+
+    @Property("QVariantList", notify=changed)
+    def history(self):
+        return self._history
+
+    @Property("QVariantMap", notify=changed)
+    def selectedHistory(self):
+        return next((row for row in self._history if row["id"] == self._selected_history), {})
+
+    @Property(str, notify=changed)
+    def historyWarning(self):
+        return self._history_warning
     @Property(bool, notify=changed)
     def busy(self): return self._busy
     @Property(str, notify=changed)
@@ -537,6 +554,8 @@ class Backend(QObject):
                 or (category == 'recent' and a.get('category') == 'apps' and recent <= activity_date(a, today))]
 
     def _context_status(self):
+        if self._page == 5:
+            return f"卸载历史 · 显示最近 {len(self._history)} 条操作"
         if self._page == 4:
             return "空间分析 · 按文件大小统计"
         if self._page == 3:
@@ -619,7 +638,9 @@ class Backend(QObject):
 
     @Slot(int)
     def navigate(self, page):
-        self._page = max(0, min(4, page))
+        self._page = max(0, min(5, page))
+        if self._page == 5:
+            self._load_history()
         if not self._busy:
             self._status = self._context_status()
         self.changed.emit()
@@ -628,6 +649,9 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        if self._page == 5:
+            self.navigate(5)
+            return
         if self._page == 1 and self._maintenance_view:
             self.scanMaintenance()
             return
@@ -648,6 +672,20 @@ class Backend(QObject):
 
     def _submit(self, action, **payload):
         if self._busy: return
+        record = None
+        if action in TRACKED:
+            target = payload.get("app") or payload.get("item") or self._target
+            related = self._cleanup_group if action in ("recycle", "remove-registry") else ""
+            try:
+                record = self._journal.start(action, payload, target, related)
+            except OSError as error:
+                self._last_error = str(error)
+                self._status = "无法保存操作记录，未开始执行。"
+                self.operationFailed.emit(self._status, self._last_error)
+                self.changed.emit()
+                return
+            if action == "recycle":
+                payload["receipts"] = True
         self._busy = True
         if action == 'uninstall':
             self._uninstall_target = dict(payload['app'])
@@ -663,6 +701,7 @@ class Backend(QObject):
             self._status = "正在核对安装目录并统计文件大小…"
         self.changed.emit()
         job = Job(action, payload)
+        job.record = record
         self._jobs.append(job)
         job.signals.done.connect(self._completed)
         QThreadPool.globalInstance().start(job)
@@ -674,6 +713,16 @@ class Backend(QObject):
             self._jobs.remove(finished)
             finished.signals.deleteLater()
         self._busy = False
+        if action == "recycle" and isinstance(data, dict):
+            error = error or data["error"]
+        record = getattr(finished, "record", None)
+        if record:
+            try:
+                self._journal.complete(record, data, error)
+            except OSError as failure:
+                self._history_warning = "本次结果未写入历史，请核对实际状态：" + str(failure)
+            if self._page == 5:
+                self._load_history()
         if error:
             self._post_uninstall_stage = None
             self._last_error=error
@@ -766,20 +815,28 @@ class Backend(QObject):
             self.cachesChanged.emit()
             self._status = str(data)
         elif action == 'uninstall':
-            if data.get('canReview'):
+            code = data.get('exitCode')
+            if code == 0 and data.get('canReview'):
                 if data.get("previousPaths"):
                     self._uninstall_target["previousPaths"] = data["previousPaths"]
                 self._set_cleanup_target(self._uninstall_target)
+                self._cleanup_group = record["id"] if record else ""
                 self._post_uninstall_stage = 'scanning'
                 self._submit('cleanup', app=self._target)
                 return
-            code=data.get('exitCode')
-            if code not in (0,1602,3010):
+            if code not in (0,1602,1641,3010):
                 self._last_error=f"{self._uninstall_target.get('name','此软件')}\n\n卸载程序返回错误代码：{code}\n\n未启动残留清理。请查看原卸载器的提示。"
                 self.operationFailed.emit('卸载未完成',self._last_error)
-            self._status = '卸载已取消，未启动清理。' if code == 1602 else '卸载程序提示需要重启；可重启后再审阅残留。' if code == 3010 else f'卸载程序返回错误代码 {code}，未启动清理。' if code != 0 else '卸载程序已结束，但尚未确认软件移除。可稍后刷新清单；未自动清理。'
+            if code in (1641, 3010):
+                self._status = '卸载程序提示需要重启。请重启后再核对清单和审阅残留。'
+            elif code == 1602:
+                self._status = '卸载已取消，未启动清理。'
+            elif code == 0:
+                self._status = '卸载程序已结束，但尚未确认软件移除。可稍后刷新清单。'
+            else:
+                self._status = f'卸载程序返回错误代码 {code}，未启动清理。'
         else:
-            self._status = str(data)
+            self._status = data["message"] if action == "recycle" and isinstance(data,dict) else str(data)
         self.changed.emit()
         if action == 'cleanup' and self._post_uninstall_stage == 'scanning':
             self._post_uninstall_stage = 'refreshing'
@@ -939,6 +996,7 @@ class Backend(QObject):
 
     def _set_cleanup_target(self, target):
         self._target = dict(target)
+        self._cleanup_group = ""
         self._maintenance_view = False
         self._residuals = []
         self._residuals_scanned = False
@@ -1125,26 +1183,120 @@ class Backend(QObject):
             self._picker.request("save", "导出应用清单", self._export_csv,
                                  extension=".csv", filename="ClearSweep-apps.csv")
 
+    def _load_history(self):
+        try:
+            self._history, skipped = self._journal.list_entries()
+        except OSError as error:
+            self._history_warning = "无法读取操作历史：" + str(error)
+            return
+        if skipped:
+            self._history_warning = f"有 {skipped} 条记录无法读取，已保留原文件。"
+        if not any(row["id"] == self._selected_history for row in self._history):
+            self._selected_history = self._history[0]["id"] if self._history else ""
+
+    @Slot(str)
+    def selectHistory(self, identity):
+        if any(row["id"] == identity for row in self._history):
+            self._selected_history = identity
+            self.changed.emit()
+
+    def _open_recovery_location(self, target):
+        try:
+            subprocess.Popen([str(Path(os.environ["WINDIR"]) / "explorer.exe"), target])
+        except OSError as error:
+            self.information.emit("无法打开恢复位置", str(error))
+
+    @Slot()
+    def openRecycleBin(self):
+        self._open_recovery_location("shell:RecycleBinFolder")
+
+    @Slot()
+    def openRegistryBackups(self):
+        root = self._journal.root.parent / "Backups"
+        if root.is_dir() and not linked(root.lstat()):
+            self._open_recovery_location(str(root))
+        else:
+            self.information.emit("注册表备份", "当前用户没有可打开的备份目录。")
+
+    @Slot(int)
+    def openRecoveryItem(self, index):
+        items = self.selectedHistory.get("items", [])
+        if not 0 <= index < len(items):
+            return
+        item = items[index]
+        if item["kind"] == "回收站":
+            QGuiApplication.clipboard().setText(item["path"])
+            self.openRecycleBin()
+        elif item["kind"] == "启动项备份":
+            self.navigate(2)
+        elif item["kind"] == "注册表备份":
+            backup = Path(item["backup"])
+            root = self._journal.root.parent / "Backups"
+            try:
+                if backup.parent != root or backup.suffix.casefold() != ".reg" or linked(root.lstat()):
+                    raise ValueError("备份位置与 ClearSweep 的备份目录不匹配。")
+                if not backup.is_file() or linked(backup.lstat()):
+                    raise ValueError("找不到普通的备份文件。")
+            except (OSError, ValueError) as error:
+                self.information.emit("无法定位备份", str(error))
+                return
+            self._open_recovery_location("/select," + str(backup))
+
+    @Slot(bool)
+    def exportHistory(self, show_paths):
+        selected = self.selectedHistory
+        if self._busy or not selected:
+            return
+        related = [row for row in self._history if row["group"] == selected["group"]]
+        rows = []
+        for row in reversed(related):
+            detail = row["message"] if show_paths else "路径和诊断详情已隐藏"
+            if show_paths:
+                detail = "\n".join(filter(None, [detail, row["source"], row["location"],
+                    *row["requested"], *[item["kind"] + " · " + item["path"] + " · " + item["backup"]
+                                         for item in row["items"]]]))
+            rows.append((row["id"], row["time"], row["app"], row["label"], row["state"], detail))
+        self._choose_html("卸载结果报告", "ClearSweep-report.html",
+                          ("操作编号", "时间", "目标", "操作", "结果", "详情"), rows)
+
+    @Slot()
+    def exportAppsHtml(self):
+        if not self._busy:
+            rows = [(app["name"], app["publisher"], app.get("version", ""), app.get("size", ""),
+                     app.get("dateDisplay", app["date"]), app.get("dateSource", ""))
+                    for app in self._filtered]
+            self._choose_html("应用清单", "ClearSweep-apps.html",
+                              ("应用", "发布者", "版本", "估算大小", "日期", "日期依据"), rows)
+
+    def _choose_html(self, title, filename, headings, rows):
+        def save(path):
+            try:
+                write_atomic(path, html_table(title, headings, rows))
+                self._status = "已导出 " + title
+            except OSError as error:
+                self._status = str(error)
+                self.operationFailed.emit("导出未完成", self._status)
+            self.changed.emit()
+        self._picker.request("save", "导出" + title, save, extension=".html", filename=filename)
+
     def _export_csv(self, file):
         try:
             stream = io.StringIO(newline="")
             writer = csv.writer(stream)
             writer.writerow(["应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据",
-                             "安装器申报日期", "登记更新时间", "首次发现", "发现类型", "最后一次观察到的版本变化"])
+                             "安装器申报日期", "登记更新时间", "首次发现", "发现类型", "最后一次观察到的版本变化", "条目状态"])
             for app in self._filtered:
                 keys = ("name", "publisher", "version", "size", "date", "location", "command", "source")
                 values = [app.get(key, "") for key in keys] + [app.get("dateSource", "未提供")]
                 values += [app.get("reportedDate", ""), app.get("registryUpdated", ""), app.get("firstSeen", ""),
                            ("首次入库" if app.get("firstCatalog") else "新发现") if app.get("firstSeen") else "",
-                           app.get("versionChanged", "")]
+                           app.get("versionChanged", ""),
+                           "商店应用" if app.get("category") == "store" else "受保护" if app.get("readOnly")
+                           else "可调用原卸载器" if app.get("command") else "无卸载命令"]
                 writer.writerow(["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@"))
                                  else value for value in values])
             data = stream.getvalue().encode("utf-8-sig")
-            output = QSaveFile(file)
-            if not output.open(QIODevice.WriteOnly):
-                raise OSError(output.errorString())
-            if output.write(data) != len(data) or not output.commit():
-                raise OSError(output.errorString())
+            write_atomic(file, data)
             self._status = f"已导出 {len(self._filtered)} 个应用"
         except Exception as error: self._status = str(error)
         self.changed.emit()

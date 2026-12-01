@@ -7,11 +7,45 @@ import subprocess
 import csv
 import tempfile
 from qt_app import Backend, native, observe_inventory, product_url, registry_location
+from operations import OperationJournal, html_table
 
 
 def entry(identity, category, name, size=0, days=0):
     return dict(id=identity, category=category, name=name, publisher="Example",
                 sizeMB=size, date=(date.today()-timedelta(days=days)).isoformat())
+
+
+class OperationJournalTests(unittest.TestCase):
+    def test_interruption_and_partial_results_keep_the_uninstall_group(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            journal = OperationJournal(Path(directory))
+            uninstall = journal.start("uninstall", {}, {"name": "示例"}, "")
+            self.assertEqual(journal.list_entries()[0][0]["state"], "待核对")
+            result = journal.complete(uninstall, dict(exitCode=3010, canReview=True, recordPresent=False), "")
+            self.assertEqual(result["state"], "待重启")
+            cleanup = journal.start("recycle", {"paths": ["a", "b"]}, {"name": "示例"}, uninstall["id"])
+            journal.complete(cleanup, dict(items=[dict(path="a", recycledPath="receipt")]), "b 占用")
+            rows, skipped = journal.list_entries()
+            self.assertEqual(skipped, 0)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({row["group"] for row in rows}, {uninstall["id"]})
+            partial = next(row for row in rows if row["action"] == "recycle")
+            self.assertEqual(partial["state"], "部分完成")
+            self.assertEqual(partial["items"][0]["path"], "a")
+            self.assertEqual(partial["requested"], ["a", "b"])
+
+    def test_html_report_escapes_record_content(self):
+        content = html_table("记录", ("应用",), [("<script>alert(1)</script>",)]).decode("utf-8")
+        self.assertNotIn("<script>", content)
+        self.assertIn("&lt;script&gt;", content)
+
+    def test_backup_location_cannot_open_arbitrary_history_file(self):
+        backend = Backend()
+        backend._history = [dict(id="fixture", items=[dict(kind="注册表备份", path="source", backup=r"C:\Windows\system.ini")])]
+        backend._selected_history = "fixture"
+        with patch.object(backend, "_open_recovery_location") as launch:
+            backend.openRecoveryItem(0)
+        launch.assert_not_called()
 
 
 class InventoryDetailsTests(unittest.TestCase):
@@ -342,6 +376,15 @@ class UninstallFlowTests(unittest.TestCase):
                 self.backend._completed('uninstall',{'exitCode':code,'canReview':False},'')
                 submit.assert_not_called()
                 self.assertIsNone(self.backend._pending)
+
+
+    def test_restart_result_defers_residual_review(self):
+        for code in (1641, 3010):
+            with self.subTest(code=code), patch.object(self.backend, '_submit') as submit:
+                self.backend._completed('uninstall', {'exitCode': code, 'canReview': True}, '')
+                submit.assert_not_called()
+                self.assertIsNone(self.backend._pending)
+                self.assertIn('重启', self.backend.status)
 
 
 class OperationErrorTests(unittest.TestCase):

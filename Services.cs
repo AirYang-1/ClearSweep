@@ -470,7 +470,8 @@ namespace ClearSweep
                 Evidence="卸载记录中的安装路径和卸载程序均已不存在",Risk="单项确认，先备份再移除",CanClean=inventoryComplete&&confirmedGone});
             return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
         }
-        public static void Recycle(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen)
+        public static void Recycle(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen,
+            Action<string,string> onRecycled = null)
         {
             chosen=chosen.Where(c=>c.Selected&&c.CanClean&&c.Kind=="文件夹").ToArray();
             if(!chosen.Any())return;
@@ -483,7 +484,11 @@ namespace ClearSweep
             int completed=0;
             foreach(var path in paths) {
                 if(paths.Any(other=>other!=path&&Util.Under(path,other)))continue;
-                try {ShellRecycle.Move(path);completed++;}
+                try {
+                    string recycled = ShellRecycle.Move(path);
+                    completed++;
+                    if (onRecycled != null) onRecycled(path, recycled);
+                }
                 catch(Exception e){throw new IOException("移入回收站未完成。\n路径："+path+"\n"+e.Message+"\n本次已完成 "+completed+" 个目录，已完成项可从回收站恢复。",e);}
             }
         }
