@@ -34,7 +34,7 @@ from file_dialogs import FilePicker
 from bridge_client import invoke
 from appearance import Appearance
 from app_meta import VERSION
-from operations import OperationJournal, TRACKED, html_table, write_atomic
+from operations import BACKUP_ID, FILE_BACKUP_KIND, OperationJournal, TRACKED, html_table, write_atomic
 from updates import Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 IMPORTS_READY = perf_counter()
@@ -540,7 +540,10 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
-        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'disable':'备份并禁用', 'restore':'恢复入口'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置'}.get(action, '确认执行')
+    @Property(bool, notify=changed)
+    def confirmCanBackup(self):
+        return bool(self._pending and self._pending[0] == 'recycle')
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -675,7 +678,7 @@ class Backend(QObject):
         record = None
         if action in TRACKED:
             target = payload.get("app") or payload.get("item") or self._target
-            related = self._cleanup_group if action in ("recycle", "remove-registry") else ""
+            related = payload.pop("related", self._cleanup_group if action in ("recycle", "remove-registry") else "")
             try:
                 record = self._journal.start(action, payload, target, related)
             except OSError as error:
@@ -686,6 +689,8 @@ class Backend(QObject):
                 return
             if action == "recycle":
                 payload["receipts"] = True
+                if "fileBatch" in record:
+                    payload["fileBatch"] = record["fileBatch"]
         self._busy = True
         if action == 'uninstall':
             self._uninstall_target = dict(payload['app'])
@@ -699,6 +704,10 @@ class Backend(QObject):
             self._status = "正在读取第三方驱动和设备关联…"
         if action == "app-size":
             self._status = "正在核对安装目录并统计文件大小…"
+        if "fileBatch" in payload:
+            self._status = "正在复制和校验独立备份，校验成功后才会回收…"
+        if action == "restore-files":
+            self._status = "正在检查备份和原路径，随后恢复所选目录…"
         self.changed.emit()
         job = Job(action, payload)
         job.record = record
@@ -727,7 +736,7 @@ class Backend(QObject):
             self._post_uninstall_stage = None
             self._last_error=error
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
-            title={'recycle':'移入回收站未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败'}.get(action,'操作未完成')
+            title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败'}.get(action,'操作未完成')
             if action == "cache-recycle":
                 self._caches = []
                 self._caches_scanned = False
@@ -837,6 +846,8 @@ class Backend(QObject):
                 self._status = f'卸载程序返回错误代码 {code}，未启动清理。'
         else:
             self._status = data["message"] if action == "recycle" and isinstance(data,dict) else str(data)
+        if action == "restore-files":
+            self.information.emit("目录恢复完成", self._status)
         self.changed.emit()
         if action == 'cleanup' and self._post_uninstall_stage == 'scanning':
             self._post_uninstall_stage = 'refreshing'
@@ -886,6 +897,12 @@ class Backend(QObject):
             self.changed.emit()
             return
         if pending: self._submit(pending[0], **pending[1])
+
+    @Slot()
+    def acceptWithBackup(self):
+        if self.confirmCanBackup:
+            self._pending[1]["backupFiles"] = True
+            self.accept()
 
     @Slot()
     def cancel(self):
@@ -1158,7 +1175,8 @@ class Backend(QObject):
         paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] != "注册表"]
         if paths:
             self._confirm("recycle", "将选中目录移入回收站？",
-                          f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths),
+                          f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths)
+                          + "\n\n选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。",
                           paths=paths, **self._cleanup_payload())
 
     @Slot()
@@ -1220,7 +1238,8 @@ class Backend(QObject):
 
     @Slot(int)
     def openRecoveryItem(self, index):
-        items = self.selectedHistory.get("items", [])
+        selected = self.selectedHistory
+        items = selected.get("items", [])
         if not 0 <= index < len(items):
             return
         item = items[index]
@@ -1229,6 +1248,17 @@ class Backend(QObject):
             self.openRecycleBin()
         elif item["kind"] == "启动项备份":
             self.navigate(2)
+        elif item["kind"] == FILE_BACKUP_KIND:
+            batch, identity = selected.get("fileBatch"), item.get("backupId")
+            if not (isinstance(batch, str) and BACKUP_ID.fullmatch(batch) and selected["id"].endswith("-" + batch)
+                    and isinstance(identity, str) and BACKUP_ID.fullmatch(identity)
+                    and item["path"].casefold() in {path.casefold() for path in selected["requested"]}):
+                self.information.emit("无法定位文件备份", "备份编号或原路径与所选操作不匹配。")
+                return
+            self._confirm("restore-files", "将备份恢复到原位置？",
+                          "将核验备份内容和当前账户。原位置存在同名项目时会停止。\n\n" + item["path"],
+                          batch=batch, backupId=identity, path=item["path"], related=selected["group"],
+                          paths=[item["path"]], item={"name": selected["app"], "path": item["path"]})
         elif item["kind"] == "注册表备份":
             backup = Path(item["backup"])
             root = self._journal.root.parent / "Backups"

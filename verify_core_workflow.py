@@ -22,7 +22,9 @@ startup_name='ClearSweep.E2E.'+identity
 startup_command='"'+str(run/'helper.exe')+'"'
 checks=[]
 app=QCoreApplication([]);backend=Backend();errors=[];backend.operationFailed.connect(lambda title,message:errors.append(message))
-backend._journal = OperationJournal(run / 'Operations')
+backup_root = Path(os.environ['LOCALAPPDATA']) / 'ClearSweep' / 'FileBackups'
+backend._journal = OperationJournal(run / 'Operations', backup_root)
+file_backup = None
 def check(condition,name):
     assert condition,name
     checks.append(name)
@@ -74,17 +76,66 @@ try:
     check(all(not candidate['selected'] for candidate in backend._residuals),'residuals are unselected by default')
     backend.recycle();check(backend._pending is None and install.exists(),'unselected residue is not processed')
     backend.toggleResidual(folder,True);backend.recycle();backend.cancel();check(install.exists(),'cancel keeps selected residue')
-    backend.recycle();backend.accept();wait_until(lambda:not backend.busy and not install.exists())
+    failed_batch = uuid.uuid4().hex
+    with (install/'fixture-data.txt').open('r+b'):
+        failed = native('recycle', receipts=True, fileBatch=failed_batch, paths=[str(install)], **backend._cleanup_payload())
+    check('尚未开始回收' in failed['error'] and not failed['items'] and not failed['backups']
+          and (install/'fixture-data.txt').read_text() == identity, 'unreadable backup source stops recycle and preserves originals')
+    failed_folder = backup_root / failed_batch
+    if failed_folder.is_dir() and not failed_folder.is_junction() and not failed_folder.is_symlink() and not any(failed_folder.iterdir()):
+        failed_folder.rmdir()
+    backend.recycle();backend.acceptWithBackup();wait_until(lambda:not backend.busy and not install.exists())
     check(not install.exists(),'confirmed residue enters Recycle Bin')
     entries, skipped = backend._journal.list_entries()
     recovered, uninstalled = entries
     check(skipped == 0 and uninstalled['action'] == 'uninstall' and recovered['action'] == 'recycle'
           and recovered['group'] == uninstalled['id'], 'uninstall history links the actual recycle result')
-    check(recovered['state'] == '完成' and len(recovered['items']) == 1
+    check(recovered['state'] == '完成' and len(recovered['items']) == 2
           and recovered['items'][0]['path'] == str(install) and recovered['items'][0]['backup'],
           'native recycle receipt is available in recovery history')
+    snapshot = recovered['items'][1]
+    file_backup = backup_root / recovered['fileBatch'] / snapshot['backupId']
+    saved = file_backup / 'files' / 'fixture-data.txt'
+    check(snapshot['kind'] == '独立文件备份' and Path(snapshot['backup']) == file_backup
+          and saved.read_text() == identity, 'verified independent copy is available beside recycle receipt')
     restore=subprocess.run([str(run/'helper.exe'),'--restore',str(run)],capture_output=True,text=True,timeout=15)
     check(restore.returncode==0 and (install/'fixture-data.txt').read_text()==identity,'recover original directory and bytes from Recycle Bin: '+restore.stderr)
+    restore_payload = dict(batch=recovered['fileBatch'], backupId=snapshot['backupId'], path=str(install))
+    try:
+        native('restore-files', **restore_payload)
+    except RuntimeError as error:
+        check('同名' in str(error) and (install/'fixture-data.txt').read_text() == identity,
+              'original directory collision preserves both copies')
+    else:
+        raise AssertionError('Existing original path must block restore')
+    (install/'fixture-data.txt').unlink()
+    install.rmdir()
+    for changed, reason in ((dict(restore_payload, backupId=uuid.uuid4().hex), '已不存在'),
+                            (dict(restore_payload, path=str(run/'different-target')), '不匹配')):
+        try:
+            native('restore-files', **changed)
+        except RuntimeError as error:
+            check(reason in str(error) and not Path(changed['path']).exists(),
+                  'restore rejects a missing backup or mismatched destination: ' + reason)
+        else:
+            raise AssertionError('Only an existing backup bound to its original destination can be restored')
+    with saved.open('r+b') as file:
+        file.write(b'!')
+    try:
+        native('restore-files', **restore_payload)
+    except RuntimeError as error:
+        check('校验失败' in str(error) and not install.exists(), 'damaged backup cannot publish a restored directory')
+    else:
+        raise AssertionError('Damaged backup must block restore')
+    saved.write_text(identity, encoding='ascii')
+    backend.navigate(5);backend.selectHistory(recovered['id']);backend.openRecoveryItem(1)
+    check(backend._pending and backend._pending[0] == 'restore-files' and not install.exists(),
+          'restore requires a separate confirmation')
+    backend.cancel();check(not install.exists(), 'cancel keeps original destination unchanged')
+    backend.openRecoveryItem(1);backend.accept();wait_until(lambda:not backend.busy and install.exists())
+    check((install/'fixture-data.txt').read_text() == identity and saved.read_text() == identity,
+          'independent restore after Recycle Bin removal preserves bytes and backup')
+    check(backend._journal.list_entries()[0][0]['group'] == uninstalled['id'], 'restoration is logged in the same operation group')
     backend.showMaintenance(True)
     backend.scanMaintenance()
     wait_until(lambda:not backend.busy)
@@ -185,6 +236,17 @@ try:
     report=dict(checks=checks,passed=len(checks),ownedFixtureOnly=True,fixtureDirectory=str(run),registryBackup=str(backup),userSoftwareModified=False)
     (run/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=True))
 finally:
+    if file_backup is not None:
+        payload = file_backup / 'files'
+        meta = file_backup / 'snapshot.json'
+        if (not any(p.is_symlink() or p.is_junction() for p in (backup_root, file_backup.parent, file_backup, payload))
+                and meta.is_file() and not meta.is_symlink() and json.loads(meta.read_text(encoding='utf-8'))['path'] == str(install)
+                and {p.name for p in payload.iterdir()} == {'fixture-data.txt'}):
+            (payload/'fixture-data.txt').unlink()
+            payload.rmdir()
+            meta.unlink()
+            file_backup.rmdir()
+            file_backup.parent.rmdir()
     if startup_value() is not None:
         assert startup_value()[0]==startup_command
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,startup_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:

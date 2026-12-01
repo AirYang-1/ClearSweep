@@ -115,18 +115,37 @@ namespace ClearSweep
                     foreach(var c in candidates)c.Selected=true;
                     if (input.ContainsKey("receipts") && input["receipts"] is bool && (bool)input["receipts"]) {
                         var receipts = new List<object>();
+                        var backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        string batch = S(input,"fileBatch");
                         string error = "";
                         try {
+                            if (batch.Length != 0) {
+                                try {
+                                    foreach (var path in Cleanup.ConfirmRecyclePaths(app, all, candidates))
+                                        backups.Add(path, FileBackups.Create(batch, path));
+                                } catch (Exception e) {
+                                    throw new IOException("独立备份未完成，尚未开始回收。\n" + e.Message, e);
+                                }
+                                all = Inventory.Scan(warnings,true,false);
+                                if (warnings.Count > 0) throw new IOException("备份已保留；重新核对软件清单失败，尚未开始回收。");
+                                app = CleanupTarget(input,all,warnings);
+                            }
+                            Action<string> verify = batch.Length == 0 ? (Action<string>)null :
+                                path => FileBackups.VerifyOriginal(batch, backups[path], path);
                             Cleanup.Recycle(app, all, candidates,
-                                (path, recycledPath) => receipts.Add(new {path, recycledPath}));
-                        } catch (IOException e) {
+                                (path, recycledPath) => receipts.Add(new {path, recycledPath}), verify);
+                        } catch (Exception e) {
                             error = e.Message;
                         }
-                        data = new {items = receipts.ToArray(), message = "已移入回收站。", error};
+                        data = new {items = receipts.ToArray(), backups = backups.Select(pair=>new {path=pair.Key, backupId=pair.Value}).ToArray(),
+                            message = batch.Length == 0 ? "已移入回收站。" : "已保存独立备份并移入回收站。", error};
                     } else {
                         Cleanup.Recycle(app, all, candidates);
                         data = "已移入回收站。";
                     }
+                } else if(action=="restore-files") {
+                    FileBackups.Restore(S(input,"batch"), S(input,"backupId"), S(input,"path"));
+                    data="已将目录恢复到原位置。独立备份已保留。";
                 } else if(action=="remove-registry") {
                     var app=App((Dictionary<string,object>)input["app"]);if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");data="已备份："+Cleanup.RemoveOrphan(app);
                 } else if(action=="disable"||action=="restore") {

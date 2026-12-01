@@ -11,6 +11,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtQuickControls2 import QQuickStyle
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from qt_app import Backend
@@ -63,9 +64,10 @@ def main():
     backend._residuals=[dict(kind="文件夹",path=fixture["location"],evidence="只用于布局检查",canClean=True,selected=True,size="1.2 MB",bytes=1234567)]
     backend._target=fixture
     backend._journal = OperationJournal(Path(sys.argv[1]) / "history-fixtures")
-    sample = backend._journal.start("recycle", {"paths": [fixture["location"]]}, fixture, "")
+    sample = backend._journal.start("recycle", {"paths": [fixture["location"]], "backupFiles": True}, fixture, "")
     backend._journal.complete(sample, {"message": "回收完成", "items": [
-        {"path": fixture["location"], "recycledPath": "fixture-receipt"}]}, "")
+        {"path": fixture["location"], "recycledPath": "fixture-receipt"}],
+        "backups": [{"path": fixture["location"], "backupId": "a" * 32}]}, "")
     engine=QQmlApplicationEngine();engine.rootContext().setContextProperty("backend",backend);engine.rootContext().setContextProperty('appearance',appearance)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent/"Main.qml")))
     assert engine.rootObjects(), "QML failed to load"
@@ -101,6 +103,17 @@ def main():
                 assert history.property("recovery") and backend.selectedHistory["state"] == "完成"
                 assert window.grabWindow().save(str(output / f"layout-{width}-recovery.png"))
                 buttons += inspect_buttons(window)
+                restore = next(item for item in visual_items(history) if item.objectName() == "restoreFileBackupAction")
+                assert restore.isVisible()
+                point = restore.mapToScene(QPointF(restore.width()/2, restore.height()/2)).toPoint()
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+                app.processEvents()
+                dialog = window.findChild(QObject, "confirmationDialog")
+                assert dialog.property("visible") and backend._pending[0] == "restore-files"
+                assert fixture["location"] in dialog.property("message")
+                QTest.keyClick(window, Qt.Key_Escape)
+                app.processEvents()
+                assert not backend._pending
             if page==0:
                 items=list(visual_items(window.contentItem()))
                 tabs=[i for i in items if i.objectName().startswith('categoryTab')]

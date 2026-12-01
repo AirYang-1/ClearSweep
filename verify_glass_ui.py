@@ -180,6 +180,13 @@ def main():
     backend.residualsChanged.emit();click('navPage1')
     assert backend.cleanCount==0
     click('residualCheckbox');assert backend.cleanCount==1
+    click('recycleResidualAction')
+    assert find('confirmBackupAndRecycle').isVisible() and backend.confirmCanBackup
+    assert backend._residuals[0]['path'] in dialog.property('message')
+    click('confirmCancel');assert not backend._pending and not operations
+    click('recycleResidualAction');click('confirmBackupAndRecycle')
+    action, payload = operations.pop()
+    assert action == 'recycle' and payload['backupFiles'] and payload['paths'] == [backend._residuals[0]['path']]
     click('residualCheckbox');assert backend.cleanCount==0
     window.grabWindow().save(str(output/'residual-review.png'))
     click('maintenanceTab')

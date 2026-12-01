@@ -20,6 +20,7 @@
 !/Bridge.cs
 !/Services.cs
 !/ShellRecycle.cs
+!/FileBackups.cs
 !/UninstallWatch.cs
 !/CacheReview.cs
 !/Maintenance.cs

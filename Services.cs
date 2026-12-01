@@ -470,21 +470,27 @@ namespace ClearSweep
                 Evidence="卸载记录中的安装路径和卸载程序均已不存在",Risk="单项确认，先备份再移除",CanClean=inventoryComplete&&confirmedGone});
             return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
         }
-        public static void Recycle(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen,
-            Action<string,string> onRecycled = null)
+        internal static string[] ConfirmRecyclePaths(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen)
         {
             chosen=chosen.Where(c=>c.Selected&&c.CanClean&&c.Kind=="文件夹").ToArray();
-            if(!chosen.Any())return;
+            if(!chosen.Any())return new string[0];
             var fresh=Scan(app,all);
             foreach(var c in chosen) {
                 if(c.Kind!="文件夹"||!fresh.Any(x=>x.CanClean&&x.Kind=="文件夹"&&x.Path.Equals(c.Path,StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("路径状态已改变，请重新扫描："+c.Path);
             }
             // Process parents once when two candidates overlap.
             var paths=chosen.Select(c=>c.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return paths.Where(path=>!paths.Any(other=>other!=path&&Util.Under(path,other))).ToArray();
+        }
+
+        public static void Recycle(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen,
+            Action<string,string> onRecycled = null, Action<string> beforeMove = null)
+        {
+            var paths=ConfirmRecyclePaths(app,all,chosen);
             int completed=0;
             foreach(var path in paths) {
-                if(paths.Any(other=>other!=path&&Util.Under(path,other)))continue;
                 try {
+                    if (beforeMove != null) beforeMove(path);
                     string recycled = ShellRecycle.Move(path);
                     completed++;
                     if (onRecycled != null) onRecycled(path, recycled);

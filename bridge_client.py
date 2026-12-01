@@ -6,12 +6,13 @@ BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
 LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-reference':'备份并移除失效引用'})
 LABELS['space-recycle']='回收所选大文件'
-LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记'})
+LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
 
 def invoke(action,**payload):
     label=LABELS.get(action,'执行操作')
     try:
-        process=subprocess.run([str(BASE/'ClearSweep.Engine.exe')],input=json.dumps(dict(action=action,**payload),ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=None if action=='uninstall' else 180)
+        timeout = None if action in ('uninstall', 'restore-files') or payload.get('fileBatch') else 180
+        process=subprocess.run([str(BASE/'ClearSweep.Engine.exe')],input=json.dumps(dict(action=action,**payload),ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(label+'超时。请稍后重试；本次未自动重试。') from error
     except OSError as error:
@@ -36,6 +37,9 @@ def invoke(action,**payload):
         if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not isinstance(data.get('error'),str) or not isinstance(data.get('message'),str) or not all(
             isinstance(item,dict) and all(isinstance(item.get(key),str) for key in ('path','recycledPath')) for item in data['items']):
             raise RuntimeError(label+'失败，回收操作结果不完整。请在回收站核对。')
-    elif action in ('recycle','remove-registry','disable','restore','cache-recycle','remove-reference','space-recycle','shell-change') and not isinstance(data,str):
+        if payload.get('fileBatch') and (not isinstance(data.get('backups'), list) or not all(
+            isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ('path', 'backupId')) for item in data['backups'])):
+            raise RuntimeError('引擎未返回完整的独立备份记录，请到恢复中心核对。')
+    elif action in ('recycle','remove-registry','disable','restore','cache-recycle','remove-reference','space-recycle','shell-change','restore-files') and not isinstance(data,str):
         raise RuntimeError(label+'失败，操作结果不完整。')
     return data

@@ -10,8 +10,8 @@ ColumnLayout {
     readonly property var visibleRows: backend.history.filter(row =>
         (!recovery || row.items.length > 0) &&
         (!searchBox.text || (row.app + " " + row.label + " " + row.state).toLowerCase().includes(searchBox.text.toLowerCase().trim())))
-    readonly property var detail: visibleRows.some(row => row.id === backend.selectedHistory.id)
-                                  ? backend.selectedHistory : ({})
+    readonly property var selected: backend.selectedHistory
+    readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
     spacing: 12
 
     function switchView(restore) {
@@ -167,16 +167,24 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 4
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#25FFFFFF" }
-                            LabelText { text: modelData.kind; color: appearance.palette.text }
+                            LabelText {
+                                text: modelData.kind === "独立文件备份" ? modelData.kind + " · " + modelData.path.split(/[\\/]/).pop() : modelData.kind
+                                color: appearance.palette.text
+                                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                            }
                             LabelText {
                                 visible: page.showPaths
                                 text: [modelData.path, modelData.backup].filter(Boolean).join("\n")
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             }
                             GlassButton {
+                                objectName: modelData.kind === "独立文件备份" ? "restoreFileBackupAction" : ""
                                 text: modelData.kind === "回收站" ? "复制原路径并打开回收站" :
+                                      modelData.kind === "独立文件备份" ? "从备份恢复目录…" :
                                       modelData.kind === "注册表备份" ? "定位备份文件" : "转到启动管理"
-                                iconName: "folder"; alignLeft: true; quiet: true; Layout.fillWidth: true
+                                iconName: modelData.kind === "独立文件备份" ? "restore" : "folder"
+                                alignLeft: true; quiet: true; Layout.fillWidth: true
+                                enabled: !backend.busy
                                 onClicked: backend.openRecoveryItem(index)
                             }
                         }

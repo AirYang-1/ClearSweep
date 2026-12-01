@@ -4,6 +4,7 @@ from html import escape
 import json
 import os
 from pathlib import Path
+import re
 from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QSaveFile
@@ -15,7 +16,11 @@ TRACKED = {
     "remove-registry": "移除孤立登记",
     "disable": "禁用启动入口",
     "restore": "恢复启动入口",
+    "restore-files": "从备份恢复目录",
 }
+
+FILE_BACKUP_KIND = "独立文件备份"
+BACKUP_ID = re.compile(r"[a-f0-9]{32}\Z")
 
 
 def write_atomic(path, data):
@@ -27,8 +32,9 @@ def write_atomic(path, data):
 
 
 class OperationJournal:
-    def __init__(self, directory=None):
+    def __init__(self, directory=None, backup_root=None):
         self.root = directory or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "Operations"
+        self.backup_root = backup_root or self.root.parent / "FileBackups"
 
     def _save(self, record):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -46,8 +52,42 @@ class OperationJournal:
             "items": [], "requested": payload.get("paths", []),
             "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
         }
+        if action == "recycle" and payload.get("backupFiles"):
+            record["fileBatch"] = identity.rsplit("-", 1)[1]
         self._save(record)
         return record
+
+    def _backup_item(self, batch, item):
+        return dict(kind=FILE_BACKUP_KIND, path=item["path"],
+                    backup=str(self.backup_root / batch / item["backupId"]), backupId=item["backupId"])
+
+    def _discover_backups(self, record):
+        batch = record.get("fileBatch")
+        if not isinstance(batch, str) or not BACKUP_ID.fullmatch(batch) or not record["id"].endswith("-" + batch):
+            return []
+        root = self.backup_root / batch
+        try:
+            entries = list(root.iterdir()) if not (root.is_symlink() or root.is_junction()
+                                                    or self.backup_root.is_symlink() or self.backup_root.is_junction()) else []
+        except OSError:
+            return []
+        requested = {path.casefold() for path in record["requested"]}
+        found = []
+        for folder in entries:
+            if not BACKUP_ID.fullmatch(folder.name):
+                continue
+            try:
+                manifest = folder / "snapshot.json"
+                if (folder.is_symlink() or folder.is_junction() or manifest.is_symlink()
+                        or not manifest.is_file() or manifest.stat().st_size > 32768):
+                    continue
+                snapshot = json.loads(manifest.read_text(encoding="utf-8"))
+                path = snapshot.get("path") if isinstance(snapshot, dict) else None
+                if isinstance(path, str) and path.casefold() in requested:
+                    found.append(self._backup_item(batch, dict(path=path, backupId=folder.name)))
+            except (OSError, ValueError):
+                continue
+        return found
 
     def complete(self, record, data, error):
         result = data if isinstance(data, dict) else {}
@@ -62,6 +102,8 @@ class OperationJournal:
         elif action == "recycle":
             for item in result.get("items", []):
                 attachments.append(dict(kind="回收站", path=item["path"], backup=item["recycledPath"]))
+            if record.get("fileBatch"):
+                attachments.extend(self._backup_item(record["fileBatch"], item) for item in result.get("backups", []))
             if error and attachments:
                 state = "部分完成"
             message = error or result.get("message", message)
@@ -91,6 +133,8 @@ class OperationJournal:
                     and all(isinstance(item, str) for item in record["requested"])
                 ):
                     raise ValueError("记录格式无效")
+                if record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):
+                    record["items"].extend(self._discover_backups(record))
                 records.append(record)
             except (OSError, ValueError):
                 skipped += 1

@@ -442,7 +442,7 @@ ApplicationWindow {
                             SmallText {visible:residueList.count===0;anchors.centerIn:parent;text:backend.busy?"正在审阅目录…":backend.cleanupSummary}
                         }
                     }
-                    RowLayout {visible:!backend.maintenanceView;Layout.fillWidth:true;SmallText {text:appearance.localized("已选 ", appearance.language)+backend.cleanCount+" 项 · "+backend.cleanSize} Item {Layout.fillWidth:true} GlassButton {text:appearance.localized("移除孤立登记…", appearance.language);enabled:backend.canRegistry&&!backend.busy;onClicked:backend.removeRegistry()} GlassButton {text:appearance.localized("移入回收站…", appearance.language);iconName:"trash";primary:true;enabled:backend.cleanCount>0&&!backend.busy;onClicked:backend.recycle()}}
+                    RowLayout {visible:!backend.maintenanceView;Layout.fillWidth:true;SmallText {text:appearance.localized("已选 ", appearance.language)+backend.cleanCount+" 项 · "+backend.cleanSize} Item {Layout.fillWidth:true} GlassButton {text:appearance.localized("移除孤立登记…", appearance.language);enabled:backend.canRegistry&&!backend.busy;onClicked:backend.removeRegistry()} GlassButton {objectName:"recycleResidualAction";text:appearance.localized("移入回收站…", appearance.language);iconName:"trash";primary:true;enabled:backend.cleanCount>0&&!backend.busy;onClicked:backend.recycle()}}
                 }
                 ColumnLayout {
                     anchors.fill:parent;visible:backend.page===2;spacing:17
@@ -547,18 +547,24 @@ ApplicationWindow {
         Connections {target:backend.picker;function onRequested(){filePickerLoader.visited=true}}
     }
     Dialog {
-        id:confirmDialog;objectName:"confirmationDialog";property string message:""
+        id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
         modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80);height:430;padding:25;closePolicy:Popup.CloseOnEscape
         background:Rectangle {color:appearance.palette.panel;border.color:Qt.alpha(win.accent,.42);radius:21}
         header:Text {text:confirmDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:25;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
         contentItem:ScrollView {clip:true;TextArea {text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
-        footer:Row {spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22;GlassButton {objectName:"confirmAccept";text:backend.confirmAcceptText;primary:true;onClicked:confirmDialog.accept()} GlassButton {objectName:"confirmCancel";text:backend.confirmCancelText;onClicked:confirmDialog.reject()}}
-        onAccepted:backend.accept();onRejected:backend.cancel()
+        footer:Row {
+            spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22
+            GlassButton {objectName:"confirmAccept";text:backend.confirmAcceptText;primary:!backend.confirmCanBackup;onClicked:confirmDialog.accept()}
+            GlassButton {objectName:"confirmBackupAndRecycle";visible:backend.confirmCanBackup;text:"先备份再回收";primary:true;onClicked:{confirmDialog.backupChosen=true;confirmDialog.accept()}}
+            GlassButton {objectName:"confirmCancel";text:backend.confirmCancelText;onClicked:confirmDialog.reject()}
+        }
+        onAccepted:if(backupChosen)backend.acceptWithBackup();else backend.accept()
+        onRejected:backend.cancel()
         enter:Transition {NumberAnimation {property:"opacity";from:0;to:1;duration:win.motion}}
         exit:Transition {NumberAnimation {property:"opacity";from:1;to:0;duration:win.motion}}
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Connections {target:backend;function onConfirmation(title,message){confirmDialog.title=title;confirmDialog.message=message;confirmDialog.open()}}
+    Connections {target:backend;function onConfirmation(title,message){confirmDialog.backupChosen=false;confirmDialog.title=title;confirmDialog.message=message;confirmDialog.open()}}
     Dialog {
         id:errorDialog;objectName:"operationErrorDialog";property string message:""
         modal:true;anchors.centerIn:parent;width:Math.min(660,win.width-80);height:420;padding:24;closePolicy:Popup.CloseOnEscape

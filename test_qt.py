@@ -5,9 +5,10 @@ from pathlib import Path
 import uuid
 import subprocess
 import csv
+import json
 import tempfile
 from qt_app import Backend, native, observe_inventory, product_url, registry_location
-from operations import OperationJournal, html_table
+from operations import FILE_BACKUP_KIND, OperationJournal, html_table
 
 
 def entry(identity, category, name, size=0, days=0):
@@ -38,6 +39,24 @@ class OperationJournalTests(unittest.TestCase):
         content = html_table("记录", ("应用",), [("<script>alert(1)</script>",)]).decode("utf-8")
         self.assertNotIn("<script>", content)
         self.assertIn("&lt;script&gt;", content)
+
+    def test_interrupted_recycle_only_indexes_committed_backups_for_requested_paths(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            journal = OperationJournal(Path(directory) / "Operations")
+            original = r"C:\Fixture\数据"
+            record = journal.start("recycle", {"paths": [original], "backupFiles": True}, {"name": "测试"}, "")
+            batch = journal.backup_root / record["fileBatch"]
+            valid_id = uuid.uuid4().hex
+            for name, path in ((valid_id, original), (".pending-" + uuid.uuid4().hex, original),
+                               (uuid.uuid4().hex, r"C:\Fixture\Other")):
+                folder = batch / name
+                folder.mkdir(parents=True)
+                (folder / "snapshot.json").write_text(json.dumps({"path": path}), encoding="utf-8")
+            entries, skipped = journal.list_entries()
+            self.assertEqual(skipped, 0)
+            self.assertEqual(entries[0]["state"], "待核对")
+            self.assertEqual(entries[0]["items"], [dict(kind=FILE_BACKUP_KIND, path=original,
+                                                       backup=str(batch / valid_id), backupId=valid_id)])
 
     def test_backup_location_cannot_open_arbitrary_history_file(self):
         backend = Backend()
