@@ -74,6 +74,39 @@ def main():
             window.requestActivate()
             assert QTest.qWaitForWindowActive(window), f'Could not restore window focus after {name}'
 
+    # Press different parts of the real history button through the title bar.
+    history_clicks = 0
+    with patch.object(backend._journal, 'list_entries', return_value=([], 0)):
+        for width, height, opacity in ((1380, 860, 1.0), (1120, 700, .75)):
+            window.resize(width, height)
+            appearance.setOption('windowOpacity', opacity)
+            for fraction in (.12, .5, .88):
+                QTest.qWait(80)
+                history = find('historyAction')
+                point = history.mapToScene(QPointF(history.width() * fraction, history.height() / 2)).toPoint()
+                QTest.mouseMove(window, point)
+                if fraction == .88:
+                    QTest.qWait(730)
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+                QTest.qWait(80)
+                assert backend.page == 5, ('History click missed', width, fraction, point, len(drag_requests))
+                history_clicks += 1
+                click('historyBackAction')
+                assert backend.page == 0, 'History back button did not return to software management'
+    appearance.setOption('windowOpacity', 1.0)
+    window.resize(1380, 860)
+    QTest.qWait(80)
+    click('appSearch')
+    assert find('appSearch').hasActiveFocus(), 'Search did not receive the title-bar click'
+    for name, extension in (('exportAction', '.csv'), ('exportHtmlAction', '.html')):
+        click(name)
+        assert backend.picker.active and backend.picker.extension == extension, name
+        backend.picker.cancel()
+        QTest.qWait(100)
+    click('refreshAction')
+    assert operations.pop() == ('inventory', {})
+    assert len(drag_requests) == 3, 'A toolbar control also started a window drag'
+
     lazy_settings=find('appearancePageLoader')
     assert not lazy_settings.property('active') and lazy_settings.property('item') is None,'Settings loaded before first visit'
     backend.navigate(3);QTest.qWait(100);settings_item=lazy_settings.property('item')
@@ -437,7 +470,7 @@ def main():
     # No read-only mock exercise was allowed to dispatch a native write.
     assert not operations,operations
     assert not warnings,warnings
-    report=dict(categories=6,themes=len(THEMES),pages=5,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),roundedThemeCorners=True,modalCancel=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
+    report=dict(categories=6,themes=len(THEMES),pages=6,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),historySingleClicks=history_clicks,roundedThemeCorners=True,modalCancel=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
     (output/'ui-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=True));window.close()
 

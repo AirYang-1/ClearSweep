@@ -60,12 +60,8 @@ ApplicationWindow {
             acceptedButtons:Qt.LeftButton
             containmentMask:QtObject {
                 function contains(point: point): bool {
-                    var search=searchBox.mapToItem(dragArea,0,0)
-                    if(searchBox.visible&&point.x>=search.x&&point.x<=search.x+searchBox.width&&point.y>=search.y&&point.y<=search.y+searchBox.height)return false
-                    var bar=commandbar.mapToItem(dragArea,0,0)
-                    if(point.x>=bar.x+commandbar.width-92&&point.y>=bar.y&&point.y<=bar.y+commandbar.height)return false
-                    if(point.x>=dragArea.width-130&&point.y<60)return false
-                    return true
+                    return ![searchBox, commandActions, captionControls].some(item =>
+                        item.visible && item.contains(dragArea.mapToItem(item, point)))
                 }
             }
             onPressed:function(mouse){
@@ -227,14 +223,19 @@ ApplicationWindow {
                     onTextChanged:backend.search(text)
                 }
                 Item {Layout.fillWidth:true;Layout.maximumWidth:10}
-                GlassButton {objectName:"exportAction";visible:backend.page===0;iconName:"export";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.export();DarkTip {visible:parent.hovered;text:appearance.localized("导出当前筛选清单", appearance.language)}}
-                GlassButton {objectName:"exportHtmlAction";visible:backend.page===0;iconName:"file";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.exportAppsHtml();DarkTip {visible:parent.hovered;text:"导出应用清单 HTML"}}
-                GlassButton {objectName:"historyAction";visible:backend.page===0;iconName:"clock";text:win.width>=1250?"卸载历史":"";quiet:true;onClicked:backend.navigate(5);DarkTip {visible:parent.hovered;text:"卸载历史与恢复中心"}}
-                GlassButton {visible:backend.page===5;text:"返回软件管理";iconName:"apps";quiet:true;onClicked:backend.navigate(0)}
-                GlassButton {visible:backend.page!==3;iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
+                RowLayout {
+                    id:commandActions
+                    spacing:commandbar.spacing
+                    GlassButton {objectName:"exportAction";visible:backend.page===0;iconName:"export";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.export();DarkTip {visible:parent.hovered;text:appearance.localized("导出当前筛选清单", appearance.language)}}
+                    GlassButton {objectName:"exportHtmlAction";visible:backend.page===0;iconName:"file";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.exportAppsHtml();DarkTip {visible:parent.hovered;text:"导出应用清单 HTML"}}
+                    GlassButton {objectName:"historyAction";visible:backend.page===0;iconName:"clock";text:win.width>=1250?"卸载历史":"";quiet:true;onClicked:backend.navigate(5);DarkTip {visible:parent.hovered;text:"卸载历史与恢复中心"}}
+                    GlassButton {objectName:"historyBackAction";visible:backend.page===5;text:"返回软件管理";iconName:"apps";quiet:true;onClicked:backend.navigate(0)}
+                    GlassButton {objectName:"refreshAction";visible:backend.page!==3;iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
+                }
             }
             Rule {y:63;width:parent.width}
             Row {
+                id:captionControls
                 anchors.right:parent.right;y:5;spacing:2
                 Repeater {
                     model:["minimize","maximize","close"]

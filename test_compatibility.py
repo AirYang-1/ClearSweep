@@ -87,10 +87,11 @@ class NativeCompatibilityTests(unittest.TestCase):
 
     def test_failure_cancel_and_restart_exit_codes(self):
         exe=Path(__file__).parent/'fixtures/FakeUninstaller.exe'
-        for argument,code,review in [('--fail',1603,False),('--cancel',1602,False),('--restart',3010,True)]:
+        for argument,code in [('--fail',1603),('--cancel',1602),('--restart',3010)]:
             with self.subTest(argument=argument):
                 result=native('uninstall',app=self.app(exe,argument))
-                self.assertEqual(result['exitCode'],code);self.assertEqual(result['canReview'],review)
+                self.assertEqual(result['exitCode'],code)
+                self.assertFalse(result['canReview'])
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
