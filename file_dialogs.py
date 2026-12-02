@@ -16,6 +16,7 @@ class FilePicker(QObject):
         self._mode = ""
         self._title = ""
         self._extension = ""
+        self._extensions = ()
         self._filename = ""
         self._folder = Path.home()
         self._shortcuts = []
@@ -42,6 +43,10 @@ class FilePicker(QObject):
     def extension(self):
         return self._extension
 
+    @Property("QStringList", notify=changed)
+    def nameFilters(self):
+        return ["*" + suffix for suffix in self._extensions] or ["*"]
+
     @Property(str, notify=changed)
     def folder(self):
         return str(self._folder)
@@ -66,7 +71,7 @@ class FilePicker(QObject):
     def overwriting(self):
         return self._overwrite is not None
 
-    def request(self, mode, title, callback, *, extension="", filename="", folder=""):
+    def request(self, mode, title, callback, *, extension="", extensions=(), filename="", folder=""):
         if self.active:
             return
         desktop = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
@@ -79,6 +84,7 @@ class FilePicker(QObject):
         self._shortcuts = [dict(label=label, path=path) for label, path in locations if path]
         self._mode, self._title = mode, title
         self._extension, self._filename = extension, filename
+        self._extensions = tuple(extensions) if mode == "open" and extensions else ((extension,) if extension else ())
         self._notice = ""
         self._overwrite = None
         start = Path(folder) if folder else self._folder
@@ -136,8 +142,8 @@ class FilePicker(QObject):
                     target = self._folder / name
                 if self._extension and not target.suffix and self._mode == "save":
                     target = target.with_suffix(self._extension)
-                if self._extension and target.suffix.lower() != self._extension:
-                    raise ValueError(f"请选择 {self._extension} 文件。")
+                if self._extensions and target.suffix.lower() not in self._extensions:
+                    raise ValueError(f"请选择 {' 或 '.join(self._extensions)} 文件。")
                 if os.name == "nt" and os.path.isreserved(target.name):
                     raise ValueError("该文件名被 Windows 保留。")
                 if self._mode == "open":

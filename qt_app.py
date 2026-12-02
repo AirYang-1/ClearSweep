@@ -293,6 +293,9 @@ class Backend(QObject):
         self._store_loaded = False
         self._startup_loaded = False
         self._selected = {}
+        self._rescue = {}
+        self._rescue_path = ""
+        self._rescue_selected = ""
         self._app_measurements = {}
         self._journal = OperationJournal()
         self._history, self._selected_history = [], ""
@@ -532,6 +535,18 @@ class Backend(QObject):
     def selectedHistory(self):
         return next((row for row in self._history if row["id"] == self._selected_history), {})
 
+    @Property("QVariantMap", notify=changed)
+    def rescueResult(self):
+        return self._rescue
+
+    @Property(str, notify=changed)
+    def rescuePath(self):
+        return self._rescue_path
+
+    @Property("QVariantMap", notify=changed)
+    def rescueSelected(self):
+        return next((row for row in self._rescue.get("items", []) if row["app"]["id"] == self._rescue_selected), {})
+
     @Property("QVariantMap", notify=recoveryStatusesChanged)
     def recoveryStatuses(self):
         return self._recovery_statuses
@@ -569,6 +584,8 @@ class Backend(QObject):
                 or (category == 'recent' and a.get('category') == 'apps' and recent <= activity_date(a, today))]
 
     def _context_status(self):
+        if self._page == 6:
+            return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
             return f"卸载历史 · 显示最近 {len(self._history)} 条操作"
         if self._page == 4:
@@ -654,7 +671,7 @@ class Backend(QObject):
     @Slot(int)
     def navigate(self, page):
         was_history = self._page == 5
-        self._page = max(0, min(5, page))
+        self._page = max(0, min(6, page))
         if self._page != 2:
             self._startup_recovery_record = None
         if self._page == 5:
@@ -669,6 +686,9 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        if self._page == 6:
+            self.locateRescuePath(self._rescue_path)
+            return
         if self._page == 5:
             self.navigate(5)
             return
@@ -723,6 +743,8 @@ class Backend(QObject):
             self._status = "正在读取第三方驱动和设备关联…"
         if action == "app-size":
             self._status = "正在核对安装目录并统计文件大小…"
+        if action == "rescue":
+            self._status = "正在核对路径、签名与卸载登记…"
         if "fileBatch" in payload:
             self._status = "正在复制和校验独立备份，校验成功后才会回收…"
         if action == "restore-files":
@@ -757,7 +779,7 @@ class Backend(QObject):
                 self._startup_recovery_record = None
             self._last_error=error
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
-            title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败'}.get(action,'操作未完成')
+            title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败','rescue':'无法定位软件'}.get(action,'操作未完成')
             if action == "cache-recycle":
                 self._caches = []
                 self._caches_scanned = False
@@ -787,6 +809,14 @@ class Backend(QObject):
                 label = size_text(data["total"]) + " · " + detail
                 self._app_measurements[key] = label
                 self._status = "目录逻辑大小：" + label
+        elif action == "rescue":
+            icons = {app["id"]: app.get("iconUrl", "") for app in self._all}
+            self._rescue = data
+            self._rescue_path = data["input"]
+            for row in data["items"]:
+                row["iconUrl"] = icons.get(row["app"]["id"], "")
+                row["website"] = product_url(row["app"].get("website", "")).toString()
+            self._status = self._context_status()
         elif action == 'store':
             self._store = data['apps']
             self._store_loaded = True
@@ -957,10 +987,13 @@ class Backend(QObject):
         if a.get('category') == 'store':
             os.startfile('ms-settings:appsfeatures')
             return
+        self._confirm_uninstall(a)
+
+    def _confirm_uninstall(self, a, **context):
         if a.get('readOnly'): return
         if a and a.get("command"):
             self._confirm("uninstall", f"卸载 {a['name']}？",
-                          "将启动此软件自带的卸载程序。后续选项由你确认。\n\n" + a["command"], app=a)
+                          "将启动此软件自带的卸载程序。后续选项由你确认。\n\n" + a["command"], app=a, **context)
 
     @Slot()
     def copyCommand(self):
@@ -989,7 +1022,10 @@ class Backend(QObject):
 
     @Slot()
     def openProductWebsite(self):
-        url = product_url(self._selected.get("website", ""))
+        self._open_product_website(self._selected.get("website", ""))
+
+    def _open_product_website(self, website):
+        url = product_url(website)
         if not url.isEmpty() and not QDesktopServices.openUrl(url):
             self._status = "无法打开产品网站"
             self.changed.emit()
@@ -1034,10 +1070,45 @@ class Backend(QObject):
     @Slot()
     def scan(self):
         if self._selected and self._selected.get('category') != 'store':
-            self._set_cleanup_target(self._selected)
-            self._page = 1
+            self._begin_residual_review(self._selected)
+
+    def _begin_residual_review(self, app, **context):
+        self._set_cleanup_target(app)
+        self.navigate(1)
+        self._submit("cleanup", app=self._target, **context)
+
+    @Slot(bool)
+    def chooseRescuePath(self, folder):
+        if not self._busy:
+            self._picker.request("folder" if folder else "open", "选择安装目录" if folder else "选择 EXE 或快捷方式",
+                                 self.locateRescuePath, extensions=(".exe", ".lnk"))
+
+    @Slot(str)
+    def locateRescuePath(self, path):
+        path = path.strip().strip('"')
+        if self._page == 6 and path and not self._busy:
+            self._rescue_path = path
+            self._rescue = {}
+            self._rescue_selected = ""
+            self._submit("rescue", path=path)
+
+    @Slot(str)
+    def selectRescueMatch(self, identity):
+        if any(row["app"]["id"] == identity for row in self._rescue.get("items", [])):
+            self._rescue_selected = identity
             self.changed.emit()
-            self._submit("cleanup", app=self._target)
+
+    @Slot(str)
+    def useRescueMatch(self, action):
+        item = self.rescueSelected
+        if self._page != 6 or self._busy or not item:
+            return
+        if action == "uninstall" and item["canUninstall"]:
+            self._confirm_uninstall(item["app"], fromRescue=True)
+        elif action == "review" and item["canReview"]:
+            self._begin_residual_review(item["app"], fromRescue=True)
+        elif action == "website":
+            self._open_product_website(item["website"])
 
     def _set_cleanup_target(self, target):
         self._target = dict(target)

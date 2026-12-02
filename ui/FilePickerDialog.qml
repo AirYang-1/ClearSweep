@@ -141,7 +141,7 @@ Dialog {
                         showDirs: true
                         showDirsFirst: true
                         showFiles: dialog.picker.mode !== "folder"
-                        nameFilters: ["*" + dialog.picker.extension]
+                        nameFilters: dialog.picker.nameFilters
                         onFolderChanged: {
                             address.text = dialog.picker.folder
                             entries.positionViewAtBeginning()

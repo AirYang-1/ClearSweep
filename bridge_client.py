@@ -8,6 +8,7 @@ LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-referen
 LABELS['space-recycle']='回收所选大文件'
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
 LABELS['recovery-status']='核验恢复条目状态'
+LABELS['rescue']='按路径定位卸载登记'
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'startup-unlinked',
                    'other-account', 'modified'}
@@ -18,6 +19,8 @@ def invoke(action,**payload):
         timeout = None if action in ('uninstall', 'restore-files') or payload.get('fileBatch') else 180
         if action == 'recovery-status':
             timeout = 8
+        if action == 'rescue':
+            timeout = 25
         process=subprocess.run([str(BASE/'ClearSweep.Engine.exe')],input=json.dumps(dict(action=action,**payload),ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(label+'超时。请稍后重试；本次未自动重试。') from error
@@ -34,6 +37,13 @@ def invoke(action,**payload):
     if process.returncode or 'data' not in result:
         raise RuntimeError(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action == 'rescue' and (not isinstance(data, dict) or type(data.get('complete')) is not bool
+            or not all(isinstance(data.get(key), str) for key in ('input', 'target', 'kind', 'signature'))
+            or not isinstance(data.get('items'), list) or not all(
+                isinstance(item, dict) and isinstance(item.get('app'), dict) and isinstance(item['app'].get('id'), str)
+                and isinstance(item.get('evidence'), list) and all(isinstance(reason, str) for reason in item['evidence'])
+                and type(item.get('canReview')) is bool and type(item.get('canUninstall')) is bool for item in data['items'])):
+        raise RuntimeError(label+'失败，定位结果不完整。')
     if action == 'recovery-status' and (not isinstance(data, list) or len(data) != len(payload['items'])
             or not all(isinstance(state, str) and state in RECOVERY_STATES for state in data)):
         raise RuntimeError(label+'失败，状态结果不完整。')

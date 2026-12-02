@@ -64,6 +64,13 @@ def main():
     backend._startup=[dict(name="Fixture Startup",command="Not executed",manage=True,disabled=False,scope="当前用户",state="已注册")]
     backend._residuals=[dict(kind="文件夹",path=fixture["location"],evidence="只用于布局检查",canClean=True,selected=True,size="1.2 MB",bytes=1234567)]
     backend._target=fixture
+    rescue_path = r"C:\Program Files\Example\VeryLongFolder\Application\example.exe"
+    backend._completed("rescue", dict(input=rescue_path, target=rescue_path, kind="EXE",
+                        signature="签名通过本地信任校验", complete=True, items=[
+                            dict(app=dict(fixture,source=r"HKEY_CURRENT_USER\Fixture"),
+                                 evidence=["路径位于登记的安装目录内"], canUninstall=True, canReview=True),
+                            dict(app=dict(component,readOnly=True), evidence=["路径与登记的图标文件一致"],
+                                 canUninstall=False, canReview=False)]), "")
     backend._journal = OperationJournal(Path(sys.argv[1]) / "history-fixtures")
     sample = backend._journal.start("recycle", {"paths": [fixture["location"]], "backupFiles": True}, fixture, "")
     backend._journal.complete(sample, {"message": "回收完成", "items": [
@@ -80,7 +87,7 @@ def main():
     results=[]
     for width,height in [(1380,860),(1120,700)]:
         window.setWidth(width);window.setHeight(height)
-        for page in range(6):
+        for page in range(7):
             backend.navigate(page)
             if page==2:backend.selectStartup(0)
             for _ in range(4):app.processEvents()
@@ -122,6 +129,35 @@ def main():
                 QTest.keyClick(window, Qt.Key_Escape)
                 app.processEvents()
                 assert not backend._pending
+            if page == 6:
+                rescue = next(item for item in visual_items(window.contentItem()) if item.objectName()=="rescuePage")
+                rows = [item for item in visual_items(rescue) if item.objectName()=="rescueMatchRow"]
+                assert len(rows)==2 and rescue.findChild(QObject,"rescueSignature").isVisible()
+                target = rows[0]
+                point = target.mapToScene(QPointF(target.width()/2,target.height()/2)).toPoint()
+                QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
+                app.processEvents()
+                assert backend.rescueSelected["app"]["id"]==fixture["id"]
+                uninstall = rescue.findChild(QObject,"rescueUninstallAction")
+                point = uninstall.mapToScene(QPointF(uninstall.width()/2,uninstall.height()/2)).toPoint()
+                QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
+                app.processEvents()
+                assert backend._pending[0]=="uninstall" and backend._pending[1]["fromRescue"]
+                QTest.keyClick(window,Qt.Key_Escape)
+                app.processEvents()
+                assert not backend._pending
+                backend.selectRescueMatch(component["id"])
+                app.processEvents()
+                assert not uninstall.isEnabled() and not rescue.findChild(QObject,"rescueReviewAction").isEnabled()
+                backend.selectRescueMatch(fixture["id"])
+                app.processEvents()
+                field = rescue.findChild(QObject,"rescuePathField")
+                field.setProperty("text",r"C:\Fixture\different.exe")
+                app.processEvents()
+                assert not uninstall.isVisible(), "An edited path must hide the previous result"
+                field.setProperty("text",rescue_path)
+                app.processEvents()
+                buttons += inspect_buttons(window)
             if page==0:
                 items=list(visual_items(window.contentItem()))
                 tabs=[i for i in items if i.objectName().startswith('categoryTab')]

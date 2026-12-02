@@ -30,8 +30,8 @@ namespace ClearSweep
                 using(var stream=File.Create(file))encoder.Save(stream);
             }return file;
         }
-        static object Pack(AppEntry a) {
-            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=SaveIcon(a),ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
+        static object Pack(AppEntry a, bool saveIcon = true) {
+            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
         }
         static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings)
         {
@@ -113,7 +113,16 @@ namespace ClearSweep
                 var input=Json.Deserialize<Dictionary<string,object>>(Console.In.ReadToEnd());
                 var action=S(input,"action");var warnings=new List<string>();
                 object data;
-                if(action=="recovery-status") {
+                if(action=="rescue") {
+                    var path = Rescue.Inspect(S(input,"path"));
+                    var apps = Inventory.Scan(warnings,true,false);
+                    bool complete = warnings.Count==0;
+                    var items = Rescue.Match(path,apps).Select(match => new {
+                        app=Pack(match.App,false), evidence=match.Evidence,
+                        canUninstall=complete&&match.CanUninstall, canReview=complete&&!match.App.ReadOnly
+                    }).ToArray();
+                    data = new {input=path.Input,target=path.Target,kind=path.Kind,signature=path.Signature,items,complete};
+                } else if(action=="recovery-status") {
                     var items = (System.Collections.ArrayList)input["items"];
                     data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
                 } else if(action=="cache-scan") {
@@ -162,10 +171,18 @@ namespace ClearSweep
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
                     var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
+                    if (Flag(input,"fromRescue")) {
+                        if (warnings.Count>0||app.ReadOnly) throw new IOException("目前无法完整核对卸载登记，请重新定位。");
+                        Rescue.RequireCurrentRegistration(app);
+                    }
                     data=new {items=Cleanup.Scan(app,all,warnings.Count==0).Select(c=>new{kind=c.Kind,path=c.Path,evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=warnings.Count==0};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");
+                    if (Flag(input,"fromRescue")) {
+                        Rescue.RequireCurrentRegistration(app);
+                        Rescue.RequireLocalUninstaller(app);
+                    }
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
                     using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);

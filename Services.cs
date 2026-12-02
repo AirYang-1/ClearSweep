@@ -137,13 +137,13 @@ namespace ClearSweep
                 }
             }
         }
-        public static bool Parse(string source, out string path, out int index)
+        public static bool Parse(string source, out string path, out int index, bool requireExisting = true)
         {
             index = 0; source = Environment.ExpandEnvironmentVariables(source ?? "").Trim();
             var match = Regex.Match(source, @"^(.*),\s*(-?\d+)\s*$");
             if (match.Success) { source = match.Groups[1].Value; Int32.TryParse(match.Groups[2].Value, out index); }
             path = source.Trim().Trim('"');
-            return Util.LocalPath(path) && File.Exists(path);
+            return Util.LocalPath(path) && (!requireExisting || File.Exists(path));
         }
         public static ImageSource Extract(string source)
         {
@@ -306,7 +306,7 @@ namespace ClearSweep
             using(var key=root.OpenSubKey(app.Key))return MatchesRegistration(key,app);
         }
 
-        static bool MatchesRegistration(RegistryKey key,AppEntry app)
+        internal static bool MatchesRegistration(RegistryKey key,AppEntry app)
         {
             return key!=null&&Util.Text(key.GetValue("DisplayName"))==app.Name
                 &&String.Equals(Util.FilePath(Util.Text(key.GetValue("InstallLocation"))),app.Location,StringComparison.OrdinalIgnoreCase)

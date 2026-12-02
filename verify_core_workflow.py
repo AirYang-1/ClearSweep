@@ -59,6 +59,40 @@ def inventory():
 try:
     register(keys[0],'ClearSweep Verification '+identity,install,'"'+str(install/'uninstall.exe')+'" --uninstall "'+str(run)+'"')
     target=next(item for item in inventory() if item['key'].casefold()==keys[0].casefold())
+    register(keys[1],'ClearSweep Shared Verification '+identity,install,target['command'])
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,keys[1],0,winreg.KEY_SET_VALUE|winreg.KEY_WOW64_64KEY) as record:
+        winreg.SetValueEx(record,'SystemComponent',0,winreg.REG_DWORD,1)
+    directory = native('rescue',path=str(install))
+    owned = [row for row in directory['items'] if row['app']['key'].casefold() in {key.casefold() for key in keys}]
+    check(directory['kind']=='目录' and len(owned)==2 and sum(row['canUninstall'] for row in owned)==1
+          and sum(row['canReview'] for row in owned)==1, 'rescue preserves shared and protected directory matches')
+    winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,keys[1],winreg.KEY_WOW64_64KEY)
+    check(not native('rescue',path=str(run/'helper.exe'))['items'], 'an executable outside registered paths is not guessed')
+    shortcut = run/'Launch fixture.lnk'
+    powershell = Path(os.environ['WINDIR'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    created = subprocess.run([str(powershell),'-NoProfile','-NonInteractive','-Command',
+        '$shell=New-Object -ComObject WScript.Shell; $link=$shell.CreateShortcut($env:CLEARSWEEP_TEST_LINK); '
+        '$link.TargetPath=$env:CLEARSWEEP_TEST_EXE; $link.Save()'],
+        env=dict(os.environ,CLEARSWEEP_TEST_LINK=str(shortcut),CLEARSWEEP_TEST_EXE=str(install/'uninstall.exe')),
+        capture_output=True,timeout=15)
+    check(created.returncode==0 and shortcut.is_file(), 'owned Windows shortcut fixture created')
+    backend.navigate(6);backend.locateRescuePath(str(shortcut));wait_until(lambda:not backend.busy)
+    result=backend.rescueResult
+    check(result['kind']=='快捷方式' and Path(result['target'])==install/'uninstall.exe' and bool(result['signature']),
+          'shortcut resolves its local EXE and reports its signature assessment')
+    check(not backend.rescueSelected and not backend._pending and exists(keys[0]), 'rescue leaves candidate selection to the user')
+    backend.selectRescueMatch(target['id'])
+    check('路径与登记的卸载程序一致' in backend.rescueSelected['evidence'], 'EXE match includes exact uninstaller evidence')
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,keys[0],0,winreg.KEY_SET_VALUE|winreg.KEY_WOW64_64KEY) as record:
+        winreg.SetValueEx(record,'DisplayVersion',0,winreg.REG_SZ,'2.0')
+        try:
+            native('uninstall',app=backend.rescueSelected['app'],fromRescue=True)
+        except RuntimeError as error:
+            check('版本或发布者已变化' in str(error) and (install/'uninstall.exe').exists(), 'stale rescue version blocks launch')
+        else:
+            raise AssertionError('An outdated rescue registration must not launch')
+        finally:
+            winreg.SetValueEx(record,'DisplayVersion',0,winreg.REG_SZ,target['version'])
     data_file=next(row for row in scan_space(str(install),Event(),lambda _:None)['files'] if Path(row['path']).name=='fixture-data.txt')
     try:
         native('space-recycle',path=data_file['path'],bytes=data_file['bytes'],modified=data_file['modified'])
@@ -66,9 +100,14 @@ try:
         check('已安装软件' in str(error) and (install/'fixture-data.txt').exists(),'disk cleanup protects files in registered installation directories')
     else:
         raise AssertionError('disk cleanup removed a registered app file')
-    backend.select(target['id']);backend.uninstall();check(backend._pending[0]=='uninstall','uninstall requires confirmation')
+    backend.useRescueMatch('review');wait_until(lambda:not backend.busy)
+    check(backend.page==1 and backend._target['id']==target['id'] and all(not row['selected'] for row in backend.residuals),
+          'rescue opens the existing residual review for the selected registration')
+    backend.navigate(6)
+    backend.useRescueMatch('uninstall');check(backend._pending[0]=='uninstall' and backend._pending[1]['fromRescue'],
+          'rescue uninstall uses the standard confirmation and requests a fresh registry check')
     backend.cancel();check(exists(keys[0]) and (install/'uninstall.exe').exists(),'cancel leaves fixture installed')
-    backend.uninstall();backend.accept();wait_until(lambda:not backend.busy and backend._pending and backend._pending[0]=='show-cleanup')
+    backend.useRescueMatch('uninstall');backend.accept();wait_until(lambda:not backend.busy and backend._pending and backend._pending[0]=='show-cleanup')
     check((run/'uninstalled.receipt').read_text()==identity and not exists(keys[0]) and not (install/'uninstall.exe').exists(),'child uninstaller completes and unregisters owned app')
     backend.accept();check(backend.page==1 and backend._target['id']==target['id'],'review retains original app after inventory refresh')
     folder=next(i for i,candidate in enumerate(backend._residuals) if Path(candidate['path'])==install)

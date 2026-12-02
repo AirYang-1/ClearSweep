@@ -28,6 +28,7 @@ Canvas {
         case "search": circle(10,10,6.7);line([15,15,21,21]);break
         case "refresh": c.beginPath();c.arc(12,12,8,.7,Math.PI*1.92);c.stroke();line([20,3,20,9,14,9]);break
         case "export": line([12,15,12,2,7,7]);line([12,2,17,7]);line([3,12,3,21,21,21,21,12]);break
+        case "external": line([11,5,4,5,4,20,19,20,19,13]);line([13,4,20,4,20,11]);line([20,4,11,13]);break
         case "download": line([12,2,12,16,7,11]);line([12,16,17,11]);line([3,14,3,21,21,21,21,14]);break
         case "disk": box(3,5,18,14,3);line([4,13,20,13]);line([7,16,9,16]);break
         case "chevron": line([6,9,12,15,18,9]);break

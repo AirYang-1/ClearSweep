@@ -105,6 +105,18 @@ def main():
         QTest.qWait(100)
     click('refreshAction')
     assert operations.pop() == ('inventory', {})
+    click('rescueAction')
+    assert backend.page == 6
+    click('rescueFilePickerAction')
+    assert backend.picker.active and backend.picker.nameFilters == ['*.exe', '*.lnk']
+    backend.picker.cancel()
+    QTest.qWait(100)
+    click('rescueFolderPickerAction')
+    assert backend.picker.active and backend.picker.mode == 'folder'
+    backend.picker.cancel()
+    QTest.qWait(100)
+    click('historyBackAction')
+    assert backend.page == 0
     assert len(drag_requests) == 3, 'A toolbar control also started a window drag'
 
     lazy_settings=find('appearancePageLoader')

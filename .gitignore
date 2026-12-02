@@ -21,6 +21,7 @@
 !/Services.cs
 !/ShellRecycle.cs
 !/FileBackups.cs
+!/Rescue.cs
 !/UninstallWatch.cs
 !/CacheReview.cs
 !/Maintenance.cs

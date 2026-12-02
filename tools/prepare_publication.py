@@ -21,7 +21,7 @@ PUBLIC_FILES = (
     "docs/DEVELOPMENT.md", "docs/ROADMAP.md", "docs/USER_GUIDE.md",
     "requirements-qt.txt", "BuildQt.ps1", "BuildFixtures.ps1", "VerifyInventory.ps1",
     "qt_app.py", "operations.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
-    "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ShellRecycle.cs", "FileBackups.cs",
+    "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ShellRecycle.cs", "FileBackups.cs", "Rescue.cs",
     "UninstallWatch.cs", "CacheReview.cs", "Maintenance.cs", "ShellReview.cs",
     "Main.qml", "ClearSweepQt.spec", "make_icon.py", "make_splash.py", "make_version.py",
     "make_resources.py", "startup_feedback.py", "startup_splash.py", "startup_activity.tcl",
@@ -35,7 +35,7 @@ PUBLIC_FILES = (
     "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/DarkTip.qml",
     "ui/FilePickerDialog.qml", "ui/GlassButton.qml", "ui/GlassPanel.qml", "ui/GlassSlider.qml",
     "ui/GlassSwitch.qml", "ui/Glow.qml", "ui/HistoryPage.qml", "ui/LineIcon.qml", "ui/MaintenancePage.qml",
-    "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml",
+    "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/RescuePage.qml",
     *LICENSE_FILES,
 )
 
