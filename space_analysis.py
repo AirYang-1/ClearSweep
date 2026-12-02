@@ -167,6 +167,7 @@ class SpaceAnalysis(QObject):
         self._status = "选择磁盘或目录，查看文件占用"
         self._directories, self._files = [], []
         self._stop = Event()
+        self._cancelled = False
         self._job = None
         self._picker = picker
         self._snapshot = None
@@ -183,6 +184,14 @@ class SpaceAnalysis(QObject):
     @Property(bool, notify=changed)
     def busy(self):
         return self._job is not None
+
+    @Property(bool, notify=changed)
+    def stopping(self):
+        return self.busy and self._stop.is_set()
+
+    @Property(bool, notify=changed)
+    def cancelled(self):
+        return self._cancelled
 
     @Property(bool, notify=changed)
     def canGoUp(self):
@@ -266,6 +275,7 @@ class SpaceAnalysis(QObject):
         self._snapshot = None
         self._changes = []
         self._status = "正在读取目录…"
+        self._cancelled = False
         self._stop.clear()
         self._job = job = SpaceScan(path, self._stop)
         job.signals.progress.connect(self._progress)
@@ -280,7 +290,10 @@ class SpaceAnalysis(QObject):
 
     @Slot()
     def cancel(self):
-        self._stop.set()
+        if self.busy and not self.stopping:
+            self._stop.set()
+            self._status = "正在停止扫描…"
+            self.changed.emit()
 
     @Slot(str)
     def reveal(self, path):
@@ -294,8 +307,9 @@ class SpaceAnalysis(QObject):
 
     @Slot(int)
     def _progress(self, entries):
-        self._status = f"已检查 {entries:,} 项"
-        self.changed.emit()
+        if self.busy and not self.stopping:
+            self._status = f"统计目录内容 · 已检查 {entries:,} 项"
+            self.changed.emit()
 
     @Slot(object, str)
     def _finished(self, result, error):
@@ -306,6 +320,7 @@ class SpaceAnalysis(QObject):
         else:
             self._directories, self._files = result["directories"], result["files"]
             self._snapshot = result.get("snapshot")
+            self._cancelled = result["reason"] == "已取消"
             parts = [f"已检查 {result['entries']:,} 项", f"文件大小合计 {size_text(result['total'])}"]
             if result["skipped"]:
                 parts.append(f"跳过 {result['skipped']:,} 项")

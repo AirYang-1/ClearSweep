@@ -168,3 +168,7 @@ class SpaceTests(unittest.TestCase):
             stop.set()
             cancelled = scan_space(root, stop, lambda count: None)
             self.assertEqual((cancelled["entries"], cancelled["reason"]), (0, "已取消"))
+            stop.clear()
+            partial = scan_space(root, stop, lambda count: stop.set())
+            self.assertEqual((partial["entries"], partial["reason"], len(partial["files"])), (1, "已取消", 1))
+            self.assertIsNone(partial["snapshot"])

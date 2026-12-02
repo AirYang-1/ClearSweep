@@ -124,7 +124,10 @@ ColumnLayout {
             }
             Text {
                 anchors.centerIn: parent
-                visible: !cacheList.count
+                visible: !cacheList.count&&!backend.scanActive&&!backend.cacheInterruption
+                width: parent.width - 20
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
                 text: backend.busy ? "正在核验项目…" :
                     backend.cachesScanned ? "未发现支持的项目" : "点击「" + page.scanText + "」开始"
                 color: appearance.palette.muted
@@ -134,10 +137,11 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Text {
+            Layout.fillWidth:true
+            elide:Text.ElideRight
             text: appearance.localized("已选 ", appearance.language) + backend.cacheCount + " 项 · " + backend.cacheSize
             color: appearance.palette.muted
         }
-        Item { Layout.fillWidth: true }
         GlassButton {
             text: appearance.localized("移入回收站…", appearance.language)
             iconName: "trash"

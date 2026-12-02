@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Media.Imaging;
 
@@ -33,7 +34,7 @@ namespace ClearSweep
         static object Pack(AppEntry a, bool saveIcon = true) {
             return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
         }
-        static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings)
+        static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings,ScanControl scan=null)
         {
             string id=S(input,"historyId");
             if(input.ContainsKey("manualPath")) {
@@ -44,7 +45,7 @@ namespace ClearSweep
             if(id.Length==0&&!input.ContainsKey("app"))throw new IOException("缺少软件登记或历史安装记录。");
             if(id.Length==0)return App((Dictionary<string,object>)input["app"]);
             if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
-            return Maintenance.Resolve(id,all);
+            return Maintenance.Resolve(id,all,scan);
         }
 
         static string BackupDigest(string file)
@@ -113,11 +114,27 @@ namespace ClearSweep
             catch (NotSupportedException) { return "unknown"; }
         }
 
-        [STAThread]static int Main() {
+        [STAThread]static int Main(string[] args) {
             Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
             try {
-                var input=Json.Deserialize<Dictionary<string,object>>(Console.In.ReadToEnd());
+                bool streaming=args.Length==1&&args[0]=="--scan-control";
+                var input=Json.Deserialize<Dictionary<string,object>>(streaming?Console.In.ReadLine():Console.In.ReadToEnd());
                 var action=S(input,"action");var warnings=new List<string>();
+                ScanControl scan=null;
+                if(streaming) {
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan")
+                        throw new InvalidOperationException("此操作不支持扫描控制。");
+                    scan=new ScanControl((stage,count)=>{
+                        Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
+                        Console.Out.Flush();
+                    });
+                    var control=scan;
+                    new Thread(()=>{
+                        try { Console.In.ReadLine(); }
+                        catch(IOException) {}
+                        control.Cancel();
+                    }) {IsBackground=true}.Start();
+                }
                 object data;
                 if(action=="rescue") {
                     var path = Rescue.Inspect(S(input,"path"));
@@ -132,8 +149,11 @@ namespace ClearSweep
                     var items = (System.Collections.ArrayList)input["items"];
                     data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
                 } else if(action=="cache-scan") {
-                    data=new {items=CacheReview.Scan(S(input,"section"),S(input,"custom")).Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
-                        reason=item.Reason,size=item.Size,bytes=item.Bytes,canClean=item.CanClean,canBrowse=item.CanBrowse,selected=false}).ToArray()};
+                    if(scan!=null)scan.Begin("核验缓存位置和目录内容");
+                    var cache=CacheReview.Scan(S(input,"section"),S(input,"custom"),scan);
+                    bool cancelled=scan!=null&&scan.Finish();
+                    data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
+                        reason=item.Reason,size=item.Size,bytes=item.Bytes,canClean=!cancelled&&item.CanClean,canBrowse=item.CanBrowse,selected=false}).ToArray()};
                 } else if(action=="cache-recycle") {
                     data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
                 } else if(action=="space-recycle") {
@@ -147,25 +167,37 @@ namespace ClearSweep
                     data = Maintenance.MeasureScope(S(input, "id"), S(input, "location"), S(input, "version"));
                 } else if(action=="shell-review") {
                     bool icon=S(input,"mode")=="icons";
-                    var findings=ShellReview.Scan(icon,warnings).ToArray();
+                    if(scan!=null)scan.Begin(icon?"检查此电脑图标登记":"检查右键菜单登记");
+                    var findings=ShellReview.Scan(icon,warnings,scan).ToArray();
+                    bool cancelled=scan!=null&&scan.Finish();
                     data=new {items=findings.Where(r=>!r.Registered).Select(r=>new {kind=icon?"此电脑图标":"右键菜单",
                         id=r.Path,name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,canReview=false,
-                        canRemove=r.CanRemove,revision=r.Revision,reason=r.Reason}).ToArray(),
+                        canRemove=!cancelled&&r.CanRemove,revision=r.Revision,reason=r.Reason}).ToArray(),
                         ignored=findings.Count(r=>r.Registered),warnings=warnings.ToArray()};
                 } else if(action=="shell-change") {
                     data="已备份："+ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"));
                 } else if(action=="maintenance") {
-                    var apps=Inventory.Scan(warnings,true,false);
-                    bool complete=warnings.Count==0;
+                    if(scan!=null)scan.Begin("读取软件登记");
+                    var apps=Inventory.Scan(warnings,true,false,scan);
+                    bool complete=warnings.Count==0, cancelled=scan!=null&&scan.Cancelled;
                     var items=new List<object>();
-                    if(complete)try {
-                        items.AddRange(Maintenance.MissingApps(apps).Select(r=>(object)new {kind="历史安装目录",
-                            id=r.Id,name=r.Name,path=r.Location,target="",scope="原登记与卸载程序均已不存在",
-                            canReview=true,canRemove=false,revision=""}).ToList());
+                    var history=new List<Maintenance.Record>();
+                    var references=new Maintenance.Reference[0];
+                    if(complete&&!cancelled)try {
+                        if(scan!=null)scan.Begin("核对历史安装目录");
+                        foreach(var record in Maintenance.MissingApps(apps,scan))history.Add(record);
                     } catch(Exception e) { warnings.Add("历史清单："+e.Message); }
-                    items.AddRange(Maintenance.ScanReferences(apps,warnings).Select(r=>(object)new {kind="App Paths",
+                    if(scan==null||!scan.Cancelled) {
+                        if(scan!=null)scan.Begin("检查 App Paths 登记");
+                        references=Maintenance.ScanReferences(apps,warnings,scan).ToArray();
+                    }
+                    cancelled=scan!=null&&scan.Finish();
+                    items.AddRange(history.Select(r=>(object)new {kind="历史安装目录",
+                            id=r.Id,name=r.Name,path=r.Location,target="",scope="原登记与卸载程序均已不存在",
+                            canReview=!cancelled,canRemove=false,revision=""}));
+                    items.AddRange(references.Select(r=>(object)new {kind="App Paths",
                         id=r.Path+" ["+r.Scope+"]",name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,
-                        canReview=false,canRemove=complete&&r.CanRemove,revision=r.Revision,
+                        canReview=false,canRemove=!cancelled&&complete&&r.CanRemove,revision=r.Revision,
                         reason=complete?r.Reason:r.Reason+"。软件清单读取不完整",
                         ownerName=r.OwnerName,ownerId=r.OwnerId}));
                     data=new {items,warnings=warnings.ToArray()};
@@ -176,23 +208,32 @@ namespace ClearSweep
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
+                    if(scan!=null)scan.Begin("核对目标与读取软件登记");
                     string manualPath=input.ContainsKey("manualPath")?Rescue.RequireDirectory(S(input,"manualPath")):"";
-                    var all=Inventory.Scan(warnings,true,false);
-                    bool complete=warnings.Count==0, partial;
-                    List<Candidate> rows;
+                    var all=Inventory.Scan(warnings,true,false,scan);
+                    bool complete=warnings.Count==0, partial=false, cancelled=scan!=null&&scan.Cancelled;
+                    var rows=new List<Candidate>();
                     Maintenance.Record history=null;
-                    if(manualPath.Length>0) {
-                        rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial);
-                    } else {
-                        var app=CleanupTarget(input,all,warnings);
+                    if(!cancelled&&manualPath.Length>0) {
+                        if(scan!=null)scan.Begin("核验目录归属和内容");
+                        rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial,scan);
+                    } else if(!cancelled) {
+                        if(scan!=null)scan.Begin("核验归属和残留目录");
+                        var app=CleanupTarget(input,all,warnings,scan);
                         if (Flag(input,"fromRescue")) {
                             if (!complete||app.ReadOnly) throw new IOException("目前无法完整核对卸载登记，请重新定位。");
                             Rescue.RequireCurrentRegistration(app);
                         }
-                        rows=Cleanup.Scan(app,all,complete);
-                        partial=Cleanup.AddFilePreviews(rows);
+                        if(app!=null&&(scan==null||!scan.Cancelled)) {
+                            rows=Cleanup.Scan(app,all,complete,scan);
+                            if(scan!=null&&!scan.Cancelled)scan.Begin("预览第一层文件");
+                            partial=Cleanup.AddFilePreviews(rows,null,scan);
+                        }
                     }
-                    data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=complete,filePreviewPartial=partial,
+                    cancelled=scan!=null&&scan.Finish();
+                    data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,
+                        risk=cancelled&&(c.CanClean||c.Parent!=null)?"扫描中断，可重新扫描核对处理条件":c.Risk,
+                        bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=!cancelled&&c.CanClean,selected=false}).ToArray(),inventoryComplete=complete,filePreviewPartial=partial,
                         manualPath,historyId=history==null?"":history.Id,historyName=history==null?"":history.Name};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
@@ -275,7 +316,8 @@ namespace ClearSweep
                         data="已恢复启动入口。";
                     }
                 } else throw new InvalidOperationException("未知操作。");
-                Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=true,data=data}));return 0;
+                var scanResult=scan==null?null:new {cancelled=scan.Cancelled,stage=scan.Stage,count=scan.Checked};
+                Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=true,data=data,scan=scanResult}));return 0;
             }catch(Exception e){Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=false,error=e.Message}));return 1;}
         }
     }

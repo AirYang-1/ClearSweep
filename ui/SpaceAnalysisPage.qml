@@ -28,9 +28,11 @@ ColumnLayout {
             onClicked: page.analysis.up()
         }
         GlassButton {
-            text: page.analysis.busy ? "取消扫描" : "选择盘或目录"
+            objectName: "spaceScanAction"
+            text: page.analysis.stopping ? "正在停止…" : page.analysis.busy ? "取消扫描" : "选择盘或目录"
             iconName: page.analysis.busy ? "close" : "folder"
             primary: true
+            enabled: !page.analysis.stopping
             onClicked: page.analysis.busy ? page.analysis.cancel() : page.analysis.choose()
         }
     }
@@ -149,7 +151,7 @@ ColumnLayout {
                         visible:page.showingFiles && !page.showingChanges
                         text:appearance.localized("移入回收站…", appearance.language)
                         quiet:true
-                        enabled:!!row.modelData.modified && !page.analysis.busy && !backend.busy
+                        enabled:!!row.modelData.modified && !page.analysis.busy && !page.analysis.cancelled && !backend.busy
                         onClicked:backend.recycleSpaceFile(row.modelData.path)
                     }
                     GlassButton {

@@ -1,6 +1,10 @@
 """Small JSON client shared by background operations and native file dialogs."""
 from pathlib import Path
+from collections import deque
 import json,subprocess,sys
+from queue import Empty, Queue
+from threading import Thread
+from time import monotonic
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -12,8 +16,68 @@ LABELS['rescue']='按路径定位卸载登记'
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'startup-unlinked',
                    'other-account', 'modified'}
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan"))
+RESULT = "CLEARSWEEP_RESULT:"
+PROGRESS = "CLEARSWEEP_PROGRESS:"
 
-def invoke(action,**payload):
+
+def run_scan(command, request, stop, progress, timeout):
+    """Leave stdin open until cancellation so the read-only engine can finish its current scan."""
+    messages = Queue()
+    notes = deque(maxlen=8)
+    stage, count, reason = "", 0, ""
+    if stop.is_set():
+        return dict(items=[], scan=dict(cancelled=True, stage=stage, count=count, reason="已取消"))
+    with subprocess.Popen([*command, "--scan-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                          creationflags=subprocess.CREATE_NO_WINDOW) as process:
+        def read_output():
+            try:
+                for line in process.stdout:
+                    messages.put(line.lstrip("\ufeff").rstrip("\r\n"))
+            finally:
+                messages.put(None)
+
+        reader = Thread(target=read_output, daemon=True)
+        reader.start()
+        deadline = monotonic() + timeout
+        stop_deadline = None
+        try:
+            process.stdin.write(request + "\n")
+            process.stdin.flush()
+            while True:
+                if not reason and (stop.is_set() or monotonic() >= deadline):
+                    reason = "已取消" if stop.is_set() else "已达扫描时间上限"
+                    process.stdin.close()
+                    stop_deadline = monotonic() + 3
+                if stop_deadline is not None and monotonic() >= stop_deadline:
+                    return dict(items=[], scan=dict(cancelled=True, stage=stage, count=count,
+                                                    reason=reason + "，系统读取未能及时返回"))
+                try:
+                    line = messages.get(timeout=0.05)
+                except Empty:
+                    continue
+                if line is None:
+                    return subprocess.CompletedProcess(command, process.wait(timeout=1), "\n".join(notes), ""), reason
+                if line.startswith(PROGRESS):
+                    update = json.loads(line[len(PROGRESS):])
+                    if (not isinstance(update, dict) or not isinstance(update.get("stage"), str)
+                            or type(update.get("count")) is not int or update["count"] < 0):
+                        raise RuntimeError("操作引擎返回了无效的扫描进度。")
+                    stage, count = update["stage"], update["count"]
+                    if not reason and progress is not None:
+                        progress(stage, count)
+                elif line.startswith(RESULT):
+                    notes.append(line)
+                else:
+                    notes.append(line[-2000:])
+        finally:
+            if process.poll() is None:
+                process.kill()
+            reader.join(timeout=2)
+
+
+def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
     try:
         timeout = None if action in ('uninstall', 'restore-files') or payload.get('fileBatch') else 180
@@ -21,7 +85,15 @@ def invoke(action,**payload):
             timeout = 8
         if action == 'rescue':
             timeout = 25
-        process=subprocess.run([str(BASE/'ClearSweep.Engine.exe')],input=json.dumps(dict(action=action,**payload),ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout)
+        command = [str(BASE/'ClearSweep.Engine.exe')]
+        request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
+        if scan_stop is not None and action in NATIVE_SCANS:
+            outcome = run_scan(command, request, scan_stop, scan_progress, timeout)
+            if isinstance(outcome, dict):
+                return outcome
+            process, stop_reason = outcome
+        else:
+            process=subprocess.run(command,input=request,capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(label+'超时。请稍后重试；本次未自动重试。') from error
     except OSError as error:
@@ -50,6 +122,14 @@ def invoke(action,**payload):
     collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review') else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
+    if scan_stop is not None and action in NATIVE_SCANS:
+        scan = result.get("scan")
+        if (not isinstance(scan, dict) or type(scan.get("cancelled")) is not bool
+                or not isinstance(scan.get("stage"), str) or type(scan.get("count")) is not int):
+            raise RuntimeError(label+'失败，扫描状态不完整。')
+        if scan["cancelled"] and stop_reason:
+            scan["reason"] = stop_reason
+        data["scan"] = scan
     if action=='uninstall' and (not isinstance(data,dict) or type(data.get('exitCode')) is not int or type(data.get('canReview')) is not bool):
         raise RuntimeError(label+'失败，未能确认卸载结果；未启动残留清理。')
     if action == 'recycle' and payload.get('receipts'):

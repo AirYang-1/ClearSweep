@@ -20,6 +20,7 @@ import traceback
 import winreg
 from datetime import date, timedelta
 from threading import Event
+from time import monotonic
 IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
 
 from PySide6.QtCore import QIODevice, QLockFile, QObject, Property, QRunnable, QSaveFile, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
@@ -29,7 +30,7 @@ IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
 from PySide6.QtQml import QQmlApplicationEngine
 IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
-from bridge_client import invoke
+from bridge_client import invoke, NATIVE_SCANS
 from appearance import Appearance
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, HiddenListings, OperationJournal, TRACKED, html_table, write_atomic
@@ -69,7 +70,7 @@ def store_inventory():
     return {'apps': apps}
 
 
-def driver_inventory():
+def driver_inventory(stop=None, progress=None):
     command = r"""
     $ErrorActionPreference='Stop'
     [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
@@ -95,9 +96,30 @@ def driver_inventory():
     ConvertTo-Json -InputObject $rows -Depth 3 -Compress
     """
     powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    process = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
-                             capture_output=True, encoding="utf-8", errors="replace", timeout=100,
-                             creationflags=subprocess.CREATE_NO_WINDOW)
+    args = [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command]
+    options = dict(encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+    if stop is None:
+        process = subprocess.run(args, capture_output=True, timeout=100, **options)
+    else:
+        stage = "等待 Windows 返回驱动包和设备关联"
+        if stop.is_set():
+            return dict(items=[], scan=dict(cancelled=True, stage="", count=0, reason="已取消"))
+        if progress is not None:
+            progress(stage, 0)
+        deadline = monotonic() + 100
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as worker:
+            while not stop.is_set() and monotonic() < deadline:
+                try:
+                    stdout, stderr = worker.communicate(timeout=0.15)
+                except subprocess.TimeoutExpired:
+                    continue
+                process = subprocess.CompletedProcess(args, worker.returncode, stdout, stderr)
+                break
+            else:
+                if worker.poll() is None:
+                    worker.kill()
+                reason = "已取消" if stop.is_set() else "已达扫描时间上限"
+                return dict(items=[], scan=dict(cancelled=True, stage=stage, count=0, reason=reason))
     if process.returncode:
         raise RuntimeError("未能核对第三方驱动包和设备关联。\n"+process.stderr[-1500:])
     drivers = json.loads(process.stdout.lstrip("\ufeff") or "[]")
@@ -250,6 +272,7 @@ def size_label(mb: float) -> str:
 
 class Signals(QObject):
     done = Signal(str, object, str)
+    progress = Signal(str, int)
 
 
 class Job(QRunnable):
@@ -257,11 +280,18 @@ class Job(QRunnable):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
+        self.stop = Event() if action in NATIVE_SCANS or action == "drivers" else None
 
     @Slot()
     def run(self):
         try:
-            self.signals.done.emit(self.action, native(self.action, **self.payload), "")
+            if self.action in NATIVE_SCANS:
+                result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
+            elif self.action == "drivers":
+                result = driver_inventory(self.stop, self.signals.progress.emit)
+            else:
+                result = native(self.action, **self.payload)
+            self.signals.done.emit(self.action, result, "")
         except Exception as error:
             self.signals.done.emit(self.action, None, str(error))
 
@@ -319,6 +349,9 @@ class Backend(QObject):
         self._startup_inventory_result = None
         self._pending = None
         self._jobs = []
+        self._scan_job = None
+        self._residual_interruption = ""
+        self._cache_interruption = ""
         self._uninstall_target = {}
         self._post_uninstall_stage = None
         self._residuals_scanned = False
@@ -348,7 +381,11 @@ class Backend(QObject):
         self._space_section = section
         self._caches = []
         self._caches_scanned = False
+        self._cache_interruption = ""
         self.cachesChanged.emit()
+        if self._page == 4:
+            self._status = self._context_status()
+            self.changed.emit()
 
     def _cache_section(self):
         return {2:"system",3:"models"}.get(self._space_section,"apps")
@@ -374,6 +411,7 @@ class Backend(QObject):
         if not self._busy:
             self._caches = []
             self._caches_scanned = False
+            self._cache_interruption = ""
             self.cachesChanged.emit()
             section=self._cache_section()
             self._submit("cache-scan", section=section, custom=self._cache_roots.get(section,""))
@@ -417,7 +455,7 @@ class Backend(QObject):
     @Slot(str)
     def recycleSpaceFile(self, path):
         row = next((item for item in self._space.files if item["path"] == path), None)
-        if row and row.get("modified") and not self._space.busy:
+        if row and row.get("modified") and not self._space.busy and not self._space.cancelled:
             self._confirm("space-recycle","将此文件移入回收站？",
                           f"{row['size']}\n\n{path}",path=path,bytes=row["bytes"],modified=row["modified"])
 
@@ -439,6 +477,8 @@ class Backend(QObject):
             return "在软件详情中选择「审阅残留」"
         if not self._residuals_scanned:
             return "正在核验关联路径…" if self._busy else "可刷新以重新审阅关联路径"
+        if self._residual_interruption:
+            return "重新扫描后可核对处理条件"
         eligible = sum(row["canClean"] and row["kind"] == "文件夹" for row in self._residuals)
         readonly = sum(not row["canClean"] and not row.get("parent") for row in self._residuals)
         registry = sum(row["canClean"] and row["kind"] == "注册表" for row in self._residuals)
@@ -574,6 +614,31 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def busy(self): return self._busy
 
+    @Property(bool, notify=changed)
+    def scanActive(self):
+        return self._scan_job is not None
+
+    @Property(bool, notify=changed)
+    def scanStopping(self):
+        return self.scanActive and self._scan_job.stop.is_set()
+
+    @Property(str, notify=cachesChanged)
+    def cacheInterruption(self):
+        return self._cache_interruption
+
+    @Slot()
+    def cancelScan(self):
+        if self.scanActive and not self.scanStopping:
+            self._scan_job.stop.set()
+            self._status = "正在停止扫描…"
+            self.changed.emit()
+
+    @Slot(str, int)
+    def _scan_progress(self, stage, count):
+        if self.scanActive and not self.scanStopping:
+            self._status = f"{stage} · 本阶段已检查 {count:,} 次" if count else stage
+            self.changed.emit()
+
     @Slot()
     def showStartupDiagnostics(self):
         timings = self._startup_timings
@@ -633,10 +698,16 @@ class Backend(QObject):
         if self._page == 5:
             return f"卸载历史 · 显示最近 {len(self._history)} 条操作"
         if self._page == 4:
+            if self._space_section and self._cache_interruption:
+                return self._cache_interruption
             return "空间分析 · 按文件大小统计"
         if self._page == 3:
             return '外观设置 · 即时预览，自动保存'
         if self._page == 1:
+            if self._maintenance_view:
+                return self._maintenance_message or "专项扫描 · 选择扫描范围"
+            if self._residual_interruption:
+                return self._residual_interruption
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
         if self._page == 2:
             return f'启动管理 · {len(self._startup)} 个入口 · 系统范围只读'
@@ -799,11 +870,14 @@ class Backend(QObject):
             self._status = "正在复制和校验独立备份，校验成功后才会回收…"
         if action == "restore-files":
             self._status = "正在检查备份和原路径，随后恢复所选目录…"
-        self.changed.emit()
         job = Job(action, payload)
         job.record = record
         self._jobs.append(job)
         job.signals.done.connect(self._completed)
+        if job.stop is not None:
+            self._scan_job = job
+            job.signals.progress.connect(self._scan_progress)
+        self.changed.emit()
         QThreadPool.globalInstance().start(job)
 
     @Slot(str, object, str)
@@ -816,6 +890,8 @@ class Backend(QObject):
         if finished is not None:
             self._jobs.remove(finished)
             finished.signals.deleteLater()
+            if finished is self._scan_job:
+                self._scan_job = None
         self._busy = False
         if action == "recycle" and isinstance(data, dict):
             error = error or data["error"]
@@ -844,6 +920,17 @@ class Backend(QObject):
             self.operationFailed.emit(title,error)
             self.changed.emit()
             return
+        interruption = ""
+        scan = data.get("scan", {}) if isinstance(data, dict) else {}
+        if scan.get("cancelled"):
+            rows = data["items"]
+            for row in rows:
+                for flag in ("canClean", "canRemove", "canReview", "canExport", "selected"):
+                    if flag in row:
+                        row[flag] = False
+            reason = scan.get("reason", "已取消")
+            interruption = f"{reason} · 停在「{scan['stage']}」" if scan["stage"] else reason
+            interruption += f" · 保留 {len(rows)} 项部分结果，仅供查看" if rows else " · 暂无已核验结果"
         if action == "inventory":
             self._all = data["apps"]
             for a in self._all:
@@ -903,8 +990,9 @@ class Backend(QObject):
             self._residuals_scanned = True
             self._residuals_complete = data.get("inventoryComplete", True)
             self._residual_preview_partial = data.get("filePreviewPartial", False)
+            self._residual_interruption = interruption
             self.residualsChanged.emit()
-            self._status = self._context_status()
+            self._status = interruption or self._context_status()
         elif action in ("maintenance", "shell-review", "drivers"):
             self._maintenance_rows = data["items"]
             self._maintenance_message = (f"可处理 {self.maintenanceActionCount} 项"
@@ -915,6 +1003,9 @@ class Backend(QObject):
                 self._maintenance_message += f" · 已略过 {data['ignored']} 条正常图标登记"
             if data.get("warnings"):
                 self._maintenance_message += " · 部分记录未能读取"
+            if interruption:
+                self._maintenance_diagnostics = bool(self._maintenance_rows)
+                self._maintenance_message = interruption
             self._status = self._maintenance_message
         elif action in ("remove-reference", "shell-change"):
             if finished and action == "shell-change":
@@ -938,11 +1029,13 @@ class Backend(QObject):
         elif action == "cache-scan":
             self._caches = data["items"]
             self._caches_scanned = True
+            self._cache_interruption = interruption
             self.cachesChanged.emit()
-            self._status = f"共发现 {len(self._caches)} 个缓存或数据目录"
+            self._status = interruption or f"共发现 {len(self._caches)} 个缓存或数据目录"
         elif action == "cache-recycle":
             self._caches = []
             self._caches_scanned = False
+            self._cache_interruption = ""
             self.cachesChanged.emit()
             self._status = str(data)
         elif action == 'uninstall':
@@ -980,8 +1073,9 @@ class Backend(QObject):
             name = self._uninstall_target.get('name', '此软件')
             folders = sum(x['kind'] == '文件夹' for x in self._residuals)
             keys = sum(x['kind'] == '注册表' and x['canClean'] for x in self._residuals)
+            result = self._residual_interruption or f'发现 {folders} 个关联目录、{keys} 条孤立卸载记录。'
             self._confirm('show-cleanup', f'查看“{name}”的关联残留？',
-                          f'卸载程序已结束，清单已刷新。\n\n发现 {folders} 个关联目录、{keys} 条孤立卸载记录。\n\n将先打开残留审阅页面，由你选择需要处理的项目；本步骤不会删除任何内容。', app=dict(self._uninstall_target))
+                          f'卸载程序已结束，清单已刷新。\n\n{result}\n\n打开残留审阅后可核对结果。', app=dict(self._uninstall_target))
         if action in ("disable", "restore"): self._submit("startup")
         elif action == "recycle":
             if self._target.get("historyId"):
@@ -1193,6 +1287,7 @@ class Backend(QObject):
         self._residuals_scanned = False
         self._residuals_complete = True
         self._residual_preview_partial = False
+        self._residual_interruption = ""
         self.residualsChanged.emit()
 
     def _cleanup_payload(self):
@@ -1224,6 +1319,7 @@ class Backend(QObject):
         if not self._busy:
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
+            self._maintenance_message = ""
             if self._maintenance_mode in (1, 2):
                 self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
             elif self._maintenance_mode == 3:
@@ -1722,6 +1818,7 @@ def main():
         signal.connect(lambda *_:appearance.remember_window(window))
     app.aboutToQuit.connect(lambda:(appearance.remember_window(window),appearance.save()))
     app.aboutToQuit.connect(backend.space.cancel)
+    app.aboutToQuit.connect(backend.cancelScan)
     if "--size" in sys.argv:
         width, height = map(int, sys.argv[sys.argv.index("--size") + 1].split("x"))
         window.setWidth(width)

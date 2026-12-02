@@ -179,14 +179,18 @@ namespace ClearSweep
             return ReadHistory().Where(record => record != null && record.Seen >= cutoff);
         }
 
-        public static IEnumerable<Record> MissingApps(List<AppEntry> installed)
+        public static IEnumerable<Record> MissingApps(List<AppEntry> installed, ScanControl scan=null)
         {
-            return RecentHistory().Where(record => IsMissingApp(record, installed));
+            foreach (var record in RecentHistory()) {
+                if (scan!=null&&!scan.Step())yield break;
+                if (IsMissingApp(record, installed))yield return record;
+            }
         }
 
-        public static AppEntry Resolve(string id, List<AppEntry> installed)
+        public static AppEntry Resolve(string id, List<AppEntry> installed, ScanControl scan=null)
         {
-            var match=MissingApps(installed).FirstOrDefault(r => r.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
+            var match=MissingApps(installed,scan).FirstOrDefault(r => r.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
+            if (scan!=null&&scan.Cancelled)return null;
             if (match==null) throw new InvalidOperationException("安装记录或目录已变化，请重新执行专项扫描。");
             return match.ToApp();
         }
@@ -226,7 +230,7 @@ namespace ClearSweep
         }
 
         internal static List<Candidate> ReviewDirectory(string path, List<AppEntry> installed,
-            bool inventoryComplete, out Record history, out bool previewPartial)
+            bool inventoryComplete, out Record history, out bool previewPartial, ScanControl scan=null)
         {
             history = null;
             previewPartial = false;
@@ -241,24 +245,28 @@ namespace ClearSweep
             history = DirectoryHistory(path, installed, inventoryComplete, out reason);
             if (history != null)
             {
-                rows = Cleanup.Scan(history.ToApp(), installed);
+                rows = Cleanup.Scan(history.ToApp(), installed, true, scan);
+                if (scan!=null&&scan.Cancelled) return rows;
                 if (rows.Count == 0) throw new IOException("目录已变化，请重新选择。");
-                previewPartial = Cleanup.AddFilePreviews(rows, path);
+                if (scan!=null)scan.Begin("预览第一层文件");
+                previewPartial = Cleanup.AddFilePreviews(rows, path, scan);
                 return rows;
             }
             folder.Risk = reason;
             try
             {
-                folder.Bytes = Cleanup.Measure(path);
+                folder.Bytes = Cleanup.Measure(path,scan);
                 folder.Measured = true;
                 folder.Evidence += "；只统计普通文件，跳过重解析点";
             }
+            catch (OperationCanceledException) { return new List<Candidate>(); }
             catch (Exception error)
             {
                 if (!PathError(error)) throw;
                 folder.Risk += " 无法完整统计目录：" + error.Message;
             }
-            previewPartial = Cleanup.AddFilePreviews(rows, path);
+            if (scan!=null&&!scan.Cancelled)scan.Begin("预览第一层文件");
+            previewPartial = Cleanup.AddFilePreviews(rows, path, scan);
             return rows;
         }
 
@@ -306,7 +314,7 @@ namespace ClearSweep
                 Revision=Json.Serialize(new[]{kind.ToString(),raw,searchPathKind,Util.Text(searchPath)}) };
         }
 
-        public static IEnumerable<Reference> ScanReferences(List<AppEntry> installed, List<string> warnings)
+        public static IEnumerable<Reference> ScanReferences(List<AppEntry> installed, List<string> warnings, ScanControl scan=null)
         {
             var result=new List<Reference>();
             foreach (var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
@@ -321,6 +329,7 @@ namespace ClearSweep
                         if (parent==null) continue;
                         foreach (string name in parent.GetSubKeyNames())
                         {
+                            if (scan!=null&&!scan.Step())break;
                             using (var entry=parent.OpenSubKey(name))
                             {
                                 var row=Broken(entry,name,hive,view,installed);

@@ -165,7 +165,7 @@ ColumnLayout {
                 width:parent.width-28
                 horizontalAlignment:Text.AlignHCenter
                 wrapMode:Text.Wrap
-                visible:results.count===0
+                visible:results.count===0&&!backend.scanActive&&(!backend.maintenanceMessage||backend.maintenanceMessage!==backend.status)
                 color:appearance.palette.muted
                 font.pixelSize:Math.round(13 * appearance.fontScale)
                 text:backend.busy?backend.status:backend.maintenanceMessage||"点击「开始扫描」查找候选"

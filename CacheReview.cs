@@ -147,7 +147,7 @@ namespace ClearSweep
             return false;
         }
 
-        static Entry Inspect(Location location, bool measure)
+        static Entry Inspect(Location location, bool measure, ScanControl scan=null)
         {
             var entry = new Entry { App=location.App, Path=location.Path, Size="—",
                 Type=location.ReadOnly ? "聊天数据目录" : Path.GetFileName(location.Path) };
@@ -160,7 +160,7 @@ namespace ClearSweep
                 entry.BrowsePath=location.File?Path.GetDirectoryName(location.Path):location.Path;
                 if (location.ReadOnly) {
                     if (measure && location.Note!=null) {
-                        entry.Bytes=Cleanup.Measure(entry.Path);
+                        entry.Bytes=Cleanup.Measure(entry.Path,scan);
                         entry.Size=Util.Size(entry.Bytes);
                     }
                     entry.Reason=location.Note??"聊天记录与附件目录，仅供空间分析";
@@ -168,12 +168,12 @@ namespace ClearSweep
                 }
                 var attrs=System.IO.File.GetAttributes(entry.Path);
                 if ((attrs&(FileAttributes.ReparsePoint|FileAttributes.System))!=0 ||
-                    (location.File?(attrs&FileAttributes.Directory)!=0:Cleanup.HasLinks(entry.Path))) {
+                    (location.File?(attrs&FileAttributes.Directory)!=0:Cleanup.HasLinks(entry.Path,scan))) {
                     entry.Reason="目录内含链接，仅供查看";
                     return entry;
                 }
                 if (measure) {
-                    entry.Bytes=location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path);
+                    entry.Bytes=location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path,scan);
                     entry.Size=Util.Size(entry.Bytes);
                 }
                 if (location.Aged && System.IO.File.GetLastWriteTimeUtc(entry.Path)>DateTime.UtcNow.AddDays(-7)) {
@@ -184,19 +184,25 @@ namespace ClearSweep
                 entry.CanClean=!running;
                 entry.Reason=running ? "应用仍在运行，请退出后重新扫描" : location.Aged?"七天未修改的临时文件":
                     location.App.StartsWith("ComfyUI",StringComparison.Ordinal)?"本地模型文件，回收后需要重新获取":"可重建的缓存";
-            } catch(Exception error) {
+            } catch(OperationCanceledException) { throw; }
+            catch(Exception error) {
                 entry.CanClean=false;
                 entry.Reason="无法完整核验目录："+error.Message;
             }
             return entry;
         }
 
-        public static List<Entry> Scan(string section,string custom)
+        public static List<Entry> Scan(string section,string custom,ScanControl scan=null)
         {
-            return Catalog(section,custom).Where(location=>location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path))
-                .GroupBy(location=>location.Path,StringComparer.OrdinalIgnoreCase).Select(group=>group.First())
-                .Select(location=>Inspect(location,true)).OrderByDescending(entry=>entry.CanClean)
-                .ThenByDescending(entry=>entry.Bytes).ToList();
+            var rows=new List<Entry>();
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var location in Catalog(section,custom)) {
+                if(scan!=null&&!scan.Step())break;
+                if(!(location.File?File.Exists(location.Path):Directory.Exists(location.Path))||!seen.Add(location.Path))continue;
+                try { rows.Add(Inspect(location,true,scan)); }
+                catch(OperationCanceledException) { break; }
+            }
+            return rows.OrderByDescending(entry=>entry.CanClean).ThenByDescending(entry=>entry.Bytes).ToList();
         }
 
         public static string Recycle(IEnumerable<string> requested, string section,string custom)

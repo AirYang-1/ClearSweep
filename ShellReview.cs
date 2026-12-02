@@ -46,7 +46,7 @@ namespace ClearSweep
             }
         }
 
-        public static IEnumerable<Maintenance.Reference> Scan(bool icon,List<string> warnings)
+        public static IEnumerable<Maintenance.Reference> Scan(bool icon,List<string> warnings,ScanControl scan=null)
         {
             var result=new List<Maintenance.Reference>();
             foreach(var relative in icon?new[]{Namespace}:Verbs)
@@ -55,11 +55,13 @@ namespace ClearSweep
                     using(var root=RegistryKey.OpenBaseKey(hive,RegistryView.Registry64))
                     using(var container=root.OpenSubKey(relative)) {
                         if(container==null)continue;
-                        foreach(string leaf in container.GetSubKeyNames())
+                        foreach(string leaf in container.GetSubKeyNames()) {
+                            if(scan!=null&&!scan.Step())break;
                             using(var key=container.OpenSubKey(leaf)) {
                                 var row=Read(key,leaf,hive==RegistryHive.CurrentUser,icon);
                                 if(row!=null)result.Add(row);
                             }
+                        }
                     }
                 }
                 catch(UnauthorizedAccessException error) {warnings.Add(error.Message);}

@@ -3,14 +3,16 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from threading import Event
 import uuid
 
 from PySide6.QtCore import QCoreApplication, QThreadPool
-from bridge_client import invoke
+from bridge_client import invoke, run_scan
 from qt_app import Backend, native
 
 
@@ -43,6 +45,28 @@ class BridgeFailureTests(unittest.TestCase):
             with self.subTest(action=action),patch('bridge_client.subprocess.run',return_value=self.result(json.dumps(dict(ok=True,data=data)))):
                 with self.assertRaises(RuntimeError):invoke(action)
 
+    def test_scan_stream_forwards_counts_and_stops_without_losing_a_result(self):
+        script = """
+import json, sys
+sys.stdin.readline()
+print('CLEARSWEEP_PROGRESS:' + json.dumps(dict(stage='test phase', count=3)), flush=True)
+assert sys.stdin.readline() == ''
+print('CLEARSWEEP_RESULT:' + json.dumps(dict(ok=True, data=dict(items=[dict(path='verified')]),
+      scan=dict(cancelled=True, stage='test phase', count=3))), flush=True)
+"""
+        stop, updates = Event(), []
+
+        def progress(stage, count):
+            updates.append((stage, count))
+            stop.set()
+
+        process, reason = run_scan([sys.executable, "-c", script], "{}", stop, progress, 10)
+        self.assertEqual(updates, [("test phase", 3)])
+        self.assertEqual(reason, "已取消")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(json.loads(process.stdout.split("CLEARSWEEP_RESULT:")[1])["data"]["items"],
+                         [{"path": "verified"}])
+
 
 class WorkerRecoveryTests(unittest.TestCase):
     @classmethod
@@ -74,6 +98,20 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_manual_directory_scan_reports_real_stages_and_read_only_findings(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder, "preview.txt")
+            path.write_bytes(b"fixture")
+            updates = []
+            result = invoke("cleanup", manualPath=folder, scan_stop=Event(),
+                            scan_progress=lambda stage, count: updates.append((stage, count)))
+            self.assertEqual([stage for stage, count in updates if count == 0],
+                             ["核对目标与读取软件登记", "核验目录归属和内容", "预览第一层文件"])
+            self.assertEqual(result["scan"], dict(cancelled=False, stage="预览第一层文件", count=1))
+            self.assertEqual([row["kind"] for row in result["items"]], ["文件夹", "文件"])
+            self.assertTrue(all(not row["canClean"] and not row["selected"] for row in result["items"]))
+            self.assertEqual(path.read_bytes(), b"fixture")
+
     def app(self,exe,arguments):
         return dict(name='ClearSweep owned compatibility fixture',publisher='Fixture',version='1',location=str(exe.parent),command=f'"{exe}" {arguments}',key='Software\\ClearSweepVerification\\Missing-'+uuid.uuid4().hex,hive='CurrentUser',view='Registry64',category='apps',readOnly=False)
 

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance, THEMES
 from app_meta import VERSION
-from qt_app import Backend, PYTHON_STARTED
+from qt_app import Backend, Job, PYTHON_STARTED
 from updates import newest_release
 from verify_layout import visual_items, inspect_buttons
 
@@ -307,6 +307,28 @@ def main():
     QTest.qWait(80)
     assert window.grabWindow().save(str(output/'windows-maintenance.png'))
     backend.setMaintenanceMode(0)
+    job=Job("maintenance", {})
+    backend._scan_job=job
+    backend._jobs.append(job)
+    backend._busy=True
+    backend._scan_progress("检查 App Paths 登记", 123)
+    QTest.qWait(100)
+    assert find('cancelNativeScan').isVisible()
+    assert '123' in find('operationStatus').property('text')
+    assert [item.objectName() for item in visual_items(window.contentItem())
+            if item.isVisible() and item.property('text') == backend.status] == ['operationStatus']
+    assert window.grabWindow().save(str(output/'scan-progress.png'))
+    click('cancelNativeScan')
+    assert job.stop.is_set() and not find('cancelNativeScan').isEnabled()
+    backend._completed("maintenance", dict(items=[dict(kind="App Paths", id="partial-example", name="测试路径",
+        path=r'HKEY_CURRENT_USER\Software\Example', target="", scope="当前用户",
+        revision="", canReview=False, canRemove=True)],
+        scan=dict(cancelled=True, stage="检查 App Paths 登记", count=123)), "")
+    QTest.qWait(100)
+    assert not find('cancelNativeScan').isVisible() and backend.maintenanceDiagnosticCount==1
+    assert backend.maintenanceDiagnostics and not backend.maintenanceRows[0]["canRemove"]
+    assert '保留 1 项部分结果' in backend.maintenanceMessage
+    assert window.grabWindow().save(str(output/'scan-partial.png'))
     backend.showMaintenance(False)
 
     click('navPage3')

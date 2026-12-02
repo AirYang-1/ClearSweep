@@ -527,8 +527,24 @@ ApplicationWindow {
                 Loader {anchors.fill:parent;active:backend.page===6;sourceComponent:RescuePage {}}
             }
         }
-        SmallText {x:win.sideWidth+25;anchors.bottom:parent.bottom;anchors.bottomMargin:10;width:parent.width-x-35;visible:backend.page!==3||backend.busy;text:backend.status;elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale);color:"#938A9F"}
-        ProgressBar {x:win.sideWidth;y:2;width:parent.width-x;height:2;visible:backend.busy;indeterminate:backend.busy;background:Rectangle {color:"transparent"}}
+        RowLayout {
+            x:workspace.x;width:workspace.width;anchors.bottom:parent.bottom;anchors.bottomMargin:5
+            height:26;spacing:12;visible:backend.page!==3||backend.busy
+            SmallText {
+                id:operationStatus
+                objectName:"operationStatus";Layout.fillWidth:true;Layout.minimumWidth:0
+                text:backend.status;elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
+                color:backend.scanActive?win.ink:"#938A9F"
+                HoverHandler {id:operationStatusHover}
+                DarkTip {visible:operationStatusHover.hovered&&operationStatus.truncated;text:operationStatus.text}
+            }
+            GlassButton {
+                objectName:"cancelNativeScan";visible:backend.scanActive
+                text:backend.scanStopping?"正在停止…":"取消扫描";quiet:true;implicitHeight:26
+                enabled:!backend.scanStopping;onClicked:backend.cancelScan()
+            }
+        }
+        ProgressBar {x:win.sideWidth;y:2;width:parent.width-x;height:2;visible:backend.busy&&!backend.scanActive;indeterminate:visible;background:Rectangle {color:"transparent"}}
         }
         Rectangle {
             objectName:"windowOutline";anchors.fill:parent;radius:shell.radius

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -16,6 +17,43 @@ using System.Xml.Linq;
 
 namespace ClearSweep
 {
+    internal sealed class ScanControl
+    {
+        readonly Action<string, int> report;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        int state;
+        long nextReport;
+        public bool Cancelled { get { return Volatile.Read(ref state) == 1; } }
+        public string Stage { get; private set; }
+        public int Checked { get; private set; }
+
+        public ScanControl(Action<string, int> report) { this.report = report; }
+        public void Cancel() { Interlocked.CompareExchange(ref state, 1, 0); }
+        public bool Finish() { return Interlocked.CompareExchange(ref state, 2, 0) == 1; }
+        public void Begin(string stage)
+        {
+            Stage = stage;
+            Checked = 0;
+            nextReport = clock.ElapsedMilliseconds + 150;
+            report(Stage, Checked);
+        }
+        public bool Step()
+        {
+            if (Cancelled) return false;
+            Checked++;
+            long elapsed = clock.ElapsedMilliseconds;
+            if (elapsed >= nextReport) {
+                report(Stage, Checked);
+                nextReport = elapsed + 150;
+            }
+            return true;
+        }
+        public void Check()
+        {
+            if (!Step()) throw new OperationCanceledException();
+        }
+    }
+
     public sealed class AppEntry
     {
         public ImageSource Icon { get; set; }
@@ -258,7 +296,7 @@ namespace ClearSweep
             }
             return result;
         }
-        public static List<AppEntry> Scan(List<string> warnings,bool includeHidden=false,bool loadIcons=true)
+        public static List<AppEntry> Scan(List<string> warnings,bool includeHidden=false,bool loadIcons=true,ScanControl scan=null)
         {
             var result=new List<AppEntry>(); var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var hive in new[]{RegistryHive.LocalMachine,RegistryHive.CurrentUser})
@@ -268,6 +306,7 @@ namespace ClearSweep
                     using(var parent=root.OpenSubKey(UninstallKey)) {
                         if(parent==null)continue;
                         foreach(string child in parent.GetSubKeyNames()) {
+                            if(scan!=null&&!scan.Step())break;
                             try {
                                 using(var key=parent.OpenSubKey(child)) {
                                     if(key==null)continue; var name=Util.Text(key.GetValue("DisplayName"));
@@ -365,22 +404,24 @@ namespace ClearSweep
             }
             return true;
         }
-        public static bool HasLinks(string path)
+        public static bool HasLinks(string path, ScanControl scan=null)
         {
             var queue=new Stack<string>(); queue.Push(path); int visited=0;
             while(queue.Count>0) {
                 string current=queue.Pop();
                 foreach(string p in Directory.EnumerateFileSystemEntries(current)) {
+                    if(scan!=null)scan.Check();
                     if(++visited>25000)throw new IOException("目录项目超过 25000 个，请通过资源管理器审阅。");
                     var attrs=File.GetAttributes(p); if((attrs&FileAttributes.ReparsePoint)!=0)return true;
                     if((attrs&FileAttributes.Directory)!=0)queue.Push(p);
                 }
             }return false;
         }
-        public static long Measure(string path)
+        public static long Measure(string path, ScanControl scan=null)
         {
             long bytes=0;int count=0;var queue=new Stack<string>();queue.Push(path);
             while(queue.Count>0)foreach(string p in Directory.EnumerateFileSystemEntries(queue.Pop())) {
+                if(scan!=null)scan.Check();
                 if(++count>25000)throw new IOException("目录过大，需要人工审阅。");
                 var attrs=File.GetAttributes(p);if((attrs&FileAttributes.ReparsePoint)!=0)continue;
                 if((attrs&FileAttributes.Directory)!=0)queue.Push(p);else bytes+=new FileInfo(p).Length;
@@ -468,7 +509,7 @@ namespace ClearSweep
             return paths.ToArray();
         }
 
-        public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true)
+        public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true,ScanControl scan=null)
         {
             var result=new List<Candidate>();
             var previous=new HashSet<string>(app.PreviousPaths??new string[0],StringComparer.OrdinalIgnoreCase);
@@ -481,6 +522,7 @@ namespace ClearSweep
                 &&String.Equals(current.Location,app.Location,StringComparison.OrdinalIgnoreCase));
             foreach(var group in Locations(app).Where(x=>Util.LocalPath(x.Path)&&Directory.Exists(x.Path))
                 .GroupBy(x=>Util.Full(x.Path),StringComparer.OrdinalIgnoreCase)) {
+                if(scan!=null&&!scan.Step())break;
                 string path=group.Key;
                 if(app.Historical&&!path.Equals(app.Location,StringComparison.OrdinalIgnoreCase))continue;
                 string evidence=String.Join("、",group.Select(x=>x.Source).Distinct());
@@ -492,9 +534,9 @@ namespace ClearSweep
                 string reason;
                 try {
                     if(!AllowedPath(path))reason="受保护路径，或路径经过链接";
-                    else if(HasLinks(path))reason="目录内包含链接";
+                    else if(HasLinks(path,scan))reason="目录内包含链接";
                     else {
-                        bytes=Measure(path); measured=true;
+                        bytes=Measure(path,scan); measured=true;
                         if(!inventoryComplete)reason="软件清单读取不完整";
                         else if(app.ReadOnly)reason="系统或隐藏条目";
                         else if(executableExists||!confirmedGone)reason="应用可能仍在使用，或卸载登记已变化";
@@ -502,10 +544,11 @@ namespace ClearSweep
                         else if(!knownPath)reason="仅按目录名称发现，归属待确认";
                         else {allowed=true;reason="可由你审阅后移入回收站";}
                     }
-                } catch(Exception e) {reason="无法完整核验目录："+e.Message;}
+                } catch(OperationCanceledException) {break;}
+                catch(Exception e) {reason="无法完整核验目录："+e.Message;}
                 result.Add(new Candidate{Kind="文件夹",Path=path,Evidence=evidence,Risk=reason,Bytes=bytes,CanClean=allowed,Measured=measured});
             }
-            if(current!=null&&!app.Historical) {
+            if(current!=null&&!app.Historical&&(scan==null||!scan.Cancelled)) {
                 bool canRemove=orphan&&inventoryComplete&&!current.ReadOnly;
                 string reason=app.ReadOnly||current.ReadOnly?"系统或隐藏登记受保护":!inventoryComplete?"软件清单读取不完整":
                     canRemove?"需要单独确认并先备份 .reg":"安装目录或原卸载器仍在，或未能核实两处均已缺失";
@@ -516,16 +559,18 @@ namespace ClearSweep
             return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
         }
 
-        internal static bool AddFilePreviews(List<Candidate> candidates, string reviewPath = null)
+        internal static bool AddFilePreviews(List<Candidate> candidates, string reviewPath = null, ScanControl scan=null)
         {
             const int limit=100;
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool partial=false;
             foreach(var folder in candidates.Where(item=>item.Kind=="文件夹" &&
                 (item.CanClean || String.Equals(item.Path,reviewPath,StringComparison.OrdinalIgnoreCase))).ToArray()) {
+                if(scan!=null&&scan.Cancelled)return true;
                 try {
                     if(!AllowedPath(folder.Path)) {partial=true;continue;}
                     foreach(string file in Directory.EnumerateFiles(folder.Path)) {
+                        if(scan!=null&&!scan.Step())return true;
                         if(!seen.Add(file))continue;
                         if(seen.Count>limit)return true;
                         var attributes=File.GetAttributes(file);
