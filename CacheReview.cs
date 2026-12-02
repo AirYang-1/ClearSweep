@@ -147,7 +147,7 @@ namespace ClearSweep
             return false;
         }
 
-        static Entry Inspect(Location location, bool measure, ScanControl scan=null)
+        static Entry Inspect(Location location, bool measure, ScanControl scan=null, ScanExclusions exclusions=null)
         {
             var entry = new Entry { App=location.App, Path=location.Path, Size="—",
                 Type=location.ReadOnly ? "聊天数据目录" : Path.GetFileName(location.Path) };
@@ -158,6 +158,10 @@ namespace ClearSweep
                 }
                 entry.CanBrowse=true;
                 entry.BrowsePath=location.File?Path.GetDirectoryName(location.Path):location.Path;
+                if (exclusions!=null && exclusions.BlocksPath(entry.Path)) {
+                    entry.Reason="命中路径排除规则或包含已排除的子项";
+                    return entry;
+                }
                 if (location.ReadOnly) {
                     if (measure && location.Note!=null) {
                         entry.Bytes=Cleanup.Measure(entry.Path,scan);
@@ -194,12 +198,13 @@ namespace ClearSweep
 
         public static List<Entry> Scan(string section,string custom,ScanControl scan=null)
         {
+            var exclusions = ScanExclusions.Load();
             var rows=new List<Entry>();
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var location in Catalog(section,custom)) {
                 if(scan!=null&&!scan.Step())break;
                 if(!(location.File?File.Exists(location.Path):Directory.Exists(location.Path))||!seen.Add(location.Path))continue;
-                try { rows.Add(Inspect(location,true,scan)); }
+                try { rows.Add(Inspect(location,true,scan,exclusions)); }
                 catch(OperationCanceledException) { break; }
             }
             return rows.OrderByDescending(entry=>entry.CanClean).ThenByDescending(entry=>entry.Bytes).ToList();
@@ -208,6 +213,8 @@ namespace ClearSweep
         public static string Recycle(IEnumerable<string> requested, string section,string custom)
         {
             var paths=requested.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var exclusions = ScanExclusions.Load();
+            foreach (string path in paths) exclusions.RequirePath(path);
             var catalog=Catalog(section,custom).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
                 .GroupBy(location=>location.Path,StringComparer.OrdinalIgnoreCase).Select(group=>group.First())
                 .ToDictionary(location=>location.Path,StringComparer.OrdinalIgnoreCase);
@@ -236,6 +243,7 @@ namespace ClearSweep
         {
             if (!Util.LocalPath(path) || path.IndexOf(':',2)>=0) throw new IOException("仅支持本机普通文件。");
             path=Util.Full(path);
+            ScanExclusions.Load().RequirePath(path);
             var drive=new DriveInfo(Path.GetPathRoot(path));
             if(drive.DriveType!=DriveType.Fixed || !drive.IsReady || !Cleanup.AllowedPath(path))
                 throw new IOException("保护范围内的文件不能回收。");

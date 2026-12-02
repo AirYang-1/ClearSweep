@@ -172,3 +172,21 @@ class SpaceTests(unittest.TestCase):
             partial = scan_space(root, stop, lambda count: stop.set())
             self.assertEqual((partial["entries"], partial["reason"], len(partial["files"])), (1, "已取消", 1))
             self.assertIsNone(partial["snapshot"])
+
+    def test_path_exclusions_skip_subtrees_without_affecting_similar_names(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            storage = root / "data"
+            storage.mkdir()
+            (storage / "keep.bin").write_bytes(b"keep")
+            sibling = root / "data-other.bin"
+            sibling.write_bytes(b"other")
+            baseline = scan_space(root, Event(), lambda _: None)["snapshot"]
+            result = scan_space(root, Event(), lambda _: None, excluded_paths=[str(storage).upper()])
+            self.assertEqual((result["total"], result["excluded"]), (5, 1))
+            self.assertEqual([row["path"] for row in result["files"]], [str(sibling)])
+            self.assertFalse(result["directories"])
+            with self.assertRaisesRegex(ValueError, "路径排除规则不同"):
+                compare_snapshot(root, baseline, result["snapshot"])
+            with self.assertRaisesRegex(ValueError, "所选目录命中"):
+                scan_space(storage, Event(), lambda _: None, excluded_paths=[str(storage)])

@@ -136,7 +136,13 @@ namespace ClearSweep
                     }) {IsBackground=true}.Start();
                 }
                 object data;
-                if(action=="rescue") {
+                if(action=="exclusions") {
+                    data=ScanExclusions.Load().Pack(S(input,"directory"));
+                } else if(action=="change-exclusion") {
+                    string operation=S(input,"operation");
+                    if(operation!="add"&&operation!="remove")throw new ArgumentException("排除规则操作无效。");
+                    data=ScanExclusions.Change(S(input,"kind"),S(input,"value"),operation=="add");
+                } else if(action=="rescue") {
                     var path = Rescue.Inspect(S(input,"path"));
                     var apps = Inventory.Scan(warnings,true,false);
                     bool complete = warnings.Count==0;
@@ -177,6 +183,7 @@ namespace ClearSweep
                 } else if(action=="shell-change") {
                     data="已备份："+ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"));
                 } else if(action=="maintenance") {
+                    var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("读取软件登记");
                     var apps=Inventory.Scan(warnings,true,false,scan);
                     bool complete=warnings.Count==0, cancelled=scan!=null&&scan.Cancelled;
@@ -189,12 +196,14 @@ namespace ClearSweep
                     } catch(Exception e) { warnings.Add("历史清单："+e.Message); }
                     if(scan==null||!scan.Cancelled) {
                         if(scan!=null)scan.Begin("检查 App Paths 登记");
-                        references=Maintenance.ScanReferences(apps,warnings,scan).ToArray();
+                        references=Maintenance.ScanReferences(apps,warnings,scan,exclusions).ToArray();
                     }
                     cancelled=scan!=null&&scan.Finish();
-                    items.AddRange(history.Select(r=>(object)new {kind="历史安装目录",
-                            id=r.Id,name=r.Name,path=r.Location,target="",scope="原登记与卸载程序均已不存在",
-                            canReview=!cancelled,canRemove=false,revision=""}));
+                    items.AddRange(history.Select(r=>new {record=r,excluded=exclusions.BlocksPath(r.Location)})
+                        .Select(row=>(object)new {kind="历史安装目录",
+                            id=row.record.Id,name=row.record.Name,path=row.record.Location,target="",scope="原登记与卸载程序均已不存在",
+                            canReview=!cancelled&&!row.excluded,canRemove=false,revision="",
+                            reason=row.excluded?"命中路径排除规则或包含已排除的子项":""}));
                     items.AddRange(references.Select(r=>(object)new {kind="App Paths",
                         id=r.Path+" ["+r.Scope+"]",name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,
                         canReview=false,canRemove=!cancelled&&complete&&r.CanRemove,revision=r.Revision,
@@ -208,6 +217,7 @@ namespace ClearSweep
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
+                    var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("核对目标与读取软件登记");
                     string manualPath=input.ContainsKey("manualPath")?Rescue.RequireDirectory(S(input,"manualPath")):"";
                     var all=Inventory.Scan(warnings,true,false,scan);
@@ -216,7 +226,7 @@ namespace ClearSweep
                     Maintenance.Record history=null;
                     if(!cancelled&&manualPath.Length>0) {
                         if(scan!=null)scan.Begin("核验目录归属和内容");
-                        rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial,scan);
+                        rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial,scan,exclusions);
                     } else if(!cancelled) {
                         if(scan!=null)scan.Begin("核验归属和残留目录");
                         var app=CleanupTarget(input,all,warnings,scan);
@@ -225,9 +235,9 @@ namespace ClearSweep
                             Rescue.RequireCurrentRegistration(app);
                         }
                         if(app!=null&&(scan==null||!scan.Cancelled)) {
-                            rows=Cleanup.Scan(app,all,complete,scan);
+                            rows=Cleanup.Scan(app,all,complete,scan,exclusions);
                             if(scan!=null&&!scan.Cancelled)scan.Begin("预览第一层文件");
-                            partial=Cleanup.AddFilePreviews(rows,null,scan);
+                            partial=Cleanup.AddFilePreviews(rows,null,scan,exclusions);
                         }
                     }
                     cancelled=scan!=null&&scan.Finish();
@@ -259,7 +269,9 @@ namespace ClearSweep
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
                     if(warnings.Count>0)throw new IOException("软件清单读取不完整，请关闭受限环境后重试。");
                     var selected=((System.Collections.ArrayList)input["paths"]).Cast<string>().ToArray();
-                    var candidates=Cleanup.Scan(app,all).Where(c=>c.CanClean&&c.Kind=="文件夹"&&selected.Contains(c.Path,StringComparer.OrdinalIgnoreCase)).ToArray();
+                    var exclusions=ScanExclusions.Load();
+                    foreach(string path in selected)exclusions.RequirePath(path);
+                    var candidates=Cleanup.Scan(app,all,true,null,exclusions).Where(c=>c.CanClean&&c.Kind=="文件夹"&&selected.Contains(c.Path,StringComparer.OrdinalIgnoreCase)).ToArray();
                     if(candidates.Length!=selected.Distinct(StringComparer.OrdinalIgnoreCase).Count())throw new IOException("路径状态已改变，请重新扫描。");
                     foreach(var c in candidates)c.Selected=true;
                     if (input.ContainsKey("receipts") && input["receipts"] is bool && (bool)input["receipts"]) {

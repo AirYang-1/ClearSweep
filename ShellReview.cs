@@ -48,6 +48,7 @@ namespace ClearSweep
 
         public static IEnumerable<Maintenance.Reference> Scan(bool icon,List<string> warnings,ScanControl scan=null)
         {
+            var exclusions = ScanExclusions.Load();
             var result=new List<Maintenance.Reference>();
             foreach(var relative in icon?new[]{Namespace}:Verbs)
             foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine}) {
@@ -59,7 +60,13 @@ namespace ClearSweep
                             if(scan!=null&&!scan.Step())break;
                             using(var key=container.OpenSubKey(leaf)) {
                                 var row=Read(key,leaf,hive==RegistryHive.CurrentUser,icon);
-                                if(row!=null)result.Add(row);
+                                if(row!=null) {
+                                    if(!row.Registered&&exclusions.BlocksKey(row.Path)) {
+                                        row.CanRemove=false;
+                                        row.Reason+="。命中注册表排除规则或包含已排除的子项";
+                                    }
+                                    result.Add(row);
+                                }
                             }
                         }
                     }
@@ -82,6 +89,7 @@ namespace ClearSweep
             string parent=relative.Substring(0,separator),leaf=relative.Substring(separator+1);
             if(!(icon?new[]{Namespace}:Verbs).Contains(parent,StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException("该位置不在支持范围内。");
+            ScanExclusions.Load().RequireKey(path);
             using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
             using(var container=root.OpenSubKey(parent,true)) {
                 if(container==null)throw new IOException("登记已变化，请重新扫描。");
@@ -91,13 +99,17 @@ namespace ClearSweep
                     if(current==null||!current.CanRemove||current.Revision!=revision)
                         throw new IOException("登记已变化，请重新扫描。");
                     backup=Cleanup.ExportRegistry(current.Path,RegistryView.Registry64);
-                    current=Read(key,leaf,true,icon);
-                    if(current==null||!current.CanRemove||current.Revision!=revision)
-                        throw new IOException("登记已变化，已保留备份。");
                 }
-                if(icon)container.DeleteSubKey(leaf);
-                else container.DeleteSubKeyTree(leaf);
-                return backup;
+                return ScanExclusions.ProtectKey(path, () => {
+                    using (var key=container.OpenSubKey(leaf)) {
+                        var current=Read(key,leaf,true,icon);
+                        if(current==null||!current.CanRemove||current.Revision!=revision)
+                            throw new IOException("登记已变化，已保留备份。");
+                    }
+                    if(icon)container.DeleteSubKey(leaf);
+                    else container.DeleteSubKeyTree(leaf);
+                    return backup;
+                });
             }
         }
     }

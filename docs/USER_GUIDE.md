@@ -114,6 +114,15 @@
 
 在「字体与壁纸」可调整字体大小、切换主要界面的简体或繁体、选择本机图像，并调整壁纸强度和适配方式。Windows 返回的原始名称、路径和诊断仍按原文显示。壁纸路径保存在本机，导出主题时不包含图片或路径。
 
+### 扫描规则
+
+打开「外观设置 → 扫描规则」，选择文件或目录，也可以粘贴完整本机路径后点击「添加排除」。切到「注册表」可以粘贴 `HKCU\Software\Example`、`HKLM\Software\Example` 或 ClearSweep 复制的完整登记路径。
+
+- 路径规则覆盖目录及其子项。注册表规则覆盖同一账户范围下的键及子键，并适用于 32 位和 64 位视图。
+- 残留、专项和缓存候选会显示排除原因。如果清理整个目录或登记会连带影响排除项，对应的父级也受到保护。执行清理前会重新读取规则。
+- 磁盘占用及应用目录实测会略过命中的文件和子目录。磁盘基线需要用相同的排除范围对比。
+- 点击「移除规则」只移除列表中的设置。规则变更后重新扫描。厂商原卸载程序的处理范围由其自身决定。
+
 | 快捷键 | 功能 |
 | --- | --- |
 | Ctrl+F / Ctrl+K | 返回软件管理并聚焦搜索 |
@@ -130,6 +139,7 @@
 | 注册表备份 | `%LocalAppData%\ClearSweep\Backups`，核对相应 `.reg` 后使用 Windows 导入 |
 | 已禁用启动项 | 优先在 ClearSweep 中恢复，备份位于 `%LocalAppData%\ClearSweep\DisabledStartupV2` |
 | 外观配置 | `%LocalAppData%\ClearSweep\appearance.json` |
+| 扫描排除规则 | `%LocalAppData%\ClearSweep\ScanExclusions.json` |
 | 软件图标缓存 | `%LocalAppData%\ClearSweep\IconCache` |
 | 磁盘基线 | `%LocalAppData%\ClearSweep\DiskSnapshots`，按扫描目录保存 |
 | 安装历史 | `%LocalAppData%\ClearSweep\InstallHistory.json`，用于识别先前记录的软件 |

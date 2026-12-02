@@ -257,8 +257,11 @@ def native(action: str, **payload):
         return observe_inventory(invoke(action, **payload))
     if action == "app-size":
         scope = invoke("app-size-scope", **payload)
-        result = scan_space(scope["path"], Event(), lambda _: None)
-        return {**scope, "total": result["total"], "skipped": result["skipped"], "reason": result["reason"]}
+        rules = invoke("exclusions", directory=scope["path"])
+        result = scan_space(scope["path"], Event(), lambda _: None, excluded_paths=rules["paths"],
+                            resolved_scope=rules["scope"])
+        return {**scope, "total": result["total"], "skipped": result["skipped"],
+                "excluded": result["excluded"], "reason": result["reason"]}
     if action == "drivers": return driver_inventory()
     if action == "export-driver": return export_driver(**payload)
     if action == "verify-download": return verify_download(**payload)
@@ -311,6 +314,7 @@ class Backend(QObject):
     explanation = Signal(str)
     assistantReply = Signal(str)
     cachesChanged = Signal()
+    exclusionAdded = Signal()
 
     @Property(str, constant=True)
     def appVersion(self): return VERSION
@@ -348,6 +352,8 @@ class Backend(QObject):
         self._startup_timings = {}
         self._startup_inventory_result = None
         self._pending = None
+        self._exclusion_rules = None
+        self._exclusion_status = ""
         self._jobs = []
         self._scan_job = None
         self._residual_interruption = ""
@@ -614,6 +620,54 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def busy(self): return self._busy
 
+    @Property("QVariantList", notify=changed)
+    def exclusionRows(self):
+        rules = self._exclusion_rules or {"paths": [], "keys": []}
+        return ([dict(kind="path", value=value) for value in rules["paths"]]
+                + [dict(kind="registry", value=value) for value in rules["keys"]])
+
+    @Property(str, notify=changed)
+    def exclusionStatus(self):
+        return self._exclusion_status
+
+    @Slot()
+    def reloadExclusions(self):
+        self._submit("exclusions")
+
+    @Slot(bool)
+    def chooseExclusionPath(self, directory):
+        if not self._busy:
+            self._picker.request("folder" if directory else "open",
+                                 "选择要排除的目录" if directory else "选择要排除的文件",
+                                 lambda path: self.addExclusion("path", path))
+
+    @Slot(str, str)
+    def addExclusion(self, kind, value):
+        if value.strip() and kind in ("path", "registry"):
+            self._submit("change-exclusion", operation="add", kind=kind, value=value.strip())
+
+    @Slot(str, str)
+    def removeExclusion(self, kind, value):
+        if not self._busy and any(row == {"kind": kind, "value": value} for row in self.exclusionRows):
+            self._confirm("change-exclusion", "移除这条排除规则？",
+                          value + "\n\n重新扫描时将按剩余规则核对此项。", operation="remove",
+                          kind=kind, value=value)
+
+    def _refresh_exclusion_results(self):
+        self._residuals = []
+        self._residuals_scanned = False
+        self._residual_interruption = ""
+        self._maintenance_rows = []
+        self._maintenance_diagnostics = False
+        self._maintenance_message = "排除规则已更新，请重新扫描。"
+        self._caches = []
+        self._caches_scanned = False
+        self._cache_interruption = ""
+        self._app_measurements.clear()
+        self._space.invalidate_exclusions()
+        self.residualsChanged.emit()
+        self.cachesChanged.emit()
+
     @Property(bool, notify=changed)
     def scanActive(self):
         return self._scan_job is not None
@@ -673,7 +727,7 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
-        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
         return bool(self._pending and self._pending[0] == 'recycle')
@@ -870,6 +924,9 @@ class Backend(QObject):
             self._status = "正在复制和校验独立备份，校验成功后才会回收…"
         if action == "restore-files":
             self._status = "正在检查备份和原路径，随后恢复所选目录…"
+        if action in ("exclusions", "change-exclusion"):
+            self._status = "正在读取排除规则…" if action == "exclusions" else "正在保存排除规则…"
+            self._exclusion_status = self._status
         job = Job(action, payload)
         job.record = record
         self._jobs.append(job)
@@ -914,6 +971,8 @@ class Backend(QObject):
                 self._caches = []
                 self._caches_scanned = False
                 self.cachesChanged.emit()
+            if action in ("exclusions", "change-exclusion"):
+                self._exclusion_status = "排除规则操作未完成，请查看错误详情。"
             if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers"):
                 self._maintenance_rows = []
                 self._maintenance_message = "操作未完成，可重新扫描"
@@ -931,7 +990,24 @@ class Backend(QObject):
             reason = scan.get("reason", "已取消")
             interruption = f"{reason} · 停在「{scan['stage']}」" if scan["stage"] else reason
             interruption += f" · 保留 {len(rows)} 项部分结果，仅供查看" if rows else " · 暂无已核验结果"
-        if action == "inventory":
+        if action in ("exclusions", "change-exclusion"):
+            rules = data if action == "exclusions" else data["rules"]
+            if (rules != self._exclusion_rules and (self._exclusion_rules is not None or rules["paths"] or rules["keys"])
+                    or data.get("changed")):
+                self._refresh_exclusion_results()
+            self._exclusion_rules = rules
+            if action == "change-exclusion" and finished:
+                adding = finished.payload["operation"] == "add"
+                if data["changed"]:
+                    self._exclusion_status = "已添加排除规则" if adding else "已移除排除规则"
+                    if adding:
+                        self.exclusionAdded.emit()
+                else:
+                    self._exclusion_status = "此规则已存在" if adding else "此规则已移除"
+            else:
+                self._exclusion_status = ""
+            self._status = self._context_status()
+        elif action == "inventory":
             self._all = data["apps"]
             for a in self._all:
                 a["iconUrl"] = QUrl.fromLocalFile(a["icon"]).toString()
@@ -952,6 +1028,8 @@ class Backend(QObject):
                 detail = "共享目录" if data["shared"] else "登记安装目录"
                 if data["reason"] or data["skipped"]:
                     detail += " · 部分统计"
+                if data.get("excluded"):
+                    detail += f" · 排除 {data['excluded']} 项"
                 label = size_text(data["total"]) + " · " + detail
                 self._app_measurements[key] = label
                 self._status = "目录逻辑大小：" + label

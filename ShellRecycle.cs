@@ -51,6 +51,12 @@ namespace ClearSweep
 
         internal static string Move(string path)
         {
+            return ScanExclusions.ProtectPath(path, () => MoveToRecycleBin(path));
+        }
+
+        static string MoveToRecycleBin(string path)
+        {
+            if (!Cleanup.AllowedPath(path)) throw new IOException("路径变化或受到系统保护，请重新扫描。");
             if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)
                 throw new InvalidOperationException("回收站操作需要 STA 线程。");
             IFileOperation operation=null;IShellItem item=null;

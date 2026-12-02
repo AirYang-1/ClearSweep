@@ -149,9 +149,13 @@ class InventoryDetailsTests(unittest.TestCase):
     def test_measured_directory_keeps_shared_scope_and_skipped_count(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
             (Path(directory) / "fixture.bin").write_bytes(b"clear")
-            with patch("qt_app.invoke", return_value={"path": directory, "shared": True}) as scope:
+            with patch("qt_app.invoke", side_effect=[{"path": directory, "shared": True},
+                                                   {"paths": [], "scope": directory}]) as scope:
                 measured = native("app-size", id="fixture", location=directory, version="1")
-            scope.assert_called_once_with("app-size-scope", id="fixture", location=directory, version="1")
+            self.assertEqual([invocation.args for invocation in scope.call_args_list],
+                             [("app-size-scope",), ("exclusions",)])
+            self.assertEqual(scope.call_args_list[0].kwargs, dict(id="fixture", location=directory, version="1"))
+            self.assertEqual(scope.call_args_list[1].kwargs, dict(directory=directory))
             self.assertEqual(measured["total"], 5)
             self.assertTrue(measured["shared"])
             self.assertEqual(measured["skipped"], 0)
@@ -375,7 +379,7 @@ class NativeBridgeTests(unittest.TestCase):
         root=Path(__file__).parent
         result=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'VerifyInventory.ps1')],capture_output=True,text=True,errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)
         self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
-        self.assertEqual(result.stdout.count('PASS:'),48)
+        self.assertEqual(result.stdout.count('PASS:'),57)
 
     def test_inventory_icons_and_categories(self):
         data=native("inventory")

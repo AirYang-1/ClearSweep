@@ -230,8 +230,9 @@ namespace ClearSweep
         }
 
         internal static List<Candidate> ReviewDirectory(string path, List<AppEntry> installed,
-            bool inventoryComplete, out Record history, out bool previewPartial, ScanControl scan=null)
+            bool inventoryComplete, out Record history, out bool previewPartial, ScanControl scan=null, ScanExclusions exclusions=null)
         {
+            exclusions = exclusions ?? ScanExclusions.Load();
             history = null;
             previewPartial = false;
             var folder = new Candidate {Kind="文件夹", Path=path, Evidence="手动指定的本机目录"};
@@ -241,15 +242,20 @@ namespace ClearSweep
                 folder.Risk = "受保护或共享的目录入口，仅供核对路径。";
                 return rows;
             }
+            if (exclusions.BlocksPath(path))
+            {
+                folder.Risk = "命中路径排除规则或包含已排除的子项";
+                return rows;
+            }
             string reason;
             history = DirectoryHistory(path, installed, inventoryComplete, out reason);
             if (history != null)
             {
-                rows = Cleanup.Scan(history.ToApp(), installed, true, scan);
+                rows = Cleanup.Scan(history.ToApp(), installed, true, scan, exclusions);
                 if (scan!=null&&scan.Cancelled) return rows;
                 if (rows.Count == 0) throw new IOException("目录已变化，请重新选择。");
                 if (scan!=null)scan.Begin("预览第一层文件");
-                previewPartial = Cleanup.AddFilePreviews(rows, path, scan);
+                previewPartial = Cleanup.AddFilePreviews(rows, path, scan, exclusions);
                 return rows;
             }
             folder.Risk = reason;
@@ -266,7 +272,7 @@ namespace ClearSweep
                 folder.Risk += " 无法完整统计目录：" + error.Message;
             }
             if (scan!=null&&!scan.Cancelled)scan.Begin("预览第一层文件");
-            previewPartial = Cleanup.AddFilePreviews(rows, path, scan);
+            previewPartial = Cleanup.AddFilePreviews(rows, path, scan, exclusions);
             return rows;
         }
 
@@ -314,8 +320,10 @@ namespace ClearSweep
                 Revision=Json.Serialize(new[]{kind.ToString(),raw,searchPathKind,Util.Text(searchPath)}) };
         }
 
-        public static IEnumerable<Reference> ScanReferences(List<AppEntry> installed, List<string> warnings, ScanControl scan=null)
+        public static IEnumerable<Reference> ScanReferences(List<AppEntry> installed, List<string> warnings,
+            ScanControl scan=null, ScanExclusions exclusions=null)
         {
+            exclusions = exclusions ?? ScanExclusions.Load();
             var result=new List<Reference>();
             foreach (var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
             foreach (var view in new[]{RegistryView.Registry64,RegistryView.Registry32})
@@ -333,7 +341,13 @@ namespace ClearSweep
                             using (var entry=parent.OpenSubKey(name))
                             {
                                 var row=Broken(entry,name,hive,view,installed);
-                                if (row!=null) result.Add(row);
+                                if (row!=null) {
+                                    if (exclusions.BlocksKey(row.Path)) {
+                                        row.CanRemove=false;
+                                        row.Reason+="。命中注册表排除规则或包含已排除的子项";
+                                    }
+                                    result.Add(row);
+                                }
                             }
                         }
                     }
@@ -348,6 +362,7 @@ namespace ClearSweep
             if (String.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars())>=0
                 || !name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("仅支持单条当前用户 App Paths 登记。");
+            ScanExclusions.Load().RequireKey("HKEY_CURRENT_USER\\"+AppPaths+"\\"+name);
             using (var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
             using (var parent=root.OpenSubKey(AppPaths,true))
             {
@@ -358,12 +373,14 @@ namespace ClearSweep
                 if (current==null || !current.CanRemove || current.Revision!=revision)
                     throw new InvalidOperationException("登记或目标文件已变化，请重新扫描。");
                 string file=Cleanup.ExportRegistry(current.Path,RegistryView.Registry64);
-                using (var key=parent.OpenSubKey(name))
-                    current=Broken(key,name,RegistryHive.CurrentUser,RegistryView.Registry64,installed);
-                if (current==null || !current.CanRemove || current.Revision!=revision)
-                    throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
-                parent.DeleteSubKey(name);
-                return file;
+                return ScanExclusions.ProtectKey(current.Path, () => {
+                    using (var key=parent.OpenSubKey(name))
+                        current=Broken(key,name,RegistryHive.CurrentUser,RegistryView.Registry64,installed);
+                    if (current==null || !current.CanRemove || current.Revision!=revision)
+                        throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
+                    parent.DeleteSubKey(name);
+                    return file;
+                });
             }
         }
     }

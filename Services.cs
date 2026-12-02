@@ -509,8 +509,9 @@ namespace ClearSweep
             return paths.ToArray();
         }
 
-        public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true,ScanControl scan=null)
+        public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true,ScanControl scan=null,ScanExclusions exclusions=null)
         {
+            exclusions = exclusions ?? ScanExclusions.Load();
             var result=new List<Candidate>();
             var previous=new HashSet<string>(app.PreviousPaths??new string[0],StringComparer.OrdinalIgnoreCase);
             string exe,args;Util.SplitCommand(app.Command,out exe,out args);
@@ -534,6 +535,7 @@ namespace ClearSweep
                 string reason;
                 try {
                     if(!AllowedPath(path))reason="受保护路径，或路径经过链接";
+                    else if(exclusions.BlocksPath(path))reason="命中路径排除规则或包含已排除的子项";
                     else if(HasLinks(path,scan))reason="目录内包含链接";
                     else {
                         bytes=Measure(path,scan); measured=true;
@@ -549,8 +551,10 @@ namespace ClearSweep
                 result.Add(new Candidate{Kind="文件夹",Path=path,Evidence=evidence,Risk=reason,Bytes=bytes,CanClean=allowed,Measured=measured});
             }
             if(current!=null&&!app.Historical&&(scan==null||!scan.Cancelled)) {
-                bool canRemove=orphan&&inventoryComplete&&!current.ReadOnly;
+                bool excluded=exclusions.BlocksKey(current.NativeKey);
+                bool canRemove=orphan&&inventoryComplete&&!current.ReadOnly&&!excluded;
                 string reason=app.ReadOnly||current.ReadOnly?"系统或隐藏登记受保护":!inventoryComplete?"软件清单读取不完整":
+                    excluded?"命中注册表排除规则或包含已排除的子项":
                     canRemove?"需要单独确认并先备份 .reg":"安装目录或原卸载器仍在，或未能核实两处均已缺失";
                 result.Add(new Candidate {Kind="注册表",Path=current.NativeKey+" ["+current.View+"]",
                     Evidence=orphan?"已验证登记的安装目录和原卸载程序均已缺失":"来自当前 Windows 卸载登记",
@@ -559,8 +563,9 @@ namespace ClearSweep
             return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
         }
 
-        internal static bool AddFilePreviews(List<Candidate> candidates, string reviewPath = null, ScanControl scan=null)
+        internal static bool AddFilePreviews(List<Candidate> candidates, string reviewPath = null, ScanControl scan=null, ScanExclusions exclusions=null)
         {
+            exclusions = exclusions ?? ScanExclusions.Load();
             const int limit=100;
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool partial=false;
@@ -569,6 +574,7 @@ namespace ClearSweep
                 if(scan!=null&&scan.Cancelled)return true;
                 try {
                     if(!AllowedPath(folder.Path)) {partial=true;continue;}
+                    if(exclusions.BlocksPath(folder.Path)) continue;
                     foreach(string file in Directory.EnumerateFiles(folder.Path)) {
                         if(scan!=null&&!scan.Step())return true;
                         if(!seen.Add(file))continue;
@@ -616,6 +622,7 @@ namespace ClearSweep
         }
         public static string RemoveOrphan(AppEntry app, Action<string> verifyBackup = null)
         {
+            ScanExclusions.Load().RequireKey(app.NativeKey);
             if(!IsOrphan(app)||!app.Key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("当前状态不符合孤立卸载记录条件。");
             using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
             using(var current=root.OpenSubKey(app.Key)) {
@@ -623,9 +630,11 @@ namespace ClearSweep
             }
             string file=ExportRegistry(app.NativeKey, app.View);
             if (verifyBackup != null) verifyBackup(file);
-            if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
-            using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
-            return file;
+            return ScanExclusions.ProtectKey(app.NativeKey, () => {
+                if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
+                using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
+                return file;
+            });
         }
         internal static string ExportRegistry(string key,RegistryView view)
         {

@@ -10,6 +10,7 @@ from time import monotonic
 
 from PySide6.QtCore import QIODevice, QObject, Property, QRunnable, QSaveFile, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
+from bridge_client import invoke
 
 
 
@@ -19,7 +20,7 @@ def linked(info):
     )
 
 
-def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30):
+def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, excluded_paths=(), resolved_scope=""):
     root = Path(os.path.abspath(path))
     if not root.is_absolute() or (os.name == "nt" and len(root.drive) != 2):
         raise ValueError("请选择本机磁盘上的目录。")
@@ -28,7 +29,20 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30):
         if not stat.S_ISDIR(info.st_mode) or linked(info):
             raise ValueError("请选择普通目录。空间分析会跳过符号链接和重解析点。")
 
+    scope = set()
+    raw_prefix = os.path.normcase(str(root)).rstrip(os.sep) + os.sep
+    prefix = os.path.normcase(resolved_scope or str(root)).rstrip(os.sep) + os.sep
+    if excluded_paths:
+        for rule in excluded_paths:
+            rule = os.path.normcase(os.path.normpath(rule))
+            boundary = rule.rstrip(os.sep) + os.sep
+            if prefix.startswith(boundary):
+                raise ValueError("所选目录命中路径排除规则。")
+            if rule.startswith(prefix):
+                scope.add(rule)
+
     entries = skipped = unreadable = 0
+    excluded = 0
     reason = ""
     next_progress = monotonic()
     deadline = next_progress + max_seconds
@@ -51,7 +65,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30):
             heapq.heappushpop(results, item)
 
     def walk(directory, depth):
-        nonlocal entries, skipped, unreadable, next_progress, reason
+        nonlocal entries, skipped, unreadable, excluded, next_progress, reason
         total = 0
         try:
             with os.scandir(directory) as children:
@@ -64,6 +78,11 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30):
                     if now >= next_progress:
                         progress(entries)
                         next_progress = now + 0.2
+                    if scope and prefix + os.path.normcase(child.path)[len(raw_prefix):] in scope:
+                        excluded += 1
+                        if depth == 0:
+                            omitted.add(child.name)
+                        continue
                     try:
                         info = child.stat(follow_symlinks=False)
                     except OSError:
@@ -113,13 +132,15 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30):
 
     limited = bool(reason or snapshot_limited)
     coverage = None if stop.is_set() or (limited and not snapshot) else dict(
-        entries=snapshot, omitted=sorted(omitted), complete=not limited)
+        entries=snapshot, omitted=sorted(omitted), complete=not limited, exclusions=sorted(scope))
     return dict(directories=rows(directories), files=rows(files), entries=entries,
-                skipped=skipped, total=total, reason=reason or ("已取消" if stop.is_set() else ""),
+                skipped=skipped, excluded=excluded, total=total, reason=reason or ("已取消" if stop.is_set() else ""),
                 snapshot=coverage)
 
 
 def compare_snapshot(root, before, after):
+    if before.get("exclusions", []) != after.get("exclusions", []):
+        raise ValueError("两次扫描的路径排除规则不同，请按当前规则重新保存基线。")
     previous, current = before["entries"], after["entries"]
     complete = before.get("complete", True) and after.get("complete", True)
     covered = previous.keys() | current.keys() if complete else previous.keys() & current.keys()
@@ -151,8 +172,10 @@ class SpaceScan(QRunnable):
 
     def run(self):
         try:
-            result = scan_space(self.path, self.stop, self.signals.progress.emit)
-        except (OSError, ValueError) as error:
+            rules = invoke("exclusions", directory=os.path.abspath(self.path))
+            result = scan_space(self.path, self.stop, self.signals.progress.emit,
+                                excluded_paths=rules["paths"], resolved_scope=rules["scope"])
+        except (OSError, ValueError, RuntimeError) as error:
             self.signals.done.emit(None, str(error))
         else:
             self.signals.done.emit(result, "")
@@ -168,6 +191,7 @@ class SpaceAnalysis(QObject):
         self._directories, self._files = [], []
         self._stop = Event()
         self._cancelled = False
+        self._rules_changed = False
         self._job = None
         self._picker = picker
         self._snapshot = None
@@ -276,6 +300,7 @@ class SpaceAnalysis(QObject):
         self._changes = []
         self._status = "正在读取目录…"
         self._cancelled = False
+        self._rules_changed = False
         self._stop.clear()
         self._job = job = SpaceScan(path, self._stop)
         job.signals.progress.connect(self._progress)
@@ -294,6 +319,18 @@ class SpaceAnalysis(QObject):
             self._stop.set()
             self._status = "正在停止扫描…"
             self.changed.emit()
+
+    def invalidate_exclusions(self):
+        if not self._path:
+            return
+        if self.busy:
+            self._rules_changed = True
+            self._stop.set()
+        self._directories, self._files = [], []
+        self._snapshot = None
+        self._changes = []
+        self._status = "排除规则已更新，请重新扫描。"
+        self.changed.emit()
 
     @Slot(str)
     def reveal(self, path):
@@ -315,7 +352,9 @@ class SpaceAnalysis(QObject):
     def _finished(self, result, error):
         job, self._job = self._job, None
         job.signals.deleteLater()
-        if error:
+        if self._rules_changed:
+            self._status = "排除规则已更新，请重新扫描。"
+        elif error:
             self._status = f"扫描失败：{error}"
         else:
             self._directories, self._files = result["directories"], result["files"]
@@ -324,6 +363,8 @@ class SpaceAnalysis(QObject):
             parts = [f"已检查 {result['entries']:,} 项", f"文件大小合计 {size_text(result['total'])}"]
             if result["skipped"]:
                 parts.append(f"跳过 {result['skipped']:,} 项")
+            if result["excluded"]:
+                parts.append(f"按规则排除 {result['excluded']:,} 项")
             if result["reason"] or result["skipped"]:
                 parts.append((result["reason"] + " · " if result["reason"] else "") + "部分结果")
             self._status = " · ".join(parts)

@@ -85,6 +85,7 @@ internal static class InventoryVerification
         Inventory.SetDate(dated,"",DateTime.Today);Inventory.SetDate(dated,"2024-02-03",null);
         Check(!dated.DateEstimated&&dated.DateSource=="安装器登记 InstallDate","reported date clears previous reference marker");
         VerifyShortcutBackup();
+        VerifyExclusions();
     }
 
     static void VerifyShortcutBackup()
@@ -112,6 +113,55 @@ internal static class InventoryVerification
             }
             Directory.Delete(root);
             StartupStore.TestStartup=null;StartupStore.TestFolder=null;
+        }
+    }
+
+    static void VerifyExclusions()
+    {
+        string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Rules."+Guid.NewGuid().ToString("N"));
+        string parent=Path.Combine(folder,"App"), protectedFile=Path.Combine(parent,"keep.txt");
+        Directory.CreateDirectory(parent);
+        File.WriteAllText(protectedFile,"owned fixture");
+        ScanExclusions.TestFile=Path.Combine(folder,"ScanExclusions.json");
+        try {
+            Check(!ScanExclusions.Load().BlocksPath(protectedFile),"older installations start with empty exclusion rules");
+            ScanExclusions.Change("path",protectedFile,true);
+            var rules=ScanExclusions.Load();
+            Check(rules.BlocksPath(protectedFile.ToUpperInvariant())&&rules.BlocksPath(parent),
+                  "path rule protects the file and prevents moving its parent");
+            Check(!rules.BlocksPath(Path.Combine(parent,"keep.txt.old")),"similar sibling name remains available");
+            var app=Record(RegistryHive.CurrentUser,RegistryView.Registry64,"Owned fixture");
+            app.Location=parent;
+            app.Name=Path.GetFileName(folder);
+            var rows=Cleanup.Scan(app,new AppEntry[0],true,null,rules);
+            Check(rows.Count==1&&!rows[0].CanClean&&!rows[0].Measured&&rows[0].Risk.Contains("排除"),
+                  "excluded descendant blocks parent cleanup and size traversal");
+            try { ShellRecycle.Move(parent); throw new Exception("A stale result was accepted"); }
+            catch(IOException error) { Check(error.Message.Contains("排除规则")&&File.Exists(protectedFile),
+                                            "new path rules block stale requests at the recycle boundary"); }
+            var key=@"HKLM\SOFTWARE\WOW6432Node\Vendor\Product\Keep [Registry32]";
+            ScanExclusions.Change("registry",key,true);
+            rules=ScanExclusions.Load();
+            Check(rules.BlocksKey(@"HKEY_LOCAL_MACHINE\Software\Vendor\Product") &&
+                  rules.BlocksKey(@"HKLM\SOFTWARE\Vendor\Product\Keep\Nested") &&
+                  !rules.BlocksKey(@"HKCU\Software\Vendor\Product"),
+                  "registry rule protects children and parents in the selected hive across views");
+            bool attempted=false;
+            try {
+                ScanExclusions.ProtectKey(@"HKLM\Software\Vendor\Product", () => attempted=true);
+                throw new Exception("Excluded registration was accepted");
+            } catch(IOException error) { Check(!attempted&&error.Message.Contains("排除规则"),"stale registry mutations are rejected"); }
+            ScanExclusions.Change("path",protectedFile.Replace('\\','/'),false);
+            Check(!ScanExclusions.Load().BlocksPath(parent)&&File.Exists(protectedFile),"removing a rule keeps the original file");
+            File.WriteAllText(ScanExclusions.TestFile,"{malformed");
+            try { ScanExclusions.ProtectPath(protectedFile, () => true); throw new Exception("Unreadable rules were ignored"); }
+            catch(IOException error) { Check(error.Message.Contains("无法读取排除规则"),"invalid settings fail closed before mutation"); }
+        } finally {
+            File.Delete(ScanExclusions.TestFile);
+            ScanExclusions.TestFile=null;
+            File.Delete(protectedFile);
+            Directory.Delete(parent);
+            Directory.Delete(folder);
         }
     }
 }

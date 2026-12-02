@@ -342,6 +342,31 @@ def main():
     assert '应用清单可用　1.75 秒' in message and '解包与 UAC 确认另计' in message
     assert window.grabWindow().save(str(output/'startup-diagnostics.png'))
     click('informationClose')
+    window.setWidth(1120);window.setHeight(700);QTest.qWait(150)
+    click('scanRulesAction')
+    assert operations.pop()==('exclusions',{})
+    backend._completed('exclusions', dict(version=1,paths=[r'C:\Example\Keep'],keys=[]),'')
+    click('chooseExcludedDirectory')
+    assert backend.picker.active and backend.picker.mode=='folder'
+    backend.picker.cancel();QTest.qWait(160)
+    click('chooseExcludedFile')
+    assert backend.picker.active and backend.picker.mode=='open'
+    backend.picker.cancel();QTest.qWait(160)
+    click('registryRulesTab')
+    key=r'HKCU\Software\Fixture\Keep'
+    find('exclusionInput').setProperty('text',key)
+    click('addExclusionAction')
+    assert operations.pop()==('change-exclusion',dict(operation='add',kind='registry',value=key))
+    backend._completed('change-exclusion',dict(rules=dict(version=1, paths=[r'C:\Example\Keep'],
+        keys=[r'HKEY_CURRENT_USER\Software\Fixture\Keep']),changed=True),'')
+    assert len(backend.exclusionRows)==2 and not backend.residuals and not backend.maintenanceRows
+    click('removeExclusionAction')
+    assert backend._pending[1]==dict(operation='remove',kind='path',value=r'C:\Example\Keep')
+    click('confirmCancel')
+    assert len(backend.exclusionRows)==2 and not operations
+    assert window.grabWindow().save(str(output/'scan-exclusions.png'))
+    click('scanRulesAction')
+    window.setWidth(1380);window.setHeight(860);QTest.qWait(150)
     for theme in THEMES:
         click('theme-'+theme['id'])
         assert appearance.themeId==theme['id']

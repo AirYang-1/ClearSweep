@@ -13,6 +13,7 @@ LABELS['space-recycle']='回收所选大文件'
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
 LABELS['recovery-status']='核验恢复条目状态'
 LABELS['rescue']='按路径定位卸载登记'
+LABELS.update({'exclusions':'读取排除规则','change-exclusion':'保存排除规则'})
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'startup-unlinked',
                    'other-account', 'modified'}
@@ -109,6 +110,17 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise RuntimeError(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in ('exclusions', 'change-exclusion'):
+        rules = data
+        if action == 'change-exclusion':
+            if not isinstance(data, dict) or type(data.get('changed')) is not bool:
+                raise RuntimeError(label+'失败，操作结果不完整。')
+            rules = data.get('rules')
+        if (not isinstance(rules, dict) or rules.get('version') != 1 or
+                not all(isinstance(rules.get(key), list) and all(isinstance(rule, str) and rule for rule in rules[key])
+                        for key in ('paths', 'keys')) or
+                (payload.get("directory") and not isinstance(rules.get("scope"), str))):
+            raise RuntimeError(label+'失败，排除规则数据不完整。')
     if action == 'rescue' and (not isinstance(data, dict) or type(data.get('complete')) is not bool
             or not all(isinstance(data.get(key), str) for key in ('input', 'target', 'kind', 'signature'))
             or not isinstance(data.get('items'), list) or not all(

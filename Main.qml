@@ -9,6 +9,7 @@ ApplicationWindow {
     id:win
     signal systemMoveRequested()
     property bool nativeWindowMoveEnabled:true
+    property bool scanRulesOpen:false
     width:1380;height:860;minimumWidth:1120;minimumHeight:700
     visible:true;color:"transparent";title:"ClearSweep v"+backend.appVersion
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
@@ -474,27 +475,37 @@ ApplicationWindow {
                     anchors.fill:parent;visible:backend.page===3;spacing:16
                     RowLayout {
                         Layout.fillWidth:true
-                        TitleText {text:appearance.localized("外观设置", appearance.language)}
+                        TitleText {text:appearance.localized(win.scanRulesOpen?"扫描规则":"外观设置", appearance.language)}
                         Item {Layout.fillWidth:true}
                         SmallText {
                             id:appearanceSaveStatus
                             objectName:"appearanceSaveStatus"
+                            visible:!win.scanRulesOpen
                             text:appearance.saveMessage;elide:Text.ElideRight;Layout.maximumWidth:340
                             HoverHandler {id:appearanceStatusHover}
                             DarkTip {visible:appearanceStatusHover.hovered&&appearanceSaveStatus.truncated;text:appearanceSaveStatus.text}
                         }
                         GlassButton {
+                            objectName:"scanRulesAction";text:win.scanRulesOpen?"返回外观":"扫描规则"
+                            iconName:win.scanRulesOpen?"settings":"search";quiet:true;enabled:!backend.busy
+                            onClicked:win.scanRulesOpen=!win.scanRulesOpen
+                        }
+                        GlassButton {
                             objectName:"startupDiagnosticsAction";text:appearance.localized("关于与诊断",appearance.language)
-                            iconName:"info";quiet:true;onClicked:backend.showStartupDiagnostics()
+                            iconName:"info";quiet:true;visible:!win.scanRulesOpen;onClicked:backend.showStartupDiagnostics()
                         }
                     }
                     Loader {
                         id:appearanceLoader;objectName:"appearancePageLoader"
                         Layout.fillWidth:true;Layout.fillHeight:true
                         property bool visited:false
-                        active:visited;source:"ui/AppearancePage.qml"
+                        active:visited;visible:!win.scanRulesOpen;source:"ui/AppearancePage.qml"
                         Component.onCompleted:if(backend.page===3)visited=true
                         Connections {target:backend;function onChanged(){if(backend.page===3)appearanceLoader.visited=true}}
+                    }
+                    Loader {
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        visible:win.scanRulesOpen;active:win.scanRulesOpen;source:"ui/ScanExclusionsPage.qml"
                     }
                 }
                 Loader {

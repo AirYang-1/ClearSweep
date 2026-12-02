@@ -25,6 +25,7 @@
 !/UninstallWatch.cs
 !/CacheReview.cs
 !/Maintenance.cs
+!/ScanExclusions.cs
 !/ShellReview.cs
 !/Main.qml
 !/ClearSweepQt.spec
