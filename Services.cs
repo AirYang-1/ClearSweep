@@ -516,12 +516,13 @@ namespace ClearSweep
             return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
         }
 
-        internal static bool AddFilePreviews(List<Candidate> candidates)
+        internal static bool AddFilePreviews(List<Candidate> candidates, string reviewPath = null)
         {
             const int limit=100;
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool partial=false;
-            foreach(var folder in candidates.Where(item=>item.Kind=="文件夹"&&item.CanClean).ToArray()) {
+            foreach(var folder in candidates.Where(item=>item.Kind=="文件夹" &&
+                (item.CanClean || String.Equals(item.Path,reviewPath,StringComparison.OrdinalIgnoreCase))).ToArray()) {
                 try {
                     if(!AllowedPath(folder.Path)) {partial=true;continue;}
                     foreach(string file in Directory.EnumerateFiles(folder.Path)) {
@@ -531,7 +532,8 @@ namespace ClearSweep
                         if((attributes&FileAttributes.ReparsePoint)!=0) {partial=true;continue;}
                         bool shortcut=Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase);
                         candidates.Add(new Candidate {Kind=shortcut?"快捷方式":"文件",Path=file,Parent=folder.Path,
-                            Evidence="位于已核验残留目录的第一层",Risk="通过所在目录审阅和回收",
+                            Evidence=folder.CanClean?"位于已核验残留目录的第一层":"位于指定目录的第一层",
+                            Risk=folder.CanClean?"通过所在目录审阅和回收":"仅支持定位和复制路径",
                             Bytes=new FileInfo(file).Length,Measured=true});
                     }
                 } catch(IOException) {partial=true;}

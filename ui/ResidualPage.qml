@@ -14,7 +14,8 @@ ColumnLayout {
     readonly property var item: chosen.row || ({})
 
     function rowState(row) {
-        if (row.parent) return "随目录处理"
+        if (row.parent) return rows.some(entry => entry.row.path === row.parent && entry.row.canClean)
+                               ? "随目录处理" : "内容预览"
         if (row.canClean) return row.kind === "注册表" ? "需单独确认" : "可审阅回收"
         return "诊断"
     }
@@ -148,7 +149,7 @@ ColumnLayout {
                         text: page.item.risk || ""
                     }
                     GlassButton {
-                        visible: !!page.item.parent; text: "查看所在残留目录"; iconName: "folder"
+                        visible: !!page.item.parent; text: "查看所在目录"; iconName: "folder"
                         Layout.fillWidth: true; alignLeft: true; quiet: true
                         onClicked: {
                             page.selectedPath = page.item.parent

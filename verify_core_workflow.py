@@ -234,6 +234,78 @@ try:
     winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,keys[0],winreg.KEY_WOW64_64KEY)
     check(any(row['id']==target['id'] for row in native('maintenance')['items']),'refresh preserves matching history through a partial uninstall')
 
+    backend.navigate(1)
+    backend._review_directory(str(install)+'\\.')
+    wait_until(lambda:not backend.busy)
+    check(backend._cleanup_payload()==dict(manualPath=str(install),historyId=target['id'])
+          and backend.residuals[0]['canClean'] and not backend.cleanCount,
+          'manual review normalizes the path and binds a unique historical directory without selecting it')
+    backend.toggleResidual(0,True);backend.recycle()
+    approved=backend._pending[1]
+    backend.cancel()
+    check(approved['manualPath']==str(install) and approved['historyId']==target['id'] and install.exists(),
+          'manual recycle confirmation retains the exact path and saved identity')
+    register(keys[0],target['name'],install,target['command'])
+    try:
+        native('recycle',**approved)
+    except RuntimeError as error:
+        check('已安装软件' in str(error) and install.exists(), 'manual recycle blocks a newly registered owner')
+    else:
+        raise AssertionError('A newly registered owner must block manual recycle')
+    backend.refresh();wait_until(lambda:not backend.busy)
+    check(not backend.cleanCount and not backend._cleanup_payload()['historyId']
+          and '已安装软件' in backend.residuals[0]['risk'], 'refresh clears stale selection and reports a current owner')
+    winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,keys[0],winreg.KEY_WOW64_64KEY)
+    recycled=native('recycle',receipts=True,**approved)
+    check(not recycled['error'] and not install.exists() and recycled['items'][0]['path']==str(install),
+          'verified manual directory uses the same native Recycle Bin flow')
+
+    old=run/'Unrecorded 旧软件'
+    old.mkdir()
+    note=old/'fixture.txt'
+    note.write_bytes(b'old files')
+    old_preview=old/'Preview.lnk'
+    shutil.copyfile(shortcut,old_preview)
+    try:
+        preview=native('cleanup',manualPath=str(old))
+        check(not preview['historyId'] and not any(row['canClean'] or row['selected'] for row in preview['items'])
+              and {row['kind'] for row in preview['items']}=={'文件夹','文件','快捷方式'}
+              and preview['items'][0]['bytes']==note.stat().st_size+old_preview.stat().st_size
+              and '归属待确认' in preview['items'][0]['risk'],
+              'unknown path has measured contents and cannot be selected')
+        for history in ('',target['id']):
+            try:
+                native('recycle',manualPath=str(old),historyId=history,paths=[str(old)])
+            except RuntimeError as error:
+                check('记录' in str(error) and note.is_file(), 'manual path cannot borrow recycle permission')
+            else:
+                raise AssertionError('An unknown path must remain untouched')
+    finally:
+        note.unlink()
+        old_preview.unlink()
+        old.rmdir()
+    protected=native('cleanup',manualPath=os.environ['WINDIR'])
+    check(len(protected['items'])==1 and not protected['items'][0]['canClean']
+          and '受保护' in protected['items'][0]['risk'], 'protected folder is diagnosed without previewing contents')
+
+    shared=run/'Shared history'
+    shared.mkdir()
+    shared_exe=shared/'uninstall.exe'
+    shutil.copyfile(run/'helper.exe',shared_exe)
+    try:
+        for i,key in enumerate(keys):
+            register(key,f'ClearSweep Shared History {i} {identity}',shared,'"'+str(shared_exe)+'"')
+        inventory()
+        for key in keys:
+            winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,key,winreg.KEY_WOW64_64KEY)
+        shared_exe.unlink()
+        result=native('cleanup',manualPath=str(shared))
+        check(not result['historyId'] and not result['items'][0]['canClean']
+              and '多个历史安装记录' in result['items'][0]['risk'], 'exact directory collision remains a diagnosis')
+    finally:
+        shared_exe.unlink(missing_ok=True)
+        shared.rmdir()
+
     app_path_target=run/app_path_name
     check(not exists(app_path_key),'registry fixture does not overwrite a real entry')
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,app_path_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:

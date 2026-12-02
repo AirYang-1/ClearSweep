@@ -412,7 +412,7 @@ ApplicationWindow {
                         Layout.fillWidth:true
                         TitleText {text:appearance.localized("残留审阅", appearance.language)}
                         Item {Layout.fillWidth:true}
-                        GlassButton {objectName:"relatedResidualTab";text:appearance.localized("按软件审阅", appearance.language);selected:!backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
+                        GlassButton {objectName:"relatedResidualTab";text:appearance.localized(backend.manualCleanup?"目录审阅":"按软件审阅", appearance.language);selected:!backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
                         GlassButton {objectName:"maintenanceTab";text:appearance.localized("专项扫描", appearance.language);selected:backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(true)}
                     }
                     Loader {

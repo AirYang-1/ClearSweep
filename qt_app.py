@@ -438,12 +438,19 @@ class Backend(QObject):
         eligible = sum(row["canClean"] and row["kind"] == "文件夹" for row in self._residuals)
         readonly = sum(not row["canClean"] and not row.get("parent") for row in self._residuals)
         registry = sum(row["canClean"] and row["kind"] == "注册表" for row in self._residuals)
-        parts = [f"{eligible} 个可审阅目录", f"{readonly} 项诊断", f"{registry} 条可备份登记"]
+        if self.manualCleanup:
+            parts = ["目录归属已核验，可审阅回收" if eligible else "目录诊断 · 可核对路径和证据"]
+        else:
+            parts = [f"{eligible} 个可审阅目录", f"{readonly} 项诊断", f"{registry} 条可备份登记"]
         if not self._residuals_complete:
             parts.append("清单读取不完整")
         if self._residual_preview_partial:
             parts.append("部分目录内容预览")
         return " · ".join(parts)
+
+    @Property(bool, notify=changed)
+    def manualCleanup(self):
+        return bool(self._target.get("manualPath"))
 
     @Property("QVariantList", notify=appsChanged)
     def apps(self): return self._filtered
@@ -720,6 +727,10 @@ class Backend(QObject):
             self._status = self._context_status()
             self.changed.emit()
             return
+        if self._page == 1 and self.manualCleanup:
+            if not self._busy:
+                self._review_directory(self._target["manualPath"])
+            return
         self._submit("store" if self._page == 0 and self._category == 4 else "startup" if self._page == 2 else "cleanup" if self._page == 1 and self._target else "inventory",
                      **(self._cleanup_payload() if self._page == 1 and self._target else {}))
 
@@ -752,6 +763,8 @@ class Backend(QObject):
             self._status = "正在扫描应用缓存…"
         if action == "maintenance":
             self._status = "正在核对历史安装记录和 App Paths…"
+        if action == "cleanup" and "manualPath" in payload:
+            self._status = "正在核对指定目录和历史安装记录…"
         if action == "drivers":
             self._status = "正在读取第三方驱动和设备关联…"
         if action == "app-size":
@@ -854,6 +867,10 @@ class Backend(QObject):
             self.startupsChanged.emit()
             self._status = self._context_status()
         elif action == "cleanup":
+            if data.get("manualPath"):
+                path = data["manualPath"]
+                self._target = {"manualPath": path, "location": path, "historyId": data["historyId"],
+                                "name": data["historyName"] or Path(path).name or path}
             self._residuals = data["items"]
             self._residuals_scanned = True
             self._residuals_complete = data.get("inventoryComplete", True)
@@ -1151,9 +1168,21 @@ class Backend(QObject):
         self.residualsChanged.emit()
 
     def _cleanup_payload(self):
-        if self._target.get("historyId"):
-            return {"historyId": self._target["historyId"]}
-        return {"app": self._target}
+        if self.manualCleanup:
+            return {"manualPath": self._target["manualPath"], "historyId": self._target.get("historyId", "")}
+        history_id = self._target.get("historyId")
+        return {"historyId": history_id} if history_id else {"app": self._target}
+
+    @Slot()
+    def chooseResidualDirectory(self):
+        if self._page == 1 and self._maintenance_view and self._maintenance_mode == 0 and not self._busy:
+            self._picker.request("folder", "选择要审阅的目录", self._review_directory)
+
+    def _review_directory(self, path):
+        if self._busy:
+            return
+        self._set_cleanup_target({"manualPath": path, "name": Path(path).name or path})
+        self._submit("cleanup", manualPath=path)
 
     @Slot(bool)
     def showMaintenance(self, enabled):
@@ -1204,7 +1233,7 @@ class Backend(QObject):
             self._picker.request("folder","选择驱动包备份目录",
                                  lambda folder:self._submit("export-driver",inf=row["id"],folder=folder))
         elif row["canReview"]:
-            self._set_cleanup_target({"name": row["name"], "historyId": row["id"]})
+            self._set_cleanup_target({"name": row["name"], "historyId": row["id"], "location": row["path"]})
             self._submit("cleanup", **self._cleanup_payload())
         elif row["canRemove"] and self._maintenance_mode in (1,2):
             self._confirm("shell-change", "备份并移除这条失效登记？",

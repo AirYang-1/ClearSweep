@@ -20,6 +20,14 @@ ColumnLayout {
             Layout.fillWidth:true
         }
         GlassButton {
+            objectName:"maintenanceChooseDirectory"
+            visible:backend.maintenanceMode===0
+            text:"指定目录…"
+            iconName:"folder";quiet:true
+            enabled:!backend.busy
+            onClicked:backend.chooseResidualDirectory()
+        }
+        GlassButton {
             id:toolsAction
             objectName:"maintenanceTools"
             text:backend.maintenanceMode===0?"维护工具":"切换工具"
@@ -170,7 +178,7 @@ ColumnLayout {
         color:appearance.palette.muted
         font.pixelSize:Math.round(12 * appearance.fontScale)
         text:backend.maintenanceMode===0
-             ?"历史目录来自本机曾记录的安装位置。App Paths 登记需逐条确认，先备份再移除。"
+             ?"可扫描本机历史安装记录和 App Paths，也可指定要审阅的目录。"
              :backend.maintenanceMode===3?"驱动包可备份。「未关联」也可能供当前断开的设备使用。"
              :"在诊断详情中可以核对原因和复制登记信息。"
         wrapMode:Text.Wrap

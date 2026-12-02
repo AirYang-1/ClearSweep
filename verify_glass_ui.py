@@ -245,6 +245,37 @@ def main():
     assert not backend.maintenanceView
     assert operations.pop()==('cleanup',dict(historyId='historical-fixture'))
     backend.showMaintenance(True)
+    window.setWidth(1120);window.setHeight(700);QTest.qWait(150)
+    click('maintenanceChooseDirectory')
+    assert backend.picker.active and backend.picker.mode=='folder'
+    QTest.keyClick(window,Qt.Key_Escape);QTest.qWait(120)
+    assert not backend.picker.active and backend.maintenanceView and not operations
+    click('maintenanceChooseDirectory')
+    folder=find('pickerAddress')
+    folder.setProperty('text',str(output.resolve()))
+    folder.forceActiveFocus()
+    QTest.keyClick(window,Qt.Key_Return);QTest.qWait(120)
+    click('pickerAccept')
+    assert operations.pop()==('cleanup',dict(manualPath=str(output.resolve())))
+    assert not backend.maintenanceView and backend.manualCleanup
+    directory=str(output.resolve())
+    backend._completed('cleanup',dict(manualPath=directory,historyId='',historyName='',items=[
+        dict(kind='文件夹',path=directory,parent='',size='16 B',bytes=16,canClean=False,
+             selected=False,evidence='手动指定的本机目录',risk='归属待确认'),
+        dict(kind='文件',path=str(output.resolve()/'test.txt'),parent=directory,size='16 B',bytes=16,
+             canClean=False,selected=False,evidence='位于指定目录的第一层',risk='仅支持定位和复制路径'),
+    ]),'')
+    QTest.qWait(240)
+    assert not find('recycleResidualAction').isEnabled() and backend.cleanCount==0
+    assert window.grabWindow().save(str(output/'manual-residual-review.png'))
+    click('residualGroup文件')
+    assert find('residualEvidencePage').property('group')=='文件'
+    assert find('residueList').property('count')==1
+    visible_text=[item.property('text') for item in visual_items(window.contentItem()) if item.isVisible()]
+    assert '文件 · 内容预览 · 16 B' in visible_text, (visible_text, warnings)
+    click('residualGroup')
+    backend.showMaintenance(True)
+    window.setWidth(1380);window.setHeight(860);QTest.qWait(150)
     for mode, expected in [(1,('shell-review',{'mode':'verbs'})),(2,('shell-review',{'mode':'icons'})),(3,('drivers',{}))]:
         click('maintenanceTools')
         click('maintenanceMode'+str(mode))

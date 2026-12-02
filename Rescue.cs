@@ -53,6 +53,18 @@ namespace ClearSweep
             return attributes;
         }
 
+        internal static string RequireDirectory(string input)
+        {
+            if (!Util.LocalPath(input) || input.IndexOf(':', 2) >= 0)
+                throw new IOException("请选择本机的完整目录路径。");
+            string path = Path.GetFullPath(input);
+            string root = Path.GetPathRoot(path);
+            if (path.Length > root.Length) path = path.TrimEnd('\\');
+            if ((ExistingAttributes(path) & FileAttributes.Directory) == 0)
+                throw new IOException("所选路径不是目录。");
+            return path;
+        }
+
         internal static PathDetails Inspect(string input)
         {
             string path = LocalPath(input);

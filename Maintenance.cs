@@ -158,22 +158,30 @@ namespace ClearSweep
                 return key!=null;
         }
 
-        public static IEnumerable<Record> MissingApps(List<AppEntry> installed)
+        static bool IsMissingApp(Record record, List<AppEntry> installed)
+        {
+            string prefix=Inventory.UninstallKey+"\\";
+            if (record.Key==null || !record.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
+                || record.Key.Length==prefix.Length || record.Key.IndexOf('\\',prefix.Length)>=0
+                || (record.Hive!=RegistryHive.CurrentUser && record.Hive!=RegistryHive.LocalMachine)
+                || (record.View!=RegistryView.Registry64 && record.View!=RegistryView.Registry32)
+                || !Util.LocalPath(record.Location)) return false;
+            if (!String.Equals(record.Id, record.ToApp().Id, StringComparison.OrdinalIgnoreCase)) return false;
+            string exe,args; Util.SplitCommand(record.Command,out exe,out args);
+            return Util.LocalPath(exe) && Util.Under(Util.Full(exe),record.Location)
+                && Directory.Exists(record.Location) && AllowedInstallLocation(record.Location) && IsMissingExecutable(exe)
+                && !StillRegistered(record,installed);
+        }
+
+        static IEnumerable<Record> RecentHistory()
         {
             long cutoff=DateTime.UtcNow.AddDays(-90).Ticks;
-            foreach (var record in ReadHistory().Where(r => r.Seen>=cutoff))
-            {
-                string prefix=Inventory.UninstallKey+"\\";
-                if (record.Key==null || !record.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
-                    || record.Key.Length==prefix.Length || record.Key.IndexOf('\\',prefix.Length)>=0
-                    || (record.Hive!=RegistryHive.CurrentUser && record.Hive!=RegistryHive.LocalMachine)
-                    || (record.View!=RegistryView.Registry64 && record.View!=RegistryView.Registry32)
-                    || !Util.LocalPath(record.Location)) continue;
-                string exe,args; Util.SplitCommand(record.Command,out exe,out args);
-                if (Util.LocalPath(exe) && Util.Under(Util.Full(exe),record.Location)
-                    && Directory.Exists(record.Location) && AllowedInstallLocation(record.Location) && IsMissingExecutable(exe)
-                    && !StillRegistered(record,installed)) yield return record;
-            }
+            return ReadHistory().Where(record => record != null && record.Seen >= cutoff);
+        }
+
+        public static IEnumerable<Record> MissingApps(List<AppEntry> installed)
+        {
+            return RecentHistory().Where(record => IsMissingApp(record, installed));
         }
 
         public static AppEntry Resolve(string id, List<AppEntry> installed)
@@ -181,6 +189,89 @@ namespace ClearSweep
             var match=MissingApps(installed).FirstOrDefault(r => r.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
             if (match==null) throw new InvalidOperationException("安装记录或目录已变化，请重新执行专项扫描。");
             return match.ToApp();
+        }
+
+        static Record DirectoryHistory(string path, List<AppEntry> installed, bool inventoryComplete, out string reason)
+        {
+            if (!inventoryComplete)
+            {
+                reason = "软件清单读取不完整，无法核对目录归属。";
+                return null;
+            }
+            var owner = installed.FirstOrDefault(app => Cleanup.ReferencesPath(app, path));
+            if (owner != null)
+            {
+                reason = "此目录与已安装软件「" + owner.Name + "」的路径重叠。";
+                return null;
+            }
+            try
+            {
+                var matches = RecentHistory().Where(record => String.Equals(record.Location, path,
+                    StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if (matches.Length == 0) reason = "过去 90 天的本机历史清单没有该目录的精确记录，归属待确认。";
+                else if (matches.Length > 1) reason = "多个历史安装记录指向同一目录，无法确认唯一归属。";
+                else if (IsMissingApp(matches[0], installed))
+                {
+                    reason = "";
+                    return matches[0];
+                }
+                else reason = "历史记录仍有关联登记或卸载程序，或无法确认两者均已不存在。";
+            }
+            catch (Exception error)
+            {
+                if (!PathError(error) && !(error is InvalidOperationException)) throw;
+                reason = "无法完整核验本机历史安装记录。";
+            }
+            return null;
+        }
+
+        internal static List<Candidate> ReviewDirectory(string path, List<AppEntry> installed,
+            bool inventoryComplete, out Record history, out bool previewPartial)
+        {
+            history = null;
+            previewPartial = false;
+            var folder = new Candidate {Kind="文件夹", Path=path, Evidence="手动指定的本机目录"};
+            var rows = new List<Candidate> {folder};
+            if (!AllowedInstallLocation(path))
+            {
+                folder.Risk = "受保护或共享的目录入口，仅供核对路径。";
+                return rows;
+            }
+            string reason;
+            history = DirectoryHistory(path, installed, inventoryComplete, out reason);
+            if (history != null)
+            {
+                rows = Cleanup.Scan(history.ToApp(), installed);
+                if (rows.Count == 0) throw new IOException("目录已变化，请重新选择。");
+                previewPartial = Cleanup.AddFilePreviews(rows, path);
+                return rows;
+            }
+            folder.Risk = reason;
+            try
+            {
+                folder.Bytes = Cleanup.Measure(path);
+                folder.Measured = true;
+                folder.Evidence += "；只统计普通文件，跳过重解析点";
+            }
+            catch (Exception error)
+            {
+                if (!PathError(error)) throw;
+                folder.Risk += " 无法完整统计目录：" + error.Message;
+            }
+            previewPartial = Cleanup.AddFilePreviews(rows, path);
+            return rows;
+        }
+
+        internal static AppEntry ResolveDirectory(string path, string id, List<AppEntry> installed)
+        {
+            path = Rescue.RequireDirectory(path);
+            if (!AllowedInstallLocation(path)) throw new IOException("该目录受保护，请重新扫描。");
+            string reason;
+            var history = DirectoryHistory(path, installed, true, out reason);
+            if (history == null) throw new IOException(reason + " 请重新扫描。");
+            if (!String.Equals(history.Id, id, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("历史安装记录已变化，请重新扫描。");
+            return history.ToApp();
         }
 
         static Reference Broken(RegistryKey key, string name, RegistryHive hive, RegistryView view, List<AppEntry> installed)

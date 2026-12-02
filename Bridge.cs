@@ -36,6 +36,12 @@ namespace ClearSweep
         static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings)
         {
             string id=S(input,"historyId");
+            if(input.ContainsKey("manualPath")) {
+                if(id.Length==0)throw new IOException("指定目录缺少已核验的历史安装记录。");
+                if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
+                return Maintenance.ResolveDirectory(S(input,"manualPath"),id,all);
+            }
+            if(id.Length==0&&!input.ContainsKey("app"))throw new IOException("缺少软件登记或历史安装记录。");
             if(id.Length==0)return App((Dictionary<string,object>)input["app"]);
             if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
             return Maintenance.Resolve(id,all);
@@ -170,14 +176,24 @@ namespace ClearSweep
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
-                    var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
-                    if (Flag(input,"fromRescue")) {
-                        if (warnings.Count>0||app.ReadOnly) throw new IOException("目前无法完整核对卸载登记，请重新定位。");
-                        Rescue.RequireCurrentRegistration(app);
+                    string manualPath=input.ContainsKey("manualPath")?Rescue.RequireDirectory(S(input,"manualPath")):"";
+                    var all=Inventory.Scan(warnings,true,false);
+                    bool complete=warnings.Count==0, partial;
+                    List<Candidate> rows;
+                    Maintenance.Record history=null;
+                    if(manualPath.Length>0) {
+                        rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial);
+                    } else {
+                        var app=CleanupTarget(input,all,warnings);
+                        if (Flag(input,"fromRescue")) {
+                            if (!complete||app.ReadOnly) throw new IOException("目前无法完整核对卸载登记，请重新定位。");
+                            Rescue.RequireCurrentRegistration(app);
+                        }
+                        rows=Cleanup.Scan(app,all,complete);
+                        partial=Cleanup.AddFilePreviews(rows);
                     }
-                    var rows=Cleanup.Scan(app,all,warnings.Count==0);
-                    bool partial=Cleanup.AddFilePreviews(rows);
-                    data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=warnings.Count==0,filePreviewPartial=partial};
+                    data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=complete,filePreviewPartial=partial,
+                        manualPath,historyId=history==null?"":history.Id,historyName=history==null?"":history.Name};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");
