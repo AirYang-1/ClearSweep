@@ -9,7 +9,6 @@ report_stage('components')
 IMPORT_CHECKPOINTS={'feedbackReady':perf_counter()}
 
 import csv
-from http.client import HTTPConnection
 import io
 import json
 import os
@@ -21,7 +20,6 @@ import traceback
 import winreg
 from datetime import date, timedelta
 from threading import Event
-import xml.etree.ElementTree as ET
 IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
 
 from PySide6.QtCore import QIODevice, QLockFile, QObject, Property, QRunnable, QSaveFile, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
@@ -44,6 +42,8 @@ ENGINE = BASE / "ClearSweep.Engine.exe"
 
 
 def store_inventory():
+    import xml.etree.ElementTree as ET
+
     command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } | Select-Object Name,PackageFullName,InstallLocation,Publisher,Version,Architecture) | ConvertTo-Json -Compress"
     result = subprocess.run([str(Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'), '-NoProfile', '-NonInteractive', '-Command', command], capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW, timeout=90)
     if result.returncode:
@@ -122,6 +122,8 @@ def export_driver(inf, folder):
 
 
 def ask_local_model(model, question, context):
+    from http.client import HTTPConnection
+
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,95}", model):
         raise ValueError("请输入有效的 Ollama 模型名称。")
     if not 1 <= len(question) <= 600:
@@ -313,6 +315,8 @@ class Backend(QObject):
         self._page = 0
         self._busy = False
         self._status = "准备读取应用…"
+        self._startup_timings = {}
+        self._startup_inventory_result = None
         self._pending = None
         self._jobs = []
         self._uninstall_target = {}
@@ -569,6 +573,26 @@ class Backend(QObject):
         return self._history_warning
     @Property(bool, notify=changed)
     def busy(self): return self._busy
+
+    @Slot()
+    def showStartupDiagnostics(self):
+        timings = self._startup_timings
+        mode = "源码"
+        if getattr(sys, "frozen", False):
+            mode = "文件夹构建" if BASE == Path(sys.executable).parent / "_internal" else "单文件 EXE"
+        build = sys.getwindowsversion().build
+        architecture = os.environ.get("PROCESSOR_ARCHITECTURE", "未知架构")
+        if architecture == "AMD64":
+            architecture = "x64"
+        lines = [f"ClearSweep v{VERSION} · {mode}",
+                 f"Windows 内部版本 {build} · {architecture}", "",
+                 "本次启动耗时（从 Python 开始，解包与 UAC 确认另计）"]
+        for key, label in (("firstFrame", "主窗口首帧"), ("inventoryReady", "应用清单可用")):
+            value = timings.get(key)
+            elapsed = f"{value - PYTHON_STARTED:.2f} 秒" if value is not None else "尚未完成"
+            lines.append(f"{label}　{elapsed}")
+        self.information.emit("关于与诊断", "\n".join(lines))
+
     @Property(str, notify=changed)
     def status(self): return self._status
     @Property(int, notify=changed)
@@ -784,6 +808,10 @@ class Backend(QObject):
 
     @Slot(str, object, str)
     def _completed(self, action, data, error):
+        # Read in parallel, but let the first frame render before replacing the list model.
+        if action == "inventory" and "inventoryStarted" in self._startup_timings and "firstFrame" not in self._startup_timings:
+            self._startup_inventory_result = (action, data, error)
+            return
         finished=next((job for job in self._jobs if job.action==action),None)
         if finished is not None:
             self._jobs.remove(finished)
@@ -1591,43 +1619,52 @@ class Backend(QObject):
 
 
 class Startup(QObject):
-    """Finish startup on the GUI thread after a real rendered frame."""
-    def __init__(self, window, backend):
-        super().__init__(window)
-        self.window, self.backend = window, backend
-        self.painted = False
+    """Track the first frame and the first successful inventory independently."""
+    def __init__(self, backend):
+        super().__init__(backend)
+        self.backend = backend
         self.timings = {"pythonStarted": PYTHON_STARTED, **IMPORT_CHECKPOINTS, "importsReady": IMPORTS_READY}
-        window.frameSwapped.connect(self.first_frame, Qt.ConnectionType.QueuedConnection)
+        backend._startup_timings = self.timings
         backend.loaded.connect(self.inventory_ready)
+
+    def start_inventory(self):
+        self.timings["inventoryStarted"] = perf_counter()
+        self.backend._submit("inventory")
 
     @Slot()
     def first_frame(self):
-        if self.painted:
+        if "firstFrame" in self.timings:
             return
-        self.painted = True
         self.timings["firstFrame"] = perf_counter()
         close_splash()
         self.write_report()
-        QTimer.singleShot(0, lambda: self.backend._submit("inventory"))
+        result = self.backend._startup_inventory_result
+        self.backend._startup_inventory_result = None
+        if result is not None:
+            self.backend._completed(*result)
         if "--exit-after-startup" not in sys.argv and "--smoke" not in sys.argv:
             QTimer.singleShot(1500, self.backend.updates, self.backend.updates.checkOnStartup)
 
     @Slot()
     def inventory_ready(self):
+        self.backend.loaded.disconnect(self.inventory_ready)
         self.timings["inventoryReady"] = perf_counter()
         if '--check-tls' in sys.argv:
             from PySide6.QtNetwork import QSslSocket
             self.runtime_check=dict(tlsBackends=QSslSocket.availableBackends(),activeTlsBackend=QSslSocket.activeBackend(),tlsSupported=QSslSocket.supportsSsl())
         self.write_report()
-        if "--exit-after-startup" in sys.argv:
-            QTimer.singleShot(350, QGuiApplication.instance().quit)
 
     def write_report(self):
+        if "--exit-after-startup" in sys.argv and "firstFrame" in self.timings and "inventoryReady" in self.timings:
+            QTimer.singleShot(350, QGuiApplication.instance().quit)
         if "--startup-report" not in sys.argv:
             return
+        from ctypes import windll
+
         origin = float(sys.argv[sys.argv.index("--launch-clock") + 1]) if "--launch-clock" in sys.argv else PYTHON_STARTED
         report = {key + "Ms": round((value-origin)*1000, 1) for key, value in self.timings.items()}
         report["includesBootloader"] = "--launch-clock" in sys.argv
+        report["elevated"] = bool(windll.shell32.IsUserAnAdmin())
         report['quickPythonBindingsLoaded']='PySide6.QtQuick' in sys.modules
         report['openGLPythonBindingsLoaded']='PySide6.QtOpenGL' in sys.modules
         if hasattr(self,'runtime_check'):report.update(self.runtime_check)
@@ -1667,13 +1704,16 @@ def main():
     appearance=Appearance(settings_path, picker=backend.picker)
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("appearance", appearance)
+    startup = Startup(backend)
+    if "--smoke" not in sys.argv:
+        startup.start_inventory()
     qml_started = perf_counter()
     report_stage('interface')
     engine.load(qml_url)
     if not engine.rootObjects(): return 1
     window = engine.rootObjects()[0]
     window.setIcon(icon)
-    startup = Startup(window, backend)
+    window.frameSwapped.connect(startup.first_frame, Qt.ConnectionType.QueuedConnection)
     startup.timings.update(appStarted=app_started, qmlStarted=qml_started, qmlLoaded=perf_counter())
     appearance.restore_window(window)
     appearance.attach_window(window)
@@ -1731,6 +1771,7 @@ def main():
             except Exception:
                 (output / "qt-error.txt").write_text(traceback.format_exc(), encoding="utf-8"); app.exit(2)
         backend.loaded.connect(lambda: QTimer.singleShot(700, capture))
+        startup.start_inventory()
         QTimer.singleShot(60000, lambda: app.exit(3))
     return app.exec()
 

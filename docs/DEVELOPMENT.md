@@ -30,6 +30,27 @@ py -3.14 -m venv .venv-qt
 
 `verify_core_workflow.py` 只处理自身带 GUID 标记的目录和 HKCU 登记，验证回收站与注册表备份恢复。它会创建并恢复专属测试数据，不使用真实第三方软件作为卸载目标。
 
+### 启动计时
+
+先执行普通构建生成运行资源。再用 `CLEARSWEEP_DEV_BENCHMARK=1` 构建以当前权限启动的计时包。在同一台电脑上用 `benchmark_startup.py` 各运行三次对比变更前后，用中位数比较进入 Python、首帧和清单可用时间。
+
+```powershell
+$previousBenchmark = $env:CLEARSWEEP_DEV_BENCHMARK
+$previousLayout = $env:CLEARSWEEP_LAYOUT
+try {
+    $env:CLEARSWEEP_DEV_BENCHMARK = '1'
+    $env:CLEARSWEEP_LAYOUT = 'onefile'
+    .\.venv-qt\Scripts\python.exe -m PyInstaller --noconfirm --distpath qt-dist --workpath .qt-build ClearSweepQt.spec
+    if ($LASTEXITCODE -ne 0) { throw 'Startup benchmark build failed' }
+} finally {
+    $env:CLEARSWEEP_DEV_BENCHMARK = $previousBenchmark
+    $env:CLEARSWEEP_LAYOUT = $previousLayout
+}
+.\.venv-qt\Scripts\python.exe benchmark_startup.py .\qt-dist\ClearSweep.StartupBench.exe
+```
+
+报告写到 `startup-verification` 下的独立目录。外部计时包含启动和解包，到进入 Python 的时间合并记录。UAC 另用正式清单的管理员 EXE 验证。用于计时的 EXE 只供开发。
+
 构建输出、测试截图、日志、本机软件清单和开发虚拟环境不提交。`.gitignore` 使用源码白名单。新增需要发布的源码或文档时同步更新发布清单。
 
 ## 发布

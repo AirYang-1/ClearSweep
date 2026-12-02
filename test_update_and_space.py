@@ -24,7 +24,7 @@ class UpdateTests(unittest.TestCase):
             filename=Path(folder)/"ClearSweep.exe"
             filename.write_bytes(b"expected build")
             manifest=(sha256(b"expected build").hexdigest()+"  ClearSweep.exe\n").encode()
-            with patch("updates.executable_version",return_value="2.1.1"), patch("updates.urlopen") as opener:
+            with patch("updates.executable_version",return_value="2.1.1"), patch("urllib.request.urlopen") as opener:
                 response=opener.return_value.__enter__.return_value
                 response.read.return_value=manifest
                 response.geturl.return_value="https://github.com/download"
@@ -71,7 +71,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(items[0]["scope"],"已关联设备")
 
     def test_optional_model_uses_loopback_and_reports_timeout(self):
-        with patch("qt_app.HTTPConnection") as connection:
+        with patch("http.client.HTTPConnection") as connection:
             client=connection.return_value
             response=client.getresponse.return_value
             response.status=200

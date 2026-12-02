@@ -8,8 +8,10 @@
 
 - 支持 Windows 10/11 x64，系统需 .NET Framework 4.8。
 - Python、Qt 和操作引擎已经包含在 EXE 内，无需额外安装这些开发环境。
-- 打开时按 Windows 提示确认管理员权限。启动卡片显示真实阶段与等待动画，主界面显示后再读取软件清单。
+- 打开时按 Windows 提示确认管理员权限。启动卡片显示当前阶段。软件清单在后台读取，结果在主界面显示后填入列表。
 - 可以单独移动这个 EXE；外观和备份数据保存在当前用户的 `%LocalAppData%\ClearSweep`。
+
+如果启动较慢，在「外观设置」右上角点击「关于与诊断」，可以查看本次启动到主窗口首帧和应用清单可用的时间。这里从 Python 开始计时，单文件解包及 Windows 权限确认另计。
 
 校验文件：在 EXE 所在目录的 PowerShell 中运行 `Get-FileHash .\ClearSweep.exe -Algorithm SHA256`，与同一 Release 的 `SHA256SUMS.txt` 对照。
 

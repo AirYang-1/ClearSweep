@@ -8,7 +8,7 @@ import csv
 import json
 import tempfile
 from PySide6.QtCore import QThreadPool
-from qt_app import Backend, native, observe_inventory, product_url, registry_location
+from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table
 
 
@@ -222,6 +222,26 @@ class FilterTests(unittest.TestCase):
         with patch.object(self.backend,'_submit') as submit:
             self.backend._completed('store',{'apps':[]},'')
             submit.assert_called_once_with('startup')
+
+    def test_initial_inventory_waits_for_render_without_blocking_refresh(self):
+        startup = Startup(self.backend)
+        with patch.object(self.backend, "_submit") as submit:
+            startup.start_inventory()
+            submit.assert_called_once_with("inventory")
+        self.backend._busy = True
+        result = dict(apps=[dict(entry("ready", "apps", "Test App"), icon="")], warnings=[])
+        self.backend._completed("inventory", result, "")
+        self.assertTrue(self.backend.busy)
+        self.assertNotIn("inventoryReady", startup.timings)
+        with patch("qt_app.QTimer.singleShot"):
+            startup.first_frame()
+        self.assertFalse(self.backend.busy)
+        self.assertEqual([app["id"] for app in self.backend.apps], ["ready"])
+        self.assertLessEqual(startup.timings["firstFrame"], startup.timings["inventoryReady"])
+        initial = startup.timings["inventoryReady"]
+        self.backend._completed("inventory", dict(apps=[], warnings=[]), "")
+        self.assertEqual(self.backend.apps, [])
+        self.assertEqual(startup.timings["inventoryReady"], initial)
 
     def test_refresh_preserves_category_and_visible_selection(self):
         self.backend.setCategory(2)

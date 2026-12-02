@@ -1,6 +1,5 @@
 """Directory totals and snapshot comparison, computed from local scan results."""
 from datetime import datetime
-from hashlib import sha256
 import heapq
 import json
 import os
@@ -209,6 +208,8 @@ class SpaceAnalysis(QObject):
         return self._changes
 
     def _snapshot_file(self):
+        from hashlib import sha256
+
         root = Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "DiskSnapshots"
         identity = os.path.normcase(os.path.abspath(self._path))
         return root / (sha256(identity.encode("utf-8")).hexdigest() + ".json")

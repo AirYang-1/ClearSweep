@@ -406,55 +406,69 @@ ApplicationWindow {
                         }
                     }
                 }
-                ColumnLayout {
-                    anchors.fill:parent;visible:backend.page===1;spacing:17
-                    RowLayout {
-                        Layout.fillWidth:true
-                        TitleText {text:appearance.localized("残留审阅", appearance.language)}
-                        Item {Layout.fillWidth:true}
-                        GlassButton {objectName:"relatedResidualTab";text:appearance.localized(backend.manualCleanup?"目录审阅":"按软件审阅", appearance.language);selected:!backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
-                        GlassButton {objectName:"maintenanceTab";text:appearance.localized("专项扫描", appearance.language);selected:backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(true)}
-                    }
-                    Loader {
-                        active:backend.maintenanceView
-                        visible:active
-                        Layout.fillWidth:true;Layout.fillHeight:true
-                        sourceComponent:MaintenancePage {}
-                    }
-                    Loader {
-                        active:backend.page===1&&!backend.maintenanceView
-                        visible:active
-                        Layout.fillWidth:true;Layout.fillHeight:true
-                        sourceComponent:ResidualPage {}
-                    }
-                }
-                ColumnLayout {
-                    anchors.fill:parent;visible:backend.page===2;spacing:17
-                    TitleText {text:appearance.localized("启动管理", appearance.language)}
-                    SmallText {text:appearance.localized("当前用户入口可以备份禁用和恢复；系统范围仅供查看。", appearance.language)}
-                    GlassPanel {
-                        Layout.fillWidth:true;Layout.fillHeight:true
-                        ColumnLayout {
-                            anchors.fill:parent;anchors.margins:12;spacing:8
-                            RowLayout {Layout.fillWidth:true;Layout.margins:10;SmallText {text:appearance.localized("启动项目", appearance.language);Layout.preferredWidth:170} SmallText {text:appearance.localized("命令或文件", appearance.language);Layout.fillWidth:true} SmallText {text:appearance.localized("范围", appearance.language);Layout.preferredWidth:100} SmallText {text:appearance.localized("状态", appearance.language);Layout.preferredWidth:86}}
-                            Rule {Layout.fillWidth:true}
-                            ListView {
-                                id:startupList;objectName:"startupList";currentIndex:backend.startupIndex
-                                onCurrentIndexChanged:if(currentIndex>=0)positionViewAtIndex(currentIndex,ListView.Contain)
-                                Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:backend.startups;spacing:4;ScrollBar.vertical:SlimBar {}
-                                delegate:Rectangle {
-                                    id:startupRow;required property var modelData;required property int index
-                                    width:ListView.view.width;height:appearance.compactRows?46:58;radius:12;color:backend.startupIndex===index?Qt.alpha(win.accent,.13):startupHover.hovered?"#0CFFFFFF":"transparent"
-                                    RowLayout {anchors.fill:parent;anchors.margins:10;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:startupRow.modelData.scope;Layout.preferredWidth:100} SmallText {text:startupRow.modelData.state;color:startupRow.modelData.disabled?"#D9B07B":"#7BCBB2";Layout.preferredWidth:86}}
-                                    HoverHandler {id:startupHover;cursorShape:Qt.PointingHandCursor}
-                                    TapHandler {onTapped:backend.selectStartup(startupRow.index)}
-                                    DarkTip {visible:startupHover.hovered;text:startupRow.modelData.command}
-                                }
-                                SmallText {visible:startupList.count===0&&!backend.busy;anchors.centerIn:parent;text:appearance.localized("没有发现启动入口", appearance.language)}
-                            }
+                Loader {
+                    objectName:"residualPageLoader";anchors.fill:parent
+                    property bool visited:false
+                    visible:backend.page===1;active:visited
+                    onVisibleChanged:if(visible)visited=true
+                    Component.onCompleted:if(visible)visited=true
+                    sourceComponent:ColumnLayout {
+                        spacing:17
+                        RowLayout {
+                            Layout.fillWidth:true
+                            TitleText {text:appearance.localized("残留审阅", appearance.language)}
+                            Item {Layout.fillWidth:true}
+                            GlassButton {objectName:"relatedResidualTab";text:appearance.localized(backend.manualCleanup?"目录审阅":"按软件审阅", appearance.language);selected:!backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
+                            GlassButton {objectName:"maintenanceTab";text:appearance.localized("专项扫描", appearance.language);selected:backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(true)}
+                        }
+                        Loader {
+                            active:backend.maintenanceView
+                            visible:active
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            sourceComponent:MaintenancePage {}
+                        }
+                        Loader {
+                            active:backend.page===1&&!backend.maintenanceView
+                            visible:active
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            sourceComponent:ResidualPage {}
                         }
                     }
-                    RowLayout {Layout.fillWidth:true;SmallText {text:backend.startups.length+" 个启动入口"} Item {Layout.fillWidth:true} SmallText {visible:!!backend.startupSelected.name&&!backend.startupSelected.manage;text:appearance.localized("系统范围入口只读", appearance.language)} GlassButton {text:backend.startupSelected.disabled?"恢复启动入口…":"备份并禁用…";primary:true;enabled:!!backend.startupSelected.manage&&!backend.busy;onClicked:backend.changeStartup()}}
+                }
+                Loader {
+                    objectName:"startupPageLoader";anchors.fill:parent
+                    property bool visited:false
+                    visible:backend.page===2;active:visited
+                    onVisibleChanged:if(visible)visited=true
+                    Component.onCompleted:if(visible)visited=true
+                    sourceComponent:ColumnLayout {
+                        spacing:17
+                        TitleText {text:appearance.localized("启动管理", appearance.language)}
+                        SmallText {text:appearance.localized("当前用户入口可以备份禁用和恢复；系统范围仅供查看。", appearance.language)}
+                        GlassPanel {
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            ColumnLayout {
+                                anchors.fill:parent;anchors.margins:12;spacing:8
+                                RowLayout {Layout.fillWidth:true;Layout.margins:10;SmallText {text:appearance.localized("启动项目", appearance.language);Layout.preferredWidth:170} SmallText {text:appearance.localized("命令或文件", appearance.language);Layout.fillWidth:true} SmallText {text:appearance.localized("范围", appearance.language);Layout.preferredWidth:100} SmallText {text:appearance.localized("状态", appearance.language);Layout.preferredWidth:86}}
+                                Rule {Layout.fillWidth:true}
+                                ListView {
+                                    id:startupList;objectName:"startupList";currentIndex:backend.startupIndex
+                                    onCurrentIndexChanged:if(currentIndex>=0)positionViewAtIndex(currentIndex,ListView.Contain)
+                                    Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:backend.startups;spacing:4;ScrollBar.vertical:SlimBar {}
+                                    delegate:Rectangle {
+                                        id:startupRow;required property var modelData;required property int index
+                                        width:ListView.view.width;height:appearance.compactRows?46:58;radius:12;color:backend.startupIndex===index?Qt.alpha(win.accent,.13):startupHover.hovered?"#0CFFFFFF":"transparent"
+                                        RowLayout {anchors.fill:parent;anchors.margins:10;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:startupRow.modelData.scope;Layout.preferredWidth:100} SmallText {text:startupRow.modelData.state;color:startupRow.modelData.disabled?"#D9B07B":"#7BCBB2";Layout.preferredWidth:86}}
+                                        HoverHandler {id:startupHover;cursorShape:Qt.PointingHandCursor}
+                                        TapHandler {onTapped:backend.selectStartup(startupRow.index)}
+                                        DarkTip {visible:startupHover.hovered;text:startupRow.modelData.command}
+                                    }
+                                    SmallText {visible:startupList.count===0&&!backend.busy;anchors.centerIn:parent;text:appearance.localized("没有发现启动入口", appearance.language)}
+                                }
+                            }
+                        }
+                        RowLayout {Layout.fillWidth:true;SmallText {text:backend.startups.length+" 个启动入口"} Item {Layout.fillWidth:true} SmallText {visible:!!backend.startupSelected.name&&!backend.startupSelected.manage;text:appearance.localized("系统范围入口只读", appearance.language)} GlassButton {text:backend.startupSelected.disabled?"恢复启动入口…":"备份并禁用…";primary:true;enabled:!!backend.startupSelected.manage&&!backend.busy;onClicked:backend.changeStartup()}}
+                    }
                 }
                 ColumnLayout {
                     anchors.fill:parent;visible:backend.page===3;spacing:16
@@ -468,6 +482,10 @@ ApplicationWindow {
                             text:appearance.saveMessage;elide:Text.ElideRight;Layout.maximumWidth:340
                             HoverHandler {id:appearanceStatusHover}
                             DarkTip {visible:appearanceStatusHover.hovered&&appearanceSaveStatus.truncated;text:appearanceSaveStatus.text}
+                        }
+                        GlassButton {
+                            objectName:"startupDiagnosticsAction";text:appearance.localized("关于与诊断",appearance.language)
+                            iconName:"info";quiet:true;onClicked:backend.showStartupDiagnostics()
                         }
                     }
                     Loader {

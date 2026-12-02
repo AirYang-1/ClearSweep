@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance, THEMES
 from app_meta import VERSION
-from qt_app import Backend
+from qt_app import Backend, PYTHON_STARTED
 from updates import newest_release
 from verify_layout import visual_items, inspect_buttons
 
@@ -121,6 +121,14 @@ def main():
 
     lazy_settings=find('appearancePageLoader')
     assert not lazy_settings.property('active') and lazy_settings.property('item') is None,'Settings loaded before first visit'
+    for name,page in (('residualPageLoader',1),('startupPageLoader',2)):
+        loader=find(name)
+        assert not loader.property('active') and loader.property('item') is None, name
+        backend.navigate(page);QTest.qWait(60)
+        item=loader.property('item')
+        assert item is not None, name
+        backend.navigate(0);QTest.qWait(60)
+        assert loader.property('item')==item and not loader.isVisible(), name
     backend.navigate(3);QTest.qWait(100);settings_item=lazy_settings.property('item')
     assert settings_item is not None,'Settings did not load on first visit'
     backend.navigate(0);backend.navigate(3);QTest.qWait(30)
@@ -303,6 +311,15 @@ def main():
 
     click('navPage3')
     assert backend.page==3
+    backend._startup_timings={"firstFrame":PYTHON_STARTED+1.25,"inventoryReady":PYTHON_STARTED+1.75}
+    click('startupDiagnosticsAction')
+    dialog=window.findChild(QObject,'informationDialog')
+    message=dialog.property('message')
+    assert dialog.property('visible') and dialog.property('title')=='关于与诊断'
+    assert f'ClearSweep v{VERSION}' in message and '主窗口首帧　1.25 秒' in message
+    assert '应用清单可用　1.75 秒' in message and '解包与 UAC 确认另计' in message
+    assert window.grabWindow().save(str(output/'startup-diagnostics.png'))
+    click('informationClose')
     for theme in THEMES:
         click('theme-'+theme['id'])
         assert appearance.themeId==theme['id']

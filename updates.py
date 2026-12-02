@@ -1,11 +1,8 @@
 """Read public release metadata and open a verified ClearSweep Release page."""
 import ctypes
 import json
-from hashlib import file_digest
 from pathlib import Path
 import re
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
@@ -38,6 +35,10 @@ def executable_version(filename):
 
 
 def verify_download(filename):
+    from hashlib import file_digest
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
     version = executable_version(filename)
     url = f"{RELEASES_URL}/download/v{version}/SHA256SUMS.txt"
     request = Request(url, headers={"User-Agent": "ClearSweep"})
