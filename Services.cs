@@ -52,6 +52,7 @@ namespace ClearSweep
         public bool Selected { get; set; }
         public string Kind { get; set; }
         public string Path { get; set; }
+        public string Parent { get; set; }
         public string Evidence { get; set; }
         public string Risk { get; set; }
         public long Bytes { get; set; }
@@ -298,12 +299,37 @@ namespace ClearSweep
         public static bool IsOrphan(AppEntry app)
         {
             string exe,args; Util.SplitCommand(app.Command,out exe,out args);
-            // Missing metadata or an MSI maintenance entry is not evidence that the app is gone.
-            if(!(Util.LocalPath(app.Location) && !Directory.Exists(app.Location) && Util.LocalPath(exe) && !File.Exists(exe)
-                && !String.Equals(System.IO.Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)))return false;
-            if(String.IsNullOrEmpty(app.Key)||!app.Key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase))return false;
-            using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
-            using(var key=root.OpenSubKey(app.Key))return MatchesRegistration(key,app);
+            string prefix=Inventory.UninstallKey+"\\";
+            if(app.ReadOnly||String.IsNullOrEmpty(app.Key)||!app.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
+                ||app.Key.Length==prefix.Length||app.Key.IndexOf('\\',prefix.Length)>=0
+                ||(app.Hive!=RegistryHive.CurrentUser&&app.Hive!=RegistryHive.LocalMachine)
+                ||(app.View!=RegistryView.Registry32&&app.View!=RegistryView.Registry64))return false;
+            try {
+                if(!Util.LocalPath(exe)||!Path.GetExtension(exe).Equals(".exe",StringComparison.OrdinalIgnoreCase)
+                    ||String.Equals(Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)
+                    ||!MissingLocalPath(app.Location)||!MissingLocalPath(exe))return false;
+                using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
+                using(var key=root.OpenSubKey(app.Key))return MatchesRegistration(key,app)&&MatchesDisplayIdentity(key,app);
+            } catch(IOException) {return false;}
+            catch(UnauthorizedAccessException) {return false;}
+            catch(ArgumentException) {return false;}
+            catch(NotSupportedException) {return false;}
+        }
+
+        static bool MissingLocalPath(string value)
+        {
+            string path=Util.Full(value);
+            if(!Util.LocalPath(path)||path.IndexOf(':',2)>=0)return false;
+            var drive=new DriveInfo(Path.GetPathRoot(path));
+            if((drive.DriveType!=DriveType.Fixed&&drive.DriveType!=DriveType.Removable)||!drive.IsReady)return false;
+            var chain=new Stack<string>();
+            for(string current=path;current!=null;current=Path.GetDirectoryName(current))chain.Push(current);
+            foreach(string current in chain) {
+                var attributes=Util.AttributesOrMissing(current);
+                if(!attributes.HasValue)return drive.IsReady;
+                if((attributes.Value&FileAttributes.ReparsePoint)!=0)return false;
+            }
+            return false;
         }
 
         internal static bool MatchesRegistration(RegistryKey key,AppEntry app)
@@ -313,6 +339,13 @@ namespace ClearSweep
                 &&String.Equals(Util.Text(key.GetValue("UninstallString")),app.Command,StringComparison.Ordinal)
                 &&Util.Text(key.GetValue("SystemComponent"))!="1"&&Util.Text(key.GetValue("NoRemove"))!="1"
                 &&key.GetValue("ParentKeyName")==null&&String.IsNullOrWhiteSpace(Util.Text(key.GetValue("ReleaseType")));
+        }
+
+        internal static bool MatchesDisplayIdentity(RegistryKey key,AppEntry app)
+        {
+            string version=Util.Text(key.GetValue("DisplayVersion")), publisher=Util.Text(key.GetValue("Publisher"));
+            return (String.IsNullOrWhiteSpace(version)?"—":version)==app.Version
+                &&(String.IsNullOrWhiteSpace(publisher)?"未知发布者":publisher)==app.Publisher;
         }
         public static bool AllowedPath(string path)
         {
@@ -472,9 +505,39 @@ namespace ClearSweep
                 } catch(Exception e) {reason="无法完整核验目录："+e.Message;}
                 result.Add(new Candidate{Kind="文件夹",Path=path,Evidence=evidence,Risk=reason,Bytes=bytes,CanClean=allowed,Measured=measured});
             }
-            if(orphan&&!app.ReadOnly)result.Add(new Candidate{Kind="注册表",Path=app.NativeKey+" ["+app.View+"]",
-                Evidence="卸载记录中的安装路径和卸载程序均已不存在",Risk="单项确认，先备份再移除",CanClean=inventoryComplete&&confirmedGone});
+            if(current!=null&&!app.Historical) {
+                bool canRemove=orphan&&inventoryComplete&&!current.ReadOnly;
+                string reason=app.ReadOnly||current.ReadOnly?"系统或隐藏登记受保护":!inventoryComplete?"软件清单读取不完整":
+                    canRemove?"需要单独确认并先备份 .reg":"安装目录或原卸载器仍在，或未能核实两处均已缺失";
+                result.Add(new Candidate {Kind="注册表",Path=current.NativeKey+" ["+current.View+"]",
+                    Evidence=orphan?"已验证登记的安装目录和原卸载程序均已缺失":"来自当前 Windows 卸载登记",
+                    Risk=reason,CanClean=canRemove});
+            }
             return result.OrderByDescending(c=>c.CanClean).ThenByDescending(c=>c.Bytes).ToList();
+        }
+
+        internal static bool AddFilePreviews(List<Candidate> candidates)
+        {
+            const int limit=100;
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool partial=false;
+            foreach(var folder in candidates.Where(item=>item.Kind=="文件夹"&&item.CanClean).ToArray()) {
+                try {
+                    if(!AllowedPath(folder.Path)) {partial=true;continue;}
+                    foreach(string file in Directory.EnumerateFiles(folder.Path)) {
+                        if(!seen.Add(file))continue;
+                        if(seen.Count>limit)return true;
+                        var attributes=File.GetAttributes(file);
+                        if((attributes&FileAttributes.ReparsePoint)!=0) {partial=true;continue;}
+                        bool shortcut=Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase);
+                        candidates.Add(new Candidate {Kind=shortcut?"快捷方式":"文件",Path=file,Parent=folder.Path,
+                            Evidence="位于已核验残留目录的第一层",Risk="通过所在目录审阅和回收",
+                            Bytes=new FileInfo(file).Length,Measured=true});
+                    }
+                } catch(IOException) {partial=true;}
+                catch(UnauthorizedAccessException) {partial=true;}
+            }
+            return partial;
         }
         internal static string[] ConfirmRecyclePaths(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen)
         {

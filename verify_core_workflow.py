@@ -5,7 +5,7 @@ import json,os,shutil,subprocess,time,uuid,winreg
 from string import ascii_uppercase
 from PySide6.QtCore import QCoreApplication
 from qt_app import Backend,native
-from operations import OperationJournal
+from operations import HiddenListings, OperationJournal
 from space_analysis import scan_space
 from threading import Event
 
@@ -25,6 +25,7 @@ checks=[]
 app=QCoreApplication([]);backend=Backend();errors=[];backend.operationFailed.connect(lambda title,message:errors.append(message))
 backup_root = Path(os.environ['LOCALAPPDATA']) / 'ClearSweep' / 'FileBackups'
 backend._journal = OperationJournal(run / 'Operations', backup_root)
+backend._hidden_listings = HiddenListings(run / 'HiddenListings.json')
 file_backup = None
 def check(condition,name):
     assert condition,name
@@ -114,6 +115,10 @@ try:
     check("卸载前已记录" in backend._residuals[folder]["evidence"], 'uninstall retains evidence for the owned directory')
     check(backend._residuals[folder]["canClean"] and backend._residuals[folder]["bytes"] == len(identity), 'validated residual reports actual file size')
     check(all(not candidate['selected'] for candidate in backend._residuals),'residuals are unselected by default')
+    file_index = next(i for i,row in enumerate(backend.residuals) if row['kind']=='文件')
+    backend.toggleResidual(file_index, True)
+    check(backend.residuals[file_index]['parent']==str(install) and not backend.residuals[file_index]['selected'],
+          'direct file preview belongs to its verified directory and is not a separate recycle target')
     backend.recycle();check(backend._pending is None and install.exists(),'unselected residue is not processed')
     backend.toggleResidual(folder,True);backend.recycle();backend.cancel();check(install.exists(),'cancel keeps selected residue')
     failed_batch = uuid.uuid4().hex
@@ -202,8 +207,17 @@ try:
     index=next(i for i,row in enumerate(backend.maintenanceRows) if row['id']==target['id'])
     check(backend.maintenanceRows[index]['path']==str(install),'independent scan identifies previously inventoried directory')
     backend.reviewMaintenanceRow(index);wait_until(lambda:not backend.busy)
-    check(not backend.maintenanceView and len(backend.residuals)==1,'historical review only includes the recorded installation directory')
+    check(not backend.maintenanceView and [row['path'] for row in backend.residuals if row['kind']=='文件夹']==[str(install)],
+          'historical review only includes the recorded installation directory as a cleanup target')
     check(backend.residuals[0]['canClean'] and not backend.residuals[0]['selected'],'historical directory is eligible and unchecked')
+    preview_link = install/'Preview.lnk'
+    shutil.copyfile(shortcut,preview_link)
+    try:
+        preview = native('cleanup',historyId=target['id'])['items']
+        check(any(row['kind']=='快捷方式' and row['path']==str(preview_link) and row['parent']==str(install)
+                  and not row['canClean'] for row in preview), 'shortcut preview is grouped and keeps its owning directory')
+    finally:
+        preview_link.unlink()
     register(keys[0],target['name'],install,target['command'])
     check(not any(row['id']==target['id'] for row in native('maintenance')['items']),'reappearing installation suppresses stale history')
     backend.toggleResidual(0,True);backend.recycle()
@@ -261,14 +275,36 @@ try:
     row=next(row for row in scan_space(str(run),Event(),lambda _:None)['files'] if row['path']==str(large))
     native('space-recycle',path=row['path'],bytes=row['bytes'],modified=row['modified'])
     check(not large.exists(),'a verified file can be recycled from the disk listing')
+    if absent_drive:
+        offline_folder=Path(absent_drive+':\\')/('ClearSweep-E2E-'+identity)
+        register(keys[1],'ClearSweep Offline Verification '+identity,offline_folder,'"'+str(offline_folder/'uninstall.exe')+'"')
+        offline_app=next(row for row in inventory() if row['key'].casefold()==keys[1].casefold())
+        check(any(row['kind']=='注册表' and not row['canClean'] for row in native('cleanup',app=offline_app)['items']),
+              'disconnected disk leaves the uninstall registration diagnostic only')
+        try:
+            native('remove-registry',app=offline_app)
+        except RuntimeError:
+            check(exists(keys[1]), 'disconnected disk cannot be used as evidence for removing the registration')
+        else:
+            raise AssertionError('Registration on a disconnected disk was removed')
+        winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,keys[1],winreg.KEY_WOW64_64KEY)
     missing=run/'orphan-missing'
     register(keys[1],'ClearSweep Orphan Verification '+identity,missing,'"'+str(missing/'uninstall.exe')+'"')
     orphan=next(item for item in inventory() if item['key'].casefold()==keys[1].casefold())
     backend._set_cleanup_target(orphan);backend._residuals=native('cleanup',app=orphan)['items']
     check(any(c['kind']=='注册表' and c['canClean'] for c in backend._residuals),'owned orphan registration is identified')
+    backend.setCategory(0)
+    backend.hideCleanupListing();check(backend._pending[0]=='hide-listing', 'hiding is a separate confirmation')
+    backend.accept()
+    check(exists(keys[1]) and not any(row['id']==orphan['id'] for row in backend.apps), 'hide affects only the ClearSweep listing')
+    backend.setCategory(2);backend.select(orphan['id'])
+    check(any(row['id']==orphan['id'] for row in backend.apps) and backend.selected['listingHidden'], 'hidden listing can be located')
+    backend.showSelectedListing();backend.setCategory(0)
+    check(exists(keys[1]) and any(row['id']==orphan['id'] for row in backend.apps), 'show restores listing visibility without changing registration')
     backend.removeRegistry();check(backend._pending[0]=='remove-registry','registry removal requires its own confirmation')
     backend.cancel();check(exists(keys[1]),'cancel preserves orphan registration')
     backend.removeRegistry();backend.accept();wait_until(lambda:not backend.busy and not exists(keys[1]))
+    check(not any(row['id']==orphan['id'] for row in backend.apps), 'verified registry removal updates the listing immediately')
     backup=Path(backend.status.split('已备份：',1)[1]);content=backup.read_text(encoding='utf-16')
     registry_item = next(row for row in backend._journal.list_entries()[0] if row['action']=='remove-registry')['items'][0]
     check(registry_item['view']=='Registry64' and registry_item['backup']==str(backup)

@@ -364,6 +364,12 @@ ApplicationWindow {
                                         onClicked:inspector.moreActions=!inspector.moreActions
                                     }
                                     GlassButton {
+                                        objectName:"showHiddenListingAction";visible:!!backend.selected.listingHidden
+                                        text:"恢复清单显示";iconName:"eye";alignLeft:true;quiet:true
+                                        Layout.fillWidth:true;implicitHeight:35;enabled:!backend.busy
+                                        onClicked:backend.showSelectedListing()
+                                    }
+                                    GlassButton {
                                         visible:inspector.moreActions&&!!backend.selected.registryLocation
                                         text:"定位注册表";iconName:"list";alignLeft:true;quiet:true
                                         Layout.fillWidth:true;implicitHeight:35;onClicked:backend.openRegistry()
@@ -415,36 +421,12 @@ ApplicationWindow {
                         Layout.fillWidth:true;Layout.fillHeight:true
                         sourceComponent:MaintenancePage {}
                     }
-                    GlassPanel {visible:!backend.maintenanceView;Layout.fillWidth:true;implicitHeight:82;Column {anchors.left:parent.left;anchors.right:parent.right;anchors.leftMargin:21;anchors.rightMargin:21;anchors.verticalCenter:parent.verticalCenter;spacing:9;Text {text:backend.cleanupName;color:win.ink;font.pixelSize:Math.round(16 * appearance.fontScale);font.weight:Font.DemiBold;elide:Text.ElideRight;width:parent.width;textFormat:Text.PlainText} SmallText {text:backend.cleanupSummary;width:parent.width;elide:Text.ElideRight}}}
-                    GlassPanel {
-                        visible:!backend.maintenanceView
+                    Loader {
+                        active:backend.page===1&&!backend.maintenanceView
+                        visible:active
                         Layout.fillWidth:true;Layout.fillHeight:true
-                        ListView {
-                            id:residueList;objectName:"residueList";anchors.fill:parent;anchors.margins:9;clip:true;model:backend.residuals;spacing:3;ScrollBar.vertical:SlimBar {}
-                            delegate:Rectangle {
-                                id:residue;required property var modelData;required property int index;width:ListView.view.width;height:88;radius:12;color:resHover.hovered?"#0DFFFFFF":"transparent"
-                                RowLayout {
-                                    anchors.fill:parent;anchors.margins:13;spacing:12
-                                    CheckBox {
-                                        id:selection;objectName:"residualCheckbox";checked:residue.modelData.selected;enabled:residue.modelData.canClean&&residue.modelData.kind!=="注册表";onClicked:backend.toggleResidual(residue.index,checked)
-                                        indicator:Rectangle {implicitWidth:20;implicitHeight:20;radius:6;color:selection.checked?Qt.alpha(win.accent,.4):"#19FFFFFF";border.color:selection.enabled?win.accent:"#514C5B";LineIcon {anchors.centerIn:parent;name:"check";width:13;height:13;ink:win.ink;visible:selection.checked}}
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
-                                        Text {text:residue.modelData.path;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);textFormat:Text.PlainText;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0}
-                                        SmallText {text:residue.modelData.evidence;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0}
-                                        SmallText {visible:!!residue.modelData.risk;text:residue.modelData.risk||"";font.pixelSize:Math.round(11 * appearance.fontScale);color:residue.modelData.canClean?"#D9B07B":win.muted;Layout.fillWidth:true;elide:Text.ElideRight}
-                                    }
-                                    SmallText {text:residue.modelData.canClean?"需审阅":"仅供查看";color:residue.modelData.canClean?"#D9B07B":win.muted}
-                                    SmallText {text:residue.modelData.size;Layout.preferredWidth:75;horizontalAlignment:Text.AlignRight}
-                                }
-                                HoverHandler {id:resHover}
-                                DarkTip {visible:resHover.hovered;text:residue.modelData.path+"\n\n"+residue.modelData.evidence+"\n"+(residue.modelData.risk||"")}
-                            }
-                            SmallText {visible:residueList.count===0;anchors.centerIn:parent;text:backend.busy?"正在审阅目录…":backend.cleanupSummary}
-                        }
+                        sourceComponent:ResidualPage {}
                     }
-                    RowLayout {visible:!backend.maintenanceView;Layout.fillWidth:true;SmallText {text:appearance.localized("已选 ", appearance.language)+backend.cleanCount+" 项 · "+backend.cleanSize} Item {Layout.fillWidth:true} GlassButton {text:appearance.localized("移除孤立登记…", appearance.language);enabled:backend.canRegistry&&!backend.busy;onClicked:backend.removeRegistry()} GlassButton {objectName:"recycleResidualAction";text:appearance.localized("移入回收站…", appearance.language);iconName:"trash";primary:true;enabled:backend.cleanCount>0&&!backend.busy;onClicked:backend.recycle()}}
                 }
                 ColumnLayout {
                     anchors.fill:parent;visible:backend.page===2;spacing:17

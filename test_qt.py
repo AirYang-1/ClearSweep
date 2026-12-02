@@ -9,12 +9,31 @@ import json
 import tempfile
 from PySide6.QtCore import QThreadPool
 from qt_app import Backend, native, observe_inventory, product_url, registry_location
-from operations import FILE_BACKUP_KIND, OperationJournal, html_table
+from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table
 
 
 def entry(identity, category, name, size=0, days=0):
     return dict(id=identity, category=category, name=name, publisher="Example",
                 sizeMB=size, date=(date.today()-timedelta(days=days)).isoformat())
+
+
+class HiddenListingTests(unittest.TestCase):
+    def test_persisted_hide_uses_registration_identity_and_version(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            path = Path(directory) / "HiddenListings.json"
+            first = HiddenListings(path)
+            app = dict(id="Registry32/Example", name="同名软件", version="1.0", location=r"C:\Fixture")
+            first.set(app, True)
+            second = HiddenListings(path)
+            second.load()
+            self.assertTrue(second.contains(app))
+            self.assertFalse(second.contains(dict(app, version="2.0")))
+            self.assertFalse(second.contains(dict(app, id="Registry64/Example")))
+            second.set(dict(app, version="2.0"), False)
+            self.assertTrue(second.contains(app))
+            second.set(app, False)
+            first.load()
+            self.assertFalse(first.contains(app))
 
 
 class OperationJournalTests(unittest.TestCase):

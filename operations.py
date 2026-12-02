@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QSaveFile
+from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 
 
 TRACKED = {
@@ -29,6 +29,47 @@ def write_atomic(path, data):
         raise OSError(file.errorString())
     if file.write(data) != len(data) or not file.commit():
         raise OSError(file.errorString())
+
+
+class HiddenListings:
+    def __init__(self, path):
+        self.path = path
+        self.records = {}
+
+    @staticmethod
+    def identity(app):
+        return [app.get(key, "") for key in ("name", "publisher", "version", "location", "command")]
+
+    def load(self):
+        try:
+            records = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            records = {}
+        if not isinstance(records, dict):
+            raise ValueError("隐藏条目记录格式无效")
+        self.records = records
+
+    def contains(self, app):
+        identity = self.records.get(app.get("id", "").casefold())
+        return identity is not None and identity == self.identity(app)
+
+    def set(self, app, hidden):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(self.path) + ".lock")
+        if not lock.tryLock(250):
+            raise OSError("另一实例正在更新隐藏条目")
+        try:
+            self.load()
+            records = dict(self.records)
+            identity = app["id"].casefold()
+            if hidden:
+                records[identity] = self.identity(app)
+            elif self.contains(app):
+                records.pop(identity)
+            write_atomic(self.path, json.dumps(records, ensure_ascii=False).encode("utf-8"))
+            self.records = records
+        finally:
+            lock.unlock()
 
 
 class OperationJournal:

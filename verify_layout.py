@@ -62,7 +62,12 @@ def main():
     backend._all=[fixture,component];backend._filter()
     backend._startup_loaded=True
     backend._startup=[dict(name="Fixture Startup",command="Not executed",manage=True,disabled=False,scope="当前用户",state="已注册")]
-    backend._residuals=[dict(kind="文件夹",path=fixture["location"],evidence="只用于布局检查",canClean=True,selected=True,size="1.2 MB",bytes=1234567)]
+    folder = dict(kind="文件夹",path=fixture["location"],evidence="只用于布局检查",canClean=True,selected=True,size="1.2 MB",bytes=1234567)
+    backend._residuals=[folder,
+        dict(folder,kind="文件",path=folder["path"]+r"\cache.db",parent=folder["path"],canClean=False,selected=False,size="16 KB"),
+        dict(folder,kind="快捷方式",path=folder["path"]+r"\Example.lnk",parent=folder["path"],canClean=False,selected=False,size="1 KB"),
+        dict(folder,kind="注册表",path=r"HKEY_CURRENT_USER\Software\Example [Registry32]",selected=False,size="—")]
+    backend._residuals_scanned=True
     backend._target=fixture
     rescue_path = r"C:\Program Files\Example\VeryLongFolder\Application\example.exe"
     backend._completed("rescue", dict(input=rescue_path, target=rescue_path, kind="EXE",
@@ -94,6 +99,22 @@ def main():
             assert window.grabWindow().save(str(output/f'layout-{width}-page-{page}.png'))
             buttons=inspect_buttons(window)
             assert buttons, "No visible action buttons"
+            if page == 1:
+                evidence = next(item for item in visual_items(window.contentItem()) if item.objectName()=="residualEvidencePage")
+                listing = evidence.findChild(QObject,"residueList")
+                for kind in ("文件", "快捷方式", "注册表"):
+                    group = next(item for item in visual_items(evidence) if item.objectName()=="residualGroup"+kind)
+                    point = group.mapToScene(QPointF(group.width()/2,group.height()/2)).toPoint()
+                    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
+                    app.processEvents()
+                    assert evidence.property("group")==kind and listing.property("count")==1
+                    assert [item.objectName() for item in visual_items(evidence)
+                            if item.objectName().startswith("residualGroup") and item.property("selected")] == ["residualGroup"+kind]
+                    assert backend.cleanCount==1, "Switching groups changed the pending folder selection"
+                assert evidence.findChild(QObject,"hideCleanupListingAction").isVisible()
+                assert evidence.findChild(QObject,"removeCleanupRegistryAction").isVisible()
+                evidence.setProperty("group", "")
+                app.processEvents()
             if page == 5:
                 history = next(item for item in visual_items(window.contentItem())
                                if item.objectName() == "operationHistoryPage")

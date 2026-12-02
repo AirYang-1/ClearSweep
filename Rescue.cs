@@ -123,10 +123,7 @@ namespace ClearSweep
             using (var root = RegistryKey.OpenBaseKey(app.Hive,app.View))
             using (var key = root.OpenSubKey(app.Key)) {
                 if (!Cleanup.MatchesRegistration(key,app)) throw new IOException("原卸载登记已变化，请重新定位软件。");
-                string version = Util.Text(key.GetValue("DisplayVersion"));
-                string publisher = Util.Text(key.GetValue("Publisher"));
-                if ((String.IsNullOrWhiteSpace(version)?"—":version) != app.Version ||
-                    (String.IsNullOrWhiteSpace(publisher)?"未知发布者":publisher) != app.Publisher)
+                if (!Cleanup.MatchesDisplayIdentity(key,app))
                     throw new IOException("原卸载登记的版本或发布者已变化，请重新定位软件。");
             }
         }

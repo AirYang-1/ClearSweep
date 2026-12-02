@@ -34,7 +34,7 @@ from file_dialogs import FilePicker
 from bridge_client import invoke
 from appearance import Appearance
 from app_meta import VERSION
-from operations import BACKUP_ID, FILE_BACKUP_KIND, OperationJournal, TRACKED, html_table, write_atomic
+from operations import BACKUP_ID, FILE_BACKUP_KIND, HiddenListings, OperationJournal, TRACKED, html_table, write_atomic
 from updates import Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 IMPORTS_READY = perf_counter()
@@ -298,6 +298,7 @@ class Backend(QObject):
         self._rescue_selected = ""
         self._app_measurements = {}
         self._journal = OperationJournal()
+        self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
         self._history, self._selected_history = [], ""
         self._history_warning = ""
         self._recovery_request = None
@@ -318,6 +319,7 @@ class Backend(QObject):
         self._post_uninstall_stage = None
         self._residuals_scanned = False
         self._residuals_complete = True
+        self._residual_preview_partial = False
         self._maintenance_view = False
         self._maintenance_rows = []
         self._maintenance_message = ""
@@ -433,11 +435,15 @@ class Backend(QObject):
             return "在软件详情中选择「审阅残留」"
         if not self._residuals_scanned:
             return "正在核验关联路径…" if self._busy else "可刷新以重新审阅关联路径"
-        eligible = sum(row["canClean"] and row["kind"] != "注册表" for row in self._residuals)
-        readonly = sum(not row["canClean"] for row in self._residuals)
+        eligible = sum(row["canClean"] and row["kind"] == "文件夹" for row in self._residuals)
+        readonly = sum(not row["canClean"] and not row.get("parent") for row in self._residuals)
         registry = sum(row["canClean"] and row["kind"] == "注册表" for row in self._residuals)
-        summary = f"{eligible} 个可审阅目录 · {readonly} 项仅供查看 · {registry} 条可备份登记"
-        return summary if self._residuals_complete else summary + " · 清单读取不完整"
+        parts = [f"{eligible} 个可审阅目录", f"{readonly} 项诊断", f"{registry} 条可备份登记"]
+        if not self._residuals_complete:
+            parts.append("清单读取不完整")
+        if self._residual_preview_partial:
+            parts.append("部分目录内容预览")
+        return " · ".join(parts)
 
     @Property("QVariantList", notify=appsChanged)
     def apps(self): return self._filtered
@@ -488,7 +494,7 @@ class Backend(QObject):
         key = tuple(app.get(name, "") for name in ("id", "location", "version"))
         return {**app, "measurement": self._app_measurements.get(key, ""),
                 "productWebsite": product_url(app.get("website", "")).toString(),
-                "registryLocation": registry_location(app)}
+                "registryLocation": registry_location(app), "listingHidden": self._hidden_listings.contains(app)}
     @Property("QVariantMap", notify=changed)
     def startupSelected(self):
         return self._startup[self._startup_index] if 0 <= self._startup_index < len(self._startup) else {}
@@ -517,9 +523,9 @@ class Backend(QObject):
     @Property('QVariantList', notify=changed)
     def categoryItems(self):
         recent=(date.today()-timedelta(days=30)).isoformat()
-        counts={key:sum(a.get('category')==key for a in self._all) for key in ('apps','components','hidden','system')}
+        counts={key:sum(self._listing_category(a)==key for a in self._all) for key in ('apps','components','hidden','system')}
         today = date.today().isoformat()
-        counts['recent']=sum(a.get('category')=='apps' and recent<=activity_date(a,today) for a in self._all)
+        counts['recent']=sum(self._listing_category(a)=='apps' and recent<=activity_date(a,today) for a in self._all)
         counts['store']=len(self._store) if self._store_loaded else -1
         return [dict(label=label,category=index,icon=icon,count=counts[key]) for label,index,icon,key in [
             ('应用程序',0,'apps','apps'),('驱动与运行库',5,'chip','components'),('系统组件',1,'layers','system'),
@@ -559,15 +565,19 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def status(self): return self._status
     @Property(int, notify=changed)
-    def cleanCount(self): return sum(bool(x.get("selected")) and x.get("kind") != "注册表" for x in self._residuals)
+    def cleanCount(self): return sum(bool(x.get("selected")) and x.get("kind") == "文件夹" for x in self._residuals)
     @Property(str, notify=changed)
     def cleanSize(self): return size_label(sum(x.get("bytes", 0) for x in self._residuals if x.get("selected")) / 1048576)
     @Property(bool, notify=changed)
     def canRegistry(self): return any(x["kind"] == "注册表" and x["canClean"] for x in self._residuals)
+    @Property(bool, notify=changed)
+    def canHideListing(self):
+        app = self._cleanup_listing()
+        return bool(app and not self._hidden_listings.contains(app) and any(row["kind"]=="注册表" for row in self._residuals))
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
-        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
         return bool(self._pending and self._pending[0] == 'recycle')
@@ -580,8 +590,11 @@ class Backend(QObject):
         today = date.today().isoformat()
         source = self._store if self._category == 4 else self._all
         category = ['apps', 'system', 'hidden', 'recent', 'store', 'components'][self._category]
-        return [a for a in source if category == 'store' or a.get('category') == category
-                or (category == 'recent' and a.get('category') == 'apps' and recent <= activity_date(a, today))]
+        return [a for a in source if category == 'store' or self._listing_category(a) == category
+                or (category == 'recent' and self._listing_category(a) == 'apps' and recent <= activity_date(a, today))]
+
+    def _listing_category(self, app):
+        return "hidden" if self._hidden_listings.contains(app) else app.get("category")
 
     def _context_status(self):
         if self._page == 6:
@@ -794,9 +807,14 @@ class Backend(QObject):
             self._all = data["apps"]
             for a in self._all:
                 a["iconUrl"] = QUrl.fromLocalFile(a["icon"]).toString()
+            listing_warning = ""
+            try:
+                self._hidden_listings.load()
+            except (OSError, ValueError):
+                listing_warning = " · 无法读取隐藏条目记录"
             self._filter()
             warn = len(data.get("warnings", []))
-            self._status = self._context_status() + (f" · {warn} 项读取受限" if warn else "")
+            self._status = self._context_status() + (f" · {warn} 项读取受限" if warn else "") + listing_warning
             if data.get("timelineWarning"):
                 self._status += " · " + data["timelineWarning"]
             self.loaded.emit()
@@ -839,6 +857,7 @@ class Backend(QObject):
             self._residuals = data["items"]
             self._residuals_scanned = True
             self._residuals_complete = data.get("inventoryComplete", True)
+            self._residual_preview_partial = data.get("filePreviewPartial", False)
             self.residualsChanged.emit()
             self._status = self._context_status()
         elif action in ("maintenance", "shell-review", "drivers"):
@@ -914,8 +933,8 @@ class Backend(QObject):
         if action == 'inventory' and self._post_uninstall_stage == 'refreshing':
             self._post_uninstall_stage = None
             name = self._uninstall_target.get('name', '此软件')
-            folders = sum(x['kind'] != '注册表' for x in self._residuals)
-            keys = sum(x['kind'] == '注册表' for x in self._residuals)
+            folders = sum(x['kind'] == '文件夹' for x in self._residuals)
+            keys = sum(x['kind'] == '注册表' and x['canClean'] for x in self._residuals)
             self._confirm('show-cleanup', f'查看“{name}”的关联残留？',
                           f'卸载程序已结束，清单已刷新。\n\n发现 {folders} 个关联目录、{keys} 条孤立卸载记录。\n\n将先打开残留审阅页面，由你选择需要处理的项目；本步骤不会删除任何内容。', app=dict(self._uninstall_target))
         if action in ("disable", "restore"): self._submit("startup")
@@ -929,8 +948,14 @@ class Backend(QObject):
             else:
                 self._submit("cleanup", app=self._target)
         elif action == "remove-registry":
-            self._residuals = []
-            self.residualsChanged.emit()
+            if finished:
+                identity = finished.payload["app"]["id"].casefold()
+                self._all = [app for app in self._all if app["id"].casefold() != identity]
+                self._filter()
+                self._status = data["message"] if isinstance(data, dict) else str(data)
+                if self._target.get("id", "").casefold() == identity:
+                    self._residuals = [item for item in self._residuals if item["kind"] != "注册表"]
+                    self.residualsChanged.emit()
             self.changed.emit()
         if not self._busy and self._page == 2 and not self._startup_loaded:
             self._submit('startup')
@@ -947,6 +972,11 @@ class Backend(QObject):
         if pending and pending[0] == "replace-snapshot":
             if pending[1]["path"] == self._space.path:
                 self._space.saveSnapshot()
+            return
+        if pending and pending[0] == "hide-listing":
+            app = pending[1]["app"]
+            if self._cleanup_listing() == app:
+                self._change_listing_visibility(app, True)
             return
         if pending and pending[0] == 'show-cleanup':
             self._target = pending[1]['app']
@@ -1069,7 +1099,7 @@ class Backend(QObject):
 
     @Slot()
     def scan(self):
-        if self._selected and self._selected.get('category') != 'store':
+        if not self._busy and self._selected and self._selected.get('category') != 'store':
             self._begin_residual_review(self._selected)
 
     def _begin_residual_review(self, app, **context):
@@ -1117,6 +1147,7 @@ class Backend(QObject):
         self._residuals = []
         self._residuals_scanned = False
         self._residuals_complete = True
+        self._residual_preview_partial = False
         self.residualsChanged.emit()
 
     def _cleanup_payload(self):
@@ -1264,14 +1295,14 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def toggleResidual(self, index, checked):
-        if 0 <= index < len(self._residuals) and self._residuals[index]["canClean"] and self._residuals[index]["kind"] != "注册表":
+        if 0 <= index < len(self._residuals) and self._residuals[index]["canClean"] and self._residuals[index]["kind"] == "文件夹":
             self._residuals[index]["selected"] = checked
             self.residualsChanged.emit()
             self.changed.emit()
 
     @Slot()
     def recycle(self):
-        paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] != "注册表"]
+        paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] == "文件夹"]
         if paths:
             self._confirm("recycle", "将选中目录移入回收站？",
                           f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths)
@@ -1284,6 +1315,51 @@ class Backend(QObject):
         if len(rows) == 1:
             self._confirm("remove-registry", "备份并移除这条记录？",
                           "先导出 .reg 备份，成功后移除孤立卸载记录。\n\n" + rows[0]["path"], app=self._target)
+
+    def _cleanup_listing(self):
+        identity = self._target.get("id", "").casefold()
+        return next((app for app in self._all if app["id"].casefold() == identity and not app.get("readOnly")
+                     and self._hidden_listings.identity(app) == self._hidden_listings.identity(self._target)), {})
+
+    @Slot()
+    def hideCleanupListing(self):
+        if self.canHideListing:
+            app = self._cleanup_listing()
+            self._confirm("hide-listing", "隐藏这条软件清单记录？",
+                          app["name"] + "\n\n更改仅保存在 ClearSweep。可从「隐藏项目」恢复清单显示。", app=dict(app))
+
+    @Slot()
+    def showSelectedListing(self):
+        if not self._busy and self._hidden_listings.contains(self._selected):
+            self._change_listing_visibility(self._selected, False)
+
+    def _change_listing_visibility(self, app, hidden):
+        try:
+            self._hidden_listings.set(app, hidden)
+        except (OSError, ValueError) as error:
+            self.operationFailed.emit("未能保存清单显示设置", str(error))
+            return
+        self._filter()
+        self._status = "已隐藏 · 可从「隐藏项目」恢复显示" if hidden else "已恢复清单显示"
+        self.changed.emit()
+
+    @Slot(int)
+    def copyResidualPath(self, index):
+        if 0 <= index < len(self._residuals):
+            QGuiApplication.clipboard().setText(self._residuals[index]["path"])
+            self._status = "已复制所选条目的路径"
+            self.changed.emit()
+
+    @Slot(int)
+    def openResidualLocation(self, index):
+        if 0 <= index < len(self._residuals) and self._residuals[index]["kind"] != "注册表":
+            path = Path(self._residuals[index]["path"])
+            try:
+                if not path.is_absolute() or len(path.drive) != 2 or linked(path.lstat()):
+                    raise ValueError("该路径需要手工核对。")
+                self._open_recovery_location("/select," + str(path))
+            except (OSError, ValueError) as error:
+                self.information.emit("无法定位条目", str(error))
 
     @Slot()
     def changeStartup(self):

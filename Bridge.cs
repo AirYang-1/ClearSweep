@@ -175,7 +175,9 @@ namespace ClearSweep
                         if (warnings.Count>0||app.ReadOnly) throw new IOException("目前无法完整核对卸载登记，请重新定位。");
                         Rescue.RequireCurrentRegistration(app);
                     }
-                    data=new {items=Cleanup.Scan(app,all,warnings.Count==0).Select(c=>new{kind=c.Kind,path=c.Path,evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=warnings.Count==0};
+                    var rows=Cleanup.Scan(app,all,warnings.Count==0);
+                    bool partial=Cleanup.AddFilePreviews(rows);
+                    data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,risk=c.Risk,bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=c.CanClean,selected=false}).ToArray(),inventoryComplete=warnings.Count==0,filePreviewPartial=partial};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");

@@ -35,7 +35,7 @@ PUBLIC_FILES = (
     "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/DarkTip.qml",
     "ui/FilePickerDialog.qml", "ui/GlassButton.qml", "ui/GlassPanel.qml", "ui/GlassSlider.qml",
     "ui/GlassSwitch.qml", "ui/Glow.qml", "ui/HistoryPage.qml", "ui/LineIcon.qml", "ui/MaintenancePage.qml",
-    "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/RescuePage.qml",
+    "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/RescuePage.qml", "ui/ResidualPage.qml",
     *LICENSE_FILES,
 )
 
