@@ -504,7 +504,7 @@ namespace ClearSweep
                 catch(Exception e){throw new IOException("移入回收站未完成。\n路径："+path+"\n"+e.Message+"\n本次已完成 "+completed+" 个目录，已完成项可从回收站恢复。",e);}
             }
         }
-        public static string RemoveOrphan(AppEntry app)
+        public static string RemoveOrphan(AppEntry app, Action<string> verifyBackup = null)
         {
             if(!IsOrphan(app)||!app.Key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("当前状态不符合孤立卸载记录条件。");
             using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
@@ -512,6 +512,7 @@ namespace ClearSweep
                 if(!MatchesRegistration(current,app))throw new InvalidOperationException("注册表项已改变。");
             }
             string file=ExportRegistry(app.NativeKey, app.View);
+            if (verifyBackup != null) verifyBackup(file);
             if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
             using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
             return file;
@@ -538,6 +539,29 @@ namespace ClearSweep
         internal static string TestStartup;
         static string UserStartup {get{return TestStartup??Environment.GetFolderPath(Environment.SpecialFolder.Startup);}}
         static string Folder {get{return TestFolder??System.IO.Path.Combine(Util.DataRoot,"DisabledStartupV2");}}
+
+        static string BackupRecordPath(string path)
+        {
+            string record = Util.Full(path);
+            Guid identity;
+            if (String.IsNullOrEmpty(record) ||
+                !String.Equals(System.IO.Path.GetDirectoryName(record),Util.Full(Folder),StringComparison.OrdinalIgnoreCase) ||
+                !record.EndsWith(".xml",StringComparison.OrdinalIgnoreCase) ||
+                !Guid.TryParseExact(System.IO.Path.GetFileNameWithoutExtension(record),"N",out identity))
+                throw new InvalidOperationException("无效的启动项备份位置。");
+            var folderAttributes = Util.AttributesOrMissing(Folder);
+            if (folderAttributes.HasValue && (folderAttributes.Value & FileAttributes.ReparsePoint)!=0)
+                throw new InvalidOperationException("启动项备份目录包含链接。");
+            return record;
+        }
+
+        internal static string RecoveryStatus(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return "startup-unlinked";
+            var attributes = Util.AttributesOrMissing(BackupRecordPath(path));
+            if (!attributes.HasValue) return "missing";
+            return (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? "present" : "unknown";
+        }
         public static List<StartupEntry> Scan(List<string> warnings)
         {
             var list=new List<StartupEntry>();
@@ -572,7 +596,7 @@ namespace ClearSweep
             }
             return list.OrderBy(i=>i.Name).ToList();
         }
-        public static void Disable(StartupEntry item)
+        public static string Disable(StartupEntry item)
         {
             if(!item.Manage||item.Disabled)throw new InvalidOperationException("仅能禁用当前用户已注册项目。");
             Directory.CreateDirectory(Folder);
@@ -606,6 +630,7 @@ namespace ClearSweep
                     throw;
                 }
             }else throw new InvalidOperationException("不支持的启动项来源。");
+            return record;
         }
 
         static void SaveRecord(XElement data,string record)
@@ -616,8 +641,9 @@ namespace ClearSweep
         }
         public static void Restore(StartupEntry item)
         {
-            if(!item.Disabled||!Util.Under(Util.Full(item.Record),Util.Full(Folder)))throw new InvalidOperationException("无效的备份位置。");
-            var x=XElement.Load(item.Record);
+            if(!item.Disabled||RecoveryStatus(item.Record)!="present")throw new InvalidOperationException("启动项备份已丢失或位置无效。");
+            string record=BackupRecordPath(item.Record);
+            var x=XElement.Load(record);
             string kind=(string)x.Element("Kind"),path=(string)x.Element("Path"),name=(string)x.Element("Name"),command=(string)x.Element("Command");
             if(kind=="Registry") {
                 if(path!=Run)throw new InvalidOperationException("备份中的原始位置无效。");
@@ -630,11 +656,17 @@ namespace ClearSweep
                 }
             }else if(kind=="File") {
                 string original=Util.Full(path),disabled=Util.Full((string)x.Element("DisabledPath"));
-                if(System.IO.Path.GetDirectoryName(original)!=Util.Full(UserStartup)||!Util.Under(disabled,Util.Full(Folder)))throw new InvalidOperationException("备份路径无效。");
-                if(File.Exists(original))throw new IOException("原位置已有同名文件，恢复已停止；备份保留。");
+                if(!String.Equals(System.IO.Path.GetDirectoryName(original),Util.Full(UserStartup),StringComparison.OrdinalIgnoreCase)||
+                   !original.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)||
+                   !String.Equals(disabled,System.IO.Path.ChangeExtension(record,".lnk"),StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("备份路径无效。");
+                var attributes=Util.AttributesOrMissing(disabled);
+                if(!attributes.HasValue||(attributes.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+                    throw new IOException("备份的快捷方式已丢失或无效。");
+                if(Util.AttributesOrMissing(original).HasValue)throw new IOException("原位置已有同名文件或目录，恢复已停止；备份保留。");
                 File.Move(disabled,original);
             }else throw new InvalidOperationException("无效备份。");
-            File.Delete(item.Record);
+            File.Delete(record);
         }
     }
 }

@@ -91,7 +91,7 @@ class OperationJournal:
 
     def complete(self, record, data, error):
         result = data if isinstance(data, dict) else {}
-        state, message = ("失败", error) if error else ("完成", str(data or "操作已完成。"))
+        state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
         action = record["action"]
         if action == "uninstall" and not error:
@@ -109,10 +109,13 @@ class OperationJournal:
             message = error or result.get("message", message)
         elif action == "remove-registry" and not error:
             prefix = "已备份："
-            if message.startswith(prefix):
+            if result.get("backup"):
+                attachments.append(dict(kind="注册表备份", path=result["path"], backup=result["backup"],
+                                        view=result["view"], account=result["account"], digest=result["digest"]))
+            elif message.startswith(prefix):
                 attachments.append(dict(kind="注册表备份", path=record["source"], backup=message[len(prefix):]))
         elif action == "disable" and not error:
-            attachments.append(dict(kind="启动项备份", path=record["location"], backup=""))
+            attachments.append(dict(kind="启动项备份", path=record["location"], backup=result.get("record", "")))
         record = {**record, "state": state, "message": message, "items": attachments}
         self._save(record)
         return record

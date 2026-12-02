@@ -303,6 +303,7 @@ class Backend(QObject):
         self._cleanup_group = ""
         self._target = {}
         self._startup_index = -1
+        self._startup_recovery_record = None
         self._query = ""
         self._sort = 0
         self._page = 0
@@ -488,6 +489,9 @@ class Backend(QObject):
     @Property("QVariantMap", notify=changed)
     def startupSelected(self):
         return self._startup[self._startup_index] if 0 <= self._startup_index < len(self._startup) else {}
+    @Property(int, notify=changed)
+    def startupIndex(self):
+        return self._startup_index
     @Property(str, notify=changed)
     def cleanupName(self): return self._target.get("name", "尚未选择应用")
     @Property(int, notify=changed)
@@ -651,6 +655,8 @@ class Backend(QObject):
     def navigate(self, page):
         was_history = self._page == 5
         self._page = max(0, min(5, page))
+        if self._page != 2:
+            self._startup_recovery_record = None
         if self._page == 5:
             self._load_history()
         elif was_history:
@@ -702,6 +708,8 @@ class Backend(QObject):
                 payload["receipts"] = True
                 if "fileBatch" in record:
                     payload["fileBatch"] = record["fileBatch"]
+            elif action in ("disable", "remove-registry"):
+                payload["receipt"] = True
         self._busy = True
         if action == 'uninstall':
             self._uninstall_target = dict(payload['app'])
@@ -745,6 +753,8 @@ class Backend(QObject):
                 self._load_history()
         if error:
             self._post_uninstall_stage = None
+            if action == "startup":
+                self._startup_recovery_record = None
             self._last_error=error
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
             title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败'}.get(action,'操作未完成')
@@ -786,6 +796,13 @@ class Backend(QObject):
             self._startup = data["items"]
             self._startup_loaded = True
             self._startup_index = -1
+            wanted = self._startup_recovery_record
+            self._startup_recovery_record = None
+            if wanted and self._page == 2:
+                self._startup_index = next((index for index, item in enumerate(self._startup)
+                    if item.get("disabled") and item.get("record") and Path(item["record"]) == wanted), -1)
+                if self._startup_index < 0:
+                    self.information.emit("找不到这份启动项备份", "备份可能已恢复、移除或无法读取。请核对启动管理中的当前状态。")
             self.startupsChanged.emit()
             self._status = self._context_status()
         elif action == "cleanup":
@@ -856,7 +873,7 @@ class Backend(QObject):
             else:
                 self._status = f'卸载程序返回错误代码 {code}，未启动清理。'
         else:
-            self._status = data["message"] if action == "recycle" and isinstance(data,dict) else str(data)
+            self._status = data["message"] if action in ("recycle", "remove-registry", "disable") and isinstance(data, dict) else str(data)
         if action == "restore-files":
             self.information.emit("目录恢复完成", self._status)
         self.changed.emit()
@@ -1234,13 +1251,15 @@ class Backend(QObject):
     @Slot()
     def refreshRecoveryStatuses(self):
         selected = self.selectedHistory if self._page == 5 else {}
-        kinds = {"回收站", "注册表备份", FILE_BACKUP_KIND}
+        kinds = {"回收站", "注册表备份", "启动项备份", FILE_BACKUP_KIND}
         items = []
         for item in selected.get("items", []):
             kind = item["kind"] if item["kind"] in kinds else ""
             probe = {"kind": kind, "backup": item["backup"]}
             if kind == FILE_BACKUP_KIND:
                 probe.update(path=item["path"], batch=selected.get("fileBatch", ""), backupId=item.get("backupId", ""))
+            elif kind == "注册表备份":
+                probe.update(path=item["path"], **{key: item.get(key, "") for key in ("view", "account", "digest")})
             items.append(probe)
         if any(item["kind"] for item in items):
             self._recovery_request = (selected["id"], items)
@@ -1301,7 +1320,16 @@ class Backend(QObject):
             QGuiApplication.clipboard().setText(item["path"])
             self.openRecycleBin()
         elif item["kind"] == "启动项备份":
+            if self._busy:
+                return
+            if not item["backup"]:
+                self.navigate(2)
+                self.information.emit("旧启动项记录", "这条历史记录没有唯一备份编号。可在启动管理中核对已禁用项。")
+                return
+            self._startup_recovery_record = Path(item["backup"])
             self.navigate(2)
+            if not self._busy:
+                self._submit("startup")
         elif item["kind"] == FILE_BACKUP_KIND:
             batch, identity = selected.get("fileBatch"), item.get("backupId")
             if not (isinstance(batch, str) and BACKUP_ID.fullmatch(batch) and selected["id"].endswith("-" + batch)

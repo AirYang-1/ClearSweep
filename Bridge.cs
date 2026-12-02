@@ -1,8 +1,10 @@
+using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Media.Imaging;
@@ -13,6 +15,7 @@ namespace ClearSweep
     {
         static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=16000000};
         static string S(Dictionary<string,object> d,string name){return d.ContainsKey(name)?Util.Text(d[name]):"";}
+        static bool Flag(Dictionary<string,object> d,string name){object value;return d.TryGetValue(name,out value)&&value is bool&&(bool)value;}
         static AppEntry App(Dictionary<string,object> d) {
             var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
             return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
@@ -38,6 +41,50 @@ namespace ClearSweep
             return Maintenance.Resolve(id,all);
         }
 
+        static string BackupDigest(string file)
+        {
+            using (var stream = File.OpenRead(file))
+            using (var hash = SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","");
+        }
+
+        static string CurrentAccount()
+        {
+            using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
+        }
+
+        static string RegistryBackupStatus(Dictionary<string,object> item)
+        {
+            string file = Util.Full(S(item,"backup"));
+            string folder = Path.Combine(Util.DataRoot,"Backups");
+            if (String.IsNullOrEmpty(file) || file.IndexOf(':',2)>=0 ||
+                !String.Equals(Path.GetDirectoryName(file),folder,StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(Path.GetExtension(file),".reg",StringComparison.OrdinalIgnoreCase)) return "unknown";
+            foreach (string directory in new[] {Util.DataRoot, folder}) {
+                var attributes = Util.AttributesOrMissing(directory);
+                if (!attributes.HasValue) return "missing";
+                if ((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    return "unknown";
+            }
+            var backup = Util.AttributesOrMissing(file);
+            if (!backup.HasValue) return "missing";
+            if ((backup.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return "unknown";
+
+            string viewName = S(item,"view"), account = S(item,"account"), digest = S(item,"digest"), path = S(item,"path");
+            if (viewName.Length==0 && account.Length==0 && digest.Length==0) return "registry-unlinked";
+            if ((viewName!="Registry32" && viewName!="Registry64") || account.Length==0 || digest.Length!=64) return "unknown";
+            if (account!=CurrentAccount()) return "other-account";
+            int separator = path.IndexOf('\\');
+            if (separator<=0) return "unknown";
+            string hiveName = path.Substring(0,separator), key = path.Substring(separator+1);
+            if (hiveName!="HKEY_CURRENT_USER" && hiveName!="HKEY_LOCAL_MACHINE") return "unknown";
+            if (!key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase)) return "unknown";
+            if (!String.Equals(BackupDigest(file),digest,StringComparison.OrdinalIgnoreCase)) return "modified";
+            var hive = hiveName=="HKEY_CURRENT_USER" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+            var view = viewName=="Registry32" ? RegistryView.Registry32 : RegistryView.Registry64;
+            using (var root = RegistryKey.OpenBaseKey(hive,view))
+            using (var existing = root.OpenSubKey(key)) return existing==null ? "registry-clear" : "registry-conflict";
+        }
+
         static string RecoveryStatus(Dictionary<string,object> item)
         {
             try {
@@ -47,20 +94,9 @@ namespace ClearSweep
                     case "独立文件备份":
                         return FileBackups.RecoveryStatus(S(item,"batch"),S(item,"backupId"),S(item,"path"));
                     case "注册表备份":
-                        string file = Util.Full(S(item,"backup"));
-                        string folder = Path.Combine(Util.DataRoot,"Backups");
-                        if (!String.Equals(Path.GetDirectoryName(file),folder,StringComparison.OrdinalIgnoreCase) ||
-                            !String.Equals(Path.GetExtension(file),".reg",StringComparison.OrdinalIgnoreCase) || file.IndexOf(':',2)>=0)
-                            return "unknown";
-                        foreach (string directory in new[] {Util.DataRoot, folder}) {
-                            var attributes = Util.AttributesOrMissing(directory);
-                            if (!attributes.HasValue) return "missing";
-                            if ((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                                return "unknown";
-                        }
-                        var backup = Util.AttributesOrMissing(file);
-                        if (!backup.HasValue) return "missing";
-                        return (backup.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? "present" : "unknown";
+                        return RegistryBackupStatus(item);
+                    case "启动项备份":
+                        return StartupStore.RecoveryStatus(S(item,"backup"));
                     default:
                         return "";
                 }
@@ -184,13 +220,25 @@ namespace ClearSweep
                     FileBackups.Restore(S(input,"batch"), S(input,"backupId"), S(input,"path"));
                     data="已将目录恢复到原位置。独立备份已保留。";
                 } else if(action=="remove-registry") {
-                    var app=App((Dictionary<string,object>)input["app"]);if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");data="已备份："+Cleanup.RemoveOrphan(app);
+                    var app=App((Dictionary<string,object>)input["app"]);
+                    if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
+                    if (Flag(input,"receipt")) {
+                        string account = CurrentAccount(), digest = "";
+                        string backup = Cleanup.RemoveOrphan(app, file => digest = BackupDigest(file));
+                        data = new {message="已备份："+backup, backup, path=app.NativeKey, view=app.View.ToString(), account, digest};
+                    } else data="已备份："+Cleanup.RemoveOrphan(app);
                 } else if(action=="disable"||action=="restore") {
                     var i=(Dictionary<string,object>)input["item"];
                     var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
                     Microsoft.Win32.RegistryValueKind kind;if(Enum.TryParse(S(i,"valueKind"),out kind))entry.ValueKind=kind;
-                    if(action=="disable")StartupStore.Disable(entry);else StartupStore.Restore(entry);
-                    data=action=="disable"?"已备份并禁用启动入口。":"已恢复启动入口。";
+                    if (action=="disable") {
+                        string record=StartupStore.Disable(entry);
+                        const string message="已备份并禁用启动入口。";
+                        data=Flag(input,"receipt") ? (object)new {message, record} : message;
+                    } else {
+                        StartupStore.Restore(entry);
+                        data="已恢复启动入口。";
+                    }
                 } else throw new InvalidOperationException("未知操作。");
                 Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=true,data=data}));return 0;
             }catch(Exception e){Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=false,error=e.Message}));return 1;}

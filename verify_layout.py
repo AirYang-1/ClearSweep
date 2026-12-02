@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import ctypes
+from unittest.mock import patch
 
 from PySide6.QtCore import QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QFont
@@ -150,6 +151,33 @@ def main():
                 assert backend.selected['id']=='component' and backend.categoryCount==1
                 results.append(dict(width=width,height=height,page=0,category=5,buttons=inspect_buttons(window)))
                 backend.setCategory(0)
+    # Recovery location uses the backend selection and scrolls to the same row.
+    startup_folder = Path(r"C:\Fixture\DisabledStartupV2")
+    first, wanted = (str(startup_folder / (digit * 32 + ".xml")) for digit in ("1", "2"))
+    same_name = dict(name="Same name", command="Fixture command", manage=True, disabled=True,
+                     scope="当前用户", state="已禁用 / 可恢复")
+    startups = [dict(same_name, name=f"Fixture {i:02}", record=str(i)) for i in range(24)]
+    startups += [dict(same_name, record=record) for record in (first, wanted)]
+    registry = backend._journal.start("remove-registry", {}, fixture, "")
+    backend._journal.complete(registry, dict(message="测试备份", path=r"HKEY_CURRENT_USER\Fixture",
+                              backup=r"C:\Fixture\test.reg", view="Registry32", account="fixture", digest="a"*64), "")
+    startup = backend._journal.start("disable", {}, same_name, "")
+    backend._journal.complete(startup, dict(message="测试禁用", record=wanted), "")
+    backend.navigate(5);backend.selectHistory(registry["id"])
+    QTest.qWait(80)
+    view = next(item for item in visual_items(window.contentItem()) if item.objectName()=="registryBackupView0")
+    assert view.isVisible() and view.property("text") == "原登记视图 · 32 位"
+    backend.selectHistory(startup["id"])
+    QTest.qWait(80)
+    locate = next(item for item in visual_items(window.contentItem()) if item.objectName()=="locateStartupBackupAction")
+    point = locate.mapToScene(QPointF(locate.width()/2, locate.height()/2)).toPoint()
+    with patch.object(backend, "_submit", side_effect=lambda action: backend._completed(action, {"items": startups}, "")):
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.qWait(80)
+    listing = next(item for item in visual_items(window.contentItem()) if item.objectName()=="startupList")
+    assert backend.page==2 and backend.startupSelected["record"]==wanted
+    assert listing.property("currentIndex") == 25 and listing.property("contentY") > 0
+
     # Exercise confirmation UI, then reject it. No native action is dispatched.
     backend.navigate(0)
     backend._confirm("uninstall","长路径确认框","用于检查的长路径\n"+(fixture["location"]+"\n")*15,app=fixture)

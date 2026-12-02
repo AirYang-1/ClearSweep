@@ -8,7 +8,9 @@ LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-referen
 LABELS['space-recycle']='回收所选大文件'
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
 LABELS['recovery-status']='核验恢复条目状态'
-RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked'}
+RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
+                   'registry-unlinked', 'registry-clear', 'registry-conflict', 'startup-unlinked',
+                   'other-account', 'modified'}
 
 def invoke(action,**payload):
     label=LABELS.get(action,'执行操作')
@@ -47,6 +49,10 @@ def invoke(action,**payload):
         if payload.get('fileBatch') and (not isinstance(data.get('backups'), list) or not all(
             isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ('path', 'backupId')) for item in data['backups'])):
             raise RuntimeError('引擎未返回完整的独立备份记录，请到恢复中心核对。')
+    elif action in ('remove-registry', 'disable') and payload.get('receipt'):
+        fields = ('message', 'backup', 'path', 'view', 'account', 'digest') if action == 'remove-registry' else ('message', 'record')
+        if not isinstance(data, dict) or not all(isinstance(data.get(field), str) and data[field] for field in fields):
+            raise RuntimeError(label+'未返回完整的备份记录。请到备份目录核对。')
     elif action in ('recycle','remove-registry','disable','restore','cache-recycle','remove-reference','space-recycle','shell-change','restore-files') and not isinstance(data,str):
         raise RuntimeError(label+'失败，操作结果不完整。')
     return data

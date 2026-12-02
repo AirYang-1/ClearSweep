@@ -35,6 +35,12 @@ ColumnLayout {
         case "incomplete": return "回收记录不完整"
         case "conflict": return "原位置已有同名项目"
         case "blocked": return "原位置暂不可用于恢复"
+        case "registry-clear": return "备份校验通过 · 原视图无同名登记"
+        case "registry-conflict": return "原视图已有同名登记"
+        case "registry-unlinked": return "备份已找到 · 旧记录缺少视图信息"
+        case "startup-unlinked": return "旧记录缺少唯一备份编号"
+        case "other-account": return "备份来自其他 Windows 账户"
+        case "modified": return "注册表备份内容已变化"
         case "unknown": return "无法核验"
         default: return ""
         }
@@ -194,7 +200,14 @@ ColumnLayout {
                                 objectName: "recoveryStateLabel" + index
                                 text: page.recoveryText(modelData.kind, recoveryItem.checkStatus)
                                 visible: !!text
-                                color: recoveryItem.checkStatus === "present" ? appearance.accentColor : appearance.palette.muted
+                                color: ["present", "registry-clear"].includes(recoveryItem.checkStatus) ? appearance.accentColor : appearance.palette.muted
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                            }
+                            LabelText {
+                                objectName: "registryBackupView" + index
+                                visible: modelData.kind === "注册表备份" && !!text
+                                text: modelData.view === "Registry32" ? "原登记视图 · 32 位" :
+                                      modelData.view === "Registry64" ? "原登记视图 · 64 位" : ""
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                             LabelText {
@@ -203,10 +216,12 @@ ColumnLayout {
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             }
                             GlassButton {
-                                objectName: modelData.kind === "独立文件备份" ? "restoreFileBackupAction" : ""
+                                objectName: modelData.kind === "独立文件备份" ? "restoreFileBackupAction" :
+                                            modelData.kind === "启动项备份" ? "locateStartupBackupAction" : ""
                                 text: modelData.kind === "回收站" ? "复制原路径并打开回收站" :
                                       modelData.kind === "独立文件备份" ? "从备份恢复目录…" :
-                                      modelData.kind === "注册表备份" ? "定位备份文件" : "转到启动管理"
+                                      modelData.kind === "注册表备份" ? "定位备份文件" :
+                                      modelData.backup ? "定位启动项备份" : "转到启动管理"
                                 iconName: modelData.kind === "独立文件备份" ? "restore" : "folder"
                                 alignLeft: true; quiet: true; Layout.fillWidth: true
                                 enabled: !backend.busy

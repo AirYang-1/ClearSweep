@@ -231,15 +231,33 @@ try:
     backend.cancel();check(exists(keys[1]),'cancel preserves orphan registration')
     backend.removeRegistry();backend.accept();wait_until(lambda:not backend.busy and not exists(keys[1]))
     backup=Path(backend.status.split('已备份：',1)[1]);content=backup.read_text(encoding='utf-16')
-    check(native('recovery-status', items=[dict(kind='注册表备份', backup=str(backup)),
-          dict(kind='注册表备份', backup=str(backup.with_name(uuid.uuid4().hex + '.reg')))]) == ['present', 'missing'],
-          'live status reports the owned registry backup and a missing backup independently')
+    registry_item = next(row for row in backend._journal.list_entries()[0] if row['action']=='remove-registry')['items'][0]
+    check(registry_item['view']=='Registry64' and registry_item['backup']==str(backup)
+          and registry_item['path'].casefold()==('HKEY_CURRENT_USER\\'+keys[1]).casefold(),
+          'registry receipt preserves the exact origin and view')
+    altered = dict(registry_item, digest='0'*64)
+    foreign = dict(registry_item, account='S-1-5-18')
+    old = dict(kind='注册表备份', backup=str(backup))
+    missing_registry = dict(registry_item, backup=str(backup.with_name(uuid.uuid4().hex + '.reg')))
+    check(native('recovery-status', items=[registry_item, altered, foreign, old, missing_registry])
+          == ['registry-clear', 'modified', 'other-account', 'registry-unlinked', 'missing'],
+          'registry review distinguishes matching, changed, other-account, old and missing backups')
     headers=[line for line in content.splitlines() if line.startswith('[')]
     expected='['+'HKEY_CURRENT_USER'+chr(92)+keys[1]+']'
     check(len(headers)==1 and headers[0].casefold()==expected.casefold(),'backup is restricted to the owned registry record')
     imported=subprocess.run([str(Path(os.environ['WINDIR'])/'System32/reg.exe'),'import',str(backup),'/reg:64'],capture_output=True,timeout=10)
     check(imported.returncode==0 and exists(keys[1]),'exported registry backup can be restored')
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,keys[1]) as record:check(winreg.QueryValueEx(record,'DisplayName')[0]==orphan['name'],'restored registration preserves metadata')
+    check(native('recovery-status', items=[registry_item])==['registry-conflict'],
+          'restored registry key is detected as occupied in the recorded view')
+    receipt32 = native('remove-registry', app=dict(orphan, view='Registry32'), receipt=True)
+    backup32 = Path(receipt32['backup'])
+    check(receipt32['view']=='Registry32' and not exists(keys[1]) and
+          native('recovery-status', items=[dict(receipt32, kind='注册表备份')])==['registry-clear'],
+          '32-bit registry export and view review are preserved separately')
+    imported32=subprocess.run([str(Path(os.environ['WINDIR'])/'System32/reg.exe'),'import',str(backup32),'/reg:32'],capture_output=True,timeout=10)
+    check(imported32.returncode==0 and exists(keys[1]), 'owned registration restores through its recorded 32-bit view')
+
     check(startup_value() is None,'startup verification uses an unused name')
     set_startup(winreg.REG_EXPAND_SZ)
     item=next(row for row in native('startup')['items'] if row['name']==startup_name)
@@ -251,12 +269,39 @@ try:
     else:
         raise AssertionError('changed startup value should remain untouched')
     set_startup(winreg.REG_EXPAND_SZ)
-    native('disable',item=item)
+    backend.navigate(2);wait_until(lambda:not backend.busy)
+    backend.selectStartup(next(i for i,row in enumerate(backend.startups) if row['name']==startup_name and not row['disabled']))
+    backend.changeStartup();backend.accept();wait_until(lambda:not backend.busy and startup_value() is None)
     check(startup_value() is None,'startup registry value moves into backup')
-    disabled=next(row for row in native('startup')['items'] if row['name']==startup_name)
-    check(disabled['disabled'] and Path(disabled['record']).is_file(),'registry backup is shown as recoverable')
-    native('restore',item=disabled)
+    startup_history = next(row for row in backend._journal.list_entries()[0] if row['action']=='disable')
+    startup_attachment = startup_history['items'][0]
+    set_startup(winreg.REG_SZ)
+    duplicate = next(row for row in native('startup')['items'] if row['name']==startup_name and not row['disabled'])
+    second_receipt = native('disable',item=duplicate,receipt=True)
+    check(startup_attachment['backup']!=second_receipt['record'] and
+          native('recovery-status', items=[startup_attachment, dict(startup_attachment, backup='')])==['present', 'startup-unlinked'],
+          'startup receipt distinguishes two same-name backups and old unlinked history')
+    backend.navigate(5);backend.selectHistory(startup_history['id']);backend.openRecoveryItem(0)
+    wait_until(lambda:not backend.busy)
+    disabled = backend.startupSelected
+    check(backend.page==2 and disabled['disabled'] and disabled['record']==startup_attachment['backup'],
+          'recovery center selects the exact startup backup among same-name records')
+    backend.changeStartup();backend.accept();wait_until(lambda:not backend.busy and startup_value() is not None)
     check(startup_value()==(startup_command,winreg.REG_EXPAND_SZ),'restore preserves raw startup command and registry value type')
+    check(native('recovery-status', items=[startup_attachment])==['missing'], 'restored startup backup is marked consumed')
+    second = next(row for row in backend.startups if row['record']==second_receipt['record'])
+    backend.navigate(5);backend.selectHistory(startup_history['id']);backend.openRecoveryItem(0)
+    wait_until(lambda:not backend.busy)
+    check(backend.startupIndex < 0, 'missing startup backup never selects the remaining same-name record')
+    try:
+        native('restore',item=second)
+    except RuntimeError as error:
+        check('同名' in str(error) and Path(second['record']).is_file(), 'same-name startup conflict preserves the other backup')
+    else:
+        raise AssertionError('An occupied startup value must block restore')
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,startup_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
+        winreg.DeleteValue(record,startup_name)
+    native('restore',item=second)
     report=dict(checks=checks,passed=len(checks),ownedFixtureOnly=True,fixtureDirectory=str(run),registryBackup=str(backup),userSoftwareModified=False)
     (run/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=True))
 finally:
