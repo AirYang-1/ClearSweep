@@ -12,6 +12,8 @@ ColumnLayout {
         (!searchBox.text || (row.app + " " + row.label + " " + row.state).toLowerCase().includes(searchBox.text.toLowerCase().trim())))
     readonly property var selected: backend.selectedHistory
     readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
+    readonly property var recoveryStatuses: backend.recoveryStatuses.record === detail.id
+                                            ? backend.recoveryStatuses.states || [] : []
     spacing: 12
 
     function switchView(restore) {
@@ -22,6 +24,20 @@ ColumnLayout {
     function selectVisibleRecord() {
         if (visibleRows.length && !visibleRows.some(row => row.id === detail.id))
             backend.selectHistory(visibleRows[0].id)
+    }
+
+    function recoveryText(kind, status) {
+        switch (status) {
+        case "checking": return "正在核验…"
+        case "present": return kind === "回收站" ? "仍在回收站" : "备份已找到"
+        case "missing": return kind === "回收站" ? "未在回收站找到" : "备份已不存在"
+        case "offline": return "回收项所在磁盘不可访问"
+        case "incomplete": return "回收记录不完整"
+        case "conflict": return "原位置已有同名项目"
+        case "blocked": return "原位置暂不可用于恢复"
+        case "unknown": return "无法核验"
+        default: return ""
+        }
     }
 
     component LabelText: Text {
@@ -162,8 +178,10 @@ ColumnLayout {
                     Repeater {
                         model: page.detail.items || []
                         delegate: ColumnLayout {
+                            id: recoveryItem
                             required property var modelData
                             required property int index
+                            readonly property string checkStatus: page.recoveryStatuses[index] || ""
                             Layout.fillWidth: true
                             spacing: 4
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#25FFFFFF" }
@@ -171,6 +189,13 @@ ColumnLayout {
                                 text: modelData.kind === "独立文件备份" ? modelData.kind + " · " + modelData.path.split(/[\\/]/).pop() : modelData.kind
                                 color: appearance.palette.text
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                            }
+                            LabelText {
+                                objectName: "recoveryStateLabel" + index
+                                text: page.recoveryText(modelData.kind, recoveryItem.checkStatus)
+                                visible: !!text
+                                color: recoveryItem.checkStatus === "present" ? appearance.accentColor : appearance.palette.muted
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                             LabelText {
                                 visible: page.showPaths

@@ -101,6 +101,13 @@ def main():
                 history.setProperty("recovery", True)
                 for _ in range(4): app.processEvents()
                 assert history.property("recovery") and backend.selectedHistory["state"] == "完成"
+                for _ in range(120):
+                    if backend.recoveryStatuses.get("states") == ["unknown", "missing"]:
+                        break
+                    QTest.qWait(20)
+                states = [item.property("text") for item in visual_items(history)
+                          if item.objectName().startswith("recoveryStateLabel") and item.isVisible()]
+                assert states == ["无法核验", "备份已不存在"], states
                 assert window.grabWindow().save(str(output / f"layout-{width}-recovery.png"))
                 buttons += inspect_buttons(window)
                 restore = next(item for item in visual_items(history) if item.objectName() == "restoreFileBackupAction")

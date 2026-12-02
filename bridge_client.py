@@ -7,11 +7,15 @@ LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'
 LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-reference':'备份并移除失效引用'})
 LABELS['space-recycle']='回收所选大文件'
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
+LABELS['recovery-status']='核验恢复条目状态'
+RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked'}
 
 def invoke(action,**payload):
     label=LABELS.get(action,'执行操作')
     try:
         timeout = None if action in ('uninstall', 'restore-files') or payload.get('fileBatch') else 180
+        if action == 'recovery-status':
+            timeout = 8
         process=subprocess.run([str(BASE/'ClearSweep.Engine.exe')],input=json.dumps(dict(action=action,**payload),ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(label+'超时。请稍后重试；本次未自动重试。') from error
@@ -28,6 +32,9 @@ def invoke(action,**payload):
     if process.returncode or 'data' not in result:
         raise RuntimeError(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action == 'recovery-status' and (not isinstance(data, list) or len(data) != len(payload['items'])
+            or not all(isinstance(state, str) and state in RECOVERY_STATES for state in data)):
+        raise RuntimeError(label+'失败，状态结果不完整。')
     collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review') else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')

@@ -2,6 +2,7 @@
 from pathlib import Path
 from datetime import datetime
 import json,os,shutil,subprocess,time,uuid,winreg
+from string import ascii_uppercase
 from PySide6.QtCore import QCoreApplication
 from qt_app import Backend,native
 from operations import OperationJournal
@@ -98,8 +99,28 @@ try:
     saved = file_backup / 'files' / 'fixture-data.txt'
     check(snapshot['kind'] == '独立文件备份' and Path(snapshot['backup']) == file_backup
           and saved.read_text() == identity, 'verified independent copy is available beside recycle receipt')
+    recycle_receipt = recovered['items'][0]
+    backend.navigate(5)
+    backend.selectHistory(recovered['id'])
+    wait_until(lambda: backend.recoveryStatuses.get('states') != ['checking', 'checking'])
+    check(backend.recoveryStatuses == dict(record=recovered['id'], states=['present', 'present']),
+          'live status identifies the real recycled item and available independent backup')
+    recycle_path = Path(recycle_receipt['backup'])
+    foreign = recycle_path.parent.parent / 'S-1-5-18' / recycle_path.name
+    check(native('recovery-status', items=[dict(recycle_receipt, backup=''), dict(recycle_receipt, backup=str(foreign))])
+          == ['unknown', 'unknown'], 'old and other-account recycle receipts remain unverified')
+    connected_drives = {drive.upper() for drive in os.listdrives()}
+    absent_drive = next((letter for letter in reversed(ascii_uppercase) if letter + ':\\' not in connected_drives), None)
+    if absent_drive:
+        offline = absent_drive + recycle_receipt['backup'][1:]
+        check(native('recovery-status', items=[dict(recycle_receipt, backup=offline)]) == ['offline'],
+              'a disconnected volume is distinct from a removed recycle receipt')
     restore=subprocess.run([str(run/'helper.exe'),'--restore',str(run)],capture_output=True,text=True,timeout=15)
     check(restore.returncode==0 and (install/'fixture-data.txt').read_text()==identity,'recover original directory and bytes from Recycle Bin: '+restore.stderr)
+    backend.refresh()
+    wait_until(lambda: backend.recoveryStatuses.get('states') != ['checking', 'checking'])
+    check(backend.recoveryStatuses == dict(record=recovered['id'], states=['missing', 'conflict']),
+          'live status reflects removal from Recycle Bin and original path collision')
     restore_payload = dict(batch=recovered['fileBatch'], backupId=snapshot['backupId'], path=str(install))
     try:
         native('restore-files', **restore_payload)
@@ -210,6 +231,9 @@ try:
     backend.cancel();check(exists(keys[1]),'cancel preserves orphan registration')
     backend.removeRegistry();backend.accept();wait_until(lambda:not backend.busy and not exists(keys[1]))
     backup=Path(backend.status.split('已备份：',1)[1]);content=backup.read_text(encoding='utf-16')
+    check(native('recovery-status', items=[dict(kind='注册表备份', backup=str(backup)),
+          dict(kind='注册表备份', backup=str(backup.with_name(uuid.uuid4().hex + '.reg')))]) == ['present', 'missing'],
+          'live status reports the owned registry backup and a missing backup independently')
     headers=[line for line in content.splitlines() if line.startswith('[')]
     expected='['+'HKEY_CURRENT_USER'+chr(92)+keys[1]+']'
     check(len(headers)==1 and headers[0].casefold()==expected.casefold(),'backup is restricted to the owned registry record')

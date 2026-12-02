@@ -37,13 +37,50 @@ namespace ClearSweep
             if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
             return Maintenance.Resolve(id,all);
         }
+
+        static string RecoveryStatus(Dictionary<string,object> item)
+        {
+            try {
+                switch (S(item,"kind")) {
+                    case "回收站":
+                        return ShellRecycle.RecoveryStatus(S(item,"backup"));
+                    case "独立文件备份":
+                        return FileBackups.RecoveryStatus(S(item,"batch"),S(item,"backupId"),S(item,"path"));
+                    case "注册表备份":
+                        string file = Util.Full(S(item,"backup"));
+                        string folder = Path.Combine(Util.DataRoot,"Backups");
+                        if (!String.Equals(Path.GetDirectoryName(file),folder,StringComparison.OrdinalIgnoreCase) ||
+                            !String.Equals(Path.GetExtension(file),".reg",StringComparison.OrdinalIgnoreCase) || file.IndexOf(':',2)>=0)
+                            return "unknown";
+                        foreach (string directory in new[] {Util.DataRoot, folder}) {
+                            var attributes = Util.AttributesOrMissing(directory);
+                            if (!attributes.HasValue) return "missing";
+                            if ((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                                return "unknown";
+                        }
+                        var backup = Util.AttributesOrMissing(file);
+                        if (!backup.HasValue) return "missing";
+                        return (backup.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? "present" : "unknown";
+                    default:
+                        return "";
+                }
+            } catch (IOException) { return "unknown"; }
+            catch (UnauthorizedAccessException) { return "unknown"; }
+            catch (ArgumentException) { return "unknown"; }
+            catch (InvalidOperationException) { return "unknown"; }
+            catch (NotSupportedException) { return "unknown"; }
+        }
+
         [STAThread]static int Main() {
             Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
             try {
                 var input=Json.Deserialize<Dictionary<string,object>>(Console.In.ReadToEnd());
                 var action=S(input,"action");var warnings=new List<string>();
                 object data;
-                if(action=="cache-scan") {
+                if(action=="recovery-status") {
+                    var items = (System.Collections.ArrayList)input["items"];
+                    data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
+                } else if(action=="cache-scan") {
                     data=new {items=CacheReview.Scan(S(input,"section"),S(input,"custom")).Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
                         reason=item.Reason,size=item.Size,bytes=item.Bytes,canClean=item.CanClean,canBrowse=item.CanBrowse,selected=false}).ToArray()};
                 } else if(action=="cache-recycle") {

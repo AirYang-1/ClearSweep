@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Threading;
 
 namespace ClearSweep
@@ -11,6 +12,43 @@ namespace ClearSweep
         [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=true)]
         static extern int SHCreateItemFromParsingName(string path,IntPtr context,ref Guid iid,out IShellItem item);
         static void Check(int hr) { if(hr<0)Marshal.ThrowExceptionForHR(hr); }
+
+        internal static string RecoveryStatus(string receipt)
+        {
+            // Older Shell receipts may lack a local filesystem path. Only inspect the exact
+            // Windows recycling entry for this account and drive. Never enumerate user files.
+            if (!Util.LocalPath(receipt) || receipt.IndexOf(':', 2) >= 0 ||
+                !String.Equals(receipt, Path.GetFullPath(receipt), StringComparison.OrdinalIgnoreCase)) return "unknown";
+            string root = Path.GetPathRoot(receipt);
+            string bin = Path.Combine(root, "$Recycle.Bin");
+            string account;
+            using (var identity = WindowsIdentity.GetCurrent()) account = Path.Combine(bin, identity.User.Value);
+            string leaf = Path.GetFileName(receipt);
+            if (!String.Equals(Path.GetDirectoryName(receipt), account, StringComparison.OrdinalIgnoreCase) ||
+                !leaf.StartsWith("$R", StringComparison.OrdinalIgnoreCase) || leaf.Length <= 2) return "unknown";
+
+            var drive = new DriveInfo(root);
+            if (drive.DriveType == DriveType.NoRootDirectory) return "offline";
+            if (drive.DriveType != DriveType.Fixed && drive.DriveType != DriveType.Removable) return "unknown";
+            if (!drive.IsReady) return "offline";
+            foreach (var parent in new[] {bin, account}) {
+                var attrs = Util.AttributesOrMissing(parent);
+                if (!attrs.HasValue) return drive.IsReady ? "missing" : "offline";
+                if ((attrs.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    return "unknown";
+            }
+
+            var item = Util.AttributesOrMissing(receipt);
+            if (!drive.IsReady) return "offline";
+            // Windows can leave the $I metadata behind after an item is restored.
+            if (!item.HasValue) return "missing";
+            var info = Util.AttributesOrMissing(Path.Combine(account, "$I" + leaf.Substring(2)));
+            if (!info.HasValue) return drive.IsReady ? "incomplete" : "offline";
+            if ((item.Value & FileAttributes.ReparsePoint) != 0 ||
+                (info.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return "unknown";
+            return "present";
+        }
+
         internal static string Move(string path)
         {
             if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)

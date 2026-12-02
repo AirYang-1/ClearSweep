@@ -11,6 +11,7 @@ ApplicationWindow {
     property bool nativeWindowMoveEnabled:true
     width:1380;height:860;minimumWidth:1120;minimumHeight:700
     visible:true;color:"transparent";title:"ClearSweep v"+backend.appVersion
+    onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
     opacity:confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||backend.picker.active?1:appearance.windowOpacity

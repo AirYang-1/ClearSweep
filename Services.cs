@@ -84,6 +84,12 @@ namespace ClearSweep
         public static string Quote(string value) { if (value.Contains("\"")) throw new InvalidOperationException("路径包含不支持的引号。"); return "\"" + value + "\""; }
         public static bool LocalPath(string p) { return !String.IsNullOrWhiteSpace(p) && p.Length > 2 && Char.IsLetter(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/'); }
         public static string Full(string p) { return LocalPath(p) ? System.IO.Path.GetFullPath(p).TrimEnd('\\') : ""; }
+        internal static FileAttributes? AttributesOrMissing(string path)
+        {
+            try { return File.GetAttributes(path); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+        }
         public static bool Under(string p, string parent) { return !String.IsNullOrEmpty(parent) && (p.Equals(parent, StringComparison.OrdinalIgnoreCase) || p.StartsWith(parent.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)); }
         public static string FilePath(string value) { return Environment.ExpandEnvironmentVariables((value ?? "").Trim().Trim('"')); }
 

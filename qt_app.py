@@ -266,6 +266,7 @@ class Job(QRunnable):
 
 class Backend(QObject):
     changed = Signal()
+    recoveryStatusesChanged = Signal()
     confirmation = Signal(str, str)
     operationFailed = Signal(str, str)
     loaded = Signal()
@@ -296,6 +297,9 @@ class Backend(QObject):
         self._journal = OperationJournal()
         self._history, self._selected_history = [], ""
         self._history_warning = ""
+        self._recovery_request = None
+        self._recovery_job = None
+        self._recovery_statuses = {}
         self._cleanup_group = ""
         self._target = {}
         self._startup_index = -1
@@ -524,6 +528,10 @@ class Backend(QObject):
     def selectedHistory(self):
         return next((row for row in self._history if row["id"] == self._selected_history), {})
 
+    @Property("QVariantMap", notify=recoveryStatusesChanged)
+    def recoveryStatuses(self):
+        return self._recovery_statuses
+
     @Property(str, notify=changed)
     def historyWarning(self):
         return self._history_warning
@@ -641,9 +649,12 @@ class Backend(QObject):
 
     @Slot(int)
     def navigate(self, page):
+        was_history = self._page == 5
         self._page = max(0, min(5, page))
         if self._page == 5:
             self._load_history()
+        elif was_history:
+            self.refreshRecoveryStatuses()
         if not self._busy:
             self._status = self._context_status()
         self.changed.emit()
@@ -1211,12 +1222,55 @@ class Backend(QObject):
             self._history_warning = f"有 {skipped} 条记录无法读取，已保留原文件。"
         if not any(row["id"] == self._selected_history for row in self._history):
             self._selected_history = self._history[0]["id"] if self._history else ""
+        self.refreshRecoveryStatuses()
 
     @Slot(str)
     def selectHistory(self, identity):
-        if any(row["id"] == identity for row in self._history):
+        if identity != self._selected_history and any(row["id"] == identity for row in self._history):
             self._selected_history = identity
+            self.refreshRecoveryStatuses()
             self.changed.emit()
+
+    @Slot()
+    def refreshRecoveryStatuses(self):
+        selected = self.selectedHistory if self._page == 5 else {}
+        kinds = {"回收站", "注册表备份", FILE_BACKUP_KIND}
+        items = []
+        for item in selected.get("items", []):
+            kind = item["kind"] if item["kind"] in kinds else ""
+            probe = {"kind": kind, "backup": item["backup"]}
+            if kind == FILE_BACKUP_KIND:
+                probe.update(path=item["path"], batch=selected.get("fileBatch", ""), backupId=item.get("backupId", ""))
+            items.append(probe)
+        if any(item["kind"] for item in items):
+            self._recovery_request = (selected["id"], items)
+            self._recovery_statuses = dict(record=selected["id"],
+                                           states=["checking" if item["kind"] else "" for item in items])
+        else:
+            self._recovery_request = None
+            self._recovery_statuses = {}
+        self.recoveryStatusesChanged.emit()
+        self._start_recovery_check()
+
+    def _start_recovery_check(self):
+        if self._recovery_job is None and self._recovery_request is not None:
+            request = self._recovery_request
+            job = Job("recovery-status", {"items": request[1]})
+            self._recovery_job = (request, job)
+            job.signals.done.connect(self._recovery_check_finished)
+            QThreadPool.globalInstance().start(job)
+
+    @Slot(str, object, str)
+    def _recovery_check_finished(self, action, data, error):
+        request, job = self._recovery_job
+        self._recovery_job = None
+        job.signals.deleteLater()
+        if request is self._recovery_request:
+            self._recovery_request = None
+            states = ["unknown" if item["kind"] else "" for item in request[1]] if error else data
+            self._recovery_statuses = dict(record=request[0], states=states)
+            self.recoveryStatusesChanged.emit()
+        self._start_recovery_check()
 
     def _open_recovery_location(self, target):
         try:

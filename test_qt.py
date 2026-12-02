@@ -7,6 +7,7 @@ import subprocess
 import csv
 import json
 import tempfile
+from PySide6.QtCore import QThreadPool
 from qt_app import Backend, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, OperationJournal, html_table
 
@@ -65,6 +66,27 @@ class OperationJournalTests(unittest.TestCase):
         with patch.object(backend, "_open_recovery_location") as launch:
             backend.openRecoveryItem(0)
         launch.assert_not_called()
+
+    def test_recovery_check_discards_previous_selection_and_does_not_set_global_busy(self):
+        backend = Backend()
+        backend._page = 5
+        backend._history = [dict(id=identity, items=[dict(kind="回收站", backup=identity)])
+                            for identity in ("first", "second")]
+        with patch.object(QThreadPool, "globalInstance") as pool:
+            start = pool.return_value.start
+            backend.selectHistory("first")
+            first = start.call_args.args[0]
+            backend.selectHistory("second")
+            self.assertEqual(start.call_count, 1)
+            self.assertFalse(backend.busy)
+            first.signals.done.emit("recovery-status", ["present"], "")
+            self.assertEqual(backend.recoveryStatuses, dict(record="second", states=["checking"]))
+            self.assertEqual(start.call_count, 2)
+            second = start.call_args.args[0]
+            second.signals.done.emit("recovery-status", None, "timed out")
+            self.assertEqual(backend.recoveryStatuses, dict(record="second", states=["unknown"]))
+            backend.navigate(0)
+            self.assertEqual(backend.recoveryStatuses, {})
 
 
 class InventoryDetailsTests(unittest.TestCase):

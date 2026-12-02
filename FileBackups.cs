@@ -33,16 +33,9 @@ namespace ClearSweep
             return id;
         }
 
-        static FileAttributes? Attributes(string path)
-        {
-            try { return File.GetAttributes(path); }
-            catch (FileNotFoundException) { return null; }
-            catch (DirectoryNotFoundException) { return null; }
-        }
-
         static void RequireDirectory(string path)
         {
-            var attributes = Attributes(path);
+            var attributes = Util.AttributesOrMissing(path);
             if (!attributes.HasValue || (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new IOException("需要可访问且没有链接的目录：" + path);
         }
@@ -57,7 +50,7 @@ namespace ClearSweep
 
         static void EnsureDirectory(string path)
         {
-            if (!Attributes(path).HasValue) Directory.CreateDirectory(path);
+            if (!Util.AttributesOrMissing(path).HasValue) Directory.CreateDirectory(path);
             RequireDirectory(path);
         }
 
@@ -130,7 +123,7 @@ namespace ClearSweep
         static void DiscardStage(string stage)
         {
             // Only this invocation's unpublished staging directory is eligible.
-            if (Attributes(stage).HasValue) {
+            if (Util.AttributesOrMissing(stage).HasValue) {
                 RequireDirectory(stage);
                 Directory.Delete(stage, true);
             }
@@ -163,12 +156,12 @@ namespace ClearSweep
 
         static Snapshot Read(string batch, string id, string expectedPath, out string content)
         {
-            if (!Attributes(Path.Combine(Root, Id(batch), Id(id))).HasValue)
-                throw new IOException("该目录的独立备份已不存在。");
+            if (!Util.AttributesOrMissing(Path.Combine(Root, Id(batch), Id(id))).HasValue)
+                throw new DirectoryNotFoundException("该目录的独立备份已不存在。");
             string folder = Path.Combine(BatchPath(batch, false), Id(id));
             RequireDirectory(folder);
             string manifest = Path.Combine(folder, "snapshot.json");
-            var attributes = Attributes(manifest);
+            var attributes = Util.AttributesOrMissing(manifest);
             if (!attributes.HasValue || (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || new FileInfo(manifest).Length > 32768)
                 throw new IOException("备份清单已缺失或无法读取：" + folder);
             var snapshot = Json.Deserialize<Snapshot>(File.ReadAllText(manifest, Encoding.UTF8));
@@ -190,12 +183,25 @@ namespace ClearSweep
                 throw new IOException("备份内容或原目录在清理前发生变化，请重新审阅：" + original);
         }
 
+        internal static string RecoveryStatus(string batch, string id, string original)
+        {
+            string content;
+            try { Read(batch, id, Util.Full(original), out content); }
+            catch (DirectoryNotFoundException) { return "missing"; }
+            try {
+                original = ValidateOriginal(original);
+                CheckAncestors(Path.GetDirectoryName(original));
+                return Util.AttributesOrMissing(original).HasValue ? "conflict" : "present";
+            } catch (IOException) { return "blocked"; }
+            catch (UnauthorizedAccessException) { return "blocked"; }
+        }
+
         internal static void Restore(string batch, string id, string original)
         {
             original = ValidateOriginal(original);
             string parent = Path.GetDirectoryName(original);
             CheckAncestors(parent);
-            if (Attributes(original).HasValue) throw new IOException("原位置已有同名文件或目录，已停止恢复：" + original);
+            if (Util.AttributesOrMissing(original).HasValue) throw new IOException("原位置已有同名文件或目录，已停止恢复：" + original);
             string content;
             var snapshot = Read(batch, id, original, out content);
             if (new DriveInfo(Path.GetPathRoot(parent)).AvailableFreeSpace < Cleanup.Measure(content))
