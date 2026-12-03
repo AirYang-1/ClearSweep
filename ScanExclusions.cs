@@ -112,6 +112,16 @@ namespace ClearSweep
             return keys.Count != 0 && Overlaps(keys, NormalizeKey(key));
         }
 
+        internal bool SkipsSearchPath(string path)
+        {
+            return paths.Any(rule => Util.Under(path,rule));
+        }
+
+        internal bool SkipsSearchKey(string key)
+        {
+            return keys.Any(rule => Util.Under(key,rule));
+        }
+
         public void RequirePath(string path)
         {
             if (BlocksPath(path)) throw new IOException("该路径命中排除规则，或包含排除项：" + path);

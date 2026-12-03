@@ -6,6 +6,7 @@ from string import ascii_uppercase
 from PySide6.QtCore import QCoreApplication
 from qt_app import Backend,native
 from operations import HiddenListings, OperationJournal
+from bridge_client import invoke
 from space_analysis import scan_space
 from threading import Event
 
@@ -15,6 +16,7 @@ run=base/'workflow-verification'/('ClearSweep-E2E-'+identity);install=run/'insta
 for target in (run/'helper.exe',install/'uninstall.exe'):shutil.copyfile(base/'fixtures/InstalledFixture.exe',target)
 prefix=r'Software\Microsoft\Windows\CurrentVersion\Uninstall'+'\\'
 keys=[prefix+'ClearSweep.E2E.'+identity,prefix+'ClearSweep.E2E.Orphan.'+identity]
+keyword_keys=[]
 app_path_name='ClearSweep.E2E.'+identity+'.exe'
 app_path_key=r'Software\Microsoft\Windows\CurrentVersion\App Paths'+'\\'+app_path_name
 shell_key=r'Software\Classes\Directory\Background\shell'+'\\ClearSweep.E2E.'+identity
@@ -58,6 +60,76 @@ def inventory():
     data=native('inventory');check(not data['warnings'],'unrestricted inventory read')
     backend._completed('inventory',data,'');return data['apps']
 try:
+    keyword_root=run/'keyword-search'
+    keyword_folder=keyword_root/'folder'
+    excluded_folder=keyword_root/'excluded'
+    outside=run/'outside-keyword-search'
+    for folder in (keyword_folder,excluded_folder,outside):
+        folder.mkdir(parents=True)
+        (folder/'样本-Hit.txt').write_text(identity,encoding='utf-8')
+    alias=keyword_root/'linked'
+    made_junction=subprocess.run(['cmd.exe','/d','/c','mklink','/J',str(alias),str(outside)],
+                                capture_output=True,timeout=10)
+    check(made_junction.returncode==0 and alias.is_junction(),'owned directory junction for scan-boundary test')
+    scope_rule=str(excluded_folder)
+    native('change-exclusion',kind='path',operation='add',value=scope_rule)
+    try:
+        file_results=native('keyword-search',kind='file',scope=str(keyword_root),query='样本-hit',view='')
+        check([row['path'] for row in file_results['items']]==[str(keyword_folder/'样本-Hit.txt')]
+              and file_results['excluded']==1 and file_results['skipped']==1,
+              'file keyword scan handles Chinese and case, excludes matching subtree and skips junctions')
+        file_path_results=native('keyword-search',kind='file',scope=str(keyword_root),query='folder/样本',view='')
+        check(len(file_path_results['items'])==1 and file_path_results['items'][0]['scope']=='路径命中',
+              'file search supports a relative path and reports the matching evidence')
+        stopped=Event()
+        cancel=invoke('keyword-search',kind='file',scope=str(keyword_root),query='样本',
+                      scan_stop=stopped,scan_progress=lambda stage,count:stopped.set())
+        check(cancel['scan']['cancelled'],'keyword control sends a stop request to the native scanner')
+        for index in range(252):
+            (keyword_folder/f'cap-{index:03d}.txt').touch()
+        limit=native('keyword-search',kind='file',scope=str(keyword_folder),query='cap-',view='')
+        check(len(limit['items'])==250 and '上限' in limit['limit'],'limited keyword results report truncation')
+    finally:
+        native('change-exclusion',kind='path',operation='remove',value=scope_rule)
+        if alias.is_junction():
+            alias.rmdir()
+        for item in keyword_folder.glob('cap-*.txt'):
+            item.unlink()
+        for folder in (keyword_folder,excluded_folder,outside):
+            (folder/'样本-Hit.txt').unlink()
+            folder.rmdir()
+        keyword_root.rmdir()
+
+    search_key=r'Software\ClearSweepKeywordVerification-'+identity
+    keyword_keys=[search_key+r'\ExcludedHit',search_key+r'\Other',search_key]
+    register(search_key,'Keyword fixture',run,'')
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,keyword_keys[0],0,winreg.KEY_WRITE) as entry:
+        winreg.SetValueEx(entry,'ClearSweepFixture',0,winreg.REG_SZ,identity)
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,keyword_keys[1],0,winreg.KEY_WRITE) as entry:
+        winreg.SetValueEx(entry,'ClearSweepFixture',0,winreg.REG_SZ,identity)
+        winreg.SetValueEx(entry,'Keyword-HIT',0,winreg.REG_SZ,'marker-secret')
+    reg_scope='HKCU\\'+search_key
+    reg_rule=reg_scope+r'\ExcludedHit'
+    native('change-exclusion',kind='registry',operation='add',value=reg_rule)
+    try:
+        for view in ('Registry32','Registry64'):
+            registered=native('keyword-search',kind='registry',scope=reg_scope,query='hit',view=view)
+            check(registered['excluded']==1 and len(registered['items'])==1
+                  and registered['items'][0]['name']=='Keyword-HIT' and registered['items'][0]['view']==view
+                  and registered['items'][0]['kind']=='注册表数值',
+                  'registry keyword search matches the value name and respects scope and exclusions in '+view)
+        hidden_data=native('keyword-search',kind='registry',scope=reg_scope,query='marker-secret',view='Registry64')
+        registry_path=native('keyword-search',kind='registry',scope=reg_scope,
+                             query=reg_scope+r'\Other',view='Registry64')
+        check(not hidden_data['items'] and len(registry_path['items'])==1
+              and registry_path['items'][0]['kind']=='注册表键',
+              'registry search matches an HKCU key path and leaves private value data out of results')
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,keyword_keys[1],0,winreg.KEY_READ) as entry:
+            check(winreg.QueryValueEx(entry,'Keyword-HIT')[0]=='marker-secret',
+                  'keyword scan preserves registry keys and values')
+    finally:
+        native('change-exclusion',kind='registry',operation='remove',value=reg_rule)
+
     register(keys[0],'ClearSweep Verification '+identity,install,'"'+str(install/'uninstall.exe')+'" --uninstall "'+str(run)+'"')
     target=next(item for item in inventory() if item['key'].casefold()==keys[0].casefold())
     register(keys[1],'ClearSweep Shared Verification '+identity,install,target['command'])
@@ -558,7 +630,7 @@ finally:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,app_path_key) as record:
             assert winreg.QueryValueEx(record,'Path')[0]==str(run)
         winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,app_path_key,winreg.KEY_WOW64_64KEY)
-    for key in keys:
+    for key in keys+keyword_keys:
         if exists(key):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as record:assert winreg.QueryValueEx(record,'ClearSweepFixture')[0]==identity
             winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,key,winreg.KEY_WOW64_64KEY)

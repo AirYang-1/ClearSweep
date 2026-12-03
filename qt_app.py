@@ -315,6 +315,7 @@ class Backend(QObject):
     information = Signal(str, str)
     maintenanceDetailRequested = Signal(str, str, bool, bool)
     maintenanceOwnerSearch = Signal(str)
+    keywordDirectoryChosen = Signal(str)
     explanation = Signal(str)
     assistantReply = Signal(str)
     cachesChanged = Signal()
@@ -376,6 +377,7 @@ class Backend(QObject):
         self._maintenance_rows = []
         self._maintenance_message = ""
         self._maintenance_mode = 0
+        self._keyword_request = {}
         self._maintenance_diagnostics = False
         self._maintenance_detail = {}
         self._maintenance_detail_text = ""
@@ -528,6 +530,8 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=changed)
     def maintenanceRows(self):
+        if self._maintenance_mode == 5:
+            return self._maintenance_rows
         return [row for row in self._maintenance_rows
                 if self._has_maintenance_action(row) != self._maintenance_diagnostics]
 
@@ -557,6 +561,10 @@ class Backend(QObject):
 
     @Property(int, notify=changed)
     def maintenanceMode(self): return self._maintenance_mode
+
+    @Property("QVariantMap", notify=changed)
+    def keywordRequest(self): return self._keyword_request
+
     @Property("QVariantMap", notify=changed)
     def selected(self):
         if not self._selected:
@@ -938,6 +946,8 @@ class Backend(QObject):
             self._status = "正在扫描应用缓存…"
         if action == "maintenance":
             self._status = "正在核对历史安装记录和 App Paths…"
+        if action == "keyword-search":
+            self._status = "正在核对关键词查找范围…"
         if action == "cleanup" and "manualPath" in payload:
             self._status = "正在核对指定目录和历史安装记录…"
         if action == "drivers":
@@ -1003,7 +1013,7 @@ class Backend(QObject):
                 self.cachesChanged.emit()
             if action in ("exclusions", "change-exclusion"):
                 self._exclusion_status = "排除规则操作未完成，请查看错误详情。"
-            if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers"):
+            if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers", "keyword-search"):
                 self._maintenance_rows = []
                 self._maintenance_message = "操作未完成，可重新扫描"
             self.operationFailed.emit(title,error)
@@ -1102,6 +1112,29 @@ class Backend(QObject):
             self._residual_interruption = interruption
             self.residualsChanged.emit()
             self._status = interruption or self._context_status()
+        elif action == "keyword-search":
+            self._maintenance_rows = data["items"]
+            if not interruption and not data.get("limit"):
+                registration_ids = {app["id"].casefold() for app in self._all if not app.get("readOnly")}
+                registration_ids.update(
+                    f"CurrentUser/Registry32/{app['key']}".casefold() for app in self._all
+                    if app.get("sharedUserRecord") and not app.get("readOnly"))
+                for row in self._maintenance_rows:
+                    if row.get("directory"):
+                        row["searchReview"] = "审阅目录"
+                    elif f"{row.get('hive')}/{row.get('view')}/{row.get('key')}".casefold() in registration_ids:
+                        row["searchReview"] = "审阅软件"
+            details = [f"上次查找「{self._keyword_request.get('query', '')}」· {len(self._maintenance_rows)} 条命中"]
+            if data.get("count") is not None:
+                details.append(f"检查 {data['count']:,} 项")
+            if data.get("excluded"):
+                details.append(f"排除 {data['excluded']:,} 项")
+            if data.get("skipped"):
+                details.append(f"跳过 {data['skipped']:,} 项（链接或无法遍历）")
+            if interruption or data.get("limit"):
+                details.append(interruption or data["limit"])
+            self._maintenance_message = " · ".join(details)
+            self._status = self._maintenance_message
         elif action in ("maintenance", "shell-review", "drivers"):
             self._maintenance_rows = data["items"]
             self._maintenance_message = (f"可处理 {self.maintenanceActionCount} 项"
@@ -1430,6 +1463,10 @@ class Backend(QObject):
 
     @Slot()
     def scanMaintenance(self):
+        if self._maintenance_mode == 5:
+            if self._keyword_request:
+                self.startKeywordSearch(**self._keyword_request)
+            return
         if not self._busy:
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
@@ -1441,9 +1478,26 @@ class Backend(QObject):
             elif self._maintenance_mode == 0:
                 self._submit("maintenance")
 
+    @Slot()
+    def chooseKeywordDirectory(self):
+        if self._maintenance_view and self._maintenance_mode == 5 and not self._busy:
+            self._picker.request("folder", "选择要查找的目录", self.keywordDirectoryChosen.emit)
+
+    @Slot(str, str, str, str)
+    def startKeywordSearch(self, kind, scope, query, view):
+        if self._busy or not self._maintenance_view or self._maintenance_mode != 5:
+            return
+        scope, query = scope.strip(), query.strip()
+        if not scope or not 1 <= len(query) <= 160 or kind not in ("file", "registry"):
+            return
+        self._keyword_request = dict(kind=kind, scope=scope, query=query, view=view)
+        self._maintenance_rows = []
+        self._maintenance_message = ""
+        self._submit("keyword-search", **self._keyword_request)
+
     @Slot(int)
     def setMaintenanceMode(self, mode):
-        if not self._busy and 0 <= mode <= 4 and mode != self._maintenance_mode:
+        if not self._busy and 0 <= mode <= 5 and mode != self._maintenance_mode:
             self._maintenance_mode = mode
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
@@ -1467,6 +1521,17 @@ class Backend(QObject):
         rows = self.maintenanceRows
         if self._busy or not 0 <= index < len(rows): return
         row = rows[index]
+        if self._maintenance_mode == 5:
+            if row.get("searchReview") == "审阅目录":
+                self._review_directory(row["directory"])
+            elif row.get("searchReview") == "审阅软件":
+                owner = next((app for app in self._all if not app.get("readOnly")
+                    and app["hive"] == row["hive"] and app["key"].casefold() == row["key"].casefold()
+                    and (app["view"] == row["view"] or
+                         (app["hive"] == "CurrentUser" and app.get("sharedUserRecord")))), None)
+                if owner:
+                    self._begin_residual_review(owner, fromRescue=True)
+            return
         if row.get("canExport"):
             self._picker.request("folder","选择驱动包备份目录",
                                  lambda folder:self._submit("export-driver",inf=row["id"],folder=folder))
@@ -1509,6 +1574,8 @@ class Backend(QObject):
                  f"位置\n{row['path']}"]
         if row.get("target"):
             facts.append(f"目标\n{row['target']}")
+        if row["kind"] == "注册表数值":
+            facts.append(f"数值名称\n{row['name']}")
         self._maintenance_detail_text = "\n\n".join(facts)
         self.maintenanceDetailRequested.emit(row["name"], self._maintenance_detail_text,
             self._maintenance_folder() is not None, bool(row.get("ownerId")))

@@ -18,7 +18,8 @@ LABELS.update({'exclusions':'读取排除规则','change-exclusion':'保存排�
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'registry-original-present', 'startup-unlinked',
                    'other-account', 'modified'}
-NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan"))
+LABELS['keyword-search']='按关键词查找文件和登记'
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search"))
 RESULT = "CLEARSWEEP_RESULT:"
 PROGRESS = "CLEARSWEEP_PROGRESS:"
 
@@ -138,7 +139,7 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if action == 'recovery-status' and (not isinstance(data, list) or len(data) != len(payload['items'])
             or not all(isinstance(state, str) and state in RECOVERY_STATES for state in data)):
         raise RuntimeError(label+'失败，状态结果不完整。')
-    collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review') else None
+    collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review','keyword-search') else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
     if scan_stop is not None and action in NATIVE_SCANS:

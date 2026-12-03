@@ -327,6 +327,49 @@ def main():
     QTest.qWait(80)
     assert window.grabWindow().save(str(output/'windows-maintenance.png'))
     backend.setMaintenanceMode(0)
+    window.resize(1120,700)
+    QTest.qWait(180)
+    click('maintenanceKeywordSearch')
+    assert backend.maintenanceMode==5, backend.maintenanceMode
+    assert not find('keywordStart').isEnabled()
+    click('keywordChooseDirectory')
+    assert backend.picker.active
+    with tempfile.TemporaryDirectory(dir=root/'fixtures') as keyword_directory:
+        backend.picker.browse(keyword_directory)
+        click('pickerAccept')
+        find('keywordQuery').setProperty('text','Example')
+        click('keywordStart')
+        action,payload=operations.pop()
+        assert action=='keyword-search' and payload==dict(kind='file',scope=keyword_directory,query='Example',view='Registry64')
+        hit=dict(kind='文件',name='Example.txt',path=keyword_directory+r'\Example.txt',
+                 scope='名称命中',directory=keyword_directory,reason='用于核对搜索证据')
+        backend._completed(action,dict(items=[hit],count=5,excluded=1,skipped=0,limit=''),'')
+        QTest.qWait(100)
+        assert find('reviewKeywordResult').property('text')=='审阅目录'
+        assert [item.objectName() for item in visual_items(window.contentItem())
+                if item.isVisible() and item.property('text')==backend.status]==['operationStatus']
+        assert inspect_buttons(window)
+        assert window.grabWindow().save(str(output/'keyword-search.png'))
+        click('maintenanceDetails')
+        assert '用于核对搜索证据' in window.findChild(QObject,'informationDialog').property('message')
+        click('informationClose')
+        click('reviewKeywordResult')
+        assert operations.pop()==('cleanup',dict(manualPath=keyword_directory))
+        assert backend.manualCleanup and not backend.maintenanceView
+    backend.showMaintenance(True)
+    click('keywordRegistry')
+    click('keywordRegistry32')
+    click('keywordStart')
+    action,payload=operations.pop()
+    assert action=='keyword-search' and payload==dict(kind='registry',scope=r'HKCU\Software',query='Example',view='Registry32')
+    reg=dict(kind='注册表数值',name='Example',path=r'HKEY_CURRENT_USER\Software\Example',
+             scope='32 位 · 数值名称命中',hive='CurrentUser',key=r'Software\Example',view='Registry32',reason='登记名称匹配')
+    backend._completed(action,dict(items=[reg],limit=''),'')
+    QTest.qWait(100)
+    assert not any(item.isVisible() and item.objectName() in ('removeAppPath','reviewKeywordResult')
+                   for item in visual_items(window.contentItem()))
+    assert window.grabWindow().save(str(output/'keyword-registry.png'))
+    backend.setMaintenanceMode(0)
     job=Job("maintenance", {})
     backend._scan_job=job
     backend._jobs.append(job)
