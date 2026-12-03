@@ -6,9 +6,11 @@ ColumnLayout {
     id: page
     objectName: "operationHistoryPage"
     property bool recovery: false
+    property string recoveryGroup: ""
     property bool showPaths: false
     readonly property var visibleRows: backend.history.filter(row =>
         (!recovery || row.items.some(item => item.kind !== "登记备份失败")) &&
+        (!recoveryGroup || row.group === recoveryGroup) &&
         (!searchBox.text || (row.app + " " + row.label + " " + row.state).toLowerCase().includes(searchBox.text.toLowerCase().trim())))
     readonly property var selected: backend.selectedHistory
     readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
@@ -16,8 +18,10 @@ ColumnLayout {
                                             ? backend.recoveryStatuses.states || [] : []
     spacing: 12
 
-    function switchView(restore) {
+    function switchView(restore, group) {
         recovery = restore
+        recoveryGroup = restore && group ? group : ""
+        if (recoveryGroup) searchBox.clear()
         selectVisibleRecord()
     }
 
@@ -53,9 +57,13 @@ ColumnLayout {
         textFormat: Text.PlainText
     }
 
+    Text {
+        text:"操作与恢复";color:appearance.palette.text
+        font.pixelSize:Math.round(21 * appearance.fontScale);font.weight:Font.DemiBold
+    }
     RowLayout {
         Layout.fillWidth: true
-        GlassButton { text: "操作记录"; iconName: "clock"; selected: !page.recovery; onClicked: page.switchView(false) }
+        GlassButton { objectName:"operationHistoryTab";text: "操作历史"; iconName: "clock"; selected: !page.recovery; onClicked: page.switchView(false) }
         GlassButton {
             objectName: "recoveryCenterTab"
             text: "恢复中心"; iconName: "restore"; selected: page.recovery; onClicked: page.switchView(true)
@@ -71,6 +79,21 @@ ColumnLayout {
             iconName: "export"; primary: true
             enabled: !!page.detail.id && !backend.busy
             onClicked: backend.exportHistory(page.showPaths)
+        }
+    }
+    RowLayout {
+        Layout.fillWidth:true;visible:!!backend.historyAppName||!!page.recoveryGroup
+        LabelText {
+            text:backend.historyAppName ? "软件 · "+backend.historyAppName : "当前操作的关联备份"
+            Layout.fillWidth:true;elide:Text.ElideRight
+        }
+        GlassButton {
+            text:page.recoveryGroup?"查看所有备份":"查看所有软件的记录";quiet:true;implicitHeight:32
+            onClicked:{
+                page.recoveryGroup=""
+                backend.clearHistoryApp()
+                page.selectVisibleRecord()
+            }
         }
     }
     LabelText {
@@ -157,7 +180,7 @@ ColumnLayout {
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 ColumnLayout {
                     width: detailScroll.availableWidth
-                    spacing: 11
+                    spacing: page.height < 590 ? 8 : 11
                     LabelText {
                         text: page.detail.app || (page.recovery ? "恢复入口" : "选择一条操作")
                         color: appearance.palette.text
@@ -181,6 +204,13 @@ ColumnLayout {
                         visible: page.showPaths && !!page.detail.id
                         text: [page.detail.location, page.detail.source, ...(page.detail.requested || [])].filter(Boolean).join("\n")
                         Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                    }
+                    GlassButton {
+                        objectName:"historyRelatedRecovery"
+                        visible:!page.recovery&&!!page.detail.group&&backend.history.some(row =>
+                            row.group===page.detail.group&&row.items.some(item=>item.kind!=="登记备份失败"))
+                        text:"查看关联备份";iconName:"restore";quiet:true;alignLeft:true;Layout.fillWidth:true
+                        onClicked:page.switchView(true,page.detail.group)
                     }
                     Repeater {
                         model: page.detail.items || []

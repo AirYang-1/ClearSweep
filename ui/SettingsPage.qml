@@ -274,7 +274,8 @@ Item {
                 SettingsBlock {
                     Repeater {
                         model: [
-                            { action: "搜索软件", key: "Ctrl+K" },
+                            { action: "找功能", key: "Ctrl+K" },
+                            { action: "搜索软件", key: "Ctrl+F" },
                             { action: "刷新当前列表", key: "F5" },
                             { action: "打开设置", key: "Ctrl+," }
                         ]

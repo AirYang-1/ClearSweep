@@ -1,0 +1,150 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Dialog {
+    id: finder
+    objectName: "featureSearchDialog"
+    signal routeSelected(var route)
+    modal: true
+    focus: true
+    anchors.centerIn: parent
+    width: Math.min(570, parent ? parent.width - 40 : 570)
+    padding: 18
+
+    readonly property var routes: [
+        {title:"关键词查找", area:"残留审阅", terms:"注册表 文件 路径 键名 专项扫描", mode:5},
+        {title:"操作历史", area:"操作与恢复", terms:"卸载查询 卸载历史 记录 报告", page:5},
+        {title:"恢复中心", area:"操作与恢复", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
+        {title:"右键菜单", area:"系统工具 · 桌面集成", terms:"外壳 菜单 资源管理器", mode:1},
+        {title:"驱动包", area:"系统工具", terms:"驱动设备 驱动备份", mode:3},
+        {title:"软件清单", area:"软件管理", terms:"已安装 应用 查软件 搜软件 导出", page:0},
+        {title:"卸载救援", area:"软件管理", terms:"定位软件 安装路径 EXE 快捷方式", page:6},
+        {title:"按软件审阅", area:"残留审阅", terms:"指定目录 卸载残留 关联登记", page:1, related:true},
+        {title:"历史残留", area:"残留审阅", terms:"旧残留 历史目录", mode:0},
+        {title:"失效登记", area:"残留审阅", terms:"App Paths 孤立登记 失效引用", mode:6},
+        {title:"磁盘占用", area:"空间管理", terms:"分析 目录大小 空间 快照", page:4, section:0},
+        {title:"应用缓存", area:"空间管理", terms:"缓存 清理 浏览器 社交", page:4, section:1},
+        {title:"临时文件", area:"空间管理", terms:"清理 垃圾 安装包", page:4, section:2},
+        {title:"AI 模型", area:"空间管理", terms:"模型容量 本地模型", page:4, section:3},
+        {title:"启动项", area:"启动管理", terms:"开机 自启动 Run Startup", page:2},
+        {title:"已禁用备份", area:"启动管理", terms:"恢复启动项 自启备份", page:2, backups:true},
+        {title:"此电脑图标", area:"系统工具 · 桌面集成", terms:"失效图标 资源管理器", mode:2},
+        {title:"Windows 工具", area:"系统工具", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},
+        {title:"常规设置", area:"设置", terms:"语言 列表密度 快捷键", settings:"general"},
+        {title:"外观", area:"设置", terms:"主题 光效 透明度 动效 字体 壁纸", settings:"appearance"},
+        {title:"扫描规则", area:"设置", terms:"排除项 路径保护 忽略 登记", settings:"scan"},
+        {title:"数据与备份", area:"设置", terms:"备份目录 用户数据", settings:"data"},
+        {title:"更新与关于", area:"设置", terms:"检查更新 下载版本 EXE 校验 启动诊断", settings:"about"}
+    ]
+
+    readonly property var results: {
+        const terms = searchField.text.trim().toLowerCase().split(/\s+/).filter(Boolean)
+        if (!terms.length) return routes.slice(0,5)
+        return routes.filter(route => {
+            const label = [route.title,route.area,route.terms].join(" ").toLowerCase()
+            return terms.every(term => label.includes(term))
+        })
+    }
+
+    function openSearch() {
+        searchField.clear()
+        open()
+        searchField.forceActiveFocus()
+        resultList.currentIndex = 0
+    }
+
+    function choose(index) {
+        if (index < 0 || index >= results.length) return
+        const route = results[index]
+        close()
+        routeSelected(route)
+    }
+
+    background: Rectangle {
+        color: appearance.palette.panel
+        border.color: Qt.alpha(appearance.accentColor, .48)
+        radius: 17
+    }
+    Overlay.modal: Rectangle { color: "#99060609" }
+
+    contentItem: ColumnLayout {
+        spacing: 10
+        Text {
+            text: "找功能"
+            color: appearance.palette.text
+            font.pixelSize: Math.round(18 * appearance.fontScale)
+            font.weight: Font.DemiBold
+        }
+        TextField {
+            id: searchField
+            objectName: "featureSearchField"
+            Layout.fillWidth: true
+            implicitHeight: 40
+            placeholderText: "输入功能名称，例如卸载查询、右键菜单或备份"
+            color: appearance.palette.text
+            placeholderTextColor: appearance.palette.muted
+            selectByMouse: true
+            onTextChanged: resultList.currentIndex = finder.results.length ? 0 : -1
+            onAccepted: finder.choose(resultList.currentIndex)
+            Keys.onDownPressed: if (resultList.currentIndex < finder.results.length - 1) resultList.incrementCurrentIndex()
+            Keys.onUpPressed: if (resultList.currentIndex > 0) resultList.decrementCurrentIndex()
+            background: Rectangle {
+                radius: 9
+                color: "#14FFFFFF"
+                border.color: searchField.activeFocus ? appearance.accentColor : "#35FFFFFF"
+            }
+        }
+        ListView {
+            id: resultList
+            objectName: "featureSearchResults"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 248
+            clip: true
+            model: finder.results
+            spacing: 3
+            ScrollBar.vertical: ScrollBar {}
+            delegate: ItemDelegate {
+                id: resultButton
+                required property var modelData
+                required property int index
+                objectName: "featureResult" + index
+                width: ListView.view.width
+                height: labelLayout.implicitHeight + 14
+                highlighted: ListView.isCurrentItem
+                Accessible.name: modelData.title + " · " + modelData.area
+                background: Rectangle {
+                    radius: 8
+                    color: resultButton.highlighted || resultButton.hovered ? Qt.alpha(appearance.accentColor, .16) : "transparent"
+                }
+                contentItem: ColumnLayout {
+                    id: labelLayout
+                    spacing: 2
+                    Text {
+                        text: resultButton.modelData.title
+                        color: appearance.palette.text
+                        font.pixelSize: Math.round(14 * appearance.fontScale)
+                    }
+                    Text {
+                        text: resultButton.modelData.area
+                        color: appearance.palette.muted
+                        font.pixelSize: Math.round(11 * appearance.fontScale)
+                    }
+                }
+                onClicked: finder.choose(index)
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: resultList.count === 0
+                text: "没有找到匹配的功能"
+                color: appearance.palette.muted
+                font.pixelSize: Math.round(13 * appearance.fontScale)
+            }
+        }
+        Text {
+            text: "↑ ↓ 选择  ·  Enter 前往  ·  Esc 关闭"
+            color: appearance.palette.muted
+            font.pixelSize: Math.round(11 * appearance.fontScale)
+        }
+    }
+}

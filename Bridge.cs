@@ -192,6 +192,8 @@ namespace ClearSweep
                 } else if(action=="keyword-search") {
                     data=KeywordSearch.Find(S(input,"kind"),S(input,"scope"),S(input,"query"),S(input,"view"),scan);
                 } else if(action=="maintenance") {
+                    string section=S(input,"section");
+                    if(section!=""&&section!="history"&&section!="references")throw new ArgumentException("专项扫描范围无效。");
                     var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("读取软件登记");
                     var apps=Inventory.Scan(warnings,true,false,scan);
@@ -199,11 +201,11 @@ namespace ClearSweep
                     var items=new List<object>();
                     var history=new List<Maintenance.Record>();
                     var references=new Maintenance.Reference[0];
-                    if(complete&&!cancelled)try {
+                    if(section!="references"&&complete&&!cancelled)try {
                         if(scan!=null)scan.Begin("核对历史安装目录");
                         foreach(var record in Maintenance.MissingApps(apps,scan))history.Add(record);
                     } catch(Exception e) { warnings.Add("历史清单："+e.Message); }
-                    if(scan==null||!scan.Cancelled) {
+                    if(section!="history"&&(scan==null||!scan.Cancelled)) {
                         if(scan!=null)scan.Begin("检查 App Paths 登记");
                         references=Maintenance.ScanReferences(apps,warnings,scan,exclusions).ToArray();
                     }

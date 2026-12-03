@@ -33,7 +33,7 @@ PUBLIC_FILES = (
     "tools/publish_github.py", "fixtures/FakeUninstaller.cs", "fixtures/InstalledFixture.cs",
     "fixtures/InventoryVerification.cs", "fixtures/RecycleVerification.cs",
     "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/DarkTip.qml",
-    "ui/FilePickerDialog.qml", "ui/GlassButton.qml", "ui/GlassPanel.qml", "ui/GlassSlider.qml",
+    "ui/FeatureSearch.qml", "ui/FilePickerDialog.qml", "ui/GlassButton.qml", "ui/GlassPanel.qml", "ui/GlassSlider.qml",
     "ui/GlassSwitch.qml", "ui/Glow.qml", "ui/HistoryPage.qml", "ui/LineIcon.qml", "ui/MaintenancePage.qml",
     "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/RescuePage.qml", "ui/ResidualPage.qml",
     "ui/ScanExclusionsPage.qml",

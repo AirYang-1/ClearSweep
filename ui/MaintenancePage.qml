@@ -41,81 +41,22 @@ ColumnLayout {
     }
 
     RowLayout {
-        id:toolRow
         Layout.fillWidth:true
-        spacing:12
+        visible:backend.maintenanceMode!==4
+        spacing:8
+        GlassButton {objectName:"shellMenuScanTab";visible:backend.maintenanceMode===1||backend.maintenanceMode===2;text:"右键菜单";selected:backend.maintenanceMode===1;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(1)}
+        GlassButton {objectName:"computerIconsTab";visible:backend.maintenanceMode===1||backend.maintenanceMode===2;text:"此电脑图标";selected:backend.maintenanceMode===2;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(2)}
         Text {
-            visible:backend.maintenanceMode!==0||toolRow.width>=680
-            text:["核对历史安装目录和目标程序已丢失的 App Paths 登记",
-                  "右键菜单 · 查找目标程序已丢失的静态菜单项",
-                  "此电脑图标 · 查找标识失效的图标登记",
-                  "驱动包 · 查看设备关联并备份选定驱动包",
-                  "Windows 维护",
-                  "按名称或路径查找文件、目录和注册表登记"][backend.maintenanceMode]
-            color:appearance.palette.muted
-            font.pixelSize:Math.round(13 * appearance.fontScale)
-            wrapMode:Text.Wrap
+            visible:backend.maintenanceMode!==1&&backend.maintenanceMode!==2
+            text:["核对卸载后留下的历史安装目录","","","查看设备关联并备份选定驱动包","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记"][backend.maintenanceMode]
+            color:appearance.palette.muted;font.pixelSize:Math.round(13 * appearance.fontScale);wrapMode:Text.Wrap
             Layout.fillWidth:true
         }
-        Item {visible:backend.maintenanceMode===0&&toolRow.width<680;Layout.fillWidth:true}
+        Item {visible:backend.maintenanceMode===1||backend.maintenanceMode===2;Layout.fillWidth:true}
         GlassButton {
-            objectName:"maintenanceChooseDirectory"
-            visible:backend.maintenanceMode===0
-            text:"指定目录…"
-            iconName:"folder";quiet:true
-            enabled:!backend.busy
-            onClicked:backend.chooseResidualDirectory()
-        }
-        GlassButton {
-            objectName:"maintenanceKeywordSearch"
-            visible:backend.maintenanceMode===0
-            text:"关键词查找"
-            iconName:"search";quiet:true
-            enabled:!backend.busy
-            onClicked:{backend.setMaintenanceMode(5);keywordInput.forceActiveFocus()}
-        }
-        GlassButton {
-            id:toolsAction
-            objectName:"maintenanceTools"
-            text:backend.maintenanceMode===0?"维护工具":"切换工具"
-            iconName:"chevron";quiet:true
-            enabled:!backend.busy
-            onClicked:toolsMenu.open()
-            Popup {
-                id:toolsMenu
-                x:toolsAction.width-width;y:toolsAction.height+4;width:170;padding:6
-                focus:true
-                closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutsideParent
-                background:Rectangle {color:appearance.palette.panel;border.color:"#38FFFFFF";radius:12}
-                contentItem:Column {
-                    spacing:3
-                    Repeater {
-                        model:["返回卸载残留","右键菜单","此电脑图标","驱动包","Windows 维护","关键词查找"]
-                        delegate:GlassButton {
-                            required property int index
-                            required property string modelData
-                            objectName:"maintenanceMode"+index
-                            width:parent.width;implicitHeight:34;alignLeft:true;quiet:!selected
-                            visible:index!==0||backend.maintenanceMode!==0
-                            text:modelData;selected:backend.maintenanceMode===index
-                            onClicked:{
-                                backend.setMaintenanceMode(index)
-                                toolsMenu.close()
-                                if (index===5) keywordInput.forceActiveFocus()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        GlassButton {
-            objectName:"maintenanceScan"
-            visible:backend.maintenanceMode!==4&&!page.keywordMode
-            text:appearance.localized("开始扫描", appearance.language)
-            iconName:"search"
-            primary:true
-            enabled:!backend.busy
-            onClicked:backend.scanMaintenance()
+            objectName:"maintenanceScan";visible:!page.keywordMode
+            text:appearance.localized("开始扫描", appearance.language);iconName:"search";primary:true
+            enabled:!backend.busy;onClicked:backend.scanMaintenance()
         }
     }
     GlassPanel {
@@ -310,7 +251,7 @@ ColumnLayout {
     }
     GlassPanel {
         visible:backend.maintenanceMode===4
-        Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:205
+        Layout.fillWidth:true;Layout.alignment:Qt.AlignTop;implicitHeight:216
         ColumnLayout {
             anchors.fill:parent;anchors.margins:18;spacing:10
             Repeater {

@@ -347,12 +347,14 @@ class Backend(QObject):
         self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
         self._history, self._selected_history = [], ""
         self._history_warning = ""
+        self._history_app = {}
         self._recovery_request = None
         self._recovery_job = None
         self._recovery_statuses = {}
         self._cleanup_group = ""
         self._target = {}
         self._startup_index = -1
+        self._startup_backups = False
         self._startup_recovery_record = None
         self._query = ""
         self._sort = 0
@@ -377,6 +379,7 @@ class Backend(QObject):
         self._maintenance_rows = []
         self._maintenance_message = ""
         self._maintenance_mode = 0
+        self._last_maintenance_mode = {1: 0, 7: 4}
         self._keyword_request = {}
         self._maintenance_diagnostics = False
         self._maintenance_detail = {}
@@ -580,6 +583,19 @@ class Backend(QObject):
     @Property(int, notify=changed)
     def startupIndex(self):
         return self._startup_index
+
+    @Property(bool, notify=changed)
+    def startupBackups(self):
+        return self._startup_backups
+
+    @Slot(bool)
+    def setStartupBackups(self, enabled):
+        if self._busy or self._startup_backups == enabled:
+            return
+        self._startup_backups = enabled
+        if self.startupSelected and bool(self.startupSelected.get("disabled")) != enabled:
+            self._startup_index = -1
+        self.changed.emit()
     @Property(str, notify=changed)
     def cleanupName(self): return self._target.get("name", "尚未选择应用")
     @Property(int, notify=changed)
@@ -614,11 +630,43 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=changed)
     def history(self):
-        return self._history
+        app = self._history_app
+        if not app:
+            return self._history
+        groups = set()
+        for row in self._history:
+            app_id = row.get("appId")
+            if isinstance(app_id, str) and app_id:
+                matches = app_id.casefold() == app["id"].casefold()
+            else:
+                matches = (row["app"].casefold() == app["name"].casefold() and bool(row["source"])
+                           and row["source"].casefold() == app.get("source", "").casefold()
+                           and row["location"].casefold() == app.get("location", "").casefold())
+            if matches:
+                groups.add(row["group"])
+        return [row for row in self._history if row["group"] in groups]
+
+    @Property(str, notify=changed)
+    def historyAppName(self):
+        return self._history_app.get("name", "")
+
+    @Slot()
+    def showSelectedAppHistory(self):
+        if self._selected:
+            self._history_app = dict(self._selected)
+            self._navigate(5)
+
+    @Slot()
+    def clearHistoryApp(self):
+        if self._history_app:
+            self._history_app = {}
+            self._load_history()
+            self._status = self._context_status()
+            self.changed.emit()
 
     @Property("QVariantMap", notify=changed)
     def selectedHistory(self):
-        return next((row for row in self._history if row["id"] == self._selected_history), {})
+        return next((row for row in self.history if row["id"] == self._selected_history), {})
 
     @Property("QVariantMap", notify=changed)
     def rescueResult(self):
@@ -784,16 +832,18 @@ class Backend(QObject):
         if self._page == 6:
             return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
-            return f"卸载历史 · 显示最近 {len(self._history)} 条操作"
+            return f"操作与恢复 · 显示 {len(self.history)} 条操作"
         if self._page == 4:
             if self._space_section and self._cache_interruption:
                 return self._cache_interruption
-            return "空间分析 · 按文件大小统计"
+            return "空间管理 · 按文件大小统计"
         if self._page == 3:
             return '设置 · 即时生效，自动保存'
+        if self._page == 7:
+            return self._maintenance_message or "系统工具 · 选择要检查的项目"
         if self._page == 1:
             if self._maintenance_view:
-                return self._maintenance_message or "专项扫描 · 选择扫描范围"
+                return self._maintenance_message or "残留审阅 · 选择扫描范围"
             if self._residual_interruption:
                 return self._residual_interruption
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
@@ -827,7 +877,8 @@ class Backend(QObject):
                         a['dateDisplay'] = latest + (' *' if latest == a.get("registryUpdated") else '')
                 date_info = f"日期：{a['date']}" + (f" · {a['dateSource']}" if a.get('dateSource') else '')
                 a['listTooltip'] = '\n'.join(filter(None, [a['name'], f'版本：{version}', date_info, a.get('location'), a.get('source'), a.get('view')]))
-        self._filtered = [a for a in records if not q or q in a["name"].casefold() or q in a["publisher"].casefold()]
+        self._filtered = [a for a in records if any(q in (a.get(field) or "").casefold()
+                                                    for field in ("name", "publisher", "location"))]
         keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(),
                 lambda a: activity_date(a, today) if self._category == 3 else a["date"] if a['date'] != '未提供' else '']
         self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
@@ -873,8 +924,19 @@ class Backend(QObject):
 
     @Slot(int)
     def navigate(self, page):
+        if page == 5:
+            self._history_app = {}
+        self._navigate(page)
+
+    def _navigate(self, page):
+        page = max(0, min(7, page))
+        mode = self._last_maintenance_mode.get(page)
+        if mode is not None and mode != self._maintenance_mode:
+            if self._busy:
+                return
+            self.setMaintenanceMode(mode)
         was_history = self._page == 5
-        self._page = max(0, min(6, page))
+        self._page = page
         if self._page != 2:
             self._startup_recovery_record = None
         if self._page == 5:
@@ -893,9 +955,9 @@ class Backend(QObject):
             self.locateRescuePath(self._rescue_path)
             return
         if self._page == 5:
-            self.navigate(5)
+            self._navigate(5)
             return
-        if self._page == 1 and self._maintenance_view:
+        if self._page == 7 or (self._page == 1 and self._maintenance_view):
             self.scanMaintenance()
             return
         if self._page == 4:
@@ -956,6 +1018,10 @@ class Backend(QObject):
             self._status = "正在核对安装目录并统计文件大小…"
         if action == "rescue":
             self._status = "正在核对路径、签名与卸载登记…"
+        if action == "maintenance" and payload.get("section") == "references":
+            self._status = "正在核对失效的 App Paths 登记…"
+        if action == "maintenance" and payload.get("section") == "history":
+            self._status = "正在核对历史安装目录…"
         if "fileBatch" in payload:
             self._status = "正在复制和校验独立备份，校验成功后才会回收…"
         if action == "restore-files":
@@ -1265,9 +1331,8 @@ class Backend(QObject):
             return
         if pending and pending[0] == 'show-cleanup':
             self._target = pending[1]['app']
-            self._page = 1
-            self._status = self._context_status()
-            self.changed.emit()
+            self._maintenance_view = False
+            self.navigate(1)
             return
         if pending: self._submit(pending[0], **pending[1])
 
@@ -1445,7 +1510,7 @@ class Backend(QObject):
 
     @Slot()
     def chooseResidualDirectory(self):
-        if self._page == 1 and self._maintenance_view and self._maintenance_mode == 0 and not self._busy:
+        if self._page == 1 and (not self._maintenance_view or self._maintenance_mode == 0) and not self._busy:
             self._picker.request("folder", "选择要审阅的目录", self._review_directory)
 
     def _review_directory(self, path):
@@ -1475,8 +1540,8 @@ class Backend(QObject):
                 self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
             elif self._maintenance_mode == 3:
                 self._submit("drivers")
-            elif self._maintenance_mode == 0:
-                self._submit("maintenance")
+            elif self._maintenance_mode in (0, 6):
+                self._submit("maintenance", section="history" if self._maintenance_mode == 0 else "references")
 
     @Slot()
     def chooseKeywordDirectory(self):
@@ -1496,8 +1561,19 @@ class Backend(QObject):
         self._submit("keyword-search", **self._keyword_request)
 
     @Slot(int)
+    def openMaintenance(self, mode):
+        if self._busy or not 0 <= mode <= 6:
+            return
+        page = 7 if 1 <= mode <= 4 else 1
+        if page == 1:
+            self._maintenance_view = True
+        self.setMaintenanceMode(mode)
+        self.navigate(page)
+
+    @Slot(int)
     def setMaintenanceMode(self, mode):
-        if not self._busy and 0 <= mode <= 5 and mode != self._maintenance_mode:
+        if not self._busy and 0 <= mode <= 6 and mode != self._maintenance_mode:
+            self._last_maintenance_mode[7 if 1 <= mode <= 4 else 1] = mode
             self._maintenance_mode = mode
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
@@ -1729,13 +1805,14 @@ class Backend(QObject):
             return
         if skipped:
             self._history_warning = f"有 {skipped} 条记录无法读取，已保留原文件。"
-        if not any(row["id"] == self._selected_history for row in self._history):
-            self._selected_history = self._history[0]["id"] if self._history else ""
+        rows = self.history
+        if not any(row["id"] == self._selected_history for row in rows):
+            self._selected_history = rows[0]["id"] if rows else ""
         self.refreshRecoveryStatuses()
 
     @Slot(str)
     def selectHistory(self, identity):
-        if identity != self._selected_history and any(row["id"] == identity for row in self._history):
+        if identity != self._selected_history and any(row["id"] == identity for row in self.history):
             self._selected_history = identity
             self.refreshRecoveryStatuses()
             self.changed.emit()
@@ -1823,6 +1900,7 @@ class Backend(QObject):
         elif item["kind"] == "启动项备份":
             if self._busy:
                 return
+            self.setStartupBackups(True)
             if not item["backup"]:
                 self.navigate(2)
                 self.information.emit("旧启动项记录", "这条历史记录没有唯一备份编号。可在启动管理中核对已禁用项。")

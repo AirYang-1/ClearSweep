@@ -92,7 +92,7 @@ def main():
     results=[]
     for width,height in [(1380,860),(1120,700)]:
         window.setWidth(width);window.setHeight(height)
-        for page in range(7):
+        for page in range(8):
             backend.navigate(page)
             if page==2:backend.selectStartup(0)
             for _ in range(4):app.processEvents()
@@ -181,12 +181,12 @@ def main():
                 buttons += inspect_buttons(window)
             if page==0:
                 items=list(visual_items(window.contentItem()))
-                tabs=[i for i in items if i.objectName().startswith('categoryTab')]
-                assert len(tabs)==6, 'All six category tabs must be present'
-                for tab in tabs:
-                    origin=tab.mapToScene(QPointF(0,0))
-                    assert tab.width()>20, 'Category must have a clickable area'
-                    assert origin.x()>=0 and origin.x()+tab.width()<=window.width()+.75, 'Category tab clipped horizontally'
+                category=next(i for i in items if i.objectName()=='appCategory')
+                assert category.property("count")==6 and category.isVisible()
+                search=next(i for i in items if i.objectName()=='appSearch')
+                origin=category.mapToScene(QPointF(0,0))
+                assert search.mapToScene(QPointF(search.width(),0)).x() < origin.x()
+                assert origin.x()+category.width()<=window.width()+.75
                 name=next(i for i in items if i.objectName()=='appNameCell')
                 size=next(i for i in items if i.objectName()=='appSizeCell')
                 assert name.mapToScene(QPointF(name.width(),0)).x()<=size.mapToScene(QPointF(0,0)).x(), 'Long application name overlaps size column'
@@ -233,7 +233,8 @@ def main():
         QTest.qWait(80)
     listing = next(item for item in visual_items(window.contentItem()) if item.objectName()=="startupList")
     assert backend.page==2 and backend.startupSelected["record"]==wanted
-    assert listing.property("currentIndex") == 25 and listing.property("contentY") > 0
+    assert backend.startupBackups and listing.property("currentIndex") == 25
+    assert listing.property("contentY") > 0
 
     # Exercise confirmation UI, then reject it. No native action is dispatched.
     backend.navigate(0)

@@ -74,7 +74,13 @@ def main():
             window.requestActivate()
             assert QTest.qWaitForWindowActive(window), f'Could not restore window focus after {name}'
 
-    # Press different parts of the real history button through the title bar.
+    def choose_category(category):
+        if backend.page!=0:
+            click("navPage0")
+        click("appCategory")
+        click("categoryTab"+str(category))
+
+    # Press different parts of the persistent history workspace button.
     history_clicks = 0
     with patch.object(backend._journal, 'list_entries', return_value=([], 0)):
         for width, height, opacity in ((1380, 860, 1.0), (1120, 700, .75)):
@@ -82,7 +88,7 @@ def main():
             appearance.setOption('windowOpacity', opacity)
             for fraction in (.12, .5, .88):
                 QTest.qWait(80)
-                history = find('historyAction')
+                history = find('navPage5')
                 point = history.mapToScene(QPointF(history.width() * fraction, history.height() / 2)).toPoint()
                 QTest.mouseMove(window, point)
                 if fraction == .88:
@@ -91,14 +97,16 @@ def main():
                 QTest.qWait(80)
                 assert backend.page == 5, ('History click missed', width, fraction, point, len(drag_requests))
                 history_clicks += 1
-                click('historyBackAction')
-                assert backend.page == 0, 'History back button did not return to software management'
+                assert history.property('selected')
+                click('navPage0')
+                assert backend.page == 0, 'Software workspace did not return to the installed list'
     appearance.setOption('windowOpacity', 1.0)
     window.resize(1380, 860)
     QTest.qWait(80)
     click('appSearch')
     assert find('appSearch').hasActiveFocus(), 'Search did not receive the title-bar click'
     for name, extension in (('exportAction', '.csv'), ('exportHtmlAction', '.html')):
+        click('appExport')
         click(name)
         assert backend.picker.active and backend.picker.extension == extension, name
         backend.picker.cancel()
@@ -142,7 +150,7 @@ def main():
             click('navPage'+str(source_page))
             retired=find('navPage'+str(source_page))
             assert retired.hasActiveFocus(), (source_page, category, backend.page, window.isActive())
-            click('categoryTab'+str(category))
+            choose_category(category)
             if backend.page!=0 or backend.category!=category:
                 window.grabWindow().save(str(output/'navigation-failure.png'))
             assert backend.page==0 and backend.category==category, (source_page, category, backend.page, backend.category)
@@ -154,11 +162,11 @@ def main():
     assert keyboard_target.property('visualFocus'),'Keyboard focus cue disappeared'
     QTest.keyClick(window,Qt.Key_Space);QTest.qWait(220)
     assert backend.page==1,'Keyboard navigation activation failed'
-    click('categoryTab0');assert not keyboard_target.property('visualFocus')
+    choose_category(0);assert not keyboard_target.property('visualFocus')
 
     # Every category dispatches its own stable ID, including the moved driver category.
     for category in [5,1,2,3,4,0]:
-        click('categoryTab'+str(category))
+        choose_category(category)
         if backend.category!=category:
             window.grabWindow().save(str(output/'click-failure.png'))
         assert backend.category==category,(category,backend.category,find('categoryTab'+str(category)).width(),find('categoryTab'+str(category)).height())
@@ -168,6 +176,36 @@ def main():
     find('applicationList').setProperty('contentY',index*67)
     QTest.qWait(150);window.grabWindow().save(str(output/'software-management.png'))
     assert VERSION in find('appVersionLabel').property('text')
+
+    QTest.keyClick(window,Qt.Key_K,Qt.ControlModifier);QTest.qWait(120)
+    finder=window.findChild(QObject,'featureSearchDialog')
+    assert finder.property('visible') and find('featureSearchField').hasActiveFocus()
+    find('featureSearchField').setProperty('text','右键菜单')
+    assert find('featureSearchResults').property('count')==1
+    QTest.keyClick(window,Qt.Key_Return);QTest.qWait(120)
+    assert backend.page==7 and backend.maintenanceMode==1 and not finder.property('visible')
+    click('featureSearchAction')
+    find('featureSearchField').setProperty('text','卸载查询')
+    assert find('featureSearchResults').property('count')==1
+    QTest.keyClick(window,Qt.Key_Return);QTest.qWait(120)
+    assert backend.page==5 and not find('operationHistoryPage').property('recovery')
+    click('navPage0')
+    assert backend.selected['id']==diodos['id']
+
+    record=dict(id='app-fixture',group='app-fixture',appId=diodos['id'],app=diodos['name'],version=diodos['version'],
+                source='',location='',time='2026-12-04T10:00',state='完成',label='备份关联登记',
+                requested=[],message='',items=[dict(kind='注册表备份',path='登记路径',backup='测试文件')])
+    unrelated=dict(record,id='other-fixture',group='other-fixture',appId='another-app',app=diodos['name'])
+    with patch.object(backend._journal,'list_entries',return_value=([unrelated,record],0)), \
+            patch.object(backend,'_start_recovery_check'):
+        click('selectedAppHistoryAction')
+        assert backend.historyAppName==diodos['name'] and backend.history==[record]
+        find('historySearch').setProperty('text','备份关联登记')
+        click('historyRelatedRecovery')
+        assert not find('historySearch').property('text')
+        assert find('operationHistoryPage').property('recoveryGroup')==record['group']
+        assert backend.selectedHistory['id']==record['id']
+        click('historyBackFromAppAction')
 
     # The destructive action only opens its confirmation; reject it through the real button.
     appearance.setOption('windowOpacity',.83)
@@ -229,13 +267,11 @@ def main():
     assert action=="backup-registry-group" and payload["registrations"]==[sibling,anchor]
     assert inspect_buttons(window)
     window.grabWindow().save(str(output/'registry-group-review.png'))
-    click('maintenanceTab')
-    assert backend.maintenanceView
+    click('registryReferencesTab')
+    assert backend.maintenanceView and backend.maintenanceMode==6
     click('maintenanceScan')
-    assert operations.pop()==('maintenance',{})
+    assert operations.pop()==('maintenance',{'section':'references'})
     backend._completed('maintenance',dict(items=[
-        dict(kind='历史安装目录',id='historical-fixture',name='测试软件',path=r'C:\Example\TestApp',
-             target='',scope='原登记与卸载程序均已不存在',canReview=True,canRemove=False,revision=''),
         dict(kind='App Paths',id='test-app.exe',name='test-app.exe',path=r'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\test-app.exe',
              target=r'C:\Example\TestApp\test-app.exe',scope='当前用户 / 64 位',canReview=False,canRemove=True,revision='sample'),
         dict(kind='App Paths',id='protected-test',name='setup.exe',path=r'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\setup.exe',
@@ -243,8 +279,8 @@ def main():
              ownerName=diodos['name'],ownerId=diodos['id'],reason='目标 EXE 已丢失，但路径仍关联 Diodos'),
     ]),'')
     QTest.qWait(80)
-    assert backend.maintenanceActionCount==2 and backend.maintenanceDiagnosticCount==1
-    assert len(backend.maintenanceRows)==2
+    assert backend.maintenanceActionCount==1 and backend.maintenanceDiagnosticCount==1
+    assert len(backend.maintenanceRows)==1
     assert window.grabWindow().save(str(output/'maintenance-review.png'))
     click('removeAppPath')
     assert backend._pending[0]=='remove-reference'
@@ -268,7 +304,13 @@ def main():
     assert find('appSearch').property('text')=='Diodos'
     find('appSearch').setProperty('text','')
     click('navPage1')
-    click('maintenanceActionable')
+    click('maintenanceTab')
+    click('maintenanceScan')
+    assert operations.pop()==('maintenance',{'section':'history'})
+    backend._completed('maintenance',dict(items=[
+        dict(kind='历史安装目录',id='historical-fixture',name='测试软件',path=r'C:\Example\TestApp',
+             target='',scope='原登记与卸载程序均已不存在',canReview=True,canRemove=False,revision='')
+    ]),'')
     click('reviewHistory')
     assert not backend.maintenanceView
     assert operations.pop()==('cleanup',dict(historyId='historical-fixture'))
@@ -304,10 +346,15 @@ def main():
     click('residualGroup')
     backend.showMaintenance(True)
     window.setWidth(1380);window.setHeight(860);QTest.qWait(150)
-    for mode, expected in [(1,('shell-review',{'mode':'verbs'})),(2,('shell-review',{'mode':'icons'})),(3,('drivers',{}))]:
-        click('maintenanceTools')
-        click('maintenanceMode'+str(mode))
-        assert backend.maintenanceMode==mode
+    click('navPage7')
+    assert find('shellToolsTab').property('selected'), 'The system tools workspace lost its last tab'
+    click('windowsToolsTab')
+    assert backend.maintenanceMode==4
+    for mode, tab, expected in [(1,'shellToolsTab',('shell-review',{'mode':'verbs'})),
+                                 (2,'computerIconsTab',('shell-review',{'mode':'icons'})),
+                                 (3,'driverToolsTab',('drivers',{}))]:
+        click(tab)
+        assert backend.page==7 and backend.maintenanceMode==mode
         click('maintenanceScan')
         assert operations.pop()==expected
         if mode == 2:
@@ -323,10 +370,9 @@ def main():
             assert backend.picker.active
             backend.picker.cancel()
             assert not operations
-    backend.setMaintenanceMode(4)
-    QTest.qWait(80)
+    click('windowsToolsTab')
     assert window.grabWindow().save(str(output/'windows-maintenance.png'))
-    backend.setMaintenanceMode(0)
+    click('navPage1')
     window.resize(1120,700)
     QTest.qWait(180)
     click('maintenanceKeywordSearch')
@@ -369,8 +415,8 @@ def main():
     assert not any(item.isVisible() and item.objectName() in ('removeAppPath','reviewKeywordResult')
                    for item in visual_items(window.contentItem()))
     assert window.grabWindow().save(str(output/'keyword-registry.png'))
-    backend.setMaintenanceMode(0)
-    job=Job("maintenance", {})
+    click('registryReferencesTab')
+    job=Job("maintenance", {"section":"references"})
     backend._scan_job=job
     backend._jobs.append(job)
     backend._busy=True
@@ -416,7 +462,7 @@ def main():
     with patch.object(backend._journal,'list_entries',return_value=([],0)):
         click('settingsRecoveryAction')
         assert backend.page==5 and find('operationHistoryPage').property('recovery')
-        click('historyBackAction')
+        click('navPage0')
     QTest.keyClick(window,Qt.Key_Comma,Qt.ControlModifier);QTest.qWait(120)
     assert backend.page==3 and window.property('settingsSection')=='general'
     assert find('settingsCategory-general').hasActiveFocus()
@@ -513,7 +559,7 @@ def main():
     assert appearance.themeId=='smoke' and appearance.windowOpacity==1
     assert appearance.glowStrength==.7
     appearance.setOption('animationsEnabled',False)
-    click('categoryTab0')
+    choose_category(0)
     assert backend.page==0
     action=find('uninstallAction')
     QTest.mouseMove(window,action.mapToScene(QPointF(18,20)).toPoint());QTest.qWait(30)
@@ -542,6 +588,12 @@ def main():
         assert find('detailMetadataScroll').height()>=75
         inspect_buttons(window)
         window.grabWindow().save(str(output/f'compact-{width}.png'))
+    click('moreAppActions')
+    assert find('measureAppAction').isVisible()
+    inspect_buttons(window)
+    QTest.keyClick(window,Qt.Key_Escape);QTest.qWait(80)
+    assert not any(item.isVisible() and item.objectName()=='measureAppAction'
+                   for item in visual_items(window.contentItem()))
     click('navPage4')
     with tempfile.TemporaryDirectory(dir=root/'fixtures') as folder:
         test_root=Path(folder)

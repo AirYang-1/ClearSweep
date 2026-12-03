@@ -273,11 +273,13 @@ try:
     check((install/'fixture-data.txt').read_text() == identity and saved.read_text() == identity,
           'independent restore after Recycle Bin removal preserves bytes and backup')
     check(backend._journal.list_entries()[0][0]['group'] == uninstalled['id'], 'restoration is logged in the same operation group')
-    backend.showMaintenance(True)
+    backend.openMaintenance(0)
     backend.scanMaintenance()
     wait_until(lambda:not backend.busy)
     index=next(i for i,row in enumerate(backend.maintenanceRows) if row['id']==target['id'])
-    check(backend.maintenanceRows[index]['path']==str(install),'independent scan identifies previously inventoried directory')
+    check(backend.maintenanceRows[index]['path']==str(install) and
+          all(row["kind"]=="历史安装目录" for row in backend._maintenance_rows),
+          'history workspace finds inventoried directories within its scan scope')
     backend.reviewMaintenanceRow(index);wait_until(lambda:not backend.busy)
     check(not backend.maintenanceView and [row['path'] for row in backend.residuals if row['kind']=='文件夹']==[str(install)],
           'historical review only includes the recorded installation directory as a cleanup target')
@@ -383,10 +385,12 @@ try:
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,app_path_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
         winreg.SetValueEx(record,'',0,winreg.REG_SZ,str(app_path_target))
         winreg.SetValueEx(record,'Path',0,winreg.REG_SZ,str(run))
-    backend.showMaintenance(True);backend.scanMaintenance();wait_until(lambda:not backend.busy)
+    backend.openMaintenance(6);backend.scanMaintenance();wait_until(lambda:not backend.busy)
     index=next(i for i,row in enumerate(backend.maintenanceRows) if row['name']==app_path_name)
     broken=backend.maintenanceRows[index]
-    check(broken['canRemove'] and broken['target']==str(app_path_target),'detect missing same-name App Paths executable')
+    check(broken['canRemove'] and broken['target']==str(app_path_target) and
+          all(row["kind"]=="App Paths" for row in backend._maintenance_rows),
+          'reference workspace detects the missing App Paths executable without mixing in history directories')
     backend.reviewMaintenanceRow(index);check(backend._pending[0]=='remove-reference','App Paths removal requires confirmation')
     backend.cancel();check(exists(app_path_key),'cancel leaves App Paths entry intact')
     app_path_target.write_bytes(b'fixture')

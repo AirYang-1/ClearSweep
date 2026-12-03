@@ -90,6 +90,7 @@ class OperationJournal:
             "id": identity, "group": related or identity, "action": action, "label": TRACKED[action],
             "time": time.isoformat(timespec="seconds"), "state": "待核对",
             "app": target.get("name") or "未命名目标", "version": target.get("version") or "",
+            "appId": target.get("id") or "",
             "source": target.get("source") or "", "location": target.get("location") or target.get("path") or "",
             "items": [], "requested": payload.get("paths", []),
             "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
