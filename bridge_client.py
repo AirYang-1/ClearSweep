@@ -13,9 +13,10 @@ LABELS['space-recycle']='回收所选大文件'
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
 LABELS['recovery-status']='核验恢复条目状态'
 LABELS['rescue']='按路径定位卸载登记'
+LABELS['backup-registry']='备份卸载登记'
 LABELS.update({'exclusions':'读取排除规则','change-exclusion':'保存排除规则'})
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
-                   'registry-unlinked', 'registry-clear', 'registry-conflict', 'startup-unlinked',
+                   'registry-unlinked', 'registry-clear', 'registry-conflict', 'registry-original-present', 'startup-unlinked',
                    'other-account', 'modified'}
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan"))
 RESULT = "CLEARSWEEP_RESULT:"
@@ -121,6 +122,12 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                         for key in ('paths', 'keys')) or
                 (payload.get("directory") and not isinstance(rules.get("scope"), str))):
             raise RuntimeError(label+'失败，排除规则数据不完整。')
+    if action == 'backup-registry':
+        item = payload["item"]
+        if (not isinstance(data, dict) or not all(isinstance(data.get(key), str) and data[key]
+                for key in ("backup", "path", "view", "account", "digest"))
+                or data["path"] != item["source"] or data["view"] != item["view"] or len(data["digest"]) != 64):
+            raise RuntimeError(label+'失败，备份回执与登记不匹配。')
     if action == 'rescue' and (not isinstance(data, dict) or type(data.get('complete')) is not bool
             or not all(isinstance(data.get(key), str) for key in ('input', 'target', 'kind', 'signature'))
             or not isinstance(data.get('items'), list) or not all(

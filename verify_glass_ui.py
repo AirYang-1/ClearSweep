@@ -209,6 +209,26 @@ def main():
     assert action == 'recycle' and payload['backupFiles'] and payload['paths'] == [backend._residuals[0]['path']]
     click('residualCheckbox');assert backend.cleanCount==0
     window.grabWindow().save(str(output/'residual-review.png'))
+    registry = r'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+    anchor = dict(diodos, source=registry + r'\FixtureAnchor', view="Registry64")
+    sibling = dict(anchor, source=registry + r'\FixtureRelated', view="Registry32")
+    registrations = [dict(kind="注册表", path=item["source"]+" ["+item["view"]+"]",
+                          canClean=item is anchor, selected=False, size="—", bytes=0,
+                          evidence="同一应用和卸载程序", risk="测试登记", registryBackup=item,
+                          relatedRegistry=item is sibling) for item in (sibling, anchor)]
+    backend._completed('cleanup', {"items": registrations, "registryAnchor": anchor}, "")
+    click("residualGroup注册表")
+    assert not find("removeCleanupRegistryAction").isVisible(), "Related row exposes primary removal"
+    click("backupRegistryGroupAction")
+    assert dialog.property("visible") and all(row["path"] in dialog.property("message") for row in registrations)
+    assert not find("confirmBackupAndRecycle").isVisible()
+    window.grabWindow().save(str(output/'registry-group-confirmation.png'))
+    click('confirmCancel');assert not backend._pending and not operations
+    click("backupRegistryGroupAction");click("confirmAccept")
+    action, payload=operations.pop()
+    assert action=="backup-registry-group" and payload["registrations"]==[sibling,anchor]
+    assert inspect_buttons(window)
+    window.grabWindow().save(str(output/'registry-group-review.png'))
     click('maintenanceTab')
     assert backend.maintenanceView
     click('maintenanceScan')

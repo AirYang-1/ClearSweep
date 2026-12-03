@@ -283,7 +283,7 @@ class Job(QRunnable):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
-        self.stop = Event() if action in NATIVE_SCANS or action == "drivers" else None
+        self.stop = Event() if action in NATIVE_SCANS or action in ("drivers", "backup-registry-group") else None
 
     @Slot()
     def run(self):
@@ -292,6 +292,10 @@ class Job(QRunnable):
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
             elif self.action == "drivers":
                 result = driver_inventory(self.stop, self.signals.progress.emit)
+            elif self.action == "backup-registry-group":
+                result = self.journal.backup_registrations(
+                    self.record, self.payload["anchor"], self.payload["registrations"],
+                    native, self.stop, self.signals.progress.emit)
             else:
                 result = native(self.action, **self.payload)
             self.signals.done.emit(self.action, result, "")
@@ -329,6 +333,7 @@ class Backend(QObject):
         self._picker = FilePicker(self)
         self._space = SpaceAnalysis(self, picker=self._picker)
         self._all, self._filtered, self._startup, self._residuals, self._store = [], [], [], [], []
+        self._registry_anchor = None
         self._category = 0
         self._store_loaded = False
         self._startup_loaded = False
@@ -490,12 +495,17 @@ class Backend(QObject):
         if self._residual_interruption:
             return "重新扫描后可核对处理条件"
         eligible = sum(row["canClean"] and row["kind"] == "文件夹" for row in self._residuals)
-        readonly = sum(not row["canClean"] and not row.get("parent") for row in self._residuals)
+        readonly = sum(not row["canClean"] and not row.get("parent") and not row.get("registryBackup")
+                       for row in self._residuals)
         registry = sum(row["canClean"] and row["kind"] == "注册表" for row in self._residuals)
         if self.manualCleanup:
             parts = ["目录归属已核验，可审阅回收" if eligible else "目录诊断 · 可核对路径和证据"]
         else:
-            parts = [f"{eligible} 个可审阅目录", f"{readonly} 项诊断", f"{registry} 条可备份登记"]
+            parts = [f"{eligible} 个可审阅目录", f"{readonly} 项诊断"]
+            if self.registryBackupCount:
+                parts.append(f"{self.registryBackupCount} 条登记可分组备份")
+            if registry:
+                parts.append(f"{registry} 条孤立登记")
         if not self._residuals_complete:
             parts.append("清单读取不完整")
         if self._residual_preview_partial:
@@ -659,6 +669,7 @@ class Backend(QObject):
 
     def _refresh_exclusion_results(self):
         self._residuals = []
+        self._registry_anchor = None
         self._residuals_scanned = False
         self._residual_interruption = ""
         self._maintenance_rows = []
@@ -677,6 +688,10 @@ class Backend(QObject):
         return self._scan_job is not None
 
     @Property(bool, notify=changed)
+    def registryBackupActive(self):
+        return self.scanActive and self._scan_job.action == "backup-registry-group"
+
+    @Property(bool, notify=changed)
     def scanStopping(self):
         return self.scanActive and self._scan_job.stop.is_set()
 
@@ -688,13 +703,16 @@ class Backend(QObject):
     def cancelScan(self):
         if self.scanActive and not self.scanStopping:
             self._scan_job.stop.set()
-            self._status = "正在停止扫描…"
+            self._status = "当前登记处理完后停止备份…" if self.registryBackupActive else "正在停止扫描…"
             self.changed.emit()
 
     @Slot(str, int)
     def _scan_progress(self, stage, count):
         if self.scanActive and not self.scanStopping:
-            self._status = f"{stage} · 本阶段已检查 {count:,} 次" if count else stage
+            if self.registryBackupActive:
+                self._status = f"{stage} · {count}/{len(self._scan_job.payload['registrations'])}"
+            else:
+                self._status = f"{stage} · 本阶段已检查 {count:,} 次" if count else stage
             self.changed.emit()
 
     @Slot()
@@ -724,14 +742,18 @@ class Backend(QObject):
     def cleanSize(self): return size_label(sum(x.get("bytes", 0) for x in self._residuals if x.get("selected")) / 1048576)
     @Property(bool, notify=changed)
     def canRegistry(self): return any(x["kind"] == "注册表" and x["canClean"] for x in self._residuals)
+
+    @Property(int, notify=residualsChanged)
+    def registryBackupCount(self):
+        return sum(bool(row.get("registryBackup")) for row in self._residuals) if self._registry_anchor else 0
     @Property(bool, notify=changed)
     def canHideListing(self):
         app = self._cleanup_listing()
-        return bool(app and not self._hidden_listings.contains(app) and any(row["kind"]=="注册表" for row in self._residuals))
+        return bool(app and not self._hidden_listings.contains(app) and any(row["kind"]=="注册表" and not row.get("relatedRegistry") for row in self._residuals))
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
-        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
         return bool(self._pending and self._pending[0] == 'recycle')
@@ -892,7 +914,7 @@ class Backend(QObject):
         record = None
         if action in TRACKED:
             target = payload.get("app") or payload.get("item") or self._target
-            related = payload.pop("related", self._cleanup_group if action in ("recycle", "remove-registry") else "")
+            related = payload.pop("related", self._cleanup_group if action in ("recycle", "remove-registry", "backup-registry-group") else "")
             try:
                 record = self._journal.start(action, payload, target, related)
             except OSError as error:
@@ -931,8 +953,11 @@ class Backend(QObject):
         if action in ("exclusions", "change-exclusion"):
             self._status = "正在读取排除规则…" if action == "exclusions" else "正在保存排除规则…"
             self._exclusion_status = self._status
+        if action == "backup-registry-group":
+            self._status = f"正在备份关联登记 · 0/{len(payload['registrations'])}"
         job = Job(action, payload)
         job.record = record
+        job.journal = self._journal
         self._jobs.append(job)
         job.signals.done.connect(self._completed)
         if job.stop is not None:
@@ -959,7 +984,8 @@ class Backend(QObject):
         record = getattr(finished, "record", None)
         if record:
             try:
-                self._journal.complete(record, data, error)
+                if action != "backup-registry-group":
+                    self._journal.complete(record, data, error)
             except OSError as failure:
                 self._history_warning = "本次结果未写入历史，请核对实际状态：" + str(failure)
             if self._page == 5:
@@ -1069,6 +1095,7 @@ class Backend(QObject):
                 self._target = {"manualPath": path, "location": path, "historyId": data["historyId"],
                                 "name": data["historyName"] or Path(path).name or path}
             self._residuals = data["items"]
+            self._registry_anchor = None if interruption else data.get("registryAnchor")
             self._residuals_scanned = True
             self._residuals_complete = data.get("inventoryComplete", True)
             self._residual_preview_partial = data.get("filePreviewPartial", False)
@@ -1141,6 +1168,9 @@ class Backend(QObject):
                 self._status = '卸载程序已结束，但尚未确认软件移除。可稍后刷新清单。'
             else:
                 self._status = f'卸载程序返回错误代码 {code}，未启动清理。'
+        elif action == "backup-registry-group":
+            self._status = data["message"]
+            self.information.emit("关联登记备份结果", self._status + "\n\n逐项结果见「卸载历史」。")
         else:
             self._status = data["message"] if action in ("recycle", "remove-registry", "disable") and isinstance(data, dict) else str(data)
         if action == "restore-files":
@@ -1176,6 +1206,7 @@ class Backend(QObject):
                 self._status = data["message"] if isinstance(data, dict) else str(data)
                 if self._target.get("id", "").casefold() == identity:
                     self._residuals = [item for item in self._residuals if item["kind"] != "注册表"]
+                    self._registry_anchor = None
                     self.residualsChanged.emit()
             self.changed.emit()
         if not self._busy and self._page == 2 and not self._startup_loaded:
@@ -1366,6 +1397,7 @@ class Backend(QObject):
         self._cleanup_group = ""
         self._maintenance_view = False
         self._residuals = []
+        self._registry_anchor = None
         self._residuals_scanned = False
         self._residuals_complete = True
         self._residual_preview_partial = False
@@ -1545,6 +1577,17 @@ class Backend(QObject):
                           paths=paths, **self._cleanup_payload())
 
     @Slot()
+    def backupRegistryGroup(self):
+        if not self.registryBackupCount:
+            return
+        rows = [row for row in self._residuals if row.get("registryBackup")]
+        paths = [row["path"] for row in rows]
+        self._confirm("backup-registry-group", f"备份 {len(rows)} 条关联卸载登记？",
+                      "每条登记分别导出为 .reg 文件，原登记保留。\n\n" + "\n".join(paths),
+                      anchor=dict(self._registry_anchor),
+                      registrations=[dict(row["registryBackup"]) for row in rows], paths=paths)
+
+    @Slot()
     def removeRegistry(self):
         rows = [x for x in self._residuals if x["kind"] == "注册表" and x["canClean"]]
         if len(rows) == 1:
@@ -1641,7 +1684,8 @@ class Backend(QObject):
             if kind == FILE_BACKUP_KIND:
                 probe.update(path=item["path"], batch=selected.get("fileBatch", ""), backupId=item.get("backupId", ""))
             elif kind == "注册表备份":
-                probe.update(path=item["path"], **{key: item.get(key, "") for key in ("view", "account", "digest")})
+                probe.update(path=item["path"], backupOnly=selected.get("action") == "backup-registry-group",
+                             **{key: item.get(key, "") for key in ("view", "account", "digest")})
             items.append(probe)
         if any(item["kind"] for item in items):
             self._recovery_request = (selected["id"], items)
@@ -1755,7 +1799,8 @@ class Backend(QObject):
             detail = row["message"] if show_paths else "路径和诊断详情已隐藏"
             if show_paths:
                 detail = "\n".join(filter(None, [detail, row["source"], row["location"],
-                    *row["requested"], *[item["kind"] + " · " + item["path"] + " · " + item["backup"]
+                    *row["requested"], *[" · ".join(filter(None, (item["kind"], item["path"], item.get("view"),
+                                                item["backup"], item.get("error"))))
                                          for item in row["items"]]]))
             rows.append((row["id"], row["time"], row["app"], row["label"], row["state"], detail))
         self._choose_html("卸载结果报告", "ClearSweep-report.html",

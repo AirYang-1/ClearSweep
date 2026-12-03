@@ -373,6 +373,77 @@ try:
     check(any(row['id']==orphan['id'] for row in backend.apps) and backend.selected['listingHidden'], 'hidden listing can be located')
     backend.showSelectedListing();backend.setCategory(0)
     check(exists(keys[1]) and any(row['id']==orphan['id'] for row in backend.apps), 'show restores listing visibility without changing registration')
+    related_keys=[prefix+'ClearSweep.E2E.Group.'+identity+'.'+str(i) for i in range(6)]
+    keys.extend(related_keys)
+    for i,key in enumerate(related_keys):
+        directory=missing if i!=2 else missing.with_name('other-install')
+        title=orphan['name'] if i!=3 else orphan['name']+' variation'
+        register(key,title,directory,'"'+str(directory/'uninstall.exe')+'"')
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,related_keys[4],0,winreg.KEY_SET_VALUE) as record:
+        winreg.SetValueEx(record,'SystemComponent',0,winreg.REG_DWORD,1)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,related_keys[5],0,winreg.KEY_SET_VALUE) as record:
+        winreg.SetValueEx(record,'Publisher',0,winreg.REG_SZ,'Another publisher')
+    native('change-exclusion',operation='add',kind='registry',value='HKCU\\'+related_keys[1])
+    group_scan=native('cleanup',app=orphan)
+    related=[row for row in group_scan['items'] if row['relatedRegistry']]
+    eligible=[row['registryBackup'] for row in group_scan['items'] if row['registryBackup']]
+    check(len(related)==3 and sum(row['registryBackup'] is None for row in related)==2
+          and {a['key'].casefold() for a in eligible}=={keys[1].casefold(),related_keys[0].casefold()},
+          'group matches exact name, publisher, install folder and uninstaller, with a single shared HKCU view')
+    check(all(not row['canClean'] for row in related)
+          and any(row['risk']=='命中注册表排除规则' for row in related),
+          'related registrations cannot use the remove action and protected entries cannot be exported')
+    backend._completed('cleanup',group_scan,'')
+    backend.backupRegistryGroup()
+    check(backend._pending[0]=='backup-registry-group' and len(backend._pending[1]['paths'])==2,
+          'group confirmation binds approved keys and their views')
+    backend.cancel()
+    check(not any(row['action']=='backup-registry-group' for row in backend._journal.list_entries()[0]),
+          'cancelled confirmation does not start a group backup')
+    native('change-exclusion',operation='add',kind='registry',value='HKCU\\'+related_keys[0])
+    try:
+        native('backup-registry',anchor=group_scan['registryAnchor'],
+               item=next(item for item in eligible if item["id"]!=orphan["id"]))
+    except RuntimeError as error:
+        check('排除规则' in str(error), 'backup reloads an exclusion added after approval')
+    else:
+        raise AssertionError('Group backup ignored a newly added exclusion')
+    native('change-exclusion',operation='remove',kind='registry',value='HKCU\\'+related_keys[0])
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,related_keys[0],0,winreg.KEY_SET_VALUE) as record:
+        winreg.SetValueEx(record,'DisplayVersion',0,winreg.REG_SZ,'2.0')
+    backend.backupRegistryGroup();backend.accept();wait_until(lambda:not backend.busy)
+    group_record=next(row for row in backend._journal.list_entries()[0] if row['action']=='backup-registry-group')
+    saved_registration=group_record['items'][0]
+    check(group_record['state']=='部分完成' and group_record['items'][1]['kind']=='登记备份失败'
+          and '已变化' in group_record['items'][1]['error'] and all(exists(key) for key in related_keys+[keys[1]]),
+          'backup keeps a successful receipt when a later snapshot is stale and preserves all registry keys')
+    check(saved_registration['path'].casefold()==('HKEY_CURRENT_USER\\'+keys[1]).casefold()
+          and saved_registration['view']=='Registry64'
+          and native('recovery-status',items=[dict(saved_registration,backupOnly=True)])==['registry-original-present'],
+          'backup recovery verifies the original view, checksum and existing registration')
+    check(any(line.casefold()==('['+saved_registration['path']+']').casefold()
+              for line in Path(saved_registration['backup']).read_text(encoding='utf-16').splitlines()),
+          'the group export contains the approved registry key')
+    group_scan=native('cleanup',app=orphan)
+    related_item=next(row['registryBackup'] for row in group_scan['items']
+                      if row['relatedRegistry'] and row['registryBackup'])
+    winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,related_keys[0],winreg.KEY_WOW64_64KEY)
+    try:
+        native('backup-registry',anchor=group_scan['registryAnchor'],item=related_item)
+    except RuntimeError as error:
+        check('不存在' in str(error) and not exists(related_keys[0]),'a removed registration cannot be exported')
+    else:
+        raise AssertionError('Group backup exported a missing registration')
+    native('change-exclusion',operation='remove',kind='registry',value='HKCU\\'+related_keys[1])
+    stop=Event()
+    stopped_record=backend._journal.start('backup-registry-group',{'paths':[row['path'] for row in group_scan['items']
+                                                                         if row['registryBackup']]},orphan,'')
+    backend._journal.backup_registrations(stopped_record,group_scan['registryAnchor'],
+        [group_scan['registryAnchor'],related_item],native,stop,lambda *_:stop.set())
+    stopped=next(row for row in backend._journal.list_entries()[0] if row['id']==stopped_record['id'])
+    check(stopped['state']=='部分完成' and len(stopped['items'])==1 and '未处理' in stopped['message'],
+          'stopping between entries keeps the first receipt and skips the next entry')
+    backend._completed('cleanup',native('cleanup',app=orphan),'')
     backend.removeRegistry();check(backend._pending[0]=='remove-registry','registry removal requires its own confirmation')
     backend.cancel();check(exists(keys[1]),'cancel preserves orphan registration')
     backend.removeRegistry();backend.accept();wait_until(lambda:not backend.busy and not exists(keys[1]))
@@ -452,6 +523,17 @@ try:
     report=dict(checks=checks,passed=len(checks),ownedFixtureOnly=True,fixtureDirectory=str(run),registryBackup=str(backup),userSoftwareModified=False)
     (run/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=True))
 finally:
+    for operation in backend._journal.list_entries()[0]:
+        if operation["action"] != "backup-registry-group":
+            continue
+        for item in operation["items"]:
+            if item["kind"] != "注册表备份":
+                continue
+            registry_file=Path(item["backup"])
+            if (registry_file.parent == backup_root.parent / "Backups"
+                    and not any(p.is_symlink() or p.is_junction() for p in (registry_file, registry_file.parent))
+                    and registry_file.is_file() and identity in registry_file.read_text(encoding='utf-16')):
+                registry_file.unlink()
     if file_backup is not None:
         payload = file_backup / 'files'
         meta = file_backup / 'snapshot.json'

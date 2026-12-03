@@ -76,6 +76,7 @@ namespace ClearSweep
         public bool ReadOnly { get; set; }
         public string[] PreviousPaths { get; set; }
         internal bool Historical { get; set; }
+        internal string RegistryRevision { get; set; }
         public bool SharedUserRecord { get; set; }
         public string Details { get { return Name+"\n"+Location+"\n"+NativeKey; } }
         public RegistryHive Hive;
@@ -97,6 +98,8 @@ namespace ClearSweep
         public bool Measured { get; set; }
         public string Size { get { return Kind == "注册表" ? "—" : Util.Size(Bytes); } }
         public bool CanClean { get; set; }
+        internal AppEntry RegistryBackup { get; set; }
+        internal bool RelatedRegistry { get; set; }
         public string State { get { return CanClean ? "可审阅清理" : "仅供查看"; } }
         public string Details { get { return Path+"\n"+Evidence; } }
     }
@@ -241,15 +244,23 @@ namespace ClearSweep
                 app.Date="未提供";app.DateSource="未提供可用日期";app.DateEstimated=false;
             }
         }
+        internal static long RegistrationStamp(RegistryKey key)
+        {
+            long fileTime;
+            return RegQueryInfoKey(key.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,
+                IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out fileTime)==0 ? fileTime : 0;
+        }
+
         static void LoadDate(AppEntry app,RegistryKey key)
         {
             string reported=Util.Text(key.GetValue("InstallDate"));
             SetDate(app,reported,null);
             try {
-                long fileTime;
-                if(RegQueryInfoKey(key.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,
-                    IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out fileTime)==0 && fileTime>0)
+                long fileTime=RegistrationStamp(key);
+                if(fileTime>0) {
+                    app.RegistryRevision=fileTime.ToString(CultureInfo.InvariantCulture);
                     SetDate(app,reported,DateTime.FromFileTimeUtc(fileTime).ToLocalTime());
+                }
             }catch(ArgumentException){}catch(System.Security.SecurityException){}catch(IOException){}
         }
         public static string Classify(string name,string publisher,bool hidden,bool system)
@@ -288,7 +299,8 @@ namespace ClearSweep
                         a.Location==app.Location && a.Command==app.Command && a.Category==app.Category &&
                         a.ReadOnly==app.ReadOnly && a.SizeMB==app.SizeMB && a.Date==app.Date &&
                         a.DateSource==app.DateSource && a.DateEstimated==app.DateEstimated && a.IconLocation==app.IconLocation &&
-                        a.ReportedDate==app.ReportedDate && a.RegistryUpdated==app.RegistryUpdated && a.Website==app.Website);
+                        a.ReportedDate==app.ReportedDate && a.RegistryUpdated==app.RegistryUpdated && a.Website==app.Website &&
+                        a.RegistryRevision==app.RegistryRevision);
                     if(shared!=null){shared.SharedUserRecord=true;continue;}
                     siblings.Add(app);
                 }
@@ -338,11 +350,7 @@ namespace ClearSweep
         public static bool IsOrphan(AppEntry app)
         {
             string exe,args; Util.SplitCommand(app.Command,out exe,out args);
-            string prefix=Inventory.UninstallKey+"\\";
-            if(app.ReadOnly||String.IsNullOrEmpty(app.Key)||!app.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
-                ||app.Key.Length==prefix.Length||app.Key.IndexOf('\\',prefix.Length)>=0
-                ||(app.Hive!=RegistryHive.CurrentUser&&app.Hive!=RegistryHive.LocalMachine)
-                ||(app.View!=RegistryView.Registry32&&app.View!=RegistryView.Registry64))return false;
+            if(app.ReadOnly||!IsUninstallRecord(app))return false;
             try {
                 if(!Util.LocalPath(exe)||!Path.GetExtension(exe).Equals(".exe",StringComparison.OrdinalIgnoreCase)
                     ||String.Equals(Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)
@@ -353,6 +361,99 @@ namespace ClearSweep
             catch(UnauthorizedAccessException) {return false;}
             catch(ArgumentException) {return false;}
             catch(NotSupportedException) {return false;}
+        }
+
+        static bool IsUninstallRecord(AppEntry app)
+        {
+            string prefix=Inventory.UninstallKey+"\\";
+            return !String.IsNullOrEmpty(app.Key)&&app.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
+                &&app.Key.Length>prefix.Length&&app.Key.IndexOf('\\',prefix.Length)<0
+                &&(app.Hive==RegistryHive.CurrentUser||app.Hive==RegistryHive.LocalMachine)
+                &&(app.View==RegistryView.Registry32||app.View==RegistryView.Registry64);
+        }
+
+        static bool SameRegistration(AppEntry first,AppEntry second)
+        {
+            return String.Equals(first.Id,second.Id,StringComparison.OrdinalIgnoreCase)
+                &&first.Name==second.Name&&first.Publisher==second.Publisher&&first.Version==second.Version
+                &&String.Equals(first.Location,second.Location,StringComparison.OrdinalIgnoreCase)
+                &&first.Command==second.Command&&first.ReadOnly==second.ReadOnly&&first.Category==second.Category;
+        }
+
+        static bool CanBackUpRegistration(AppEntry app)
+        {
+            return IsUninstallRecord(app)&&!app.ReadOnly&&app.Category=="apps"
+                &&!String.IsNullOrEmpty(app.RegistryRevision);
+        }
+
+        static string LocalUninstaller(AppEntry app)
+        {
+            try {
+                string exe,args; Util.SplitCommand(app.Command,out exe,out args);
+                exe=Util.Full(exe);
+                string directory=Util.Full(app.Location);
+                if(String.IsNullOrEmpty(directory)||directory.IndexOf(':',2)>=0||exe.IndexOf(':',2)>=0
+                    ||!Path.GetExtension(exe).Equals(".exe",StringComparison.OrdinalIgnoreCase)
+                    ||!exe.StartsWith(directory+"\\",StringComparison.OrdinalIgnoreCase)
+                    ||String.Equals(Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)
+                    ||!AllowedPath(directory)||!AllowedPath(exe))return "";
+                return exe;
+            } catch(ArgumentException) {return "";}
+            catch(IOException) {return "";}
+            catch(NotSupportedException) {return "";}
+            catch(UnauthorizedAccessException) {return "";}
+        }
+
+        static bool RelatedRegistration(AppEntry anchor,AppEntry item)
+        {
+            if(String.IsNullOrWhiteSpace(anchor.Publisher)||anchor.Publisher=="未知发布者"
+                ||!String.Equals(anchor.Name.Trim(),item.Name.Trim(),StringComparison.OrdinalIgnoreCase)
+                ||!String.Equals(anchor.Publisher.Trim(),item.Publisher.Trim(),StringComparison.OrdinalIgnoreCase))return false;
+            string exe=LocalUninstaller(anchor);
+            return exe.Length>0&&String.Equals(exe,LocalUninstaller(item),StringComparison.OrdinalIgnoreCase)
+                &&String.Equals(Util.Full(anchor.Location),Util.Full(item.Location),StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static AppEntry AddRegistryGroup(List<Candidate> rows,AppEntry target,List<AppEntry> all,ScanExclusions exclusions)
+        {
+            var anchor=all.FirstOrDefault(app=>SameRegistration(target,app));
+            if(anchor==null||!CanBackUpRegistration(anchor))return null;
+            var primary=rows.FirstOrDefault(row=>row.Kind=="注册表");
+            if(primary==null)return null;
+            var related=all.Where(app=>!String.Equals(app.Id,anchor.Id,StringComparison.OrdinalIgnoreCase)
+                &&RelatedRegistration(anchor,app)).ToList();
+            if(related.Count==0)return null;
+            if(!exclusions.BlocksKey(anchor.NativeKey))primary.RegistryBackup=anchor;
+            foreach(var app in related) {
+                bool excluded=exclusions.BlocksKey(app.NativeKey);
+                bool eligible=CanBackUpRegistration(app)&&!excluded;
+                rows.Add(new Candidate {Kind="注册表",Path=app.NativeKey+" ["+app.View+"]",
+                    RelatedRegistry=true,RegistryBackup=eligible?app:null,
+                    Evidence="应用名称、发布者、安装目录及目录内的卸载程序均与所选登记一致。",
+                    Risk=excluded?"命中注册表排除规则":eligible?"可随关联登记组导出备份":"系统、组件、隐藏登记或登记状态无法核验"});
+            }
+            return anchor;
+        }
+
+        static void RequireBackupRegistration(AppEntry app)
+        {
+            if(!CanBackUpRegistration(app))throw new IOException("登记受保护或缺少可核验的快照。");
+            using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
+            using(var key=root.OpenSubKey(app.Key)) {
+                if(!MatchesRegistration(key,app)||!MatchesDisplayIdentity(key,app)
+                    ||Inventory.RegistrationStamp(key).ToString(CultureInfo.InvariantCulture)!=app.RegistryRevision)
+                    throw new IOException("登记已变化或不存在，请重新扫描。");
+            }
+        }
+
+        internal static void RequireRegistryGroupItem(AppEntry anchor,AppEntry item)
+        {
+            if(!CanBackUpRegistration(anchor)||!CanBackUpRegistration(item)
+                ||!(SameRegistration(anchor,item)||RelatedRegistration(anchor,item)))
+                throw new IOException("无法核对该登记与所选软件的关联。");
+            RequireBackupRegistration(anchor);
+            if(!SameRegistration(anchor,item)||anchor.RegistryRevision!=item.RegistryRevision)
+                RequireBackupRegistration(item);
         }
 
         static bool MissingLocalPath(string value)
@@ -638,14 +739,20 @@ namespace ClearSweep
         }
         internal static string ExportRegistry(string key,RegistryView view)
         {
-            var dir=System.IO.Path.Combine(Util.DataRoot,"Backups");Directory.CreateDirectory(dir);
+            var dir=System.IO.Path.Combine(Util.DataRoot,"Backups");
+            foreach(var folder in new[]{Util.DataRoot,dir}) {
+                var attributes=Util.AttributesOrMissing(folder);
+                if(attributes.HasValue&&(attributes.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=FileAttributes.Directory)
+                    throw new IOException("备份位置必须是普通目录："+folder);
+                Directory.CreateDirectory(folder);
+            }
             string file=System.IO.Path.Combine(dir,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".reg");
             var args="export "+Util.Quote(key)+" "+Util.Quote(file)+" /y /reg:"+(view==RegistryView.Registry64?"64":"32");
             using(var process=Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory,"reg.exe"),args)
                 {UseShellExecute=false,CreateNoWindow=true})) {
                 process.WaitForExit();
                 if(process.ExitCode!=0||!File.Exists(file)||new FileInfo(file).Length==0)
-                    throw new IOException("注册表备份失败，已取消删除。");
+                    throw new IOException("Windows 未能导出注册表备份。");
             }
             return file;
         }

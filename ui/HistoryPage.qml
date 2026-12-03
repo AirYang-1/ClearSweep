@@ -8,7 +8,7 @@ ColumnLayout {
     property bool recovery: false
     property bool showPaths: false
     readonly property var visibleRows: backend.history.filter(row =>
-        (!recovery || row.items.length > 0) &&
+        (!recovery || row.items.some(item => item.kind !== "登记备份失败")) &&
         (!searchBox.text || (row.app + " " + row.label + " " + row.state).toLowerCase().includes(searchBox.text.toLowerCase().trim())))
     readonly property var selected: backend.selectedHistory
     readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
@@ -37,6 +37,7 @@ ColumnLayout {
         case "blocked": return "原位置暂不可用于恢复"
         case "registry-clear": return "备份校验通过 · 原视图无同名登记"
         case "registry-conflict": return "原视图已有同名登记"
+        case "registry-original-present": return "备份校验通过 · 原位置仍有登记"
         case "registry-unlinked": return "备份已找到 · 旧记录缺少视图信息"
         case "startup-unlinked": return "旧记录缺少唯一备份编号"
         case "other-account": return "备份来自其他 Windows 账户"
@@ -200,12 +201,12 @@ ColumnLayout {
                                 objectName: "recoveryStateLabel" + index
                                 text: page.recoveryText(modelData.kind, recoveryItem.checkStatus)
                                 visible: !!text
-                                color: ["present", "registry-clear"].includes(recoveryItem.checkStatus) ? appearance.accentColor : appearance.palette.muted
+                                color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus) ? appearance.accentColor : appearance.palette.muted
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                             LabelText {
                                 objectName: "registryBackupView" + index
-                                visible: modelData.kind === "注册表备份" && !!text
+                                visible: !!text
                                 text: modelData.view === "Registry32" ? "原登记视图 · 32 位" :
                                       modelData.view === "Registry64" ? "原登记视图 · 64 位" : ""
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
@@ -215,7 +216,13 @@ ColumnLayout {
                                 text: [modelData.path, modelData.backup].filter(Boolean).join("\n")
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             }
+                            LabelText {
+                                visible: page.showPaths && !!modelData.error
+                                text: modelData.error || ""
+                                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                            }
                             GlassButton {
+                                visible: modelData.kind !== "登记备份失败"
                                 objectName: modelData.kind === "独立文件备份" ? "restoreFileBackupAction" :
                                             modelData.kind === "启动项备份" ? "locateStartupBackupAction" : ""
                                 text: modelData.kind === "回收站" ? "复制原路径并打开回收站" :

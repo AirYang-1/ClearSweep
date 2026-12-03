@@ -553,7 +553,7 @@ ApplicationWindow {
             }
             GlassButton {
                 objectName:"cancelNativeScan";visible:backend.scanActive
-                text:backend.scanStopping?"正在停止…":"取消扫描";quiet:true;implicitHeight:26
+                text:backend.scanStopping?"正在停止…":backend.registryBackupActive?"停止备份":"取消扫描";quiet:true;implicitHeight:26
                 enabled:!backend.scanStopping;onClicked:backend.cancelScan()
             }
         }

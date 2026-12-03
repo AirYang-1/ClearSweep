@@ -14,6 +14,7 @@ TRACKED = {
     "uninstall": "卸载软件",
     "recycle": "回收残留",
     "remove-registry": "移除孤立登记",
+    "backup-registry-group": "备份关联登记",
     "disable": "禁用启动入口",
     "restore": "恢复启动入口",
     "restore-files": "从备份恢复目录",
@@ -97,6 +98,32 @@ class OperationJournal:
             record["fileBatch"] = identity.rsplit("-", 1)[1]
         self._save(record)
         return record
+
+    def backup_registrations(self, record, anchor, registrations, export, stop, progress):
+        items = []
+        total = len(registrations)
+        for registration in registrations:
+            if stop.is_set():
+                break
+            try:
+                receipt = export("backup-registry", anchor=anchor, item=registration)
+            except (OSError, RuntimeError) as error:
+                items.append(dict(kind="登记备份失败", path=registration["source"], view=registration["view"],
+                                  backup="", error=str(error)))
+            else:
+                items.append(dict(kind="注册表备份", **receipt))
+            self._save({**record, "items": items})
+            progress("正在备份关联登记", len(items))
+        completed = sum(item["kind"] == "注册表备份" for item in items)
+        failed = len(items) - completed
+        remaining = total - len(items)
+        state = ("部分完成" if completed and (remaining or failed) else
+                 "已取消" if remaining else "失败" if failed else "完成")
+        message = f"备份成功 {completed} 条，失败 {failed} 条。"
+        if remaining:
+            message += f" 已停止，剩余 {remaining} 条未处理。"
+        self._save({**record, "items": items, "state": state, "message": message})
+        return dict(message=message)
 
     def _backup_item(self, batch, item):
         return dict(kind=FILE_BACKUP_KIND, path=item["path"],

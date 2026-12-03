@@ -13,10 +13,21 @@ ColumnLayout {
     readonly property var chosen: shown.find(entry => entry.row.path === selectedPath) || shown[0] || ({})
     readonly property var item: chosen.row || ({})
 
+    function rowTitle(row) {
+        return row.kind === "注册表" ? row.path.split("\\").pop().replace(/ \[Registry(?:32|64)\]$/, "") : row.path
+    }
+
+    function rowSummary(row) {
+        if (row.kind !== "注册表") return row.kind + " · " + rowState(row) + " · " + row.size
+        const view = row.path.endsWith("[Registry32]") ? "32 位" : "64 位"
+        return [row.relatedRegistry ? "关联登记" : "所选登记", view, rowState(row)].join(" · ")
+    }
+
     function rowState(row) {
         if (row.parent) return rows.some(entry => entry.row.path === row.parent && entry.row.canClean)
                                ? "随目录处理" : "内容预览"
         if (row.canClean) return row.kind === "注册表" ? "需单独确认" : "可审阅回收"
+        if (row.registryBackup) return "可备份"
         return "诊断"
     }
 
@@ -101,11 +112,11 @@ ColumnLayout {
                             Layout.fillWidth: true; spacing: 5
                             DetailText {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
-                                text: rowBox.entry.path; elide: Text.ElideMiddle; color: appearance.palette.text
+                                text: page.rowTitle(rowBox.entry); elide: Text.ElideMiddle; color: appearance.palette.text
                             }
                             DetailText {
                                 Layout.fillWidth: true; elide: Text.ElideRight
-                                text: rowBox.entry.kind + " · " + page.rowState(rowBox.entry) + " · " + rowBox.entry.size
+                                text: page.rowSummary(rowBox.entry)
                             }
                         }
                     }
@@ -139,7 +150,7 @@ ColumnLayout {
                         visible: !!page.item.path; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                         text: page.item.path || ""; color: appearance.palette.text
                     }
-                    DetailText { visible: !!page.item.path; text: page.item.path ? page.rowState(page.item) + " · " + page.item.size : "" }
+                    DetailText { visible: !!page.item.path; text: page.item.path ? page.rowSummary(page.item) : "" }
                     DetailText {
                         visible: !!page.item.evidence; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                         text: page.item.evidence || ""
@@ -169,13 +180,13 @@ ColumnLayout {
                     }
                     GlassButton {
                         objectName: "hideCleanupListingAction"
-                        visible: page.item.kind === "注册表" && backend.canHideListing
+                        visible: page.item.kind === "注册表" && !page.item.relatedRegistry && backend.canHideListing
                         text: "隐藏清单条目…"; iconName: "eye"; Layout.fillWidth: true; enabled: !backend.busy
                         onClicked: backend.hideCleanupListing()
                     }
                     GlassButton {
                         objectName: "removeCleanupRegistryAction"
-                        visible: page.item.kind === "注册表" && backend.canRegistry
+                        visible: page.item.kind === "注册表" && page.item.canClean
                         text: "备份后移除登记…"; iconName: "trash"; Layout.fillWidth: true; enabled: !backend.busy
                         onClicked: backend.removeRegistry()
                     }
@@ -188,7 +199,16 @@ ColumnLayout {
         DetailText { text: "已选 " + backend.cleanCount + " 个目录 · " + backend.cleanSize }
         Item { Layout.fillWidth: true }
         GlassButton {
+            objectName: "backupRegistryGroupAction"
+            visible: backend.registryBackupCount > 0
+            text: "备份关联登记…"
+            iconName: "restore"
+            enabled: !backend.busy
+            onClicked: backend.backupRegistryGroup()
+        }
+        GlassButton {
             objectName: "recycleResidualAction"; text: "移入回收站…"; iconName: "trash"; primary: true
+            visible: page.group !== "注册表"
             enabled: backend.cleanCount > 0 && !backend.busy; onClicked: backend.recycle()
         }
     }

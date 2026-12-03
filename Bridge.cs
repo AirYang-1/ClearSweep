@@ -19,7 +19,7 @@ namespace ClearSweep
         static bool Flag(Dictionary<string,object> d,string name){object value;return d.TryGetValue(name,out value)&&value is bool&&(bool)value;}
         static AppEntry App(Dictionary<string,object> d) {
             var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
-            return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
+            return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
         }
         static string SaveIcon(AppEntry a) {
             string root=Path.Combine(Util.DataRoot,"IconCache");Directory.CreateDirectory(root);
@@ -34,6 +34,12 @@ namespace ClearSweep
         static object Pack(AppEntry a, bool saveIcon = true) {
             return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
         }
+        static object PackRegistration(AppEntry app) {
+            return new {id=app.Id,name=app.Name,publisher=app.Publisher,version=app.Version,location=app.Location,
+                command=app.Command,key=app.Key,hive=app.Hive.ToString(),view=app.View.ToString(),source=app.NativeKey,
+                category=app.Category,readOnly=app.ReadOnly,registryRevision=app.RegistryRevision};
+        }
+
         static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings,ScanControl scan=null)
         {
             string id=S(input,"historyId");
@@ -89,7 +95,8 @@ namespace ClearSweep
             var hive = hiveName=="HKEY_CURRENT_USER" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
             var view = viewName=="Registry32" ? RegistryView.Registry32 : RegistryView.Registry64;
             using (var root = RegistryKey.OpenBaseKey(hive,view))
-            using (var existing = root.OpenSubKey(key)) return existing==null ? "registry-clear" : "registry-conflict";
+            using (var existing = root.OpenSubKey(key)) return existing==null ? "registry-clear" :
+                Flag(item,"backupOnly") ? "registry-original-present" : "registry-conflict";
         }
 
         static string RecoveryStatus(Dictionary<string,object> item)
@@ -224,6 +231,7 @@ namespace ClearSweep
                     bool complete=warnings.Count==0, partial=false, cancelled=scan!=null&&scan.Cancelled;
                     var rows=new List<Candidate>();
                     Maintenance.Record history=null;
+                    AppEntry groupAnchor=null;
                     if(!cancelled&&manualPath.Length>0) {
                         if(scan!=null)scan.Begin("核验目录归属和内容");
                         rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial,scan,exclusions);
@@ -236,6 +244,8 @@ namespace ClearSweep
                         }
                         if(app!=null&&(scan==null||!scan.Cancelled)) {
                             rows=Cleanup.Scan(app,all,complete,scan,exclusions);
+                            if(complete&&!app.Historical&&(scan==null||!scan.Cancelled))
+                                groupAnchor=Cleanup.AddRegistryGroup(rows,app,all,exclusions);
                             if(scan!=null&&!scan.Cancelled)scan.Begin("预览第一层文件");
                             partial=Cleanup.AddFilePreviews(rows,null,scan,exclusions);
                         }
@@ -243,7 +253,10 @@ namespace ClearSweep
                     cancelled=scan!=null&&scan.Finish();
                     data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,
                         risk=cancelled&&(c.CanClean||c.Parent!=null)?"扫描中断，可重新扫描核对处理条件":c.Risk,
-                        bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=!cancelled&&c.CanClean,selected=false}).ToArray(),inventoryComplete=complete,filePreviewPartial=partial,
+                        bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=!cancelled&&c.CanClean,selected=false,
+                        relatedRegistry=c.RelatedRegistry,
+                        registryBackup=cancelled||c.RegistryBackup==null?null:PackRegistration(c.RegistryBackup)}).ToArray(),
+                        registryAnchor=cancelled||groupAnchor==null?null:PackRegistration(groupAnchor),inventoryComplete=complete,filePreviewPartial=partial,
                         manualPath,historyId=history==null?"":history.Id,historyName=history==null?"":history.Name};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
@@ -307,6 +320,21 @@ namespace ClearSweep
                 } else if(action=="restore-files") {
                     FileBackups.Restore(S(input,"batch"), S(input,"backupId"), S(input,"path"));
                     data="已将目录恢复到原位置。独立备份已保留。";
+                } else if(action=="backup-registry") {
+                    var anchor=App((Dictionary<string,object>)input["anchor"]);
+                    var item=App((Dictionary<string,object>)input["item"]);
+                    data=ScanExclusions.ProtectKey(item.NativeKey, () => {
+                        Cleanup.RequireRegistryGroupItem(anchor,item);
+                        string account=CurrentAccount();
+                        string file=Cleanup.ExportRegistry(item.NativeKey,item.View);
+                        try {
+                            Cleanup.RequireRegistryGroupItem(anchor,item);
+                            return new {backup=file,path=item.NativeKey,view=item.View.ToString(),account,digest=BackupDigest(file)};
+                        } catch {
+                            File.Delete(file);
+                            throw;
+                        }
+                    });
                 } else if(action=="remove-registry") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
