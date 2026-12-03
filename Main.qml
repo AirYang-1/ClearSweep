@@ -9,7 +9,12 @@ ApplicationWindow {
     id:win
     signal systemMoveRequested()
     property bool nativeWindowMoveEnabled:true
-    property bool scanRulesOpen:false
+    property string settingsSection:"general"
+    property bool recoveryRequested:false
+    function openSettings(section) {
+        settingsSection = section
+        backend.navigate(3)
+    }
     width:1380;height:860;minimumWidth:1120;minimumHeight:700
     visible:true;color:"transparent";title:"ClearSweep v"+backend.appVersion
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
@@ -129,8 +134,7 @@ ApplicationWindow {
             ColumnLayout {
                 id:sideFooter
                 anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:18;spacing:9
-                GlassButton {objectName:"navPage3";text:appearance.localized("外观设置", appearance.language);iconName:"settings";alignLeft:true;quiet:backend.page!==3;selected:backend.page===3;Layout.fillWidth:true;onClicked:backend.navigate(3)}
-                RowLayout {Layout.fillWidth:true;SmallText {text:appearance.localized("动态效果", appearance.language);Layout.fillWidth:true;Layout.leftMargin:5} GlassSwitch {objectName:"quickMotionSwitch";Layout.rightMargin:5;checked:appearance.animationsEnabled;onToggled:appearance.setOption("animationsEnabled",checked)}}
+                GlassButton {objectName:"navPage3";text:"设置";iconName:"settings";alignLeft:true;quiet:backend.page!==3;selected:backend.page===3;Layout.fillWidth:true;onClicked:win.openSettings("general")}
                 ColumnLayout {
                     id:versionFooter
                     Layout.fillWidth:true
@@ -143,12 +147,25 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth:true
                         spacing:8
-                        SmallText {
+                        AbstractButton {
+                            id:versionLink
                             objectName:"appVersionLabel"
                             Layout.alignment:Qt.AlignVCenter
                             text:"v"+backend.appVersion
-                            font.pixelSize:Math.round(12 * appearance.fontScale)
-                            font.weight:Font.Medium
+                            implicitWidth:contentItem.implicitWidth
+                            implicitHeight:28
+                            padding:0
+                            hoverEnabled:true
+                            focusPolicy:Qt.StrongFocus
+                            Accessible.name:appearance.localized("查看版本信息",appearance.language)+" "+text
+                            onClicked:win.openSettings("about")
+                            contentItem:SmallText {
+                                text:versionLink.text;verticalAlignment:Text.AlignVCenter
+                                color:versionLink.hovered||versionLink.visualFocus?win.accent:win.muted
+                                font.weight:Font.Medium
+                                font.underline:versionLink.hovered||versionLink.visualFocus
+                            }
+                            HoverHandler {cursorShape:Qt.PointingHandCursor}
                         }
                         Item {Layout.fillWidth:true;Layout.minimumWidth:0}
                         AbstractButton {
@@ -189,7 +206,7 @@ ApplicationWindow {
                     }
                     SmallText {
                         objectName:"updateFeedback"
-                        visible:text!==""
+                        visible:text!==""&&(backend.page!==3||win.settingsSection!=="about")
                         text:backend.updates.status
                         Layout.fillWidth:true;Layout.minimumWidth:0
                         font.pixelSize:Math.round(11 * appearance.fontScale);elide:Text.ElideRight
@@ -212,7 +229,7 @@ ApplicationWindow {
             id:workspace;x:win.sideWidth+25;y:14;width:parent.width-x-24;height:parent.height-y-36
             RowLayout {
                 id:commandbar;x:0;y:0;width:parent.width-118;height:51;spacing:15
-                SmallText {visible:win.width>=1100||backend.page!==0;text:appearance.localized("工作空间  /  ", appearance.language)+["软件管理","残留审阅","启动管理","外观设置","空间分析","卸载历史","卸载救援"][backend.page];Layout.preferredWidth:170;color:"#C7BFCE"}
+                SmallText {visible:win.width>=1100||backend.page!==0;text:appearance.localized("工作空间  /  "+["软件管理","残留审阅","启动管理","设置","空间分析","卸载历史","卸载救援"][backend.page],appearance.language);Layout.preferredWidth:170;color:"#C7BFCE"}
                 Item {Layout.fillWidth:true}
                 TextField {
                     id:searchBox;objectName:"appSearch";visible:backend.page===0
@@ -471,41 +488,22 @@ ApplicationWindow {
                         RowLayout {Layout.fillWidth:true;SmallText {text:backend.startups.length+" 个启动入口"} Item {Layout.fillWidth:true} SmallText {visible:!!backend.startupSelected.name&&!backend.startupSelected.manage;text:appearance.localized("系统范围入口只读", appearance.language)} GlassButton {text:backend.startupSelected.disabled?"恢复启动入口…":"备份并禁用…";primary:true;enabled:!!backend.startupSelected.manage&&!backend.busy;onClicked:backend.changeStartup()}}
                     }
                 }
-                ColumnLayout {
-                    anchors.fill:parent;visible:backend.page===3;spacing:16
-                    RowLayout {
-                        Layout.fillWidth:true
-                        TitleText {text:appearance.localized(win.scanRulesOpen?"扫描规则":"外观设置", appearance.language)}
-                        Item {Layout.fillWidth:true}
-                        SmallText {
-                            id:appearanceSaveStatus
-                            objectName:"appearanceSaveStatus"
-                            visible:!win.scanRulesOpen
-                            text:appearance.saveMessage;elide:Text.ElideRight;Layout.maximumWidth:340
-                            HoverHandler {id:appearanceStatusHover}
-                            DarkTip {visible:appearanceStatusHover.hovered&&appearanceSaveStatus.truncated;text:appearanceSaveStatus.text}
+                Loader {
+                    id:settingsLoader
+                    objectName:"settingsPageLoader"
+                    anchors.fill:parent
+                    property bool visited:false
+                    active:visited
+                    visible:backend.page===3
+                    Component.onCompleted:if(visible)visited=true
+                    onVisibleChanged:if(visible)visited=true
+                    sourceComponent:SettingsPage {
+                        section:win.settingsSection
+                        onSectionRequested:section => win.settingsSection=section
+                        onRecoveryRequested:{
+                            win.recoveryRequested=true
+                            backend.navigate(5)
                         }
-                        GlassButton {
-                            objectName:"scanRulesAction";text:win.scanRulesOpen?"返回外观":"扫描规则"
-                            iconName:win.scanRulesOpen?"settings":"search";quiet:true;enabled:!backend.busy
-                            onClicked:win.scanRulesOpen=!win.scanRulesOpen
-                        }
-                        GlassButton {
-                            objectName:"startupDiagnosticsAction";text:appearance.localized("关于与诊断",appearance.language)
-                            iconName:"info";quiet:true;visible:!win.scanRulesOpen;onClicked:backend.showStartupDiagnostics()
-                        }
-                    }
-                    Loader {
-                        id:appearanceLoader;objectName:"appearancePageLoader"
-                        Layout.fillWidth:true;Layout.fillHeight:true
-                        property bool visited:false
-                        active:visited;visible:!win.scanRulesOpen;source:"ui/AppearancePage.qml"
-                        Component.onCompleted:if(backend.page===3)visited=true
-                        Connections {target:backend;function onChanged(){if(backend.page===3)appearanceLoader.visited=true}}
-                    }
-                    Loader {
-                        Layout.fillWidth:true;Layout.fillHeight:true
-                        visible:win.scanRulesOpen;active:win.scanRulesOpen;source:"ui/ScanExclusionsPage.qml"
                     }
                 }
                 Loader {
@@ -534,6 +532,10 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: backend.page === 5
                     sourceComponent: HistoryPage {}
+                    onLoaded:if(win.recoveryRequested){
+                        win.recoveryRequested=false
+                        item.switchView(true)
+                    }
                 }
                 Loader {anchors.fill:parent;active:backend.page===6;sourceComponent:RescuePage {}}
             }
@@ -742,7 +744,24 @@ ApplicationWindow {
     Connections {target:appearance;function onChanged(){if(!appearance.animationsEnabled){pageEnter.stop();content.opacity=1}}}
     Shortcut {sequences:[StandardKey.Find];onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
-    Shortcut {sequences:[StandardKey.Refresh];onActivated:backend.refresh()}
-    Shortcut {sequence:"Ctrl+,";onActivated:backend.navigate(3)}
+    Shortcut {
+        sequences:[StandardKey.Refresh]
+        onActivated:{
+            if(backend.page===3&&win.settingsSection==="scan")
+                backend.reloadExclusions()
+            else
+                backend.refresh()
+        }
+    }
+    Shortcut {
+        sequence:"Ctrl+,"
+        onActivated:{
+            win.openSettings("general")
+            Qt.callLater(function(){
+                if(backend.page===3&&settingsLoader.item)
+                    settingsLoader.item.focusCurrentCategory()
+            })
+        }
+    }
     Component.onCompleted:{var aw=Screen.width;var ah=Screen.height;minimumWidth=Math.min(1120,Math.max(300,aw-24));minimumHeight=Math.min(700,Math.max(300,ah-24));width=Math.max(minimumWidth,Math.min(width,aw-24));height=Math.max(minimumHeight,Math.min(height,ah-24));x=Screen.virtualX+(aw-width)/2;y=Screen.virtualY+(ah-height)/2}
 }

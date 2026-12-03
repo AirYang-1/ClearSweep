@@ -88,13 +88,17 @@ class AppearanceTests(unittest.TestCase):
         incoming.write_text(' '*65537,encoding='utf-8')
         self.assertFalse(self.settings.importFile(str(incoming)))
 
-    def test_reset_preserves_window_position(self):
+    def test_reset_preserves_window_position_and_general_settings(self):
         geometry=dict(x=20,y=30,width=1200,height=800)
         self.settings._values['windowGeometry']=geometry
+        self.settings.setOption("language","zh-TW")
+        self.settings.setOption("compactRows",True)
         self.settings.selectTheme('rose');self.settings.reset()
         self.assertEqual(self.settings.themeId,'smoke')
         self.assertEqual(self.settings.windowOpacity,1)
         self.assertEqual(self.settings._values['windowGeometry'],geometry)
+        self.assertEqual(self.settings.language,"zh-TW")
+        self.assertTrue(self.settings.compactRows)
 
     def test_save_error_keeps_settings_for_retry(self):
         occupied=self.root/'not-a-folder';occupied.write_text('data')

@@ -359,11 +359,11 @@ class FilterTests(unittest.TestCase):
             self.backend.picker.accept(str(path))
             self.assertTrue(path.read_bytes().startswith(b'\xef\xbb\xbf'))
 
-    def test_appearance_page_does_not_start_inventory_jobs(self):
+    def test_settings_page_does_not_start_inventory_jobs(self):
         with patch.object(self.backend,'_submit') as submit:
             self.backend.navigate(3);self.backend.refresh()
             submit.assert_not_called()
-        self.assertIn('外观设置',self.backend.status)
+        self.assertIn('设置',self.backend.status)
 
     def test_sidebar_counts_keep_category_ids_and_store_unknown(self):
         counts={item['category']:item['count'] for item in self.backend.categoryItems}

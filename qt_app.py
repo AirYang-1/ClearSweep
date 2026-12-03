@@ -319,6 +319,10 @@ class Backend(QObject):
     @Property(str, constant=True)
     def appVersion(self): return VERSION
 
+    @Property(str, constant=True)
+    def settingsDataDirectory(self):
+        return str(self._journal.root.parent)
+
     def __init__(self):
         super().__init__()
         self._updates = Updates(self)
@@ -756,7 +760,7 @@ class Backend(QObject):
                 return self._cache_interruption
             return "空间分析 · 按文件大小统计"
         if self._page == 3:
-            return '外观设置 · 即时预览，自动保存'
+            return '设置 · 即时生效，自动保存'
         if self._page == 1:
             if self._maintenance_view:
                 return self._maintenance_message or "专项扫描 · 选择扫描范围"
@@ -1678,6 +1682,14 @@ class Backend(QObject):
     @Slot()
     def openRecycleBin(self):
         self._open_recovery_location("shell:RecycleBinFolder")
+
+    @Slot()
+    def openSettingsDataDirectory(self):
+        root = self._journal.root.parent
+        if root.is_dir():
+            self._open_recovery_location(str(root))
+        else:
+            self.information.emit("用户数据目录", "当前用户的数据目录尚未生成。")
 
     @Slot()
     def openRegistryBackups(self):

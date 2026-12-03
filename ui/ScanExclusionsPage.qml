@@ -7,7 +7,16 @@ ColumnLayout {
     objectName: "scanExclusionsPage"
     property bool registryMode: false
     spacing: 12
-    Component.onCompleted: backend.reloadExclusions()
+    property bool initialLoadPending: true
+    Component.onCompleted: loadWhenIdle()
+    Connections { target: backend; function onChanged() { page.loadWhenIdle() } }
+
+    function loadWhenIdle() {
+        if (initialLoadPending && !backend.busy) {
+            initialLoadPending = false
+            backend.reloadExclusions()
+        }
+    }
 
     function addRule() {
         if (!backend.busy && input.text.trim())

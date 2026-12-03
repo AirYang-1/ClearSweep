@@ -119,7 +119,7 @@ def main():
     assert backend.page == 0
     assert len(drag_requests) == 3, 'A toolbar control also started a window drag'
 
-    lazy_settings=find('appearancePageLoader')
+    lazy_settings=find('settingsPageLoader')
     assert not lazy_settings.property('active') and lazy_settings.property('item') is None,'Settings loaded before first visit'
     for name,page in (('residualPageLoader',1),('startupPageLoader',2)):
         loader=find(name)
@@ -332,7 +332,41 @@ def main():
     backend.showMaintenance(False)
 
     click('navPage3')
-    assert backend.page==3
+    assert backend.page==3 and window.property('settingsSection')=='general'
+    click('languageTraditional')
+    assert appearance.language=='zh-TW'
+    click('languageSimplified')
+    assert appearance.language=='zh-CN'
+    click('compactRowsSwitch')
+    assert appearance.compactRows
+    appearance.save()
+    assert Appearance(preferences).compactRows
+    click('compactRowsSwitch')
+    assert not appearance.compactRows
+    assert window.grabWindow().save(str(output/'settings-general.png'))
+    click('settingsCategory-data')
+    data_directory=backend._journal.root.parent
+    data_directory.mkdir(parents=True,exist_ok=True)
+    with patch.object(backend,'_open_recovery_location') as open_location:
+        click('settingsOpenData')
+        open_location.assert_called_once_with(str(data_directory))
+    with patch.object(backend._journal,'list_entries',return_value=([],0)):
+        click('settingsRecoveryAction')
+        assert backend.page==5 and find('operationHistoryPage').property('recovery')
+        click('historyBackAction')
+    QTest.keyClick(window,Qt.Key_Comma,Qt.ControlModifier);QTest.qWait(120)
+    assert backend.page==3 and window.property('settingsSection')=='general'
+    assert find('settingsCategory-general').hasActiveFocus()
+    QTest.keyClick(window,Qt.Key_Down);QTest.qWait(90)
+    assert window.property('settingsSection')=='appearance'
+    assert find('settingsCategory-appearance').hasActiveFocus()
+    click('settingsCategory-integration')
+    assert find('settingsSectionTitle').property('text')=='系统集成'
+    click('appVersionLabel')
+    assert window.property('settingsSection')=='about'
+    click('settingsVerifyAction')
+    assert backend.picker.active and backend.picker.extension=='.exe'
+    backend.picker.cancel();QTest.qWait(100)
     backend._startup_timings={"firstFrame":PYTHON_STARTED+1.25,"inventoryReady":PYTHON_STARTED+1.75}
     click('startupDiagnosticsAction')
     dialog=window.findChild(QObject,'informationDialog')
@@ -343,7 +377,7 @@ def main():
     assert window.grabWindow().save(str(output/'startup-diagnostics.png'))
     click('informationClose')
     window.setWidth(1120);window.setHeight(700);QTest.qWait(150)
-    click('scanRulesAction')
+    click('settingsCategory-scan')
     assert operations.pop()==('exclusions',{})
     backend._completed('exclusions', dict(version=1,paths=[r'C:\Example\Keep'],keys=[]),'')
     click('chooseExcludedDirectory')
@@ -365,7 +399,9 @@ def main():
     click('confirmCancel')
     assert len(backend.exclusionRows)==2 and not operations
     assert window.grabWindow().save(str(output/'scan-exclusions.png'))
-    click('scanRulesAction')
+    QTest.keyClick(window,Qt.Key_F5);QTest.qWait(80)
+    assert operations.pop()==('exclusions',{})
+    click('settingsCategory-appearance')
     window.setWidth(1380);window.setHeight(860);QTest.qWait(150)
     for theme in THEMES:
         click('theme-'+theme['id'])
@@ -399,7 +435,7 @@ def main():
         assert find('appearanceSaveStatus').property('text').startswith(expected)
         assert [item.objectName() for item in visual_items(window.contentItem())
                 if item.isVisible() and str(item.property('text') or '').startswith(expected)]==['appearanceSaveStatus']
-    assert_appearance_feedback('外观已保存')
+    assert_appearance_feedback('设置已保存')
     assert window.grabWindow().save(str(output/'appearance-saved.png'))
     with tempfile.TemporaryDirectory(dir=root/'fixtures') as folder:
         assert appearance.exportFile(str(Path(folder)/'theme.json'))
@@ -574,6 +610,10 @@ def main():
     assert update_button.property('text')=='下载更新'
     with patch('updates.QDesktopServices.openUrl',return_value=True) as open_release:
         click('updateAction')
+        assert open_release.call_args.args[0].toString().endswith('/releases/tag/v99.0.0')
+        open_release.reset_mock()
+        click('appVersionLabel')
+        click('settingsUpdateAction')
         assert open_release.call_args.args[0].toString().endswith('/releases/tag/v99.0.0')
         open_release.reset_mock()
         discover('v99.0.1')

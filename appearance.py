@@ -177,8 +177,8 @@ class Appearance(QObject):
 
     @Slot()
     def reset(self):
-        geometry=self._values['windowGeometry'];maximized=self._values['maximized']
-        self._values = dict(self._defaults,windowGeometry=geometry,maximized=maximized)
+        preserved = {key: self._values[key] for key in ("windowGeometry", "maximized", "language", "compactRows")}
+        self._values = dict(self._defaults, **preserved)
         self._schedule()
         self.backdropChanged.emit()
 
@@ -271,7 +271,7 @@ class Appearance(QObject):
 
     def _schedule(self):
         self._dirty = True
-        self._message = '正在保存外观…'
+        self._message = '正在保存设置…'
         self.changed.emit()
         self._timer.start()
 
@@ -286,7 +286,7 @@ class Appearance(QObject):
             data = json.dumps(self._values, ensure_ascii=False, indent=2).encode('utf-8')
             if target.write(data) != len(data) or not target.commit(): raise OSError(target.errorString())
             self._dirty = False
-            self._message = '外观已保存'
+            self._message = '设置已保存'
         except OSError as error:
             self._message = '保存失败：' + str(error)
         self.changed.emit()
