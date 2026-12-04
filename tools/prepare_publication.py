@@ -32,7 +32,7 @@ PUBLIC_FILES = (
     "verify_package.py", "benchmark_startup.py", "tools/prepare_publication.py",
     "tools/publish_github.py", "fixtures/FakeUninstaller.cs", "fixtures/InstalledFixture.cs",
     "fixtures/InventoryVerification.cs", "fixtures/RecycleVerification.cs",
-    "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/ControlContour.qml",
+    "ui/AppearancePage.qml", "ui/CacheReviewPage.qml", "ui/ColorWheel.qml", "ui/ControlContour.qml",
     "ui/DarkTip.qml", "ui/FeatureSearch.qml", "ui/FeedbackPulse.qml", "ui/FilePickerDialog.qml",
     "ui/GlassButton.qml", "ui/GlassCheckBox.qml", "ui/GlassDialog.qml", "ui/GlassMenuItem.qml",
     "ui/GlassOverlay.qml", "ui/GlassPanel.qml", "ui/GlassPopup.qml", "ui/GlassSlider.qml",

@@ -605,10 +605,10 @@ def main():
     click('accentColorSwatch')
     picker=window.findChild(QObject,'accentColorPicker')
     assert picker.property('visible')
-    hue=find('hueSlider')
-    huepoint=hue.mapToScene(QPointF(hue.width()*.35,hue.height()/2)).toPoint()
-    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,huepoint);QTest.qWait(60)
-    assert appearance.accentColor!='#B66BFF'
+    wheel=find('colorWheel')
+    point=wheel.mapToScene(QPointF(wheel.width()*.35,wheel.height()*.71)).toPoint()
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point);QTest.qWait(60)
+    assert appearance.accentColor!='#B66BFF' and appearance.primaryColor=='#B66BFF'
     window.grabWindow().save(str(output/'color-picker.png'))
     QMetaObject.invokeMethod(picker,'close');QTest.qWait(245)
 

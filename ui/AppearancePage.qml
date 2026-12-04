@@ -84,20 +84,44 @@ ScrollView {
         }
     }
 
+    component HexColorField: TextField {
+        id: hex
+        property string colorValue
+        property bool invalid: false
+        signal colorSubmitted(string value)
+        text: colorValue
+        implicitHeight: 34
+        maximumLength: 9
+        color: appearance.palette.text
+        font.pixelSize: Math.round(13 * appearance.fontScale)
+        selectByMouse: true
+        onColorValueChanged: {
+            text = colorValue
+            invalid = false
+        }
+        onTextEdited: invalid = false
+        onEditingFinished: {
+            const candidate = text.trim()
+            if (candidate !== colorValue)
+                colorSubmitted(candidate)
+            text = colorValue
+        }
+        background: Rectangle {
+            radius: 7
+            color: appearance.palette.background
+            border.color: hex.invalid ? appearance.palette.warning
+                         : hex.activeFocus ? appearance.palette.focus : appearance.palette.line
+        }
+    }
+
     component ColorSetting: ColumnLayout {
         id: setting
         property bool primary: false
-        property bool invalid: false
         readonly property string label: primary ? "主题主色" : "光效颜色"
         readonly property string prefix: primary ? "primaryColor" : "accentColor"
         readonly property string value: primary ? appearance.primaryColor : appearance.accentColor
         Layout.fillWidth: true
         spacing: 4
-        onValueChanged: {
-            if (field)
-                field.text = value
-            invalid = false
-        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -129,26 +153,13 @@ ScrollView {
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 DarkTip { visible: swatch.hovered; text: swatch.Accessible.name }
             }
-            TextField {
+            HexColorField {
                 id: field
                 objectName: setting.prefix + "Input"
-                text: setting.value
+                colorValue: setting.value
                 Layout.preferredWidth: 89
-                implicitHeight: 34
-                maximumLength: 7
-                color: appearance.palette.text
-                font.pixelSize: Math.round(13*appearance.fontScale)
-                selectByMouse: true
                 Accessible.name: appearance.localized(setting.label + "十六进制色值", appearance.language)
-                background: Rectangle {
-                    radius: 7
-                    color: appearance.palette.background
-                    border.color: field.activeFocus ? appearance.palette.focus : appearance.palette.line
-                }
-                onEditingFinished: {
-                    setting.invalid = !page.applyColor(setting.primary, text)
-                    text = setting.value
-                }
+                onColorSubmitted: value => field.invalid = !page.applyColor(setting.primary, value)
             }
             GlassButton {
                 objectName: setting.primary ? "resetPrimaryColor" : ""
@@ -161,7 +172,7 @@ ScrollView {
             }
         }
         ControlLabel {
-            visible: setting.invalid
+            visible: field.invalid
             text: appearance.localized("请输入 #RRGGBB 格式", appearance.language)
             color: appearance.palette.warning
         }
@@ -435,52 +446,173 @@ ScrollView {
         Item { implicitHeight: 8 }
     }
     GlassPopup {
-        id:colorPicker;objectName:"accentColorPicker"
-        parent:Overlay.overlay;anchors.centerIn:parent;width:300;height:367;padding:20
-        property real hue:.76;property real saturation:.58;property real brightness:.95
-        property bool primary:false
-        readonly property string value:primary?appearance.primaryColor:appearance.accentColor
-        function syncSliders(hex) {
+        id: colorPicker
+        objectName: "accentColorPicker"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: parent ? Math.min(326, parent.width - 24) : 326
+        padding: 16
+        focus: true
+        modal: true
+        dim: false
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: GlassOverlay { radius: 16 }
+
+        property real hue: .76
+        property real saturation: .58
+        property real brightness: .95
+        property bool primary: false
+        readonly property string label: primary ? "主题主色" : "光效颜色"
+        readonly property string value: primary ? appearance.primaryColor : appearance.accentColor
+        readonly property real wheelSize: Math.min(216, availableWidth,
+                                                   parent ? Math.max(88, parent.height - 216) : 216)
+
+        function syncColor(hex) {
             const color = Qt.color(hex)
             hue = color.hsvHue < 0 ? .76 : color.hsvHue
             saturation = color.hsvSaturation
             brightness = color.hsvValue
         }
+
         function openFor(themeColor) {
             primary = themeColor
-            syncSliders(value)
+            syncColor(value)
+            pickerHex.invalid = false
             open()
         }
-        function updateColor() { page.applyColor(primary, Qt.hsva(hue,saturation,brightness,1).toString()) }
-        closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
-        background:GlassOverlay {radius:16}
-        contentItem:ColumnLayout {
-            spacing:10
-            Text {text:appearance.localized(colorPicker.primary?"主题主色":"光效颜色", appearance.language);color:appearance.palette.text;font.pixelSize:Math.round(17 * appearance.fontScale);font.weight:Font.DemiBold}
+
+        function choose(hue, saturation, brightness) {
+            colorPicker.hue = hue
+            colorPicker.saturation = saturation
+            colorPicker.brightness = brightness
+            page.applyColor(primary, Qt.hsva(hue, saturation, brightness, 1).toString())
+        }
+
+        function selectHex(hex) {
+            if (!page.applyColor(primary, hex))
+                return false
+            syncColor(value)
+            return true
+        }
+
+        onOpened: colorWheel.forceActiveFocus(Qt.PopupFocusReason)
+
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                text: appearance.localized(colorPicker.label, appearance.language)
+                color: appearance.palette.text
+                font.pixelSize: Math.round(17 * appearance.fontScale)
+                font.weight: Font.DemiBold
+            }
+            ColorWheel {
+                id: colorWheel
+                objectName: "colorWheel"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: colorPicker.wheelSize
+                Layout.preferredHeight: colorPicker.wheelSize
+                hue: colorPicker.hue
+                saturation: colorPicker.saturation
+                brightness: colorPicker.brightness
+                onColorMoved: (hue, saturation) => colorPicker.choose(hue, saturation, colorPicker.brightness)
+            }
             RowLayout {
-                Layout.fillWidth:true;spacing:6
-                Repeater {
-                    model:appearance.themes
-                    delegate:AbstractButton {
-                        required property var modelData
-                        Layout.fillWidth:true;implicitHeight:25
-                        focusPolicy:Qt.StrongFocus
-                        Accessible.name:appearance.localized(modelData.name, appearance.language)
-                        background:Rectangle {radius:6;color:parent.modelData.accent;border.color:parent.visualFocus?appearance.palette.focus:appearance.palette.line}
-                        onClicked: {
-                            page.applyColor(colorPicker.primary, modelData.accent)
-                            colorPicker.syncSliders(modelData.accent)
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: appearance.localized("亮度", appearance.language)
+                    color: appearance.palette.muted
+                    font.pixelSize: Math.round(12 * appearance.fontScale)
+                }
+                GlassSlider {
+                    id: brightnessSlider
+                    objectName: "colorBrightnessSlider"
+                    Layout.fillWidth: true
+                    value: colorPicker.brightness
+                    stepSize: 1 / 255
+                    Accessible.name: appearance.localized("颜色亮度", appearance.language)
+                    onMoved: colorPicker.choose(colorPicker.hue, colorPicker.saturation, value)
+                    background: Rectangle {
+                        x: brightnessSlider.leftPadding + brightnessSlider.handle.width / 2
+                        y: brightnessSlider.topPadding + (brightnessSlider.availableHeight - height) / 2
+                        width: Math.max(0, brightnessSlider.availableWidth - brightnessSlider.handle.width)
+                        height: 8
+                        radius: height / 2
+                        border.color: Qt.alpha(appearance.palette.overlay, .25)
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: "#000000" }
+                            GradientStop { position: 1; color: Qt.hsva(colorPicker.hue, colorPicker.saturation, 1, 1) }
                         }
                     }
                 }
+                Text {
+                    Layout.preferredWidth: 40
+                    horizontalAlignment: Text.AlignRight
+                    text: Math.round(colorPicker.brightness * 100) + "%"
+                    color: appearance.palette.text
+                    font.pixelSize: Math.round(12 * appearance.fontScale)
+                }
             }
-            Text {text:appearance.localized("色相", appearance.language);color:appearance.palette.muted;font.pixelSize:Math.round(12 * appearance.fontScale)}
-            GlassSlider {objectName:"hueSlider";Layout.fillWidth:true;value:colorPicker.hue;onMoved:{colorPicker.hue=value;colorPicker.updateColor()}}
-            Text {text:appearance.localized("饱和度", appearance.language);color:appearance.palette.muted;font.pixelSize:Math.round(12 * appearance.fontScale)}
-            GlassSlider {Layout.fillWidth:true;value:colorPicker.saturation;onMoved:{colorPicker.saturation=value;colorPicker.updateColor()}}
-            Text {text:appearance.localized("亮度", appearance.language);color:appearance.palette.muted;font.pixelSize:Math.round(12 * appearance.fontScale)}
-            GlassSlider {Layout.fillWidth:true;value:colorPicker.brightness;onMoved:{colorPicker.brightness=value;colorPicker.updateColor()}}
-            RowLayout {Layout.fillWidth:true;Rectangle {width:27;height:27;radius:9;color:colorPicker.value;border.color:Qt.alpha(appearance.palette.overlay, 0.400)} Text {text:colorPicker.value;color:appearance.palette.text;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.fillWidth:true} GlassButton {text:appearance.localized("完成", appearance.language);onClicked:colorPicker.close()}}
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: appearance.themes
+                    delegate: AbstractButton {
+                        id: preset
+                        required property var modelData
+                        readonly property bool selected: colorPicker.value === modelData.accent
+                        objectName: "colorPreset-" + modelData.id
+                        Layout.fillWidth: true
+                        implicitHeight: 22
+                        focusPolicy: Qt.StrongFocus
+                        hoverEnabled: true
+                        Accessible.name: appearance.localized(modelData.name, appearance.language)
+                        onClicked: colorPicker.selectHex(modelData.accent)
+                        background: Rectangle {
+                            radius: 5
+                            color: preset.modelData.accent
+                            border.color: preset.visualFocus ? appearance.palette.focus
+                                          : preset.selected || preset.hovered ? "#FFFFFF" : appearance.palette.line
+                            border.width: preset.selected || preset.visualFocus ? 2 : 1
+                        }
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                spacing: 8
+                Rectangle {
+                    Layout.preferredWidth: 34
+                    Layout.preferredHeight: 34
+                    radius: 7
+                    color: colorPicker.value
+                    border.color: Qt.alpha(appearance.palette.overlay, .4)
+                }
+                HexColorField {
+                    id: pickerHex
+                    objectName: "colorPickerHex"
+                    colorValue: colorPicker.value
+                    Layout.preferredWidth: 102
+                    Accessible.name: appearance.localized(colorPicker.label + "十六进制色值", appearance.language)
+                    onColorSubmitted: value => pickerHex.invalid = !colorPicker.selectHex(value)
+                }
+                Item { Layout.fillWidth: true }
+                GlassButton {
+                    objectName: "colorPickerDone"
+                    text: "完成"
+                    implicitHeight: 34
+                    onClicked: colorPicker.close()
+                }
+            }
+            ControlLabel {
+                visible: pickerHex.invalid
+                text: appearance.localized("请输入 #RRGGBB 格式", appearance.language)
+                color: appearance.palette.warning
+            }
         }
     }
 }

@@ -60,6 +60,13 @@ def main():
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
         QTest.qWait(55)
 
+    def enter_hex(field, value):
+        click(field)
+        QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+        for character in value:
+            QTest.keyClick(window, Qt.Key(ord(character)))
+        QTest.keyClick(window, Qt.Key_Return)
+
     def check_switch(row_name, switch_name, key):
         row, toggle = find(row_name), find(switch_name)
         copy = find(row_name + "Copy")
@@ -79,11 +86,7 @@ def main():
         reset = find("resetPrimaryColor")
         assert not reset.isEnabled()
         reveal(field)
-        click(field)
-        QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
-        for character in "#E48761":
-            QTest.keyClick(window, Qt.Key(ord(character)))
-        QTest.keyClick(window, Qt.Key_Return)
+        enter_hex(field, "#E48761")
         assert settings.primaryColor == "#E48761", field.property("text")
         assert reset.isEnabled()
         assert settings.accentColor == "#B66BFF"
@@ -93,17 +96,64 @@ def main():
         assert find("navPage3Icon").property("ink") == QColor("#E48761")
         assert window.grabWindow().save(str(output / f"theme-primary-{width}.png"))
 
+        click(find("primaryColorSwatch"))
+        picker = window.findChild(QObject, "accentColorPicker")
+        assert picker.property("visible") and picker.property("primary")
+        wheel = find("colorWheel")
+        assert wheel.hasActiveFocus(), "The color wheel should receive keyboard focus when opened"
+        picker_hex = find("colorPickerHex")
+        assert picker_hex.property("text") == "#E48761"
+        radius = wheel.property("radius")
+
+        def wheel_point(horizontal, vertical):
+            return wheel.mapToScene(QPointF(wheel.width() / 2 + radius * horizontal,
+                                          wheel.height() / 2 + radius * vertical)).toPoint()
+
+        point = wheel_point(-.40, .55)
+        sample = window.grabWindow()
+        scale = sample.devicePixelRatio()
+        shade = sample.pixelColor(round(point.x() * scale), round(point.y() * scale))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+        picked = QColor(settings.primaryColor)
+        assert max(abs(a - b) for a, b in zip(shade.getRgb()[:3], picked.getRgb()[:3])) <= 8, (shade.name(), picked.name())
+        assert picker_hex.property("text") == settings.primaryColor
+        assert settings.accentColor == "#52B3EC"
+        assert window.grabWindow().save(str(output / f"color-wheel-{width}.png"))
+
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+        edge = wheel_point(.82, -.82)
+        QTest.mouseMove(window, edge, 40)
+        assert settings.primaryColor != picked.name().upper(), "Dragging should update the color before release"
+        assert wheel.property("saturation") == 1, "Dragging beyond the circle should clamp at the rim"
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, edge)
+        previous = settings.primaryColor
+        QTest.keyClick(window, Qt.Key_Right)
+        assert settings.primaryColor != previous
+
+        slider = find("colorBrightnessSlider")
+        for x, level in ((1, 0), (slider.width() - 1, 1)):
+            at = slider.mapToScene(QPointF(x, slider.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, at)
+            assert picker.property("brightness") == level
+            assert QColor(settings.primaryColor).value() == 255 * level
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, wheel_point(0, 0))
+        assert settings.primaryColor == "#FFFFFF"
+        enter_hex(picker_hex, "#102A4D")
+        assert settings.primaryColor == "#102A4D"
+        enter_hex(picker_hex, "#11223344")
+        assert picker_hex.property("invalid") and settings.primaryColor == "#102A4D"
+        click(find("colorPreset-jade"))
+        assert settings.primaryColor == "#6BDCC0" and not picker_hex.property("invalid")
+        assert settings.accentColor == "#52B3EC"
+        settings.save()
+        restored = Appearance(settings.path)
+        assert (restored.primaryColor, restored.accentColor) == ("#6BDCC0", "#52B3EC")
         if width == 1280:
-            click(find("primaryColorSwatch"))
-            picker = window.findChild(QObject, "accentColorPicker")
-            assert picker.property("visible") and picker.property("primary")
-            hue = find("hueSlider")
-            point = hue.mapToScene(QPointF(hue.width() * .45, hue.height() / 2)).toPoint()
-            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
-            assert settings.primaryColor != "#E48761" and settings.accentColor == "#52B3EC"
+            click(find("colorPickerDone"))
+        else:
             QTest.keyClick(window, Qt.Key_Escape)
             QTest.qWait(100)
-            assert not picker.property("visible")
+        assert not picker.property("visible")
 
         click(reset)
         assert settings.primaryColor == "#B66BFF" and settings.accentColor == "#52B3EC"
@@ -205,7 +255,7 @@ def main():
     settings.save()
     window.close()
     report = {"devicePixelRatio": app.primaryScreen().devicePixelRatio(), "windows": reports,
-              "primaryColorVerified": True}
+              "primaryColorVerified": True, "colorWheelVerified": True}
     (output / "results.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 
