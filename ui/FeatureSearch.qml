@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Dialog {
+GlassDialog {
     id: finder
     objectName: "featureSearchDialog"
     signal routeSelected(var route)
@@ -61,11 +61,6 @@ Dialog {
         routeSelected(route)
     }
 
-    background: Rectangle {
-        color: appearance.palette.panel
-        border.color: Qt.alpha(appearance.accentColor, .48)
-        radius: 17
-    }
     Overlay.modal: Rectangle { color: "#99060609" }
 
     contentItem: ColumnLayout {
@@ -91,8 +86,8 @@ Dialog {
             Keys.onUpPressed: if (resultList.currentIndex > 0) resultList.decrementCurrentIndex()
             background: Rectangle {
                 radius: 9
-                color: "#14FFFFFF"
-                border.color: searchField.activeFocus ? appearance.accentColor : "#35FFFFFF"
+                color: Qt.alpha(appearance.palette.overlay, 0.078)
+                border.color: searchField.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.208)
             }
         }
         ListView {
@@ -113,9 +108,15 @@ Dialog {
                 height: labelLayout.implicitHeight + 14
                 highlighted: ListView.isCurrentItem
                 Accessible.name: modelData.title + " · " + modelData.area
-                background: Rectangle {
-                    radius: 8
-                    color: resultButton.highlighted || resultButton.hovered ? Qt.alpha(appearance.accentColor, .16) : "transparent"
+                leftPadding: 18
+                background: Item {
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.leftMargin: 9
+                        radius: 8
+                        color: !resultButton.highlighted && resultButton.hovered ? Qt.alpha(appearance.palette.overlay,.07) : "transparent"
+                    }
+                    SelectionRow { anchors.fill: parent; cornerRadius: 8; visible: resultButton.highlighted }
                 }
                 contentItem: ColumnLayout {
                     id: labelLayout

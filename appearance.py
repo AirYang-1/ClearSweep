@@ -14,6 +14,42 @@ from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegi
 
 from app_meta import THEMES
 
+THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
+
+
+def _hex_color(value):
+    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value.upper()
+    return None
+
+
+def _luminance(color):
+    channels = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055)**2.4 for c in channels]
+    return sum(channel * weight for channel, weight in zip(linear, (.2126, .7152, .0722)))
+
+
+@lru_cache(maxsize=128)
+def _legible_accent(accent, background, text):
+    base = _luminance(background) + .05
+    color = _luminance(accent) + .05
+    if max(base, color) / min(base, color) >= 4.5:
+        return accent
+    source = [int(accent[i:i+2], 16) for i in (1, 3, 5)]
+    target = [int(text[i:i+2], 16) for i in (1, 3, 5)]
+    # Find the smallest tint toward the theme text that keeps small controls visible.
+    lower, upper = 0.0, 1.0
+    result = text
+    for _ in range(8):
+        amount = (lower + upper) / 2
+        mixed = "#" + "".join(f"{round(a + (b - a) * amount):02X}" for a, b in zip(source, target))
+        color = _luminance(mixed) + .05
+        if max(base, color) / min(base, color) >= 4.5:
+            upper, result = amount, mixed
+        else:
+            lower = amount
+    return result
+
 
 @lru_cache(maxsize=1024)
 def traditional(text):
@@ -61,9 +97,13 @@ class Appearance(QObject):
         super().__init__()
         self._file_picker = picker
         self.path = Path(path) if path else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ClearSweep' / 'appearance.json'
-        self._defaults = dict(themeId='smoke', accentColor='#B66BFF', windowOpacity=1.0, glassOpacity=0.91,
-                              glowStrength=0.7, animationsEnabled=True, backdropEnabled=True, compactRows=False,
+        self._defaults = dict(themeId='smoke', accentColor='#B66BFF', primaryColors={},
+                              windowOpacity=1.0, glassOpacity=0.91,
+                              glowStrength=0.7, glowEnabled=True, animationsEnabled=system_animations(),
+                              motionStrength=1.0, backdropEnabled=True, compactRows=False,
+                              pressLightSpeed=1.0, dotGridStrength=1.2,
                               windowGeometry={}, maximized=False, fontScale=1.0,
+                              buttonShape="rounded", buttonCornerStrength=0.42,
                               wallpaper="", wallpaperMode=0, wallpaperStrength=0.28, language="zh-CN")
         self._values = dict(self._defaults)
         self._dirty = False
@@ -73,6 +113,7 @@ class Appearance(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
         self._timer.timeout.connect(self.save)
+        raw = {}
         try:
             raw = json.loads(self.path.read_text(encoding='utf-8'))
             if not isinstance(raw, dict): raise ValueError('Invalid preferences')
@@ -83,15 +124,38 @@ class Appearance(QObject):
             pass
         except (OSError, ValueError, TypeError):
             self._message = '已使用默认外观；原设置文件未改动'
+        saved_accent = _hex_color(raw.get("accentColor")) if isinstance(raw, dict) else None
+        if saved_accent is None:
+            self._values["accentColor"] = self._theme()["accent"]
+        elif "primaryColors" not in raw:
+            # In the older format the glow color also acted as a theme accent.
+            self._values["primaryColors"] = self._primary_override(self.themeId, saved_accent)
 
     @staticmethod
     def _validate(key, value):
-        if key == 'themeId': return value if isinstance(value,str) and value in {t['id'] for t in THEMES} else None
-        if key == 'accentColor': return value.upper() if isinstance(value, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', value) else None
-        if key in ('fontScale','wallpaperStrength','windowOpacity', 'glassOpacity', 'glowStrength'):
+        if key == 'themeId': return value if isinstance(value, str) and value in THEME_BY_ID else None
+        if key == "buttonShape":
+            return value if value in ("square", "rounded", "bevel", "capsule") else None
+        if key == "accentColor":
+            return _hex_color(value)
+        if key == "primaryColors":
+            if not isinstance(value, dict):
+                return None
+            colors = {}
+            for identity, candidate in value.items():
+                color = _hex_color(candidate)
+                if identity not in THEME_BY_ID or color is None:
+                    return None
+                if color != THEME_BY_ID[identity]["accent"]:
+                    colors[identity] = color
+            return colors
+        if key in ('fontScale','wallpaperStrength','windowOpacity', 'glassOpacity', 'glowStrength',
+                   'motionStrength', 'buttonCornerStrength', 'pressLightSpeed', 'dotGridStrength'):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value): return None
             low, high = {'windowOpacity': (0.75, 1), 'glassOpacity': (0.65, 1), 'glowStrength': (0, 1),
-                         'fontScale': (0.9, 1.15), 'wallpaperStrength': (0.0, 0.55)}[key]
+                         'fontScale': (0.9, 1.15), 'wallpaperStrength': (0.0, 0.55),
+                         'motionStrength': (0, 1), 'buttonCornerStrength': (0, 1),
+                         'pressLightSpeed': (0.5, 2), 'dotGridStrength': (0, 1.5)}[key]
             return max(low, min(high, float(value)))
         if key == 'wallpaper':
             if value == "": return value
@@ -104,7 +168,7 @@ class Appearance(QObject):
             return value if type(value) is int and value in (0,1,2) else None
         if key == 'language':
             return value if value in ("zh-CN","zh-TW") else None
-        if key in ('animationsEnabled', 'backdropEnabled', 'compactRows', 'maximized'):
+        if key in ('animationsEnabled', 'glowEnabled', 'backdropEnabled', 'compactRows', 'maximized'):
             return value if isinstance(value, bool) else None
         if key == 'windowGeometry':
             if value == {}: return {}
@@ -116,15 +180,46 @@ class Appearance(QObject):
 
     @Property('QVariantList', constant=True)
     def themes(self): return THEMES
+
+    def _theme(self):
+        return THEME_BY_ID[self.themeId]
+
+    def _primary_override(self, identity, color):
+        colors = dict(self._values["primaryColors"])
+        if color == THEME_BY_ID[identity]["accent"]:
+            colors.pop(identity, None)
+        else:
+            colors[identity] = color
+        return colors
+
     @Property('QVariantMap', notify=changed)
     def palette(self):
-        theme = next(t for t in THEMES if t['id'] == self._values['themeId'])
+        theme = self._theme()
+        light = theme.get('light', False)
         return dict(background=theme['background'], sidebar=theme['sidebar'], panel=theme['panel'],
-                    text='#F1EDF5', muted='#AAA4B5', line='#36333E')
+                    text=theme.get('text', '#F1EDF5'), muted=theme.get('muted', '#AAA4B5'),
+                    line=theme.get('line', '#36333E'), focus=theme.get('focus', '#E1D7F3'),
+                    overlay='#275353' if light else '#FFFFFF',
+                    success='#226747' if light else '#71D9B0',
+                    warning='#814018' if light else '#F1BC8A', light=light)
     @Property(str, notify=changed)
     def themeId(self): return self._values['themeId']
     @Property(str, notify=changed)
     def accentColor(self): return self._values['accentColor']
+    @Property("QVariantMap", notify=changed)
+    def primaryColors(self): return dict(self._values["primaryColors"])
+    @Property(str, notify=changed)
+    def primaryColor(self): return self._values["primaryColors"].get(self.themeId, self._theme()["accent"])
+    @Property(bool, notify=changed)
+    def primaryCustomized(self): return self.themeId in self._values["primaryColors"]
+    @Property(str, notify=changed)
+    def primaryForeground(self):
+        theme = self._theme()
+        return (_legible_accent(self.primaryColor, theme["panel"], theme.get("text", "#F1EDF5"))
+                if self.primaryCustomized else theme["accent"])
+    @Property(str, notify=changed)
+    def primarySelectionText(self):
+        return "#000000" if _luminance(self.primaryColor) >= .17913 else "#FFFFFF"
     @Property(float, notify=changed)
     def windowOpacity(self): return self._values['windowOpacity']
     @Property(float, notify=changed)
@@ -132,7 +227,23 @@ class Appearance(QObject):
     @Property(float, notify=changed)
     def glowStrength(self): return self._values['glowStrength']
     @Property(bool, notify=changed)
+    def glowEnabled(self): return self._values['glowEnabled']
+    @Property(float, notify=changed)
+    def glowLevel(self): return self.glowStrength if self.glowEnabled else 0.0
+    @Property(bool, notify=changed)
     def animationsEnabled(self): return self._values['animationsEnabled']
+    @Property(float, notify=changed)
+    def motionStrength(self): return self._values['motionStrength']
+    @Property(float, notify=changed)
+    def motionScale(self): return self.motionStrength if self.animationsEnabled else 0.0
+    @Property(float, notify=changed)
+    def pressLightSpeed(self): return self._values["pressLightSpeed"]
+    @Property(float, notify=changed)
+    def dotGridStrength(self): return self._values["dotGridStrength"]
+    @Property(str, notify=changed)
+    def buttonShape(self): return self._values["buttonShape"]
+    @Property(float, notify=changed)
+    def buttonCornerStrength(self): return self._values["buttonCornerStrength"]
     @Property(bool, notify=changed)
     def backdropEnabled(self): return self._values['backdropEnabled']
     @Property(bool, notify=changed)
@@ -170,10 +281,21 @@ class Appearance(QObject):
 
     @Slot(str)
     def selectTheme(self, identity):
-        theme = next((t for t in THEMES if t['id'] == identity), None)
+        theme = THEME_BY_ID.get(identity)
         if not theme: return
         self._values.update(themeId=identity, accentColor=theme['accent'])
         self._schedule()
+
+    @Slot(str, result=bool)
+    def setPrimaryColor(self, value):
+        color = _hex_color(value)
+        if color is None:
+            return False
+        return self.setOption("primaryColors", self._primary_override(self.themeId, color))
+
+    @Slot()
+    def resetPrimaryColor(self):
+        self.setPrimaryColor(self._theme()["accent"])
 
     @Slot()
     def reset(self):
@@ -210,6 +332,11 @@ class Appearance(QObject):
                 if valid is None: raise ValueError('无效设置：'+key)
                 incoming[key]=valid
             if not incoming: raise ValueError('未找到可导入的外观设置')
+            identity = incoming.get("themeId", self.themeId)
+            if "accentColor" in incoming and "primaryColors" not in incoming:
+                incoming["primaryColors"] = self._primary_override(identity, incoming["accentColor"])
+            if "themeId" in incoming and "accentColor" not in incoming:
+                incoming["accentColor"] = THEME_BY_ID[identity]["accent"]
             self._values.update(incoming);self._schedule();self.backdropChanged.emit();return True
         except (OSError,ValueError,TypeError) as error:
             self._message='导入失败：'+str(error);self.changed.emit();return False

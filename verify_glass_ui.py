@@ -80,6 +80,52 @@ def main():
         click("appCategory")
         click("categoryTab"+str(category))
 
+    # Check real rendered hover frames, pointer tracking and label-only press feedback.
+    initial_motion = appearance.animationsEnabled
+    appearance.setOption("animationsEnabled", True)
+    action = find("uninstallAction")
+    action_icon = find("uninstallActionIcon")
+    action_rim = find("uninstallActionRim")
+    outside = action.mapToScene(QPointF(40, -24)).toPoint()
+    left = action.mapToScene(QPointF(22, action.height()/2)).toPoint()
+    right = action.mapToScene(QPointF(action.width()-22, action.height()/2)).toPoint()
+    QTest.mouseMove(window, outside)
+    QTest.qWait(190)
+    resting_frame = window.grabWindow()
+    icon_position = action_icon.mapToScene(QPointF(0,0))
+    QTest.mouseMove(window, left)
+    QTest.qWait(195)
+    assert action_rim.isVisible() and action_rim.property("level") > .8
+    action_light = (action_rim.property("level"), action_rim.property("halo"))
+    assert action_icon.scale() > 1.06 and action_icon.mapToScene(QPointF(0,0)).y() < icon_position.y()-1
+    left_angle = action_rim.property("degrees")
+    left_frame = window.grabWindow()
+    origin = action.mapToScene(QPointF(0,0))
+    ratio = left_frame.width() / window.width()
+    def sample(frame, x, y):
+        return frame.pixelColor(round((origin.x()+x)*ratio), round((origin.y()+y)*ratio)).rgb()
+    for x,y in ((-3,14),(action.width()+2,14),(action.width()/2,-3),(action.width()/2,action.height()+2)):
+        assert sample(resting_frame,x,y) != sample(left_frame,x,y), ("Missing outer halo", x, y)
+    QTest.mouseMove(window,right)
+    QTest.qWait(120)
+    assert abs(action_rim.property("degrees") - left_angle) > 90
+    right_frame = window.grabWindow()
+    for side, frame in (("left",left_frame),("right",right_frame)):
+        frame.copy(round((origin.x()-16)*ratio),round((origin.y()-16)*ratio),
+                   round((action.width()+32)*ratio),round((action.height()+32)*ratio)).save(str(output/f"hover-{side}.png"))
+    QTest.mousePress(window,Qt.LeftButton,Qt.NoModifier,right)
+    QTest.qWait(74)
+    assert action.property("pressFlash") > .10 and action.property("contentItem").scale() < .99
+    QTest.mouseRelease(window,Qt.LeftButton,Qt.NoModifier,outside)
+    assert not backend._pending
+    click("navPage0")
+    click_effect = find("navPage0ClickLight")
+    nav_rim = find("navPage0Rim")
+    assert click_effect.isVisible() and 0 < click_effect.property("rimPhase") < 1
+    assert all(abs(nav_rim.property(key)-strength) < .02 for key,strength in zip(("level","halo"),action_light))
+    assert window.grabWindow().save(str(output/"sidebar-click-light.png"))
+    appearance.setOption("animationsEnabled", initial_motion)
+
     # Press different parts of the persistent history workspace button.
     history_clicks = 0
     with patch.object(backend._journal, 'list_entries', return_value=([], 0)):
@@ -255,7 +301,21 @@ def main():
                           evidence="同一应用和卸载程序", risk="测试登记", registryBackup=item,
                           relatedRegistry=item is sibling) for item in (sibling, anchor)]
     backend._completed('cleanup', {"items": registrations, "registryAnchor": anchor}, "")
-    click("residualGroup注册表")
+    appearance.setOption("animationsEnabled", True)
+    rail = find("residualGroupTabsSelection")
+    tab = find("residualGroup注册表")
+    previous_x = rail.x()
+    target_x = tab.mapToItem(rail.parentItem(), QPointF(0,0)).x()
+    assert rail.isVisible() and target_x > previous_x
+    point = tab.mapToScene(QPointF(tab.width()/2,tab.height()/2)).toPoint()
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,point)
+    QTest.qWait(48)
+    assert previous_x < rail.x() < target_x, (previous_x,rail.x(),target_x)
+    QTest.qWait(245)
+    assert abs(rail.x()-target_x) < 1 and tab.property("selected")
+    marker = find("residualGroupTabsSelectionMarker")
+    assert marker.isVisible() and marker.x()+marker.width() < 0
+    appearance.setOption("animationsEnabled", initial_motion)
     assert not find("removeCleanupRegistryAction").isVisible(), "Related row exposes primary removal"
     click("backupRegistryGroupAction")
     assert dialog.property("visible") and all(row["path"] in dialog.property("message") for row in registrations)
@@ -265,6 +325,20 @@ def main():
     click("backupRegistryGroupAction");click("confirmAccept")
     action, payload=operations.pop()
     assert action=="backup-registry-group" and payload["registrations"]==[sibling,anchor]
+    appearance.setOption("animationsEnabled", True)
+    backend._completed("backup-registry-group",dict(message="备份成功 2 条，失败 0 条。",state="完成"),"")
+    QTest.qWait(220)
+    pulse = find("backupResultPulse")
+    assert pulse.isVisible() and .02 < pulse.property("rimPhase") < .99
+    assert .02 < pulse.property("dotPhase") < .99
+    assert window.grabWindow().save(str(output/"backup-result-sweep.png"))
+    QTest.qWait(140)
+    assert pulse.property("rimPhase") > .4
+    appearance.setOption("glowEnabled",False)
+    assert not pulse.isVisible()
+    appearance.setOption("glowEnabled",True)
+    appearance.setOption("animationsEnabled",initial_motion)
+    click("informationClose")
     assert inspect_buttons(window)
     window.grabWindow().save(str(output/'registry-group-review.png'))
     click('registryReferencesTab')
@@ -291,13 +365,11 @@ def main():
     click('maintenanceDetails')
     dialog=window.findChild(QObject,'informationDialog')
     assert dialog.property('visible') and '路径仍关联 Diodos' in dialog.property('message')
-    clipboard=QGuiApplication.clipboard()
-    previous_text=clipboard.text()
-    try:
+    with patch.object(QGuiApplication, 'clipboard') as clipboard:
         click('copyMaintenanceDetails')
-        assert 'HKEY_LOCAL_MACHINE' in clipboard.text()
-    finally:
-        clipboard.setText(previous_text)
+        assert find('copyMaintenanceDetails').property('text')=='已复制', 'Diagnostics button did not receive click'
+        copied = clipboard.return_value.setText.call_args.args[0]
+        assert 'HKEY_LOCAL_MACHINE' in copied
     assert window.grabWindow().save(str(output/'maintenance-diagnostics.png'))
     click('locateMaintenanceOwner')
     assert backend.page==0 and backend.selected['id']==diodos['id']
@@ -520,6 +592,16 @@ def main():
         assert frame.pixelColor(5,5).alpha()==0 and frame.pixelColor(5,frame.height()-6).alpha()==0
     click('theme-smoke')
     window.grabWindow().save(str(output/'appearance-settings.png'))
+
+    def reveal_appearance(name):
+        scroll = find('appearanceSettingsScroll').property('contentItem')
+        item = find(name)
+        center = item.mapToItem(scroll, QPointF(0,item.height()/2)).y()
+        limit = max(0, scroll.property('contentHeight')-scroll.height())
+        scroll.setProperty('contentY', max(0,min(limit,scroll.property('contentY')+center-scroll.height()/2)))
+        QTest.qWait(90)
+
+    reveal_appearance('accentColorSwatch')
     click('accentColorSwatch')
     picker=window.findChild(QObject,'accentColorPicker')
     assert picker.property('visible')
@@ -528,9 +610,10 @@ def main():
     QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,huepoint);QTest.qWait(60)
     assert appearance.accentColor!='#B66BFF'
     window.grabWindow().save(str(output/'color-picker.png'))
-    QMetaObject.invokeMethod(picker,'close');QTest.qWait(80)
+    QMetaObject.invokeMethod(picker,'close');QTest.qWait(245)
 
     # Real slider hit testing must change a persisted value, not merely its label.
+    reveal_appearance('windowOpacitySlider')
     slider=find('windowOpacitySlider')
     start=slider.mapToScene(QPointF(slider.width()*.95,slider.height()/2)).toPoint()
     end=slider.mapToScene(QPointF(slider.width()*.4,slider.height()/2)).toPoint()
@@ -555,6 +638,7 @@ def main():
             assert_appearance_feedback('保存失败')
 
     # Reset UI must restore a readable opacity even after a customized appearance.
+    reveal_appearance('restoreAppearance')
     click('restoreAppearance')
     assert appearance.themeId=='smoke' and appearance.windowOpacity==1
     assert appearance.glowStrength==.7

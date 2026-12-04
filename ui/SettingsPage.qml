@@ -117,6 +117,12 @@ Item {
             Layout.preferredWidth: Math.round(148 * appearance.fontScale)
             implicitHeight: categoryGrid.implicitHeight + 18
             radius: 14
+            SelectionRail {
+                objectName: "settingsSelectionRail"
+                markerOffset: -7
+                track: categoryGrid
+                selectedItem: categoryButtons.count ? categoryButtons.itemAt(page.categories.indexOf(page.currentCategory)) : null
+            }
             GridLayout {
                 id: categoryGrid
                 anchors.top: parent.top
@@ -124,24 +130,26 @@ Item {
                 anchors.right: parent.right
                 anchors.margins: 9
                 columns: page.compactNavigation ? (page.width < 405 ? 2 : 3) : 1
-                columnSpacing: 6
+                columnSpacing: 8
                 rowSpacing: 4
                 Repeater {
                     id: categoryButtons
                     model: page.categories
-                    delegate: AbstractButton {
+                    delegate: GlassButton {
                         id: categoryButton
                         required property int index
                         required property var modelData
-                        readonly property bool selected: modelData.key === page.section
+                        selected: modelData.key === page.section
                         objectName: "settingsCategory-" + modelData.key
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         Layout.minimumWidth: 0
                         implicitHeight: 42
-                        text: appearance.localized(modelData.title, appearance.language)
-                        padding: 10
-                        hoverEnabled: true
+                        text: modelData.title
+                        iconName: modelData.icon
+                        quiet: true
+                        selectionRail: true
+                        alignLeft: true
                         focusPolicy: Qt.StrongFocus
                         Accessible.role: Accessible.PageTab
                         Accessible.selected: selected
@@ -150,38 +158,7 @@ Item {
                         Keys.onDownPressed: page.selectRelative(index, page.compactNavigation ? categoryGrid.columns : 1)
                         Keys.onLeftPressed: page.selectRelative(index, -1)
                         Keys.onRightPressed: page.selectRelative(index, 1)
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-                        background: Rectangle {
-                            radius: 8
-                            color: categoryButton.selected ? Qt.alpha(appearance.accentColor, .13)
-                                                          : categoryButton.hovered ? "#14FFFFFF" : "transparent"
-                            border.color: categoryButton.visualFocus ? appearance.palette.text
-                                        : categoryButton.selected ? Qt.alpha(appearance.accentColor, .34) : "transparent"
-                            Rectangle {
-                                x: 1; y: 9; height: parent.height - 18; width: 2; radius: 1
-                                color: appearance.accentColor
-                                visible: categoryButton.selected
-                            }
-                        }
-                        contentItem: RowLayout {
-                            spacing: 7
-                            LineIcon {
-                                name: categoryButton.modelData.icon
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                ink: categoryButton.selected ? appearance.accentColor : appearance.palette.muted
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: categoryButton.text
-                                color: categoryButton.selected ? appearance.palette.text : appearance.palette.muted
-                                font.pixelSize: Math.round(13 * appearance.fontScale)
-                                font.weight: categoryButton.selected ? Font.DemiBold : Font.Normal
-                                elide: Text.ElideRight
-                            }
-                        }
-                        DarkTip { visible: categoryButton.hovered; text: categoryButton.text }
+                        DarkTip { visible: categoryButton.hovered; text: appearance.localized(categoryButton.text, appearance.language) }
                     }
                 }
             }
@@ -228,6 +205,13 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
+                transform: MotionOffset { id: settingsMotion }
+                property int sectionIndex: page.categories.indexOf(page.currentCategory)
+                property int previousIndex: sectionIndex
+                onSectionIndexChanged: {
+                    settingsMotion.play(sectionIndex >= previousIndex ? 1 : -1)
+                    previousIndex = sectionIndex
+                }
                 sourceComponent: ({
                     general: generalPage, appearance: appearancePage, scan: scanPage,
                     data: dataPage, integration: integrationPage, about: aboutPage
@@ -284,7 +268,7 @@ Item {
                             title: modelData.action
                             Layout.minimumHeight: 38
                             Rectangle {
-                                color: "#11FFFFFF"; border.color: appearance.palette.line; radius: 5
+                                color: Qt.alpha(appearance.palette.overlay, 0.067); border.color: appearance.palette.line; radius: 5
                                 implicitWidth: keyText.implicitWidth + 18; implicitHeight: 25
                                 Caption { id: keyText; anchors.centerIn: parent; text: modelData.key }
                             }

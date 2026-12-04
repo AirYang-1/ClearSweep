@@ -65,7 +65,7 @@ ColumnLayout {
                     selectByMouse: true
                     placeholderText: page.registryMode ? "粘贴 HKCU 或 HKLM 开头的完整登记路径" : "输入完整的本机文件或目录路径"
                     color: appearance.palette.text
-                    background: Rectangle { radius: 8; color: appearance.palette.background; border.color: input.activeFocus ? appearance.accentColor : "#33FFFFFF" }
+                    background: Rectangle { radius: 8; color: appearance.palette.background; border.color: input.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.200) }
                     onAccepted: page.addRule()
                 }
                 GlassButton {
@@ -122,7 +122,7 @@ ColumnLayout {
                 width: ListView.view.width
                 height: 62
                 radius: 9
-                color: hover.hovered ? "#14FFFFFF" : "#09FFFFFF"
+                color: hover.hovered ? Qt.alpha(appearance.palette.overlay, 0.078) : Qt.alpha(appearance.palette.overlay, 0.035)
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 10

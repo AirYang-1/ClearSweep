@@ -35,8 +35,8 @@ ColumnLayout {
             enabled: !backend.busy
             onAccepted: backend.locateRescuePath(text)
             background: Rectangle {
-                radius: 10; color: "#18FFFFFF"
-                border.color: pathField.activeFocus ? appearance.accentColor : "#34FFFFFF"
+                radius: 10; color: Qt.alpha(appearance.palette.overlay, 0.094)
+                border.color: pathField.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.204)
             }
         }
         GlassButton {
@@ -105,10 +105,11 @@ ColumnLayout {
                         objectName: "rescueMatchRow"
                         readonly property bool chosen: page.application.id === modelData.app.id
                         width: ListView.view.width; height: 63; radius: 10
-                        color: chosen ? Qt.alpha(appearance.accentColor, 0.18) : pointer.hovered ? "#18FFFFFF" : "transparent"
-                        border.color: chosen ? Qt.alpha(appearance.accentColor, 0.5) : "#24FFFFFF"
+                        color: !chosen && pointer.hovered ? Qt.alpha(appearance.palette.overlay,.094) : "transparent"
+                        border.color: chosen ? "transparent" : Qt.alpha(appearance.palette.overlay,.141)
+                        SelectionRow { anchors.fill: parent; visible: candidate.chosen }
                         RowLayout {
-                            anchors.fill: parent; anchors.margins: 10; spacing: 9
+                            anchors.fill: parent; anchors.margins: 10; anchors.leftMargin: 18; spacing: 9
                             Image {
                                 visible: status === Image.Ready
                                 Layout.preferredWidth: 28; Layout.preferredHeight: 28

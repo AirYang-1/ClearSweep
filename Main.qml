@@ -39,15 +39,16 @@ ApplicationWindow {
     opacity:confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||backend.picker.active?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
-    readonly property color accent:appearance.accentColor
+    readonly property color accent:appearance.primaryForeground
     readonly property int sideWidth:width<1060?166:width<1200?180:195
     readonly property int inspectorWidth:width<1060?264:width<1200?292:322
-    readonly property int motion:appearance.animationsEnabled?180:0
+    readonly property int motion:Math.round(180*appearance.motionScale)
     palette.window:appearance.palette.background;palette.base:appearance.palette.panel;palette.text:ink;palette.windowText:ink
-    palette.button:appearance.palette.panel;palette.buttonText:ink;palette.highlight:accent;palette.highlightedText:"#FFFFFF"
+    palette.button:appearance.palette.panel;palette.buttonText:ink;palette.highlight:appearance.primaryColor
+    palette.highlightedText:appearance.primarySelectionText
     component SmallText:Text {color:win.muted;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText}
     component TitleText:Text {color:win.ink;font.pixelSize:Math.round(22 * appearance.fontScale);font.weight:Font.DemiBold;textFormat:Text.PlainText}
-    component Rule:Rectangle {implicitHeight:1;color:"#16FFFFFF"}
+    component Rule:Rectangle {implicitHeight:1;color:Qt.alpha(appearance.palette.overlay, 0.086)}
     component SlimBar:ScrollBar {width:7;background:Rectangle {color:"transparent"} contentItem:Rectangle {implicitWidth:4;radius:2;color:parent.pressed?Qt.alpha(win.accent,.8):parent.hovered?"#7B7385":"#46414E"}}
     component MetaRow:RowLayout {
         property string label:"";property string value:"";spacing:10
@@ -72,7 +73,7 @@ ApplicationWindow {
         }
         Rectangle {
             anchors.fill:parent;visible:appearance.backdropEnabled
-            gradient:Gradient {GradientStop {position:0;color:"#0AFFFFFF"} GradientStop {position:.35;color:"#01FFFFFF"} GradientStop {position:1;color:"#04000000"}}
+            gradient:Gradient {GradientStop {position:0;color:Qt.alpha(appearance.palette.overlay, 0.039)} GradientStop {position:.35;color:Qt.alpha(appearance.palette.overlay, 0.004)} GradientStop {position:1;color:"#04000000"}}
         }
         MouseArea {
             id:dragArea
@@ -101,18 +102,24 @@ ApplicationWindow {
             }
             onDoubleClicked:win.visibility===Window.Maximized?win.showNormal():win.showMaximized()
         }
-        Glow {x:sideWidth-210;y:-250;width:570;height:570;opacity:.12*appearance.glowStrength;tint:"#87828E"}
+        Glow {x:sideWidth-210;y:-250;width:570;height:570;opacity:.12*appearance.glowLevel;tint:"#87828E";visible:opacity>0}
         Rectangle {
             id:sidebar;x:1;y:1;width:win.sideWidth-1;height:parent.height-2;color:Qt.alpha(appearance.palette.sidebar,.65)
-            Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:"#1AFFFFFF"}
+            Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Qt.alpha(appearance.palette.overlay, 0.102)}
             Row {
                 x:win.width<1060?17:25;y:27;spacing:10
-                Canvas {width:31;height:35;anchors.verticalCenter:parent.verticalCenter;property color tint:win.accent;onTintChanged:requestPaint();onPaint:{var c=getContext("2d");c.reset();c.clearRect(0,0,width,height);var g=c.createLinearGradient(0,0,31,35);g.addColorStop(0,"#ECE8F4");g.addColorStop(.4,tint);g.addColorStop(1,"#A59BAE");c.strokeStyle=g;c.lineWidth=6;c.lineCap="round";c.beginPath();c.arc(16,18,12,Math.PI*.25,Math.PI*1.75);c.stroke()}}
+                Canvas {width:31;height:35;anchors.verticalCenter:parent.verticalCenter;property color tint:appearance.primaryColor;onTintChanged:requestPaint();onPaint:{var c=getContext("2d");c.reset();c.clearRect(0,0,width,height);var g=c.createLinearGradient(0,0,31,35);g.addColorStop(0,"#ECE8F4");g.addColorStop(.4,tint);g.addColorStop(1,"#A59BAE");c.strokeStyle=g;c.lineWidth=6;c.lineCap="round";c.beginPath();c.arc(16,18,12,Math.PI*.25,Math.PI*1.75);c.stroke()}}
                 Column {spacing:3;Text {text:"ClearSweep";font.pixelSize:win.width<1060?16:19;font.weight:Font.DemiBold;color:win.ink} SmallText {text:appearance.localized("桌面软件管理", appearance.language);font.pixelSize:Math.round(11 * appearance.fontScale)}}
             }
+            SelectionRail {
+                objectName:"workspaceSelectionRail"
+                track:mainNav
+                selectedItem: workspaceButtons.count ? workspaceButtons.itemAt(workspaceButtons.model.findIndex(entry=>entry.page===win.currentWorkspace)) : null
+            }
             ColumnLayout {
-                id:mainNav;x:13;y:win.height<760?90:108;width:parent.width-26;spacing:5
+                id:mainNav;x:17;y:win.height<760?90:108;width:parent.width-34;spacing:5
                 Repeater {
+                    id:workspaceButtons
                     model:[{label:"软件管理",icon:"apps",page:0},{label:"残留审阅",icon:"layers",page:1},
                            {label:"空间管理",icon:"disk",page:4},{label:"启动管理",icon:"power",page:2},
                            {label:"系统工具",icon:"chip",page:7},{label:"操作与恢复",icon:"clock",page:5}]
@@ -121,19 +128,20 @@ ApplicationWindow {
                         objectName:"navPage"+modelData.page
                         text:modelData.label;iconName:modelData.icon
                         selected:win.currentWorkspace===modelData.page
-                        quiet:!selected;alignLeft:true;Layout.fillWidth:true;implicitHeight:win.height<760?38:42
+                        quiet:true;selectionRail:true;alignLeft:true;Layout.fillWidth:true;implicitHeight:win.height<760?38:42
                         onClicked:modelData.page===5?win.openRecords(false,false):backend.navigate(modelData.page)
-                        Rectangle {
-                            x:4;anchors.verticalCenter:parent.verticalCenter;width:2;height:16;radius:1
-                            color:win.accent;visible:parent.selected
-                        }
                     }
                 }
+            }
+            SelectionRail {
+                objectName:"settingsWorkspaceSelectionRail"
+                track:sideFooter
+                selectedItem:backend.page===3?settingsNav:null
             }
             ColumnLayout {
                 id:sideFooter
                 anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:18;spacing:9
-                GlassButton {objectName:"navPage3";text:"设置";iconName:"settings";alignLeft:true;quiet:backend.page!==3;selected:backend.page===3;Layout.fillWidth:true;onClicked:win.openSettings("general")}
+                GlassButton {id:settingsNav;objectName:"navPage3";text:"设置";iconName:"settings";alignLeft:true;quiet:true;selectionRail:true;selected:backend.page===3;Layout.fillWidth:true;onClicked:win.openSettings("general")}
                 ColumnLayout {
                     id:versionFooter
                     Layout.fillWidth:true
@@ -251,7 +259,7 @@ ApplicationWindow {
                     model:["minimize","maximize","close"]
                     delegate:Item {
                         required property string modelData;required property int index;width:34;height:29
-                        Rectangle {anchors.fill:parent;radius:8;color:captionHover.hovered?(index===2?"#9F3E53":"#25FFFFFF"):"transparent"}
+                        Rectangle {anchors.fill:parent;radius:8;color:captionHover.hovered?(index===2?"#9F3E53":Qt.alpha(appearance.palette.overlay, 0.145)):"transparent"}
                         LineIcon {objectName:index===1?"maximizeGlyph":"captionGlyph";property string text:index===1&&win.visibility===Window.Maximized?"\uE923":"\uE922";anchors.centerIn:parent;width:14;height:14;name:index===1&&win.visibility===Window.Maximized?"restore":modelData;ink:win.ink}
                         HoverHandler {id:captionHover}
                         TapHandler {onTapped:index===0?win.showMinimized():index===1?(win.visibility===Window.Maximized?win.showNormal():win.showMaximized()):win.close()}
@@ -262,17 +270,36 @@ ApplicationWindow {
             Item {
                 id:content;x:0;y:84;width:parent.width;height:parent.height-84
                 property int currentPage:backend.page
-                onCurrentPageChanged:if(appearance.animationsEnabled)pageEnter.restart()
-                SequentialAnimation {id:pageEnter;PropertyAction {target:content;property:"opacity";value:.35} NumberAnimation {target:content;property:"opacity";to:1;duration:180;easing.type:Easing.OutCubic}}
+                property int previousPage:currentPage
+                readonly property var navigationOrder:[0,6,1,4,2,7,5,3]
+                transform: MotionOffset { id: pageEnter; distance: 12 }
+                opacity: pageEnter.opacityFactor
+                onCurrentPageChanged: {
+                    pageEnter.play(navigationOrder.indexOf(currentPage)>=navigationOrder.indexOf(previousPage)?1:-1)
+                    previousPage=currentPage
+                }
                 ColumnLayout {
-                    anchors.fill:parent;visible:backend.page===0;spacing:12
+                    id:softwareHeader
+                    anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
+                    spacing:12
+                    visible:backend.page===0||backend.page===6
                     TitleText {text:appearance.localized("软件管理", appearance.language)}
-                    RowLayout {
-                        Layout.fillWidth:true;spacing:6
-                        GlassButton {text:"已安装";iconName:"apps";selected:true;implicitHeight:34;onClicked:searchBox.forceActiveFocus()}
-                        GlassButton {objectName:"rescueAction";text:"卸载救援";iconName:"search";quiet:true;implicitHeight:34;onClicked:backend.navigate(6)}
+                    GlassTabBar {
+                        objectName:"softwareTabs";spacing:6
+                        GlassButton {
+                            objectName:backend.page===6?"historyBackAction":"installedAppsTab"
+                            text:"已安装";iconName:"apps";selected:backend.page===0;quiet:true;selectionRail:true;implicitHeight:34
+                            onClicked:if(backend.page===6)backend.navigate(0);else searchBox.forceActiveFocus()
+                        }
+                        GlassButton {
+                            objectName:"rescueAction";text:"卸载救援";iconName:"search";selected:backend.page===6
+                            quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(6)
+                        }
                         Item {Layout.fillWidth:true}
                     }
+                }
+                ColumnLayout {
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;visible:backend.page===0;spacing:12
                     RowLayout {
                         Layout.fillWidth:true;spacing:7
                         TextField {
@@ -280,7 +307,7 @@ ApplicationWindow {
                             Layout.fillWidth:true;Layout.minimumWidth:112;implicitHeight:37
                             placeholderText:"搜索软件名称、发布者或路径";Accessible.name:"搜索已安装软件"
                             color:win.ink;placeholderTextColor:win.muted;leftPadding:34;rightPadding:text?33:10;selectByMouse:true
-                            background:Rectangle {radius:9;color:"#15FFFFFF";border.color:searchBox.activeFocus?win.accent:"#32FFFFFF"}
+                            background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.082);border.color:searchBox.activeFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.196)}
                             LineIcon {x:10;anchors.verticalCenter:parent.verticalCenter;name:"search";width:16;height:16;ink:win.muted}
                             GlassButton {visible:!!searchBox.text;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:32;height:30;iconName:"close";quiet:true;onClicked:searchBox.clear()}
                             onTextChanged:backend.search(text)
@@ -290,21 +317,17 @@ ApplicationWindow {
                             implicitWidth:Math.round(130*appearance.fontScale);implicitHeight:37;enabled:!backend.busy
                             model:backend.categoryItems;textRole:"label";Accessible.name:"软件分类"
                             currentIndex:backend.categoryItems.findIndex(row=>row.category===backend.category)
-                            background:Rectangle {radius:9;color:"#12FFFFFF";border.color:appCategory.visualFocus?win.accent:"#27FFFFFF"}
+                            background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.071);border.color:appCategory.visualFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.153)}
                             contentItem:SmallText {text:appCategory.displayText;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
-                            indicator:LineIcon {name:"chevron";width:12;height:12;x:appCategory.width-19;anchors.verticalCenter:parent.verticalCenter;ink:win.muted}
-                            delegate:ItemDelegate {
-                                id:categoryItem
+                            indicator:LineIcon {name:"chevron";width:12;height:12;x:appCategory.width-19;anchors.verticalCenter:parent.verticalCenter;ink:win.muted;rotation:appCategory.popup.visible?180:0;Behavior on rotation {NumberAnimation {duration:win.motion}}}
+                            delegate:GlassMenuItem {
                                 required property var modelData;required property int index
                                 objectName:"categoryTab"+modelData.category
                                 width:appCategory.width-10;height:35;text:modelData.label
                                 highlighted:appCategory.highlightedIndex===index
-                                contentItem:SmallText {text:categoryItem.text;color:categoryItem.highlighted?win.ink:win.muted;verticalAlignment:Text.AlignVCenter}
-                                background:Rectangle {radius:7;color:categoryItem.hovered||categoryItem.highlighted?Qt.alpha(win.accent,.16):"transparent"}
                             }
-                            popup:Popup {
+                            popup:GlassPopup {
                                 y:appCategory.height+5;width:appCategory.width;padding:5;implicitHeight:Math.min(contentItem.implicitHeight+10,300)
-                                background:Rectangle {radius:10;color:appearance.palette.panel;border.color:"#42FFFFFF"}
                                 contentItem:ListView {clip:true;implicitHeight:contentHeight;model:appCategory.delegateModel;currentIndex:appCategory.highlightedIndex}
                             }
                             onActivated:backend.setCategory(model[currentIndex].category)
@@ -312,24 +335,29 @@ ApplicationWindow {
                         ComboBox {
                             id:sorter;objectName:"appSort";implicitWidth:Math.round(122*appearance.fontScale);implicitHeight:37;currentIndex:backend.sortMode
                             model:["名称 A—Z","体积由大到小","按发布者","日期由新到旧"];Accessible.name:"软件排序"
-                            background:Rectangle {radius:9;color:"#12FFFFFF";border.color:sorter.visualFocus?win.accent:"#27FFFFFF"}
+                            background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.071);border.color:sorter.visualFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.153)}
                             contentItem:SmallText {text:sorter.displayText;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
-                            indicator:LineIcon {name:"chevron";width:12;height:12;x:sorter.width-20;anchors.verticalCenter:parent.verticalCenter;ink:win.muted}
-                            popup:Popup {
+                            indicator:LineIcon {name:"chevron";width:12;height:12;x:sorter.width-20;anchors.verticalCenter:parent.verticalCenter;ink:win.muted;rotation:sorter.popup.visible?180:0;Behavior on rotation {NumberAnimation {duration:win.motion}}}
+                            delegate:GlassMenuItem {
+                                required property string modelData
+                                required property int index
+                                width:sorter.width-12
+                                text:modelData
+                                highlighted:sorter.highlightedIndex===index
+                            }
+                            popup:GlassPopup {
                                 y:sorter.height+5;width:sorter.width;implicitHeight:contentItem.implicitHeight+12;padding:6
-                                background:Rectangle {radius:10;color:appearance.palette.panel;border.color:"#42FFFFFF"}
-                                contentItem:Column {Repeater {model:sorter.model;delegate:ItemDelegate {required property string modelData;required property int index;width:sorter.width-12;height:35;text:modelData;contentItem:SmallText {text:parent.text;color:win.ink;verticalAlignment:Text.AlignVCenter} background:Rectangle {radius:7;color:parent.hovered?Qt.alpha(win.accent,.2):"transparent"} onClicked:{backend.sort(index);sorter.popup.close()}}}}
+                                contentItem:ListView {clip:true;implicitHeight:contentHeight;model:sorter.delegateModel;currentIndex:sorter.highlightedIndex}
                             }
                             onActivated:backend.sort(currentIndex)
                         }
                         GlassButton {
                             id:appExport;objectName:"appExport";text:"导出";iconName:"export";implicitHeight:37;enabled:!backend.busy
                             onClicked:appExportMenu.open()
-                            Popup {
+                            GlassPopup {
                                 id:appExportMenu
                                 focus:true;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
                                 y:appExport.height+5;x:appExport.width-width;width:146;padding:5
-                                background:Rectangle {radius:9;color:appearance.palette.panel;border.color:"#42FFFFFF"}
                                 contentItem:Column {
                                     GlassButton {objectName:"exportAction";text:"CSV 清单";width:136;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();backend.export()}}
                                     GlassButton {objectName:"exportHtmlAction";text:"HTML 清单";width:136;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();backend.exportAppsHtml()}}
@@ -343,7 +371,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth:true;Layout.fillHeight:true;spacing:0
                         RowLayout {
-                            Layout.fillWidth:true;Layout.leftMargin:17;Layout.rightMargin:17;Layout.bottomMargin:12;spacing:13
+                            Layout.fillWidth:true;Layout.leftMargin:26;Layout.rightMargin:17;Layout.bottomMargin:12;spacing:13
                             SmallText {text:appearance.localized("软件名称", appearance.language);Layout.fillWidth:true}
                             SmallText {text:appearance.localized("占用空间", appearance.language);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
                             SmallText {visible:win.width>=1060;text:appearance.localized("安装 / 维护日期", appearance.language);Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight}
@@ -351,15 +379,32 @@ ApplicationWindow {
                         ListView {
                             id:appList;objectName:"applicationList";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:backend.apps
                             boundsBehavior:Flickable.StopAtBounds;reuseItems:true;spacing:2;ScrollBar.vertical:SlimBar {}
+                            currentIndex:backend.apps.findIndex(row=>row.id===backend.selected.id)
+                            keyNavigationEnabled:false
+                            highlightMoveVelocity:-1
+                            highlightMoveDuration:Math.round(245*appearance.motionScale)
+                            highlightResizeVelocity:-1
+                            highlightResizeDuration:win.motion
+                            highlight:SelectionRow {
+                                objectName:"applicationSelection"
+                                cornerRadius:15
+                                markerHeight:24
+                            }
                             delegate:Item {
                                 id:appRow;required property var modelData;width:ListView.view.width;height:appearance.compactRows?52:65
                                 readonly property bool picked:backend.selected.id===modelData.id
-                                Rectangle {anchors.fill:parent;anchors.margins:1;radius:16;color:appRow.picked?"#1DFFFFFF":rowHover.hovered?"#0BFFFFFF":"transparent";border.color:appRow.picked?Qt.alpha(win.accent,.28):"transparent";Behavior on color {ColorAnimation {duration:win.motion}}}
-                                Glow {x:-58;y:-49;width:155;height:155;opacity:appRow.picked?appearance.glowStrength*.52:0;visible:appRow.picked}
-                                Rectangle {x:0;y:(parent.height-height)/2;width:3;height:24;radius:2;color:win.accent;visible:appRow.picked}
+                                Rectangle {anchors.fill:parent;anchors.margins:1;anchors.leftMargin:9;radius:14;color:!appRow.picked&&rowHover.hovered?Qt.alpha(appearance.palette.overlay,.05):"transparent";Behavior on color {ColorAnimation {duration:win.motion}}}
                                 RowLayout {
-                                    anchors.fill:parent;anchors.leftMargin:17;anchors.rightMargin:17;spacing:13
-                                    Image {source:appRow.modelData.iconUrl||"";Layout.preferredWidth:33;Layout.preferredHeight:33;sourceSize.width:48;sourceSize.height:48;fillMode:Image.PreserveAspectFit}
+                                    id:appRowLabels
+                                    anchors.fill:parent;anchors.leftMargin:26;anchors.rightMargin:17;spacing:13
+                                    property real pointerShift:rowHover.hovered?3:0
+                                    transform:Translate {x:appRowLabels.pointerShift*appearance.motionScale}
+                                    Behavior on pointerShift {NumberAnimation {duration:Math.round(160*appearance.motionScale);easing.type:Easing.BezierSpline;easing.bezierCurve:[.2,0,0,1,1,1]}}
+                                    Image {
+                                        source:appRow.modelData.iconUrl||"";Layout.preferredWidth:33;Layout.preferredHeight:33
+                                        sourceSize.width:48;sourceSize.height:48;fillMode:Image.PreserveAspectFit
+                                        scale:1+.075*appearance.motionScale*appRowLabels.pointerShift/3
+                                    }
                                     ColumnLayout {
                                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;spacing:4
                                         Text {objectName:"appNameCell";text:appRow.modelData.name;color:win.ink;font.pixelSize:Math.round(14 * appearance.fontScale);textFormat:Text.PlainText;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0}
@@ -368,7 +413,7 @@ ApplicationWindow {
                                     Text {objectName:"appSizeCell";text:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
                                     SmallText {visible:win.width>=1060;text:appRow.modelData.dateDisplay||appRow.modelData.date;Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight}
                                 }
-                                Rectangle {x:18;anchors.bottom:parent.bottom;width:parent.width-36;height:1;color:appRow.picked?"transparent":"#0BFFFFFF"}
+                                Rectangle {x:27;anchors.bottom:parent.bottom;width:parent.width-45;height:1;color:appRow.picked?"transparent":Qt.alpha(appearance.palette.overlay, 0.043)}
                                 HoverHandler {id:rowHover;cursorShape:Qt.PointingHandCursor}
                                 TapHandler {onTapped:backend.select(appRow.modelData.id)}
                                 DarkTip {visible:rowHover.hovered;text:appRow.modelData.listTooltip||appRow.modelData.name}
@@ -388,9 +433,26 @@ ApplicationWindow {
                             SmallText {visible:!inspector.dense;text:appearance.localized("软件详情", appearance.language);font.pixelSize:Math.round(14 * appearance.fontScale);color:win.ink;Layout.bottomMargin:inspector.compact?16:25}
                             RowLayout {
                                 Layout.fillWidth:true;spacing:13;Layout.bottomMargin:inspector.dense?10:18
-                                Image {source:backend.selected.iconUrl||"";Layout.preferredWidth:inspector.compact?45:57;Layout.preferredHeight:inspector.compact?45:57;sourceSize.width:72;sourceSize.height:72;fillMode:Image.PreserveAspectFit}
+                                property string shownIdentity:backend.selected.id||""
+                                onShownIdentityChanged:if(shownIdentity) {identityMove.play(1); detailsMove.play(1); iconPop.restart()}
+                                Image {
+                                    id: detailIcon
+                                    objectName:"detailIdentityIcon"
+                                    source:backend.selected.iconUrl||"";Layout.preferredWidth:inspector.compact?45:57;Layout.preferredHeight:inspector.compact?45:57
+                                    sourceSize.width:72;sourceSize.height:72;fillMode:Image.PreserveAspectFit
+                                    property real pop:0
+                                    scale:1+pop*appearance.motionScale
+                                    opacity:1+Math.min(0,pop)*3*appearance.motionScale
+                                    SequentialAnimation {
+                                        id:iconPop
+                                        NumberAnimation {target:detailIcon;property:"pop";from:-.12;to:.06;duration:Math.round(143*appearance.motionScale);easing.type:Easing.OutCubic}
+                                        NumberAnimation {target:detailIcon;property:"pop";to:0;duration:Math.round(107*appearance.motionScale);easing.type:Easing.OutCubic}
+                                    }
+                                }
                                 ColumnLayout {
                                     Layout.fillWidth:true;Layout.minimumWidth:0;spacing:6
+                                    transform:MotionOffset {id:identityMove;distance:7;duration:210;fadeFrom:.42}
+                                    opacity:identityMove.opacityFactor
                                     Text {id:identity;objectName:"detailIdentityName";text:backend.selected.name||"选择一个软件";color:win.ink;font.pixelSize:inspector.compact?18:23;font.weight:Font.DemiBold;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;DarkTip {visible:identityHover.hovered&&identity.truncated;text:identity.text} HoverHandler {id:identityHover}}
                                     SmallText {text:(backend.selected.version||"—")+" · "+(backend.selected.publisher||"软件详情");elide:Text.ElideRight;Layout.fillWidth:true}
                                 }
@@ -399,6 +461,8 @@ ApplicationWindow {
                                 id:detailScroll;objectName:"detailMetadataScroll";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff;ScrollBar.vertical:SlimBar {}
                                 ColumnLayout {
                                     width:detailScroll.availableWidth;spacing:inspector.compact?12:18
+                                    transform:MotionOffset {id:detailsMove;horizontal:false;distance:4}
+                                    opacity:detailsMove.opacityFactor
                                     MetaRow {label:"版本";value:backend.selected.version||"—";Layout.fillWidth:true}
                                     MetaRow {label:"估算大小";value:backend.selected.size||"—";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.measurement;label:"实测逻辑大小";value:backend.selected.measurement||"";Layout.fillWidth:true}
@@ -410,7 +474,7 @@ ApplicationWindow {
                                     Rule {Layout.fillWidth:true;Layout.topMargin:8;Layout.bottomMargin:4}
                                     SmallText {text:appearance.localized("安装位置", appearance.language)}
                                     Rectangle {
-                                        Layout.fillWidth:true;implicitHeight:locationText.implicitHeight+22;radius:12;color:"#0CFFFFFF";border.color:"#19FFFFFF"
+                                        Layout.fillWidth:true;implicitHeight:locationText.implicitHeight+22;radius:12;color:Qt.alpha(appearance.palette.overlay, 0.047);border.color:Qt.alpha(appearance.palette.overlay, 0.098)
                                         Text {id:locationText;x:11;y:11;width:parent.width-22;text:backend.selected.location||"软件未提供安装位置";color:win.muted;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText;wrapMode:Text.WrapAnywhere;maximumLineCount:4;elide:Text.ElideMiddle}
                                         HoverHandler {id:locationHover}
                                         DarkTip {visible:locationHover.hovered&&!!backend.selected.location;text:backend.selected.location||""}
@@ -442,11 +506,10 @@ ApplicationWindow {
                                 GlassButton {
                                     id:moreApp;objectName:"moreAppActions";text:"更多操作";iconName:"chevron";quiet:true
                                     implicitHeight:34;enabled:!!backend.selected.id&&!backend.busy;onClicked:moreAppMenu.open()
-                                    Popup {
+                                    GlassPopup {
                                         id:moreAppMenu
                                         focus:true;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
                                         x:moreApp.width-width;y:-implicitHeight-5;width:216;padding:5
-                                        background:Rectangle {radius:10;color:appearance.palette.panel;border.color:"#42FFFFFF"}
                                         contentItem:Column {
                                             GlassButton {
                                                 objectName:"measureAppAction";visible:!!backend.selected.location&&backend.selected.category!=="store"
@@ -489,12 +552,13 @@ ApplicationWindow {
                     sourceComponent:ColumnLayout {
                         spacing:12
                         TitleText {text:win.workspaceTitle}
-                        RowLayout {
+                        GlassTabBar {
+                            objectName:"residualTabs"
                             Layout.fillWidth:true;spacing:6;visible:backend.page===1
-                            GlassButton {objectName:"relatedResidualTab";text:"按软件";selected:!backend.maintenanceView;quiet:!selected;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
-                            GlassButton {objectName:"maintenanceKeywordSearch";text:"关键词查找";selected:backend.maintenanceView&&backend.maintenanceMode===5;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(5)}
-                            GlassButton {objectName:"maintenanceTab";text:"历史残留";selected:backend.maintenanceView&&backend.maintenanceMode===0;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(0)}
-                            GlassButton {objectName:"registryReferencesTab";text:"失效登记";selected:backend.maintenanceView&&backend.maintenanceMode===6;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(6)}
+                            GlassButton {objectName:"relatedResidualTab";text:"按软件";iconName:"apps";selected:!backend.maintenanceView;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
+                            GlassButton {objectName:"maintenanceKeywordSearch";text:"关键词查找";iconName:"search";selected:backend.maintenanceView&&backend.maintenanceMode===5;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(5)}
+                            GlassButton {objectName:"maintenanceTab";text:"历史残留";iconName:"clock";selected:backend.maintenanceView&&backend.maintenanceMode===0;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(0)}
+                            GlassButton {objectName:"registryReferencesTab";text:"失效登记";iconName:"file";selected:backend.maintenanceView&&backend.maintenanceMode===6;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(6)}
                             Item {Layout.fillWidth:true;Layout.minimumWidth:0}
                             GlassButton {
                                 objectName:"maintenanceChooseDirectory";text:"指定目录…";iconName:"folder";quiet:true
@@ -502,11 +566,12 @@ ApplicationWindow {
                                 enabled:!backend.busy;onClicked:backend.chooseResidualDirectory()
                             }
                         }
-                        RowLayout {
+                        GlassTabBar {
+                            objectName:"windowsToolTabs"
                             Layout.fillWidth:true;spacing:6;visible:backend.page===7
-                            GlassButton {objectName:"windowsToolsTab";text:"Windows 工具";selected:backend.maintenanceMode===4;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(4)}
-                            GlassButton {objectName:"shellToolsTab";text:"桌面集成";selected:backend.maintenanceMode===1||backend.maintenanceMode===2;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(1)}
-                            GlassButton {objectName:"driverToolsTab";text:"驱动包";selected:backend.maintenanceMode===3;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(3)}
+                            GlassButton {objectName:"windowsToolsTab";text:"Windows 工具";iconName:"apps";selected:backend.maintenanceMode===4;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(4)}
+                            GlassButton {objectName:"shellToolsTab";text:"桌面集成";iconName:"layers";selected:backend.maintenanceMode===1||backend.maintenanceMode===2;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(1)}
+                            GlassButton {objectName:"driverToolsTab";text:"驱动包";iconName:"chip";selected:backend.maintenanceMode===3;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(3)}
                             Item {Layout.fillWidth:true}
                         }
                         Loader {
@@ -532,10 +597,11 @@ ApplicationWindow {
                     sourceComponent:ColumnLayout {
                         spacing:17
                         TitleText {text:appearance.localized("启动管理", appearance.language)}
-                        RowLayout {
+                        GlassTabBar {
+                            objectName:"startupTabs"
                             Layout.fillWidth:true;spacing:6
-                            GlassButton {objectName:"startupEntriesTab";text:"启动项";selected:!backend.startupBackups;quiet:!selected;enabled:!backend.busy;onClicked:backend.setStartupBackups(false)}
-                            GlassButton {objectName:"startupBackupsTab";text:"已禁用备份";selected:backend.startupBackups;quiet:!selected;enabled:!backend.busy;onClicked:backend.setStartupBackups(true)}
+                            GlassButton {objectName:"startupEntriesTab";text:"启动项";iconName:"power";selected:!backend.startupBackups;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.setStartupBackups(false)}
+                            GlassButton {objectName:"startupBackupsTab";text:"已禁用备份";iconName:"restore";selected:backend.startupBackups;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.setStartupBackups(true)}
                             Item {Layout.fillWidth:true}
                         }
                         SmallText {text:appearance.localized("当前用户入口可以备份禁用和恢复；系统范围仅供查看。", appearance.language)}
@@ -543,7 +609,7 @@ ApplicationWindow {
                             Layout.fillWidth:true;Layout.fillHeight:true
                             ColumnLayout {
                                 anchors.fill:parent;anchors.margins:12;spacing:8
-                                RowLayout {Layout.fillWidth:true;Layout.margins:10;SmallText {text:appearance.localized("启动项目", appearance.language);Layout.preferredWidth:170} SmallText {text:appearance.localized("命令或文件", appearance.language);Layout.fillWidth:true} SmallText {text:appearance.localized("范围", appearance.language);Layout.preferredWidth:100} SmallText {text:appearance.localized("状态", appearance.language);Layout.preferredWidth:86}}
+                                RowLayout {Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:18;SmallText {text:appearance.localized("启动项目", appearance.language);Layout.preferredWidth:170} SmallText {text:appearance.localized("命令或文件", appearance.language);Layout.fillWidth:true} SmallText {text:appearance.localized("范围", appearance.language);Layout.preferredWidth:100} SmallText {text:appearance.localized("状态", appearance.language);Layout.preferredWidth:86}}
                                 Rule {Layout.fillWidth:true}
                                 ListView {
                                     id:startupList;objectName:"startupList"
@@ -552,10 +618,16 @@ ApplicationWindow {
                                     Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:4;ScrollBar.vertical:SlimBar {}
                                     model:backend.startups.map((entry,index)=>Object.assign({sourceIndex:index},entry))
                                         .filter(entry=>!!entry.disabled===backend.startupBackups)
-                                    delegate:Rectangle {
+                                    delegate:Item {
                                         id:startupRow;required property var modelData;required property int index
-                                        width:ListView.view.width;height:appearance.compactRows?46:58;radius:12;color:backend.startupIndex===modelData.sourceIndex?Qt.alpha(win.accent,.13):startupHover.hovered?"#0CFFFFFF":"transparent"
-                                        RowLayout {anchors.fill:parent;anchors.margins:10;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:startupRow.modelData.scope;Layout.preferredWidth:100} SmallText {text:startupRow.modelData.state;color:startupRow.modelData.disabled?"#D9B07B":"#7BCBB2";Layout.preferredWidth:86}}
+                                        readonly property bool picked:backend.startupIndex===modelData.sourceIndex
+                                        width:ListView.view.width;height:appearance.compactRows?46:58
+                                        Rectangle {
+                                            anchors.fill:parent;anchors.leftMargin:9;radius:12
+                                            color:!startupRow.picked&&startupHover.hovered?Qt.alpha(appearance.palette.overlay,.047):"transparent"
+                                        }
+                                        SelectionRow {anchors.fill:parent;visible:startupRow.picked;cornerRadius:12}
+                                        RowLayout {anchors.fill:parent;anchors.margins:10;anchors.leftMargin:18;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:startupRow.modelData.scope;Layout.preferredWidth:100} SmallText {text:startupRow.modelData.state;color:startupRow.modelData.disabled?appearance.palette.warning:appearance.palette.success;Layout.preferredWidth:86}}
                                         HoverHandler {id:startupHover;cursorShape:Qt.PointingHandCursor}
                                         TapHandler {onTapped:backend.selectStartup(startupRow.modelData.sourceIndex)}
                                         DarkTip {visible:startupHover.hovered;text:startupRow.modelData.command}
@@ -588,19 +660,21 @@ ApplicationWindow {
                     sourceComponent:ColumnLayout {
                         spacing:12
                         TitleText {text:"空间管理"}
-                        RowLayout {
+                        GlassTabBar {
+                            objectName:"spaceTabs"
                             Layout.fillWidth:true
-                            GlassButton {text:appearance.localized("磁盘占用", appearance.language);iconName:"disk";selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
-                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:"layers";selected:backend.spaceSection===1||backend.spaceSection===2;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
-                            GlassButton {text:appearance.localized("AI 模型", appearance.language);selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
+                            GlassButton {text:appearance.localized("磁盘占用", appearance.language);iconName:"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
+                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {text:appearance.localized("AI 模型", appearance.language);iconName:"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
                             GlassButton {visible:backend.spaceSection===0;text:"Windows 存储设置";iconName:"external";quiet:true;enabled:!backend.busy;onClicked:backend.openSystemTool(1)}
                         }
-                        RowLayout {
+                        GlassTabBar {
+                            objectName:"cacheTabs"
                             visible:backend.spaceSection===1||backend.spaceSection===2
                             Layout.fillWidth:true;spacing:6
-                            GlassButton {text:"应用缓存";selected:backend.spaceSection===1;quiet:!selected;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
-                            GlassButton {text:"临时文件";selected:backend.spaceSection===2;quiet:!selected;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(2)}
+                            GlassButton {text:"应用缓存";iconName:"apps";selected:backend.spaceSection===1;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {text:"临时文件";iconName:"file";selected:backend.spaceSection===2;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(2)}
                             Item {Layout.fillWidth:true}
                         }
                         Loader {
@@ -623,18 +697,8 @@ ApplicationWindow {
                     }
                 }
                 Loader {
-                    anchors.fill:parent;active:backend.page===6
-                    sourceComponent:ColumnLayout {
-                        spacing:12
-                        TitleText {text:"软件管理"}
-                        RowLayout {
-                            Layout.fillWidth:true;spacing:6
-                            GlassButton {objectName:"historyBackAction";text:"已安装";iconName:"apps";quiet:true;implicitHeight:34;onClicked:backend.navigate(0)}
-                            GlassButton {text:"卸载救援";iconName:"search";selected:true;implicitHeight:34}
-                            Item {Layout.fillWidth:true}
-                        }
-                        RescuePage {Layout.fillWidth:true;Layout.fillHeight:true}
-                    }
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===6
+                    sourceComponent:RescuePage {}
                 }
             }
         }
@@ -659,7 +723,7 @@ ApplicationWindow {
         }
         Rectangle {
             objectName:"windowOutline";anchors.fill:parent;radius:shell.radius
-            color:"transparent";border.width:1;border.color:"#42FFFFFF";antialiasing:true
+            color:"transparent";border.width:1;border.color:Qt.alpha(appearance.palette.overlay, 0.259);antialiasing:true
         }
     }
     Item {
@@ -677,10 +741,9 @@ ApplicationWindow {
         sourceComponent:FilePickerDialog {picker:backend.picker}
         Connections {target:backend.picker;function onRequested(){filePickerLoader.visited=true}}
     }
-    Dialog {
+    GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
         modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80);height:430;padding:25;closePolicy:Popup.CloseOnEscape
-        background:Rectangle {color:appearance.palette.panel;border.color:Qt.alpha(win.accent,.42);radius:21}
         header:Text {text:confirmDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:25;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
         contentItem:ScrollView {clip:true;TextArea {text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
         footer:Row {
@@ -691,22 +754,20 @@ ApplicationWindow {
         }
         onAccepted:if(backupChosen)backend.acceptWithBackup();else backend.accept()
         onRejected:backend.cancel()
-        enter:Transition {NumberAnimation {property:"opacity";from:0;to:1;duration:win.motion}}
-        exit:Transition {NumberAnimation {property:"opacity";from:1;to:0;duration:win.motion}}
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
     Connections {target:backend;function onConfirmation(title,message){confirmDialog.backupChosen=false;confirmDialog.title=title;confirmDialog.message=message;confirmDialog.open()}}
-    Dialog {
+    GlassDialog {
         id:errorDialog;objectName:"operationErrorDialog";property string message:""
         modal:true;anchors.centerIn:parent;width:Math.min(660,win.width-80);height:420;padding:24;closePolicy:Popup.CloseOnEscape
-        background:Rectangle {color:appearance.palette.panel;border.color:"#7B8F6D57";radius:21}
+        edgeColor:appearance.palette.warning
         header:Text {text:errorDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:24;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
         contentItem:ScrollView {clip:true;TextArea {text:errorDialog.message;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
         footer:Row {spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:24;bottomPadding:22;GlassButton {objectName:"operationErrorClose";text:appearance.localized("知道了", appearance.language);onClicked:errorDialog.close()} GlassButton {text:appearance.localized("复制详情", appearance.language);onClicked:backend.copyErrorDetails()}}
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
     Connections {target:backend;function onOperationFailed(title,message){errorDialog.title=title;errorDialog.message=message;errorDialog.open()}}
-    Dialog {
+    GlassDialog {
         id:informationDialog
         objectName:"informationDialog"
         property string message:""
@@ -714,9 +775,39 @@ ApplicationWindow {
         property bool openFolder:false
         property bool locateOwner:false
         property bool copied:false
+        property bool backupSuccess:false
         modal:true;focus:true;anchors.centerIn:parent;width:Math.min(diagnostic?600:440,win.width-40);padding:22
-        background:Rectangle {color:appearance.palette.panel;border.color:Qt.alpha(win.accent,.42);radius:18}
-        header:Text {text:informationDialog.title;color:win.ink;font.pixelSize:Math.round(17*appearance.fontScale);padding:22;bottomPadding:0}
+        background:GlassOverlay {
+            radius:18
+            color:informationDialog.backupSuccess?Qt.tint(appearance.palette.panel,Qt.alpha(appearance.palette.success,.08)):appearance.palette.panel
+            edgeColor:informationDialog.backupSuccess?appearance.palette.success:appearance.accentColor
+            FeedbackPulse { id:resultPulse; objectName:"backupResultPulse"; anchors.fill:parent; cornerRadius:18 }
+        }
+        header:RowLayout {
+            spacing:8
+            Rectangle {
+                id:backupSeal
+                visible:informationDialog.backupSuccess
+                Layout.leftMargin:22;Layout.topMargin:22
+                Layout.preferredWidth:23;Layout.preferredHeight:23
+                radius:12;color:"transparent";border.color:appearance.palette.success
+                property real pop:0
+                scale:1+pop*appearance.motionScale
+                LineIcon {name:"check";ink:appearance.palette.success;width:15;height:15;anchors.centerIn:parent}
+                SequentialAnimation {
+                    id:successPop
+                    NumberAnimation {target:backupSeal;property:"pop";from:-.40;to:.17;duration:Math.round(208*appearance.motionScale);easing.type:Easing.OutCubic}
+                    NumberAnimation {target:backupSeal;property:"pop";to:0;duration:Math.round(172*appearance.motionScale);easing.type:Easing.OutCubic}
+                }
+            }
+            Text {
+                Layout.fillWidth:true;Layout.leftMargin:informationDialog.backupSuccess?0:22
+                Layout.rightMargin:22;Layout.topMargin:22
+                text:informationDialog.title
+                color:informationDialog.backupSuccess?appearance.palette.success:win.ink
+                font.pixelSize:Math.round(17*appearance.fontScale)
+            }
+        }
         contentItem:ScrollView {
             contentWidth:availableWidth
             implicitHeight:informationDialog.diagnostic?200:informationText.implicitHeight
@@ -729,12 +820,22 @@ ApplicationWindow {
         footer:Row {
             spacing:8;layoutDirection:Qt.RightToLeft;rightPadding:22;bottomPadding:18
             GlassButton {objectName:"informationClose";text:appearance.localized("关闭", appearance.language);onClicked:informationDialog.close()}
+            GlassButton {visible:informationDialog.backupSuccess;text:"查看操作记录";iconName:"clock";primary:true;onClicked:{informationDialog.close();win.openRecords(false,false)}}
             GlassButton {objectName:"copyMaintenanceDetails";visible:informationDialog.diagnostic;quiet:true;text:informationDialog.copied?"已复制":"复制诊断";onClicked:{backend.copyMaintenanceDetails();informationDialog.copied=true}}
             GlassButton {visible:informationDialog.diagnostic;quiet:true;text:"AI 解释";onClicked:{informationDialog.close();backend.explainMaintenanceDetails()}}
             GlassButton {objectName:"openMaintenanceFolder";visible:informationDialog.openFolder;quiet:true;text:"打开目录";onClicked:backend.openMaintenanceFolder()}
             GlassButton {objectName:"locateMaintenanceOwner";visible:informationDialog.locateOwner;primary:true;text:"定位关联软件";onClicked:{informationDialog.close();backend.locateMaintenanceOwner()}}
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
+        onClosed:resultPulse.stop()
+    }
+    Connections {
+        target:backend
+        function onRegistryBackupSucceeded() {
+            informationDialog.backupSuccess=true
+            resultPulse.play()
+            if(appearance.motionScale>0) successPop.restart()
+        }
     }
     FeatureSearch {
         id:featureDialog
@@ -754,12 +855,11 @@ ApplicationWindow {
             })
         }
     }
-    Dialog {
+    GlassDialog {
         id:assistantDialog
         property string contextText:""
         property string reply:""
         modal:true;focus:true;anchors.centerIn:parent;width:Math.min(530,win.width-40);padding:22
-        background:Rectangle {color:appearance.palette.panel;border.color:Qt.alpha(win.accent,.42);radius:18}
         header:Text {text:appearance.localized("结果说明", appearance.language);color:win.ink;font.pixelSize:Math.round(18*appearance.fontScale);padding:22;bottomPadding:0}
         contentItem:ColumnLayout {
             spacing:10
@@ -768,12 +868,12 @@ ApplicationWindow {
             TextField {
                 id:assistantModel
                 Layout.fillWidth:true;placeholderText:appearance.localized("已安装的 Ollama 模型名称", appearance.language);maximumLength:96;selectByMouse:true
-                color:win.ink;background:Rectangle {color:"#1DFFFFFF";radius:6}
+                color:win.ink;background:Rectangle {color:Qt.alpha(appearance.palette.overlay, 0.114);radius:6}
             }
             TextField {
                 id:assistantQuestion
                 Layout.fillWidth:true;placeholderText:appearance.localized("例如：这个项目删了会有什么影响？", appearance.language);maximumLength:600;selectByMouse:true
-                color:win.ink;background:Rectangle {color:"#1DFFFFFF";radius:6}
+                color:win.ink;background:Rectangle {color:Qt.alpha(appearance.palette.overlay, 0.114);radius:6}
             }
             ScrollView {
                 visible:!!assistantDialog.reply
@@ -791,10 +891,12 @@ ApplicationWindow {
     Connections {
         target:backend
         function onInformation(title,message) {
+            informationDialog.backupSuccess=false
             informationDialog.diagnostic=false;informationDialog.openFolder=false;informationDialog.locateOwner=false
             informationDialog.title=title;informationDialog.message=message;informationDialog.open()
         }
         function onMaintenanceDetailRequested(title,message,folder,owner) {
+            informationDialog.backupSuccess=false
             informationDialog.diagnostic=true;informationDialog.openFolder=folder;informationDialog.locateOwner=owner
             informationDialog.title=title;informationDialog.message=message;informationDialog.copied=false;informationDialog.open()
         }
@@ -812,7 +914,7 @@ ApplicationWindow {
             updateDialog.open()
         }
     }
-    Dialog {
+    GlassDialog {
         id:updateDialog
         objectName:"availableUpdateDialog"
         property string shownVersion:""
@@ -823,11 +925,6 @@ ApplicationWindow {
         width:Math.min(440,win.width-40)
         padding:24
         closePolicy:Popup.CloseOnEscape
-        background:Rectangle {
-            color:appearance.palette.panel
-            border.color:Qt.alpha(win.accent,.42)
-            radius:18
-        }
         header:RowLayout {
             spacing:10
             LineIcon {
@@ -853,11 +950,8 @@ ApplicationWindow {
             }
             GlassButton {objectName:"availableUpdateLater";text:appearance.localized("稍后", appearance.language);quiet:true;onClicked:updateDialog.reject()}
         }
-        enter:Transition {NumberAnimation {property:"opacity";from:0;to:1;duration:win.motion}}
-        exit:Transition {NumberAnimation {property:"opacity";from:1;to:0;duration:win.motion}}
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Connections {target:appearance;function onChanged(){if(!appearance.animationsEnabled){pageEnter.stop();content.opacity=1}}}
     Shortcut {sequences:[StandardKey.Find];onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {

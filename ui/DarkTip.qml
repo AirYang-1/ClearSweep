@@ -18,7 +18,7 @@ ToolTip {
         Text {width:parent.width;text:tip.heading;textFormat:Text.PlainText;color:appearance.palette.text;font.family:tip.font.family;font.pixelSize:Math.round(13 * appearance.fontScale);font.weight:Font.DemiBold;wrapMode:Text.WrapAnywhere;maximumLineCount:3;elide:Text.ElideRight}
         Text {width:parent.width;visible:!!tip.detail;text:tip.detail;textFormat:Text.PlainText;color:appearance.palette.muted;font:tip.font;lineHeight:1.3;wrapMode:Text.WrapAnywhere;maximumLineCount:12;elide:Text.ElideRight}
     }
-    background:Rectangle {objectName:"darkToolTipSurface";color:Qt.lighter(appearance.palette.panel,1.12);radius:13;border.color:Qt.alpha(appearance.accentColor,.4)}
-    enter:Transition {NumberAnimation {property:"opacity";from:0;to:1;duration:appearance.animationsEnabled?110:0}}
-    exit:Transition {NumberAnimation {property:"opacity";from:1;to:0;duration:appearance.animationsEnabled?75:0}}
+    background:GlassOverlay {objectName:"darkToolTipSurface";radius:10;light:.65}
+    enter:Transition {NumberAnimation {property:"opacity";from:0;to:1;duration:Math.round(110*appearance.motionScale)}}
+    exit:Transition {NumberAnimation {property:"opacity";from:1;to:0;duration:Math.round(75*appearance.motionScale)}}
 }

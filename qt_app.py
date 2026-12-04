@@ -313,6 +313,7 @@ class Backend(QObject):
     startupsChanged = Signal()
     residualsChanged = Signal()
     information = Signal(str, str)
+    registryBackupSucceeded = Signal()
     maintenanceDetailRequested = Signal(str, str, bool, bool)
     maintenanceOwnerSearch = Signal(str)
     keywordDirectoryChosen = Signal(str)
@@ -368,6 +369,7 @@ class Backend(QObject):
         self._exclusion_status = ""
         self._jobs = []
         self._scan_job = None
+        self._registry_backup_count = 0
         self._residual_interruption = ""
         self._cache_interruption = ""
         self._uninstall_target = {}
@@ -747,6 +749,14 @@ class Backend(QObject):
     def registryBackupActive(self):
         return self.scanActive and self._scan_job.action == "backup-registry-group"
 
+    @Property(int, notify=changed)
+    def registryBackupProcessed(self):
+        return self._registry_backup_count if self.registryBackupActive else 0
+
+    @Property(int, notify=changed)
+    def registryBackupTotal(self):
+        return len(self._scan_job.payload["registrations"]) if self.registryBackupActive else 0
+
     @Property(bool, notify=changed)
     def scanStopping(self):
         return self.scanActive and self._scan_job.stop.is_set()
@@ -766,7 +776,8 @@ class Backend(QObject):
     def _scan_progress(self, stage, count):
         if self.scanActive and not self.scanStopping:
             if self.registryBackupActive:
-                self._status = f"{stage} · {count}/{len(self._scan_job.payload['registrations'])}"
+                self._registry_backup_count = count
+                self._status = f"{stage} · {count}/{self.registryBackupTotal}"
             else:
                 self._status = f"{stage} · 本阶段已检查 {count:,} 次" if count else stage
             self.changed.emit()
@@ -1030,6 +1041,7 @@ class Backend(QObject):
             self._status = "正在读取排除规则…" if action == "exclusions" else "正在保存排除规则…"
             self._exclusion_status = self._status
         if action == "backup-registry-group":
+            self._registry_backup_count = 0
             self._status = f"正在备份关联登记 · 0/{len(payload['registrations'])}"
         job = Job(action, payload)
         job.record = record
@@ -1270,6 +1282,8 @@ class Backend(QObject):
         elif action == "backup-registry-group":
             self._status = data["message"]
             self.information.emit("关联登记备份结果", self._status + "\n\n逐项结果见「卸载历史」。")
+            if data.get("state") == "完成":
+                self.registryBackupSucceeded.emit()
         else:
             self._status = data["message"] if action in ("recycle", "remove-registry", "disable") and isinstance(data, dict) else str(data)
         if action == "restore-files":

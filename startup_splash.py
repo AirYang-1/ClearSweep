@@ -2,14 +2,19 @@
 from pathlib import Path
 import json
 from PyInstaller.building.splash import Splash
-from app_meta import THEMES
+from app_meta import THEMES, VERSION
 
 def theme_script():
     root=Path(__file__).parent
-    palettes=' '.join(t['id']+' {'+t['background']+' '+t['accent']+'}' for t in THEMES)
+    palettes = ' '.join(
+        t['id'] + ' {' + ' '.join((t['background'], t['accent'], t.get('text', '#E7DEEE'),
+                                   t.get('muted', '#AEA3BC'), '#275353' if t.get('light') else '#FFFFFF')) + '}'
+        for t in THEMES
+    )
     alpha=json.loads((root/'startup_logo.json').read_text(encoding='ascii'))
     assert len(alpha)==3600 and all(type(v) is int and 0<=v<=255 for v in alpha)
-    return 'set ::cs_themes {'+palettes+'}\nset ::cs_logo_alpha {'+' '.join(map(str,alpha))+'}\n'+(root/'startup_theme.tcl').read_text(encoding='utf-8')
+    return ('set ::cs_version {' + VERSION + '}\nset ::cs_themes {' + palettes + '}\nset ::cs_logo_alpha {'
+            + ' '.join(map(str,alpha)) + '}\n' + (root/'startup_theme.tcl').read_text(encoding='utf-8'))
 
 
 class ActivitySplash(Splash):

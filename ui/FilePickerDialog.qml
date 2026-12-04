@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Qt.labs.folderlistmodel
 
-Dialog {
+GlassDialog {
     id: dialog
     objectName: "clearSweepFilePicker"
     required property var picker
@@ -33,11 +33,6 @@ Dialog {
         }
     }
 
-    background: Rectangle {
-        radius: 21
-        color: appearance.palette.panel
-        border.color: Qt.alpha(appearance.accentColor, .5)
-    }
     Overlay.modal: Rectangle {
         radius: 22
         color: "#A5080710"
@@ -53,7 +48,7 @@ Dialog {
         background: Rectangle {
             radius: 9
             color: appearance.palette.background
-            border.color: parent.activeFocus ? appearance.accentColor : "#32FFFFFF"
+            border.color: parent.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.196)
         }
     }
 
@@ -159,12 +154,12 @@ Dialog {
                         height: 35
                         background: Rectangle {
                             radius: 8
-                            color: entry.hovered || entries.currentIndex === entry.index ? "#19FFFFFF" : "transparent"
+                            color: entry.hovered || entries.currentIndex === entry.index ? Qt.alpha(appearance.palette.overlay, 0.098) : "transparent"
                         }
                         contentItem: RowLayout {
                             LineIcon {
                                 name: entry.fileIsDir ? "folder" : "file"
-                                ink: appearance.accentColor
+                                ink: appearance.primaryForeground
                                 Layout.preferredWidth: 17
                                 Layout.preferredHeight: 17
                             }

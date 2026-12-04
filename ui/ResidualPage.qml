@@ -49,7 +49,8 @@ ColumnLayout {
             DetailText { Layout.fillWidth: true; text: backend.cleanupSummary; elide: Text.ElideRight }
         }
     }
-    RowLayout {
+    GlassTabBar {
+        objectName: "residualGroupTabs"
         Layout.fillWidth: true; spacing: 6
         Repeater {
             model: [{kind:"", name:"全部"}, {kind:"文件夹", name:"目录"}, {kind:"文件", name:"文件"},
@@ -59,21 +60,17 @@ ColumnLayout {
                 objectName: "residualGroup" + modelData.kind
                 text: modelData.name + " · " + page.rows.filter(entry => !modelData.kind || entry.row.kind === modelData.kind).length
                 selected: page.group === modelData.kind
-                quiet: !selected
-                primary: selected
-                light: selected ? .82 : hovered ? .16 : 0
+                quiet: true
+                selectionRail: true
                 Layout.fillWidth: true; implicitHeight: 35
                 onClicked: page.group = modelData.kind
-                Rectangle {
-                    anchors.bottom: parent.bottom; anchors.bottomMargin: 3; anchors.horizontalCenter: parent.horizontalCenter
-                    width: 18; height: 2; radius: 1; color: appearance.accentColor; visible: parent.selected
-                }
             }
         }
     }
 
     RowLayout {
         Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
+        transform: MotionOffset { id: groupMotion; distance: 7 }
         GlassPanel {
             Layout.fillWidth: true; Layout.fillHeight: true
             ListView {
@@ -86,27 +83,18 @@ ColumnLayout {
                     id: rowBox
                     required property var modelData
                     readonly property var entry: modelData.row
+                    readonly property bool picked: page.item.path === entry.path
                     width: ListView.view.width; height: 65; radius: 9
-                    color: page.item.path === entry.path ? Qt.alpha(appearance.accentColor, .14) : hover.hovered ? "#11FFFFFF" : "transparent"
-                    border.color: page.item.path === entry.path ? Qt.alpha(appearance.accentColor, .4) : "transparent"
+                    color: !picked && hover.hovered ? Qt.alpha(appearance.palette.overlay,.067) : "transparent"
+                    SelectionRow { anchors.fill: parent; visible: rowBox.picked; cornerRadius: 9 }
                     RowLayout {
-                        anchors.fill: parent; anchors.margins: 9; spacing: 8
-                        CheckBox {
-                            id: selection
+                        anchors.fill: parent; anchors.margins: 9; anchors.leftMargin: 17; spacing: 8
+                        GlassCheckBox {
                             objectName: "residualCheckbox"
                             visible: rowBox.entry.kind === "文件夹"
                             enabled: rowBox.entry.canClean && !backend.busy
                             checked: rowBox.entry.selected
                             onClicked: backend.toggleResidual(rowBox.modelData.index, checked)
-                            indicator: Rectangle {
-                                implicitWidth: 20; implicitHeight: 20; radius: 6
-                                color: selection.checked ? Qt.alpha(appearance.accentColor, .4) : "#19FFFFFF"
-                                border.color: selection.enabled ? appearance.accentColor : "#514C5B"
-                                Text {
-                                    anchors.centerIn: parent; text: "✓"; font.pixelSize: 15
-                                    color: appearance.palette.text; visible: selection.checked
-                                }
-                            }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 5
@@ -142,6 +130,7 @@ ColumnLayout {
                 id: detailScroll
                 anchors.fill: parent; anchors.margins: 13; clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                transform: MotionOffset { id: evidenceMotion; horizontal: false; distance: 6 }
                 ColumnLayout {
                     width: detailScroll.availableWidth; spacing: 9
                     DetailText { text: "证据详情"; color: appearance.palette.text; font.weight: Font.DemiBold }
@@ -193,6 +182,56 @@ ColumnLayout {
                 }
             }
         }
+    }
+    onGroupChanged: groupMotion.play(1)
+    onSelectedPathChanged: evidenceMotion.play(1)
+    RowLayout {
+        Layout.fillWidth: true
+        visible: backend.registryBackupActive
+        spacing: 10
+        ProgressBar {
+            id: backupProgress
+            objectName: "registryBackupProgress"
+            Layout.fillWidth: true
+            implicitHeight: 7
+            to: Math.max(1,backend.registryBackupTotal)
+            value: backend.registryBackupProcessed
+            background: Rectangle { radius: height / 2; color: appearance.palette.line }
+            contentItem: Item {
+                Rectangle {
+                    id: fill
+                    property real paintedWidth: backupProgress.visualPosition * parent.width
+                    width: appearance.motionScale > 0 ? paintedWidth : backupProgress.visualPosition * parent.width
+                    height: parent.height
+                    radius: height / 2
+                    color: appearance.primaryForeground
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: appearance.primaryForeground }
+                        GradientStop {
+                            position:1
+                            color:Qt.tint(appearance.primaryForeground,Qt.alpha("white",.44*Math.min(1,appearance.glowLevel/.7)))
+                        }
+                    }
+                    Glow {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x:parent.width-width/2
+                        width:24;height:24
+                        opacity: .9 * appearance.glowLevel
+                        visible:parent.width>0 && opacity>0
+                    }
+                    Behavior on paintedWidth {
+                        enabled: appearance.motionScale > 0 && backupProgress.visible
+                        NumberAnimation {
+                            duration: Math.round(270*appearance.motionScale)
+                            easing.type:Easing.BezierSpline; easing.bezierCurve:[.2,0,0,1,1,1]
+                        }
+                    }
+                }
+            }
+            Accessible.name: "关联登记备份进度"
+        }
+        DetailText { text: "已处理 " + backend.registryBackupProcessed + " / " + backend.registryBackupTotal }
     }
     RowLayout {
         Layout.fillWidth: true

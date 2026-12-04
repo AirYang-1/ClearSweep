@@ -55,17 +55,20 @@ ColumnLayout {
         color: appearance.palette.muted
     }
 
-    RowLayout {
+    GlassTabBar {
+        objectName:"spaceResultTabs"
         Layout.fillWidth: true
         spacing: 8
         GlassButton {
             text: appearance.localized("大目录", appearance.language)
             selected: !page.showingFiles && !page.showingChanges
+            quiet: true; selectionRail: true
             onClicked: {page.showingFiles = false; page.showingChanges = false}
         }
         GlassButton {
             text: appearance.localized("大文件", appearance.language)
             selected: page.showingFiles && !page.showingChanges
+            quiet: true; selectionRail: true
             onClicked: {page.showingFiles = true; page.showingChanges = false}
         }
         Item { Layout.fillWidth: true }
@@ -81,6 +84,7 @@ ColumnLayout {
             objectName:"compareSnapshotAction"
             text:appearance.localized("对比快照", appearance.language)
             selected:page.showingChanges
+            quiet:true; selectionRail:true
             enabled:page.analysis.canSnapshot
             onClicked:{page.analysis.compareSnapshot(); page.showingChanges=true}
         }
@@ -105,7 +109,7 @@ ColumnLayout {
                 width: ListView.view.width - 8
                 height: 67
                 radius: 10
-                color: "#0CFFFFFF"
+                color: Qt.alpha(appearance.palette.overlay, 0.047)
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 10

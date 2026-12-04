@@ -61,12 +61,13 @@ ColumnLayout {
         text:"操作与恢复";color:appearance.palette.text
         font.pixelSize:Math.round(21 * appearance.fontScale);font.weight:Font.DemiBold
     }
-    RowLayout {
+    GlassTabBar {
+        objectName: "historyTabs"
         Layout.fillWidth: true
-        GlassButton { objectName:"operationHistoryTab";text: "操作历史"; iconName: "clock"; selected: !page.recovery; onClicked: page.switchView(false) }
+        GlassButton { objectName:"operationHistoryTab";text: "操作历史"; iconName: "clock"; quiet:true; selectionRail:true; selected: !page.recovery; onClicked: page.switchView(false) }
         GlassButton {
             objectName: "recoveryCenterTab"
-            text: "恢复中心"; iconName: "restore"; selected: page.recovery; onClicked: page.switchView(true)
+            text: "恢复中心"; iconName: "restore"; quiet:true; selectionRail:true; selected: page.recovery; onClicked: page.switchView(true)
         }
         Item { Layout.fillWidth: true }
         GlassButton {
@@ -122,7 +123,7 @@ ColumnLayout {
                     placeholderTextColor: appearance.palette.muted
                     selectByMouse: true
                     onTextEdited: page.selectVisibleRecord()
-                    background: Rectangle { radius: 9; color: "#18FFFFFF"; border.color: searchBox.activeFocus ? appearance.accentColor : "#34FFFFFF" }
+                    background: Rectangle { radius: 9; color: Qt.alpha(appearance.palette.overlay, 0.094); border.color: searchBox.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.204) }
                 }
                 ListView {
                     Layout.fillWidth: true
@@ -138,17 +139,18 @@ ColumnLayout {
                         height: Math.max(64, labels.implicitHeight + 18)
                         radius: 10
                         readonly property bool selected: modelData.id === page.detail.id
-                        color: selected ? Qt.alpha(appearance.accentColor, 0.19) : hit.hovered ? "#18FFFFFF" : "transparent"
-                        border.color: selected ? Qt.alpha(appearance.accentColor, 0.52) : "#24FFFFFF"
+                        color: !selected && hit.hovered ? Qt.alpha(appearance.palette.overlay,.094) : "transparent"
+                        border.color: selected ? "transparent" : Qt.alpha(appearance.palette.overlay,.141)
+                        SelectionRow { anchors.fill: parent; visible: recordRow.selected }
                         ColumnLayout {
                             id: labels
                             anchors.left: parent.left; anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter; anchors.margins: 11
+                            anchors.verticalCenter: parent.verticalCenter; anchors.margins: 11; anchors.leftMargin: 19
                             spacing: 4
                             LabelText { text: recordRow.modelData.app; color: appearance.palette.text; elide: Text.ElideRight; Layout.fillWidth: true }
                             LabelText {
                                 text: recordRow.modelData.label + " · " + recordRow.modelData.state
-                                color: recordRow.selected ? appearance.accentColor : appearance.palette.muted
+                                color: recordRow.selected ? appearance.palette.text : appearance.palette.muted
                                 elide: Text.ElideRight; Layout.fillWidth: true
                             }
                         }
@@ -221,7 +223,7 @@ ColumnLayout {
                             readonly property string checkStatus: page.recoveryStatuses[index] || ""
                             Layout.fillWidth: true
                             spacing: 4
-                            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#25FFFFFF" }
+                            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(appearance.palette.overlay, 0.145) }
                             LabelText {
                                 text: modelData.kind === "独立文件备份" ? modelData.kind + " · " + modelData.path.split(/[\\/]/).pop() : modelData.kind
                                 color: appearance.palette.text
@@ -231,7 +233,7 @@ ColumnLayout {
                                 objectName: "recoveryStateLabel" + index
                                 text: page.recoveryText(modelData.kind, recoveryItem.checkStatus)
                                 visible: !!text
-                                color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus) ? appearance.accentColor : appearance.palette.muted
+                                color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus) ? appearance.palette.success : appearance.palette.muted
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                             LabelText {

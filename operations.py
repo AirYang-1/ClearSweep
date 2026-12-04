@@ -124,7 +124,7 @@ class OperationJournal:
         if remaining:
             message += f" 已停止，剩余 {remaining} 条未处理。"
         self._save({**record, "items": items, "state": state, "message": message})
-        return dict(message=message)
+        return dict(message=message, state=state)
 
     def _backup_item(self, batch, item):
         return dict(kind=FILE_BACKUP_KIND, path=item["path"],

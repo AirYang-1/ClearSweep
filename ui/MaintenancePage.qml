@@ -34,8 +34,8 @@ ColumnLayout {
         enabled:!backend.busy
         background:Rectangle {
             radius:9
-            color:"#11FFFFFF"
-            border.color:parent.activeFocus ? appearance.accentColor : "#28FFFFFF"
+            color:Qt.alpha(appearance.palette.overlay, 0.067)
+            border.color:parent.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.157)
         }
         onAccepted:page.runKeywordSearch()
     }
@@ -168,7 +168,7 @@ ColumnLayout {
                 width:ListView.view.width
                 height:84
                 radius:12
-                color:rowHover.hovered?"#15FFFFFF":"#08FFFFFF"
+                color:rowHover.hovered?Qt.alpha(appearance.palette.overlay, 0.082):Qt.alpha(appearance.palette.overlay, 0.031)
 
                 RowLayout {
                     anchors.fill:parent
@@ -177,7 +177,7 @@ ColumnLayout {
                     LineIcon {
                         name:entry.modelData.canReview||entry.modelData.directory?"folder":"layers"
                         Layout.preferredWidth:19;Layout.preferredHeight:19
-                        ink:appearance.accentColor
+                        ink:appearance.primaryForeground
                     }
                     ColumnLayout {
                         Layout.fillWidth:true

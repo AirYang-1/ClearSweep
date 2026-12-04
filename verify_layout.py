@@ -99,6 +99,16 @@ def main():
             assert window.grabWindow().save(str(output/f'layout-{width}-page-{page}.png'))
             buttons=inspect_buttons(window)
             assert buttons, "No visible action buttons"
+            items = {item.objectName(): item for item in visual_items(window.contentItem())
+                     if item.objectName() and item.isVisible()}
+            markers = [item for name, item in items.items() if name.endswith("Marker")
+                       and name.removesuffix("Marker")+"Face" in items]
+            for marker in markers:
+                face = items[marker.objectName().removesuffix("Marker")+"Face"]
+                right = marker.mapToScene(QPointF(marker.width(),marker.height()/2))
+                edge = face.mapToScene(QPointF(0,face.height()/2))
+                assert 2 <= edge.x()-right.x() <= 9 and abs(edge.y()-right.y()) < .75, marker.objectName()
+            assert markers, "Selected workspace must have a visible external marker"
             if page == 1:
                 evidence = next(item for item in visual_items(window.contentItem()) if item.objectName()=="residualEvidencePage")
                 listing = evidence.findChild(QObject,"residueList")

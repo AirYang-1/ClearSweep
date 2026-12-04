@@ -8,4 +8,9 @@ THEMES = [
     dict(id='amber', name='琥珀金', description='暖炭黑 · 琥珀微光', accent='#E9B76D', background='#171410', sidebar='#1D1914', panel='#28221B'),
     dict(id='rose', name='玫瑰粉', description='深玫瑰灰 · 柔粉边光', accent='#ED95BC', background='#181217', sidebar='#1E171D', panel='#292029'),
     dict(id='graphite', name='石墨银', description='中性石墨 · 银白细光', accent='#C2CAD8', background='#131416', sidebar='#191A1D', panel='#222429'),
+    dict(id='cinnabar', name='曜石朱红', description='曜石暗底 · 鲜明朱红', accent='#FF5A4C', background='#160D0F', sidebar='#1D1013', panel='#2B191B'),
+    dict(id='lime', name='极夜荧绿', description='近黑底色 · 黄绿高光', accent='#C0EF52', background='#0E1408', sidebar='#151D0B', panel='#1D2911',
+         muted='#C2CBB3', line='#3B4B29', focus='#E6FFAB'),
+    dict(id='sand', name='浅砂青墨', description='暖砂浅底 · 深青描边', accent='#216168', background='#F3EBDE', sidebar='#EBE2D4', panel='#FFFAF2',
+         light=True, text='#292622', muted='#575249', line='#C8BAA9', focus='#174D56'),
 ]

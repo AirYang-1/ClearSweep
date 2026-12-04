@@ -54,22 +54,15 @@ ColumnLayout {
                 width: ListView.view.width - 7
                 height: 76
                 radius: 10
-                color: "#0AFFFFFF"
+                color: Qt.alpha(appearance.palette.overlay, 0.039)
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 10
                     spacing: 11
-                    CheckBox {
-                        id: selectedCache
+                    GlassCheckBox {
                         enabled: entry.modelData.canClean && !backend.busy
                         checked: entry.modelData.selected
                         onClicked: backend.toggleCache(entry.index, checked)
-                        indicator: Rectangle {
-                            implicitWidth: 20; implicitHeight: 20; radius: 6
-                            color: selectedCache.checked ? Qt.alpha(appearance.accentColor, .4) : "#19FFFFFF"
-                            border.color: selectedCache.enabled ? appearance.accentColor : "#514C5B"
-                            LineIcon {name:"check";visible:selectedCache.checked;anchors.centerIn:parent;width:13;height:13}
-                        }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -85,7 +78,7 @@ ColumnLayout {
                         Text {
                             Layout.fillWidth: true
                             text: entry.modelData.reason
-                            color: entry.modelData.canClean ? "#71D9B0" : appearance.palette.muted
+                            color: entry.modelData.canClean ? appearance.palette.success : appearance.palette.muted
                             font.pixelSize: Math.round(12 * appearance.fontScale)
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
