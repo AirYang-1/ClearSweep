@@ -10,11 +10,11 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 
 **[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)** · **[开发路线图](docs/ROADMAP.md)** · [从源码构建](docs/DEVELOPMENT.md)
 
-v2.2.0 增加串行卸载队列、批量残留审阅、商店应用卸载、MSI 诊断和占用重试。各版本的 EXE、校验文件和对应源码均可从 [Releases](https://github.com/AirYang-1/ClearSweep/releases) 获取。
+v2.2.0 增加串行卸载队列、批量残留审阅、商店应用卸载、MSI 诊断和占用重试。各版 EXE 和校验文件见 [Releases](https://github.com/AirYang-1/ClearSweep/releases)，源码入口见 [源码与反馈](#源码与反馈)。
 
 支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 
-下载 EXE 后双击运行，无需安装 Python、Qt SDK，也不需要把源码放在旁边。首次打开会出现 Windows 管理员权限提示。
+下载 EXE 后双击运行，按 Windows 提示确认管理员权限。EXE 自带 Python、Qt 和运行组件。
 依赖 Windows 的 .NET Framework 4.8。单文件启动会先解包运行组件，随后显示软件清单。
 
 ## 功能
@@ -38,9 +38,11 @@ v2.2.0 增加串行卸载队列、批量残留审阅、商店应用卸载、MSI 
 
 ## 使用说明
 
-1. 下载上方的 **ClearSweep.exe**，选择要管理的软件。
-2. 点击“卸载软件”，确认目标与卸载命令，再完成原卸载器的步骤。
-3. 出现残留提示后，先检查完整路径，再选择需要处理的项目。
+1. 双击 **ClearSweep.exe**，打开「软件管理 → 已安装」，搜索并选中要卸载的软件。
+2. 点击「卸载软件」，核对软件名称与卸载命令，再按原卸载器的提示操作。
+3. 卸载成功后，按提示打开「残留审阅」。核对完整路径和关联依据，再逐项勾选并确认处理。
+
+在界面顶部点击「找功能」或按 `Ctrl+K`，可按名称查找入口，例如「卸载救援」「恢复中心」或「磁盘占用」。常用操作可从 [使用手册目录](docs/USER_GUIDE.md#按任务查找) 直达。
 
 文件可从 Windows 回收站恢复。注册表备份保存在 `%LocalAppData%\ClearSweep\Backups`；
 启动项恢复数据保存在 `%LocalAppData%\ClearSweep\DisabledStartupV2`，请保留。

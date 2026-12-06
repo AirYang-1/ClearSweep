@@ -51,13 +51,14 @@ def release_notes(tag, digest):
 
 下载 **ClearSweep.exe** 后双击运行。系统需 .NET Framework 4.8，打开时请求管理员权限。
 
+[使用说明]({site}/blob/{tag}/docs/USER_GUIDE.md) · [更新日志]({site}/blob/{tag}/CHANGELOG.md)
+
 {changes}
 
 下载后可用 SHA256SUMS.txt 校验 EXE。第三方许可见 ThirdPartyNotices.txt。
 
 [对应源码]({site}/tree/{tag}) · [下载源码 ZIP]({site}/archive/refs/tags/{tag}.zip)
 · [GPL v3 许可证]({site}/releases/download/{tag}/LICENSE)
-· [使用说明]({site}/blob/{tag}/docs/USER_GUIDE.md) · [更新日志]({site}/blob/{tag}/CHANGELOG.md)
 
 SHA-256 (ClearSweep.exe): `{digest}`
 """
