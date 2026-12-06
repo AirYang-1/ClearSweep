@@ -7,7 +7,7 @@ import subprocess
 import csv
 import json
 import tempfile
-from PySide6.QtCore import QThreadPool
+from PySide6.QtCore import QCoreApplication, QThreadPool
 from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table
 
@@ -469,6 +469,128 @@ class UninstallFlowTests(unittest.TestCase):
                 submit.assert_not_called()
                 self.assertIsNone(self.backend._pending)
                 self.assertIn('重启', self.backend.status)
+
+
+class UninstallQueueTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures")
+        directory = Path(self.temp.name)
+        self.backend = Backend()
+        self.backend._journal = OperationJournal(directory / "Operations")
+        self.backend._hidden_listings = HiddenListings(directory / "HiddenListings.json")
+        self.queue = self.backend.uninstallQueue
+        self.apps = [dict(entry(name, "apps", "Fixture " + name),
+                          version="1.0", location=r"C:\Fixture", command=f'"C:\\Fixture\\{name}.exe"',
+                          key="Uninstall\\" + name, source="HKCU\\" + name,
+                          hive="CurrentUser", view="Registry64", registryRevision="121", icon="", readOnly=False)
+                     for name in ("one", "two")]
+        self.backend._all = self.apps
+        self.backend._filter()
+        self.pool = patch("qt_app.QThreadPool")
+        self.pool.start()
+
+    def tearDown(self):
+        if self.queue.available:
+            self.queue._lock.unlock()
+        self.pool.stop()
+        self.temp.cleanup()
+
+    def prepare(self):
+        self.queue.toggleSelection()
+        for app in self.apps:
+            self.queue.toggleApp(app["id"])
+        self.queue.addSelected()
+        self.assertTrue(self.backend.queuePage)
+        self.assertEqual(self.queue.pendingCount, 2)
+
+    def complete(self, action, data=None, error=""):
+        self.assertEqual([job.action for job in self.backend._jobs], [action])
+        self.backend._completed(action, data, error)
+
+    def launch_first(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.assertEqual(self.backend.confirmAcceptText, "运行队列")
+        self.backend.accept()
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        row = self.backend._jobs[0]
+        self.assertTrue(row.queued and row.payload["fromQueue"])
+        self.assertEqual(row.payload["app"]["id"], "one")
+        return row.record["id"]
+
+    def test_serial_refresh_and_residuals_retain_operation_group(self):
+        group = self.launch_first()
+        self.assertFalse(self.backend._submit("uninstall", app=self.apps[1]))
+        self.complete("uninstall", dict(exitCode=0, recordPresent=False, canReview=True, previousPaths=[r"C:\Fixture"]))
+        self.complete("inventory", {"apps": [self.apps[1]], "warnings": []})
+        self.assertEqual(self.backend._jobs[0].payload["app"]["id"], "two")
+        self.complete("uninstall", dict(exitCode=0, recordPresent=False, canReview=True))
+        self.complete("inventory", {"apps": [], "warnings": []})
+        self.assertFalse(self.queue.running)
+        self.assertEqual([row["state"] for row in self.queue.rows], ["待审阅残留", "待审阅残留"])
+        self.assertEqual(len(self.backend._journal.list_entries()[0]), 2)
+        self.queue.review("one")
+        self.assertEqual(self.backend.page, 1)
+        self.assertEqual(self.backend._cleanup_group, group)
+        self.assertEqual(self.backend._jobs[0].payload["app"]["previousPaths"], [r"C:\Fixture"])
+        self.complete("cleanup", {"items": []})
+
+    def test_declining_does_not_start_and_reboot_pauses_remaining(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.backend.cancel()
+        self.assertEqual(self.backend._jobs, [])
+        self.assertEqual(self.queue.pendingCount, 2)
+        self.queue.requestStart()
+        self.backend.accept()
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.complete("uninstall", dict(exitCode=3010, recordPresent=True, canReview=False))
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertFalse(self.queue.running)
+        self.assertEqual([row["state"] for row in self.queue.rows], ["待重启", "排队中"])
+        self.assertEqual(self.backend._jobs, [])
+        self.queue.requestStart()
+        self.backend.accept()
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertEqual(self.backend._jobs[0].payload["app"]["id"], "two")
+
+    def test_manual_pause_keeps_remaining_items_waiting(self):
+        self.launch_first()
+        self.queue.pause()
+        self.assertTrue(self.queue.pauseRequested)
+        self.complete("uninstall", dict(exitCode=0, recordPresent=False, canReview=True))
+        self.complete("inventory", {"apps": [self.apps[1]], "warnings": []})
+        self.assertEqual([row["state"] for row in self.queue.rows], ["待审阅残留", "排队中"])
+        self.assertFalse(self.queue.running)
+        self.assertEqual(self.backend._jobs, [])
+
+    def test_changed_registration_is_never_launched(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.backend.accept()
+        changed = [dict(self.apps[0], registryRevision="122"), self.apps[1]]
+        self.complete("inventory", {"apps": changed, "warnings": []})
+        self.assertEqual([row["state"] for row in self.queue.rows], ["登记已变化", "排队中"])
+        self.assertFalse(self.queue.running)
+        self.assertEqual(self.backend._journal.list_entries()[0], [])
+
+    def test_reopened_queue_does_not_repeat_an_interrupted_operation(self):
+        self.launch_first()
+        reopened = Backend()
+        reopened._journal = self.backend._journal
+        self.assertFalse(reopened.uninstallQueue.open(), "Only one instance can edit or run the queue")
+        self.queue._lock.unlock()
+        self.assertTrue(reopened.uninstallQueue.open())
+        try:
+            self.assertEqual([row["state"] for row in reopened.uninstallQueue.rows], ["待核对", "排队中"])
+            self.assertEqual(reopened._jobs, [])
+            self.assertFalse(reopened.uninstallQueue.running)
+        finally:
+            reopened.uninstallQueue._lock.unlock()
 
 
 class OperationErrorTests(unittest.TestCase):

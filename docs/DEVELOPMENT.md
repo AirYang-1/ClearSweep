@@ -31,6 +31,8 @@ py -3.14 -m venv .venv-qt
 
 `verify_core_workflow.py` 只处理自身带 GUID 标记的目录和 HKCU 登记，验证回收站与注册表备份恢复。它会创建并恢复专属测试数据，不使用真实第三方软件作为卸载目标。
 
+`verify_uninstall_queue.py` 创建两份带唯一标记的测试软件和独立队列数据。它验证登记变化拒绝启动、真实串行顺序、清单刷新、历史归属和残留审阅。运行前用 `BuildFixtures.ps1` 编译测试软件。
+
 ### 启动计时
 
 先执行普通构建生成运行资源。再用 `CLEARSWEEP_DEV_BENCHMARK=1` 构建以当前权限启动的计时包。在同一台电脑上用 `benchmark_startup.py` 各运行三次对比变更前后，用中位数比较进入 Python、首帧和清单可用时间。

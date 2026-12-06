@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance, THEMES
 from app_meta import VERSION
+from operations import OperationJournal
 from qt_app import Backend, Job, PYTHON_STARTED
 from updates import newest_release
 from verify_layout import visual_items, inspect_buttons
@@ -33,6 +34,7 @@ def main():
     snapshot=[]
     for index,(name,category) in enumerate([('Diodos','apps'),('Example Desktop','apps'),('Example Runtime','components'),('Example System','system'),('Example Hidden','hidden')]):
         snapshot.append(dict(id='ui-fixture-'+str(index),name=name,publisher='ClearSweep UI fixture',version='1.0',category=category,readOnly=category in ('system','hidden'),size='12 MB',sizeMB=12,date=date.today().isoformat(),dateEstimated=True,dateSource='卸载登记更新时间（参考）',location=r'C:\Program Files\ClearSweep UI Fixture',command=r'"C:\Program Files\ClearSweep UI Fixture\uninstall.exe"',source='自建测试数据',view='Registry64',icon='',iconUrl='',ownIcon=False))
+        snapshot[-1].update(registryRevision="123", hive="CurrentUser", key="ui-fixture-" + str(index))
     backend._all=snapshot;backend._filter()
     backend._store_loaded=True
     backend._store=[dict(snapshot[0],id='fixture-store',name='Store preview',category='store',command='',readOnly=True)]
@@ -821,10 +823,42 @@ def main():
         click('availableUpdateDownload')
         assert not update_dialog.property('visible')
         assert open_release.call_args.args[0].toString().endswith('/releases/tag/v99.0.1')
+
+    with tempfile.TemporaryDirectory(dir=output) as directory:
+        original_journal = backend._journal
+        backend._journal = OperationJournal(Path(directory) / "Operations")
+        queue = backend.uninstallQueue
+        try:
+            window.resize(1120, 700)
+            choose_category(0)
+            find("appSearch").setProperty("text", "")
+            click("toggleQueueSelection")
+            click("queuePick-ui-fixture-0")
+            click("queuePick-ui-fixture-1")
+            assert queue.markedCount == 2
+            assert window.grabWindow().save(str(output / "uninstall-queue-selection.png"))
+            click("addToUninstallQueue")
+            assert backend.queuePage and queue.pendingCount == 2
+            assert find("uninstallQueueTab").property("selected") and not find("installedAppsTab").property("selected")
+            assert inspect_buttons(window)
+            assert window.grabWindow().save(str(output / "uninstall-queue.png"))
+            click("uninstallQueueRun")
+            assert backend._pending[0] == "start-uninstall-queue"
+            assert [app["id"] for app in backend._pending[1]["items"]] == ["ui-fixture-0", "ui-fixture-1"]
+            click("confirmCancel")
+            assert queue.pendingCount == 2 and not queue.running and not operations
+            click("queueRemove-ui-fixture-1")
+            assert queue.pendingCount == 1
+            click("installedAppsTab")
+            assert not backend.queuePage and find("installedAppsTab").property("selected")
+        finally:
+            if queue.available:
+                queue._lock.unlock()
+            backend._journal = original_journal
     # No read-only mock exercise was allowed to dispatch a native write.
     assert not operations,operations
     assert not warnings,warnings
-    report=dict(categories=6,themes=len(THEMES),pages=6,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),historySingleClicks=history_clicks,roundedThemeCorners=True,modalCancel=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
+    report=dict(categories=6,themes=len(THEMES),pages=6,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),historySingleClicks=history_clicks,roundedThemeCorners=True,modalCancel=True,uninstallQueue=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
     (output/'ui-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=True));window.close()
 

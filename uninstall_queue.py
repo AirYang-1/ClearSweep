@@ -1,0 +1,307 @@
+"""Persist user-approved desktop uninstall targets and dispatch them serially."""
+
+import json
+
+from PySide6.QtCore import QObject, Property, QLockFile, Signal, Slot
+
+from operations import write_atomic
+
+
+WAITING = "排队中"
+RUNNING = "卸载中"
+REVIEW = "待审阅残留"
+VERIFY = "待核对"
+TERMINAL = {REVIEW, VERIFY, "已取消", "待重启", "失败", "登记已变化", "已不在清单"}
+APP_FIELDS = ("id", "name", "publisher", "version", "location", "command", "key",
+              "hive", "view", "source", "category", "registryRevision")
+
+
+class UninstallQueue(QObject):
+    changed = Signal()
+
+    def __init__(self, backend):
+        super().__init__(backend)
+        self._backend = backend
+        self._rows = []
+        self._marked = {}
+        self._lock = None
+        self._selecting = False
+        self._running = False
+        self._pause = False
+        self._active_id = ""
+        self._feedback = ""
+
+    @property
+    def _path(self):
+        return self._backend._journal.root.parent / "UninstallQueue.json"
+
+    @Property("QVariantList", notify=changed)
+    def rows(self):
+        return [
+            dict(id=row["app"]["id"], name=row["app"]["name"], version=row["app"]["version"],
+                 source=row["app"]["source"], view=row["app"]["view"], command=row["app"]["command"],
+                 state=row["state"], message=row["message"], canReview=row["state"] == REVIEW)
+            for row in self._rows
+        ]
+
+    @Property("QVariantMap", notify=changed)
+    def marked(self):
+        return dict.fromkeys(self._marked, True)
+
+    @Property("QVariantMap", notify=changed)
+    def queued(self):
+        return {row["app"]["id"]: True for row in self._rows}
+
+    @Property(int, notify=changed)
+    def markedCount(self):
+        return len(self._marked)
+
+    @Property(int, notify=changed)
+    def pendingCount(self):
+        return sum(row["state"] == WAITING for row in self._rows)
+
+    @Property(bool, notify=changed)
+    def selecting(self):
+        return self._selecting
+
+    @Property(bool, notify=changed)
+    def running(self):
+        return self._running
+
+    @Property(bool, notify=changed)
+    def pauseRequested(self):
+        return self._pause
+
+    @Property(bool, notify=changed)
+    def available(self):
+        return self._lock is not None
+
+    @Property(str, notify=changed)
+    def feedback(self):
+        return self._feedback
+
+    def _status(self, text):
+        self._feedback = text
+        self.changed.emit()
+
+    @staticmethod
+    def _valid_row(row):
+        app = row.get("app") if isinstance(row, dict) else None
+        return (isinstance(app, dict) and all(isinstance(app.get(key), str) for key in APP_FIELDS)
+                and app["id"] and row.get("state") in TERMINAL | {WAITING, RUNNING}
+                and isinstance(row.get("message"), str) and isinstance(row.get("operationId", ""), str)
+                and isinstance(row.get("previousPaths", []), list)
+                and all(isinstance(path, str) for path in row.get("previousPaths", [])))
+
+    @Slot(result=bool)
+    def open(self):
+        if self.available:
+            return True
+        lock = QLockFile(str(self._path) + ".lock")
+        lock.setStaleLockTime(0)
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            if not lock.tryLock(0):
+                self._status("另一实例正在使用卸载队列。关闭该实例后可重新读取。")
+                return False
+            try:
+                saved = json.loads(self._path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                saved = []
+            if (not isinstance(saved, list) or not all(self._valid_row(row) for row in saved)
+                    or len({row["app"]["id"].casefold() for row in saved}) != len(saved)):
+                raise ValueError("队列记录格式无效")
+        except (OSError, ValueError, TypeError) as error:
+            lock.unlock()
+            self._status("无法读取卸载队列。\n" + str(error))
+            return False
+        self._lock = lock
+        self._rows = [
+            dict(row, state=VERIFY, message="上次运行中断。请核对清单和卸载历史。")
+            if row["state"] == RUNNING else row for row in saved
+        ]
+        self._status("")
+        return True
+
+    def _save(self, rows):
+        try:
+            write_atomic(self._path, json.dumps(rows, ensure_ascii=False, indent=2).encode("utf-8"))
+        except OSError as error:
+            self._status("无法保存卸载队列。\n" + str(error))
+            return False
+        self._rows = rows
+        self.changed.emit()
+        return True
+
+    def _eligible(self, app):
+        return (app and not app.get("readOnly") and self._backend._listing_category(app) == "apps"
+                and all(app.get(key) for key in ("id", "key", "command", "registryRevision")))
+
+    @staticmethod
+    def _snapshot(app):
+        return {key: app.get(key) or "" for key in APP_FIELDS}
+
+    @Slot()
+    def toggleSelection(self):
+        if self._backend.busy or self.running:
+            return
+        if not self.open():
+            self._backend.information.emit("无法使用卸载队列", self._feedback)
+            return
+        self._selecting = not self._selecting
+        self._marked.clear()
+        self.changed.emit()
+
+    @Slot(str)
+    def toggleApp(self, identity):
+        if not self.selecting or self.running or self._backend.busy:
+            return
+        if identity in self._marked:
+            self._marked.pop(identity)
+        elif identity not in self.queued:
+            app = next((a for a in self._backend.apps if a["id"] == identity), {})
+            if self._eligible(app):
+                self._marked[identity] = self._snapshot(app)
+        self.changed.emit()
+
+    @Slot()
+    def addSelected(self):
+        if not self.selecting or not self._marked or self._backend.busy or self.running:
+            return
+        current = {app["id"]: app for app in self._backend._all}
+        additions = [dict(app=target, state=WAITING, message="等待确认后启动原卸载器。")
+                     for identity, target in self._marked.items() if identity not in self.queued
+                     and self._eligible(current.get(identity)) and self._snapshot(current[identity]) == target]
+        if not additions:
+            self._marked.clear()
+            self._status("所选软件的登记已变化，请刷新后重新选择。")
+            self._backend.information.emit("未加入队列", self._feedback)
+            return
+        if self._save(self._rows + additions):
+            skipped = len(self._marked) - len(additions)
+            self._selecting = False
+            self._marked.clear()
+            self._status(f"已加入 {len(additions)} 项" + (f" · {skipped} 项登记已变化" if skipped else ""))
+            self._backend.openUninstallQueue()
+        else:
+            self._backend.information.emit("未加入队列", self._feedback)
+
+    @Slot(str)
+    def remove(self, identity):
+        if self.available and not self.running and not self._backend.busy:
+            remaining = [row for row in self._rows if row["app"]["id"] != identity]
+            if len(remaining) != len(self._rows) and self._save(remaining):
+                self._status("已移出队列")
+
+    def _waiting_apps(self):
+        return [row["app"] for row in self._rows if row["state"] == WAITING]
+
+    @Slot()
+    def requestStart(self):
+        if not self.available or self.running or self._backend.busy:
+            return
+        items = self._waiting_apps()
+        if not items:
+            return
+        details = "\n\n".join(f"{index}. {app['name']} · {app['version']}\n{app['source']} [{app['view']}]\n{app['command']}"
+                               for index, app in enumerate(items, 1))
+        resume = ("\n仍有待核对或待重启的项目。确认相关原卸载器已经结束，再运行剩余项。"
+                  if any(row["state"] in (VERIFY, "待重启") for row in self._rows) else "")
+        self._backend._confirm("start-uninstall-queue", f"运行 {len(items)} 项卸载队列？",
+                               "按下列顺序逐个重新核对登记并启动原卸载器。卸载器中的步骤由你确认。"
+                               "遇到未完成或待重启的结果会暂停队列。残留可在结果中按软件审阅。"
+                               + resume + "\n\n" + details,
+                               items=items)
+
+    def start_confirmed(self, items):
+        if not self.available or self.running or self._backend.busy or items != self._waiting_apps():
+            return
+        if not items:
+            return
+        self._running = True
+        self._pause = False
+        self._refresh()
+
+    @Slot()
+    def pause(self):
+        if self.running and not self._pause:
+            self._pause = True
+            self._status("完成当前步骤后暂停")
+
+    def _finish(self, message):
+        self._running = False
+        self._active_id = ""
+        self._pause = False
+        self._status(message)
+
+    def _refresh(self):
+        if not self._pause:
+            self._status("正在核对最新软件清单…")
+        if not self._backend._submit("inventory", queued=True):
+            self._finish("无法刷新软件清单，队列已暂停。")
+
+    def _update_row(self, identity, **values):
+        return self._save([dict(row, **values) if row["app"]["id"] == identity else row for row in self._rows])
+
+    def inventory_finished(self, data, error):
+        if error or data.get("warnings"):
+            self._finish("清单读取不完整，队列已暂停。" + ("\n" + error if error else "请刷新后再继续。"))
+            return
+        if self._pause:
+            message = self._feedback
+            self._finish("队列已暂停" if message == "完成当前步骤后暂停" else message)
+            return
+        items = self._waiting_apps()
+        if not items:
+            self._finish("本批卸载已结束，可按软件审阅残留。")
+            return
+        target = items[0]
+        identity = target["id"]
+        current = next((app for app in self._backend._all if app["id"] == identity), None)
+        if not self._eligible(current) or self._snapshot(current) != target:
+            state = "登记已变化" if current is not None else "已不在清单"
+            detail = "请在最新清单中核对该软件，再决定是否重新加入。"
+            stored = self._update_row(identity, state=state, message=detail)
+            self._finish(f"队列已暂停 · {target['name']} · {state}" if stored else self._feedback)
+            return
+        if not self._update_row(identity, state=RUNNING, message="正在等待原卸载器结束。"):
+            self._finish(self._feedback)
+            return
+        self._active_id = identity
+        self._status("正在卸载 · " + current["name"])
+        if not self._backend._submit("uninstall", queued=True, fromQueue=True, app=current):
+            stored = self._update_row(identity, state=VERIFY, message="本次调用未能启动，请核对操作提示。")
+            self._finish("无法开始已确认的卸载，队列已暂停。" if stored else self._feedback)
+
+    def uninstall_finished(self, data, error, record):
+        result = data or {}
+        code = result.get("exitCode")
+        state = (VERIFY if error else "已取消" if code == 1602 else "待重启" if code in (1641, 3010)
+                 else REVIEW if code == 0 and result.get("canReview") else VERIFY if code == 0 else "失败")
+        detail = error or f"原卸载器退出代码 {code}。"
+        if state == "待重启":
+            detail += "请重启 Windows 后核对清单。"
+        elif state == REVIEW:
+            detail += "可打开此软件的残留审阅。"
+        elif state == VERIFY and not error:
+            detail += "尚未确认软件移除，请核对登记。"
+        paths = result.get("previousPaths") or []
+        paths = [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
+        if not self._update_row(self._active_id, state=state, message=detail,
+                                operationId=record["id"] if record else "", previousPaths=paths):
+            self._finish(self._feedback)
+            return
+        self._active_id = ""
+        if state != REVIEW:
+            self._pause = True
+            self._status(f"队列已暂停 · {state}")
+        self._refresh()
+
+    @Slot(str)
+    def review(self, identity):
+        if self.running or self._backend.busy:
+            return
+        row = next((row for row in self._rows if row["app"]["id"] == identity and row["state"] == REVIEW), None)
+        if row is not None:
+            app = dict(row["app"], previousPaths=row.get("previousPaths", []))
+            self._backend._begin_residual_review(app, group=row.get("operationId", ""))

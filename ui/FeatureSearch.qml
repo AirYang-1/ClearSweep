@@ -19,6 +19,7 @@ GlassDialog {
         {title:"右键菜单", area:"系统工具 · 桌面集成", terms:"外壳 菜单 资源管理器", mode:1},
         {title:"驱动包", area:"系统工具", terms:"驱动设备 驱动备份", mode:3},
         {title:"软件清单", area:"软件管理", terms:"已安装 应用 查软件 搜软件 导出", page:0},
+        {title:"卸载队列", area:"软件管理", terms:"多选 批量 串行 软件卸载", queue:true},
         {title:"卸载救援", area:"软件管理", terms:"定位软件 安装路径 EXE 快捷方式", page:6},
         {title:"按软件审阅", area:"残留审阅", terms:"指定目录 卸载残留 关联登记", page:1, related:true},
         {title:"历史残留", area:"残留审阅", terms:"旧残留 历史目录", mode:0},

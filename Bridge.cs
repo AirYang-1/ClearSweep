@@ -32,7 +32,7 @@ namespace ClearSweep
             }return file;
         }
         static object Pack(AppEntry a, bool saveIcon = true) {
-            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord};
+            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord,registryRevision=a.RegistryRevision};
         }
         static object PackRegistration(AppEntry app) {
             return new {id=app.Id,name=app.Name,publisher=app.Publisher,version=app.Version,location=app.Location,
@@ -271,6 +271,7 @@ namespace ClearSweep
                     }
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
+                    if (Flag(input,"fromQueue")) Cleanup.RequireCurrentRegistrationSnapshot(app);
                     using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
                     bool present=true;
                     for(int attempt=0;attempt<6;attempt++) {

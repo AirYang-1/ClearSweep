@@ -34,6 +34,7 @@ from bridge_client import invoke, NATIVE_SCANS
 from appearance import Appearance
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, HiddenListings, OperationJournal, TRACKED, html_table, write_atomic
+from uninstall_queue import UninstallQueue
 from updates import Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 IMPORTS_READY = perf_counter()
@@ -346,6 +347,8 @@ class Backend(QObject):
         self._app_measurements = {}
         self._journal = OperationJournal()
         self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
+        self._uninstall_queue = UninstallQueue(self)
+        self._queue_page = False
         self._history, self._selected_history = [], ""
         self._history_warning = ""
         self._history_app = {}
@@ -395,6 +398,19 @@ class Backend(QObject):
     @Property(int, notify=cachesChanged)
     def spaceSection(self):
         return self._space_section
+
+    @Property(QObject, constant=True)
+    def uninstallQueue(self):
+        return self._uninstall_queue
+
+    @Property(bool, notify=changed)
+    def queuePage(self):
+        return self._page == 0 and self._queue_page
+
+    @Slot()
+    def openUninstallQueue(self):
+        self._uninstall_queue.open()
+        self._navigate(0, queue_page=True)
 
     @Slot(int)
     def setSpaceSection(self, section):
@@ -820,7 +836,7 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
-        return {'uninstall':'启动卸载', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
         return bool(self._pending and self._pending[0] == 'recycle')
@@ -840,6 +856,8 @@ class Backend(QObject):
         return "hidden" if self._hidden_listings.contains(app) else app.get("category")
 
     def _context_status(self):
+        if self.queuePage:
+            return "卸载队列 · 按加入顺序运行"
         if self._page == 6:
             return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
@@ -939,7 +957,7 @@ class Backend(QObject):
             self._history_app = {}
         self._navigate(page)
 
-    def _navigate(self, page):
+    def _navigate(self, page, *, queue_page=False):
         page = max(0, min(7, page))
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
@@ -948,6 +966,7 @@ class Backend(QObject):
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
         self._page = page
+        self._queue_page = queue_page
         if self._page != 2:
             self._startup_recovery_record = None
         if self._page == 5:
@@ -957,11 +976,19 @@ class Backend(QObject):
         if not self._busy:
             self._status = self._context_status()
         self.changed.emit()
-        if self._page == 2 and not self._startup_loaded:
+        self._load_startup_if_needed()
+
+    def _load_startup_if_needed(self):
+        if not self._busy and self._page == 2 and not self._startup_loaded:
             self._submit("startup")
 
     @Slot()
     def refresh(self):
+        if self.queuePage:
+            if not self._uninstall_queue.running:
+                self._uninstall_queue.open()
+                self._submit("inventory")
+            return
         if self._page == 6:
             self.locateRescuePath(self._rescue_path)
             return
@@ -990,8 +1017,9 @@ class Backend(QObject):
         self._submit("store" if self._page == 0 and self._category == 4 else "startup" if self._page == 2 else "cleanup" if self._page == 1 and self._target else "inventory",
                      **(self._cleanup_payload() if self._page == 1 and self._target else {}))
 
-    def _submit(self, action, **payload):
-        if self._busy: return
+    def _submit(self, action, *, queued=False, **payload):
+        if self._busy or (self._uninstall_queue.running and not queued):
+            return False
         record = None
         if action in TRACKED:
             target = payload.get("app") or payload.get("item") or self._target
@@ -1003,7 +1031,7 @@ class Backend(QObject):
                 self._status = "无法保存操作记录，未开始执行。"
                 self.operationFailed.emit(self._status, self._last_error)
                 self.changed.emit()
-                return
+                return False
             if action == "recycle":
                 payload["receipts"] = True
                 if "fileBatch" in record:
@@ -1011,7 +1039,7 @@ class Backend(QObject):
             elif action in ("disable", "remove-registry"):
                 payload["receipt"] = True
         self._busy = True
-        if action == 'uninstall':
+        if action == 'uninstall' and not queued:
             self._uninstall_target = dict(payload['app'])
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…"}.get(action, "正在执行已确认的操作…")
@@ -1044,6 +1072,7 @@ class Backend(QObject):
             self._registry_backup_count = 0
             self._status = f"正在备份关联登记 · 0/{len(payload['registrations'])}"
         job = Job(action, payload)
+        job.queued = queued
         job.record = record
         job.journal = self._journal
         self._jobs.append(job)
@@ -1053,6 +1082,7 @@ class Backend(QObject):
             job.signals.progress.connect(self._scan_progress)
         self.changed.emit()
         QThreadPool.globalInstance().start(job)
+        return True
 
     @Slot(str, object, str)
     def _completed(self, action, data, error):
@@ -1070,14 +1100,28 @@ class Backend(QObject):
         if action == "recycle" and isinstance(data, dict):
             error = error or data["error"]
         record = getattr(finished, "record", None)
+        queued = getattr(finished, "queued", False)
+        history_error = ""
         if record:
             try:
                 if action != "backup-registry-group":
                     self._journal.complete(record, data, error)
             except OSError as failure:
                 self._history_warning = "本次结果未写入历史，请核对实际状态：" + str(failure)
+                history_error = self._history_warning
             if self._page == 5:
                 self._load_history()
+        if queued and action == "uninstall":
+            self._uninstall_queue.uninstall_finished(data, error or history_error, record)
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
+        if queued and action == "inventory" and error:
+            self._uninstall_queue.inventory_finished(None, error)
+            self._status = self._uninstall_queue.feedback
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if error:
             self._post_uninstall_stage = None
             if action == "startup":
@@ -1140,6 +1184,13 @@ class Backend(QObject):
             if data.get("timelineWarning"):
                 self._status += " · " + data["timelineWarning"]
             self.loaded.emit()
+            if queued:
+                self._uninstall_queue.inventory_finished(data, "")
+                if not self._busy:
+                    self._status = self._uninstall_queue.feedback
+                self.changed.emit()
+                self._load_startup_if_needed()
+                return
         elif action == "app-size":
             if finished:
                 key = tuple(finished.payload[name] for name in ("id", "location", "version"))
@@ -1322,11 +1373,10 @@ class Backend(QObject):
                     self._registry_anchor = None
                     self.residualsChanged.emit()
             self.changed.emit()
-        if not self._busy and self._page == 2 and not self._startup_loaded:
-            self._submit('startup')
+        self._load_startup_if_needed()
 
     def _confirm(self, action, title, message, **payload):
-        if self._busy: return
+        if self._busy or self._uninstall_queue.running: return
         self._pending = (action, payload)
         self.changed.emit()
         self.confirmation.emit(title, message)
@@ -1334,6 +1384,9 @@ class Backend(QObject):
     @Slot()
     def accept(self):
         pending, self._pending = self._pending, None
+        if pending and pending[0] == "start-uninstall-queue":
+            self._uninstall_queue.start_confirmed(pending[1]["items"])
+            return
         if pending and pending[0] == "replace-snapshot":
             if pending[1]["path"] == self._space.path:
                 self._space.saveSnapshot()
@@ -1466,8 +1519,9 @@ class Backend(QObject):
         if not self._busy and self._selected and self._selected.get('category') != 'store':
             self._begin_residual_review(self._selected)
 
-    def _begin_residual_review(self, app, **context):
+    def _begin_residual_review(self, app, *, group="", **context):
         self._set_cleanup_target(app)
+        self._cleanup_group = group
         self.navigate(1)
         self._submit("cleanup", app=self._target, **context)
 

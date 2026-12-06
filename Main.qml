@@ -33,6 +33,13 @@ ApplicationWindow {
     }
     width:1380;height:860;minimumWidth:1120;minimumHeight:700
     visible:true;color:"transparent";title:"ClearSweep v"+backend.appVersion
+    onClosing: close => {
+        if (backend.uninstallQueue.running) {
+            close.accepted = false
+            backend.uninstallQueue.pause()
+            backend.openUninstallQueue()
+        }
+    }
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
@@ -288,18 +295,31 @@ ApplicationWindow {
                         objectName:"softwareTabs";spacing:6
                         GlassButton {
                             objectName:backend.page===6?"historyBackAction":"installedAppsTab"
-                            text:"已安装";iconName:"apps";selected:backend.page===0;quiet:true;selectionRail:true;implicitHeight:34
-                            onClicked:if(backend.page===6)backend.navigate(0);else searchBox.forceActiveFocus()
+                            text:"已安装";iconName:"apps";selected:backend.page===0&&!backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
+                            onClicked:if(backend.page===6||backend.queuePage)backend.navigate(0);else searchBox.forceActiveFocus()
                         }
                         GlassButton {
                             objectName:"rescueAction";text:"卸载救援";iconName:"search";selected:backend.page===6
                             quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(6)
                         }
+                        GlassButton {
+                            objectName:"uninstallQueueTab"
+                            text:backend.uninstallQueue.pendingCount ? "卸载队列 · " + backend.uninstallQueue.pendingCount : "卸载队列"
+                            iconName:"clock";selected:backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
+                            onClicked:backend.openUninstallQueue()
+                        }
                         Item {Layout.fillWidth:true}
+                        GlassButton {
+                            objectName:"toggleQueueSelection"
+                            visible:backend.page===0&&!backend.queuePage
+                            text:backend.uninstallQueue.selecting?"退出多选":"多选卸载"
+                            quiet:true;implicitHeight:34;enabled:!backend.busy&&!backend.uninstallQueue.running
+                            onClicked:backend.uninstallQueue.toggleSelection()
+                        }
                     }
                 }
                 ColumnLayout {
-                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;visible:backend.page===0;spacing:12
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;visible:backend.page===0&&!backend.queuePage;spacing:12
                     RowLayout {
                         Layout.fillWidth:true;spacing:7
                         TextField {
@@ -364,7 +384,7 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        GlassButton {objectName:"toggleAppDetails";text:win.appDetailsOpen?"收起详情":"显示详情";quiet:true;implicitHeight:37;onClicked:win.appDetailsOpen=!win.appDetailsOpen}
+                        GlassButton {objectName:"toggleAppDetails";visible:!backend.uninstallQueue.selecting;text:win.appDetailsOpen?"收起详情":"显示详情";quiet:true;implicitHeight:37;onClicked:win.appDetailsOpen=!win.appDetailsOpen}
                     }
                     RowLayout {
                     Layout.fillWidth:true;Layout.fillHeight:true;spacing:13
@@ -400,6 +420,18 @@ ApplicationWindow {
                                     property real pointerShift:rowHover.hovered?3:0
                                     transform:Translate {x:appRowLabels.pointerShift*appearance.motionScale}
                                     Behavior on pointerShift {NumberAnimation {duration:Math.round(160*appearance.motionScale);easing.type:Easing.BezierSpline;easing.bezierCurve:[.2,0,0,1,1,1]}}
+                                    GlassCheckBox {
+                                        objectName:"queuePick-"+appRow.modelData.id
+                                        visible:backend.uninstallQueue.selecting
+                                        Layout.preferredWidth:27
+                                        Layout.preferredHeight:30
+                                        enabled:!backend.busy&&backend.category!==2&&appRow.modelData.category==="apps"
+                                            &&!appRow.modelData.readOnly&&!!appRow.modelData.command
+                                            &&!!appRow.modelData.registryRevision&&!backend.uninstallQueue.queued[appRow.modelData.id]
+                                        checked:!!backend.uninstallQueue.marked[appRow.modelData.id]
+                                        Accessible.name:appearance.localized("加入卸载队列 · "+appRow.modelData.name, appearance.language)
+                                        onClicked:backend.uninstallQueue.toggleApp(appRow.modelData.id)
+                                    }
                                     Image {
                                         source:appRow.modelData.iconUrl||"";Layout.preferredWidth:33;Layout.preferredHeight:33
                                         sourceSize.width:48;sourceSize.height:48;fillMode:Image.PreserveAspectFit
@@ -415,16 +447,36 @@ ApplicationWindow {
                                 }
                                 Rectangle {x:27;anchors.bottom:parent.bottom;width:parent.width-45;height:1;color:appRow.picked?"transparent":Qt.alpha(appearance.palette.overlay, 0.043)}
                                 HoverHandler {id:rowHover;cursorShape:Qt.PointingHandCursor}
-                                TapHandler {onTapped:backend.select(appRow.modelData.id)}
+                                TapHandler {enabled:!backend.uninstallQueue.selecting;onTapped:backend.select(appRow.modelData.id)}
                                 DarkTip {visible:rowHover.hovered;text:appRow.modelData.listTooltip||appRow.modelData.name}
                             }
                             SmallText {visible:appList.count===0&&!backend.busy;anchors.centerIn:parent;text:appearance.localized("没有找到匹配的软件", appearance.language)}
                         }
                         Rule {Layout.fillWidth:true;Layout.topMargin:9;Layout.bottomMargin:10}
-                        RowLayout {Layout.fillWidth:true;spacing:12;SmallText {text:appearance.localized("显示 ", appearance.language)+backend.visibleCount+" / "+backend.categoryCount+" 项"} SmallText {text:backend.dateHint;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;horizontalAlignment:Text.AlignRight;font.pixelSize:Math.round(11 * appearance.fontScale)}}
+                        RowLayout {
+                            Layout.fillWidth:true;spacing:12
+                            SmallText {
+                                text:backend.uninstallQueue.selecting
+                                     ? appearance.localized("已选 "+backend.uninstallQueue.markedCount+" 项", appearance.language)
+                                     : appearance.localized("显示 ", appearance.language)+backend.visibleCount+" / "+backend.categoryCount+" 项"
+                            }
+                            SmallText {
+                                visible:!backend.uninstallQueue.selecting
+                                text:backend.dateHint;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0
+                                horizontalAlignment:Text.AlignRight;font.pixelSize:Math.round(11 * appearance.fontScale)
+                            }
+                            Item {visible:backend.uninstallQueue.selecting;Layout.fillWidth:true}
+                            GlassButton {
+                                objectName:"addToUninstallQueue"
+                                visible:backend.uninstallQueue.selecting
+                                text:"加入队列";primary:true;implicitHeight:32
+                                enabled:backend.uninstallQueue.markedCount>0&&!backend.busy
+                                onClicked:backend.uninstallQueue.addSelected()
+                            }
+                        }
                     }
                     GlassPanel {
-                        id:inspector;objectName:"appInspector";visible:win.appDetailsOpen
+                        id:inspector;objectName:"appInspector";visible:win.appDetailsOpen&&!backend.uninstallQueue.selecting
                         readonly property bool compact:height<560
                         readonly property bool dense:height<435
                         Layout.preferredWidth:win.inspectorWidth;Layout.fillHeight:true
@@ -700,6 +752,10 @@ ApplicationWindow {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===6
                     sourceComponent:RescuePage {}
                 }
+                Loader {
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.queuePage
+                    sourceComponent:UninstallQueuePage {}
+                }
             }
         }
         RowLayout {
@@ -841,6 +897,7 @@ ApplicationWindow {
         id:featureDialog
         onRouteSelected:route=>{
             if (route.settings) win.openSettings(route.settings)
+            else if (route.queue) backend.openUninstallQueue()
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else {

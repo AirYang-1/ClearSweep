@@ -11,6 +11,7 @@
 !/VerifyInventory.ps1
 !/qt_app.py
 !/operations.py
+!/uninstall_queue.py
 !/appearance.py
 !/app_meta.py
 !/bridge_client.py
@@ -44,6 +45,7 @@
 !/test_startup_feedback.py
 !/test_update_and_space.py
 !/verify_core_workflow.py
+!/verify_uninstall_queue.py
 !/verify_layout.py
 !/verify_glass_ui.py
 !/verify_chrome.py

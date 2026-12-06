@@ -435,7 +435,7 @@ namespace ClearSweep
             return anchor;
         }
 
-        static void RequireBackupRegistration(AppEntry app)
+        internal static void RequireCurrentRegistrationSnapshot(AppEntry app)
         {
             if(!CanBackUpRegistration(app))throw new IOException("登记受保护或缺少可核验的快照。");
             using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
@@ -451,9 +451,9 @@ namespace ClearSweep
             if(!CanBackUpRegistration(anchor)||!CanBackUpRegistration(item)
                 ||!(SameRegistration(anchor,item)||RelatedRegistration(anchor,item)))
                 throw new IOException("无法核对该登记与所选软件的关联。");
-            RequireBackupRegistration(anchor);
+            RequireCurrentRegistrationSnapshot(anchor);
             if(!SameRegistration(anchor,item)||anchor.RegistryRevision!=item.RegistryRevision)
-                RequireBackupRegistration(item);
+                RequireCurrentRegistrationSnapshot(item);
         }
 
         static bool MissingLocalPath(string value)
