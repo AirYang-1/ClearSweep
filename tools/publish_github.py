@@ -55,7 +55,7 @@ def release_notes(tag, digest):
 
 下载后可用 SHA256SUMS.txt 校验 EXE。第三方许可见 ThirdPartyNotices.txt。
 
-[源码]({site}/tree/{tag}) · [MIT 许可证]({site}/blob/{tag}/LICENSE)
+[源码]({site}/tree/{tag}) · [GPL v3 许可证]({site}/blob/{tag}/LICENSE)
 · [使用说明]({site}/blob/{tag}/docs/USER_GUIDE.md) · [更新日志]({site}/blob/{tag}/CHANGELOG.md)
 
 SHA-256 (ClearSweep.exe): `{digest}`
