@@ -1,0 +1,83 @@
+# 构建与验证
+
+当前正式交付为 Windows x64 单文件 EXE，版本以 `app_meta.py` 为准。
+
+开发批次、功能入口与每期验收范围见 [开发路线图](ROADMAP.md)。
+
+## 开发环境
+
+Windows 10/11 x64、CPython 3.14、.NET Framework 4.8。构建脚本使用系统的 C# 编译器。
+
+```powershell
+git clone https://github.com/AirYang-1/ClearSweep.git
+Set-Location ClearSweep
+py -3.14 -m venv .venv-qt
+.\.venv-qt\Scripts\python.exe -m pip install -r requirements-qt.txt
+.\BuildQt.ps1
+```
+
+结果为根目录 `ClearSweep.exe`；它包含 Python、Qt 和操作引擎，不依赖源码目录。系统仍需 .NET Framework 4.8。
+
+## 验证
+
+每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
+
+按需选用以下命令。单元测试可用 `模块.测试类.测试方法` 指定用例。改动涉及综合界面脚本覆盖的整套流程时，可以运行该脚本。
+
+```powershell
+.\BuildFixtures.ps1
+.\.venv-qt\Scripts\python.exe -m unittest test_qt test_appearance test_startup_feedback test_compatibility test_update_and_space
+.\.venv-qt\Scripts\python.exe verify_package.py
+.\.venv-qt\Scripts\python.exe verify_layout.py verification-layout
+.\.venv-qt\Scripts\python.exe verify_glass_ui.py verification-ui
+.\.venv-qt\Scripts\python.exe verify_settings_rows.py verification-settings
+```
+
+`verify_core_workflow.py` 只处理自身带 GUID 标记的目录和 HKCU 登记，验证回收站与注册表备份恢复。它会创建并恢复专属测试数据，不使用真实第三方软件作为卸载目标。
+
+`verify_uninstall_queue.py` 创建两份带唯一标记的测试软件和独立队列数据。它验证登记变化拒绝启动、真实串行顺序、清单刷新、路径仍有关联已安装软件时的保护，以及卸载后的共享路径汇总、独立勾选、真实回收和恢复。运行前用 `BuildFixtures.ps1` 编译测试软件。
+
+商店应用变更用 `python -m unittest test_qt.StoreUninstallTests` 和 `python verify_store_ui.py <截图目录>` 验证账户、包身份、确认框与结果状态。PowerShell 测试替换 Appx 命令，真实环境可另做只读清单核验。
+
+MSI 变更可运行 `python -m unittest test_qt.MsiFlowTests` 与 `python verify_msi_ui.py <截图目录>`，覆盖入口、权限、确认、取消和历史。真实 Windows 可核对产品、组件和新旧登记，实际维护仅针对已准备的测试产品执行。
+
+文件占用与重试变更可运行 `python verify_lock_ui.py <截图目录>`。真实 Windows 验收运行 `BuildFixtures.ps1` 后执行 `python verify_file_locks.py <测试目录>`。该脚本创建专属登记和占用窗口，核对文件未变化、占用释放、待重启拦截及登记变化后的复核。
+
+### 启动计时
+
+先执行普通构建生成运行资源。再用 `CLEARSWEEP_DEV_BENCHMARK=1` 构建以当前权限启动的计时包。在同一台电脑上用 `benchmark_startup.py` 各运行三次对比变更前后，用中位数比较进入 Python、首帧和清单可用时间。
+
+```powershell
+$previousBenchmark = $env:CLEARSWEEP_DEV_BENCHMARK
+$previousLayout = $env:CLEARSWEEP_LAYOUT
+try {
+    $env:CLEARSWEEP_DEV_BENCHMARK = '1'
+    $env:CLEARSWEEP_LAYOUT = 'onefile'
+    .\.venv-qt\Scripts\python.exe -m PyInstaller --noconfirm --distpath qt-dist --workpath .qt-build ClearSweepQt.spec
+    if ($LASTEXITCODE -ne 0) { throw 'Startup benchmark build failed' }
+} finally {
+    $env:CLEARSWEEP_DEV_BENCHMARK = $previousBenchmark
+    $env:CLEARSWEEP_LAYOUT = $previousLayout
+}
+.\.venv-qt\Scripts\python.exe benchmark_startup.py .\qt-dist\ClearSweep.StartupBench.exe
+```
+
+报告写到 `startup-verification` 下的独立目录。外部计时包含启动和解包，到进入 Python 的时间合并记录。UAC 另用正式清单的管理员 EXE 验证。用于计时的 EXE 只供开发。
+
+构建输出、测试截图、日志、本机软件清单和开发虚拟环境不提交。`.gitignore` 使用源码白名单。新增需要发布的源码或文档时同步更新发布清单。
+
+## 发布
+
+开发源码、[使用说明](USER_GUIDE.md)、[更新日志](../CHANGELOG.md)和 [ClearSweep Releases](https://github.com/AirYang-1/ClearSweep/releases) 在同一公开仓库维护。主分支采用 [GPL v3](../LICENSE)。各版随 Release 标签提供对应源码，v2.1.2 沿用当时的 MIT 许可证。
+
+### 源码推送与下载版节奏
+
+- 本地按独立改动提交。完成一批可独立使用、测试通过的功能，就把相关源码和文档一起推送。互相依赖的小功能合成同一批。
+- 每次推送同步更新 [更新日志](../CHANGELOG.md) 和 [使用说明](USER_GUIDE.md)。按验收结果在 [开发路线图](ROADMAP.md) 划掉完成项目，标注「本机已验证」。公开发布后再记对应版本。
+- 公开单文件 EXE 按能独立交付的里程碑发布。功能开发期间以约 2–4 周为参考，并以本机验收和用户试用确认作为发布时间依据。重大回归或安全修复可单独发补丁。源码中的开发版本号用于区分本机测试包，正式下载和自动更新以 GitHub Releases 为准。
+
+### 正式版发布
+
+1. 更新 `app_meta.py`、更新日志和第三方声明。从准备发布的源码构建 `ClearSweep.exe` 并运行 `verify_package.py`。
+2. 运行 `python tools/prepare_publication.py` 生成校验文件及第三方声明。审阅并提交计划中的文件，再将 `main` 推送到公开仓库。
+3. 配置指向 `https://github.com/AirYang-1/ClearSweep.git` 的 Git 远端后，使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`，并在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。

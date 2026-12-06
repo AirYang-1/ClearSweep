@@ -1,0 +1,437 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Media.Imaging;
+
+namespace ClearSweep
+{
+    internal static class Bridge
+    {
+        static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=16000000};
+        static string S(Dictionary<string,object> d,string name){return d.ContainsKey(name)?Util.Text(d[name]):"";}
+        static bool Flag(Dictionary<string,object> d,string name){object value;return d.TryGetValue(name,out value)&&value is bool&&(bool)value;}
+        static AppEntry App(Dictionary<string,object> d) {
+            var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
+            return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
+        }
+        static string SaveIcon(AppEntry a) {
+            string root=Path.Combine(Util.DataRoot,"IconCache");Directory.CreateDirectory(root);
+            string key;
+            using(var hash=SHA256.Create())key=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(a.Id+"|"+a.Version+"|"+a.IconLocation))).Replace("-","");
+            string file=Path.Combine(root,key+".png");
+            if(!File.Exists(file)) {
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create((BitmapSource)a.Icon));
+                using(var stream=File.Create(file))encoder.Save(stream);
+            }return file;
+        }
+        static object Pack(AppEntry a, bool saveIcon = true) {
+            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord,registryRevision=a.RegistryRevision,msiProduct=a.MsiProduct};
+        }
+        static object PackRegistration(AppEntry app) {
+            return new {id=app.Id,name=app.Name,publisher=app.Publisher,version=app.Version,location=app.Location,
+                command=app.Command,key=app.Key,hive=app.Hive.ToString(),view=app.View.ToString(),source=app.NativeKey,
+                category=app.Category,readOnly=app.ReadOnly,registryRevision=app.RegistryRevision};
+        }
+
+        static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings,ScanControl scan=null)
+        {
+            string id=S(input,"historyId");
+            if(input.ContainsKey("manualPath")) {
+                if(id.Length==0)throw new IOException("指定目录缺少已核验的历史安装记录。");
+                if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
+                return Maintenance.ResolveDirectory(S(input,"manualPath"),id,all);
+            }
+            if(id.Length==0&&!input.ContainsKey("app"))throw new IOException("缺少软件登记或历史安装记录。");
+            if(id.Length==0)return App((Dictionary<string,object>)input["app"]);
+            if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
+            return Maintenance.Resolve(id,all,scan);
+        }
+
+        static string BackupDigest(string file)
+        {
+            using (var stream = File.OpenRead(file))
+            using (var hash = SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","");
+        }
+
+        static string CurrentAccount()
+        {
+            using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+        [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        static string InteractiveDesktopAccount()
+        {
+            // The desktop shell keeps the signed-in user's token when UAC runs this process as another user.
+            IntPtr window = GetShellWindow();
+            uint processId;
+            if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out processId) == 0) return "";
+            var process = OpenProcess(0x1000, false, processId); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (process == IntPtr.Zero) return "";
+            try {
+                IntPtr token;
+                if (!OpenProcessToken(process, 0x0008, out token)) return ""; // TOKEN_QUERY
+                try {
+                    using (var shell = new WindowsIdentity(token))
+                    using (var current = WindowsIdentity.GetCurrent()) {
+                        if (shell.IsSystem || !shell.User.Equals(current.User)) return "";
+                        return current.User.Value;
+                    }
+                } finally { CloseHandle(token); }
+            } finally { CloseHandle(process); }
+        }
+
+        static UninstallRetry.Result RetryReview(Dictionary<string,object> input,AppEntry app,bool msi)
+        {
+            return UninstallRetry.Check(app,S(input,"retryAccount"),InteractiveDesktopAccount(),
+                S(input,"retryAfter"),S(input,"retryPath"),msi);
+        }
+
+        static void RequireRetry(Dictionary<string,object> input,AppEntry app,bool msi)
+        {
+            if(!Flag(input,"fromRetry"))return;
+            var review=RetryReview(input,app,msi);
+            if(review.state!="ready")throw new IOException(review.message);
+        }
+
+        static string RegistryBackupStatus(Dictionary<string,object> item)
+        {
+            string file = Util.Full(S(item,"backup"));
+            string folder = Path.Combine(Util.DataRoot,"Backups");
+            if (String.IsNullOrEmpty(file) || file.IndexOf(':',2)>=0 ||
+                !String.Equals(Path.GetDirectoryName(file),folder,StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(Path.GetExtension(file),".reg",StringComparison.OrdinalIgnoreCase)) return "unknown";
+            foreach (string directory in new[] {Util.DataRoot, folder}) {
+                var attributes = Util.AttributesOrMissing(directory);
+                if (!attributes.HasValue) return "missing";
+                if ((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    return "unknown";
+            }
+            var backup = Util.AttributesOrMissing(file);
+            if (!backup.HasValue) return "missing";
+            if ((backup.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return "unknown";
+
+            string viewName = S(item,"view"), account = S(item,"account"), digest = S(item,"digest"), path = S(item,"path");
+            if (viewName.Length==0 && account.Length==0 && digest.Length==0) return "registry-unlinked";
+            if ((viewName!="Registry32" && viewName!="Registry64") || account.Length==0 || digest.Length!=64) return "unknown";
+            if (account!=CurrentAccount()) return "other-account";
+            int separator = path.IndexOf('\\');
+            if (separator<=0) return "unknown";
+            string hiveName = path.Substring(0,separator), key = path.Substring(separator+1);
+            if (hiveName!="HKEY_CURRENT_USER" && hiveName!="HKEY_LOCAL_MACHINE") return "unknown";
+            if (!key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase)) return "unknown";
+            if (!String.Equals(BackupDigest(file),digest,StringComparison.OrdinalIgnoreCase)) return "modified";
+            var hive = hiveName=="HKEY_CURRENT_USER" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
+            var view = viewName=="Registry32" ? RegistryView.Registry32 : RegistryView.Registry64;
+            using (var root = RegistryKey.OpenBaseKey(hive,view))
+            using (var existing = root.OpenSubKey(key)) return existing==null ? "registry-clear" :
+                Flag(item,"backupOnly") ? "registry-original-present" : "registry-conflict";
+        }
+
+        static string RecoveryStatus(Dictionary<string,object> item)
+        {
+            try {
+                switch (S(item,"kind")) {
+                    case "回收站":
+                        return ShellRecycle.RecoveryStatus(S(item,"backup"));
+                    case "独立文件备份":
+                        return FileBackups.RecoveryStatus(S(item,"batch"),S(item,"backupId"),S(item,"path"));
+                    case "注册表备份":
+                        return RegistryBackupStatus(item);
+                    case "启动项备份":
+                        return StartupStore.RecoveryStatus(S(item,"backup"));
+                    default:
+                        return "";
+                }
+            } catch (IOException) { return "unknown"; }
+            catch (UnauthorizedAccessException) { return "unknown"; }
+            catch (ArgumentException) { return "unknown"; }
+            catch (InvalidOperationException) { return "unknown"; }
+            catch (NotSupportedException) { return "unknown"; }
+        }
+
+        [STAThread]static int Main(string[] args) {
+            Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
+            try {
+                bool streaming=args.Length==1&&args[0]=="--scan-control";
+                var input=Json.Deserialize<Dictionary<string,object>>(streaming?Console.In.ReadLine():Console.In.ReadToEnd());
+                var action=S(input,"action");var warnings=new List<string>();
+                ScanControl scan=null;
+                if(streaming) {
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search")
+                        throw new InvalidOperationException("此操作不支持扫描控制。");
+                    scan=new ScanControl((stage,count)=>{
+                        Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
+                        Console.Out.Flush();
+                    });
+                    var control=scan;
+                    new Thread(()=>{
+                        try { Console.In.ReadLine(); }
+                        catch(IOException) {}
+                        control.Cancel();
+                    }) {IsBackground=true}.Start();
+                }
+                object data;
+                if(action=="exclusions") {
+                    data=ScanExclusions.Load().Pack(S(input,"directory"));
+                } else if(action=="store-account") {
+                    data=new {account=InteractiveDesktopAccount()};
+                } else if(action=="file-locks") {
+                    data=WindowsFileLocks.Inspect(S(input,"path"),InteractiveDesktopAccount(),UInt32.Parse(S(input,"caller")));
+                } else if(action=="lock-close" || action=="lock-end") {
+                    data=WindowsFileLocks.Release(S(input,"path"),UInt32.Parse(S(input,"pid")),S(input,"start"),
+                        S(input,"image"),InteractiveDesktopAccount(),UInt32.Parse(S(input,"caller")),action=="lock-end");
+                } else if(action=="retry-review") {
+                    data=RetryReview(input,App((Dictionary<string,object>)input["app"]),Flag(input,"msi"));
+                } else if(action=="change-exclusion") {
+                    string operation=S(input,"operation");
+                    if(operation!="add"&&operation!="remove")throw new ArgumentException("排除规则操作无效。");
+                    data=ScanExclusions.Change(S(input,"kind"),S(input,"value"),operation=="add");
+                } else if(action=="rescue") {
+                    var path = Rescue.Inspect(S(input,"path"));
+                    var apps = Inventory.Scan(warnings,true,false);
+                    bool complete = warnings.Count==0;
+                    var items = Rescue.Match(path,apps).Select(match => new {
+                        app=Pack(match.App,false), evidence=match.Evidence,
+                        canUninstall=complete&&match.CanUninstall, canReview=complete&&!match.App.ReadOnly
+                    }).ToArray();
+                    data = new {input=path.Input,target=path.Target,kind=path.Kind,signature=path.Signature,items,complete};
+                } else if(action=="recovery-status") {
+                    var items = (System.Collections.ArrayList)input["items"];
+                    data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
+                } else if(action=="cache-scan") {
+                    if(scan!=null)scan.Begin("核验缓存位置和目录内容");
+                    var cache=CacheReview.Scan(S(input,"section"),S(input,"custom"),scan);
+                    bool cancelled=scan!=null&&scan.Finish();
+                    data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
+                        reason=item.Reason,size=item.Size,bytes=item.Bytes,canClean=!cancelled&&item.CanClean,canBrowse=item.CanBrowse,selected=false}).ToArray()};
+                } else if(action=="cache-recycle") {
+                    data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
+                } else if(action=="space-recycle") {
+                    data=CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")));
+                } else if(action=="inventory") {
+                    var apps=Inventory.Scan(warnings,true);
+                    if(warnings.Count==0)try { Maintenance.Remember(apps); }
+                    catch(Exception e) { Console.Error.WriteLine("Install history: "+e.Message); }
+                    data=new {apps=apps.Select(a=>Pack(a)).ToArray(),warnings=warnings.ToArray()};
+                } else if(action=="app-size-scope") {
+                    data = Maintenance.MeasureScope(S(input, "id"), S(input, "location"), S(input, "version"));
+                } else if(action=="shell-review") {
+                    bool icon=S(input,"mode")=="icons";
+                    if(scan!=null)scan.Begin(icon?"检查此电脑图标登记":"检查右键菜单登记");
+                    var findings=ShellReview.Scan(icon,warnings,scan).ToArray();
+                    bool cancelled=scan!=null&&scan.Finish();
+                    data=new {items=findings.Where(r=>!r.Registered).Select(r=>new {kind=icon?"此电脑图标":"右键菜单",
+                        id=r.Path,name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,canReview=false,
+                        canRemove=!cancelled&&r.CanRemove,revision=r.Revision,reason=r.Reason}).ToArray(),
+                        ignored=findings.Count(r=>r.Registered),warnings=warnings.ToArray()};
+                } else if(action=="shell-change") {
+                    data="已备份："+ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"));
+                } else if(action=="keyword-search") {
+                    data=KeywordSearch.Find(S(input,"kind"),S(input,"scope"),S(input,"query"),S(input,"view"),scan);
+                } else if(action=="maintenance") {
+                    string section=S(input,"section");
+                    if(section!=""&&section!="history"&&section!="references")throw new ArgumentException("专项扫描范围无效。");
+                    var exclusions=ScanExclusions.Load();
+                    if(scan!=null)scan.Begin("读取软件登记");
+                    var apps=Inventory.Scan(warnings,true,false,scan);
+                    bool complete=warnings.Count==0, cancelled=scan!=null&&scan.Cancelled;
+                    var items=new List<object>();
+                    var history=new List<Maintenance.Record>();
+                    var references=new Maintenance.Reference[0];
+                    if(section!="references"&&complete&&!cancelled)try {
+                        if(scan!=null)scan.Begin("核对历史安装目录");
+                        foreach(var record in Maintenance.MissingApps(apps,scan))history.Add(record);
+                    } catch(Exception e) { warnings.Add("历史清单："+e.Message); }
+                    if(section!="history"&&(scan==null||!scan.Cancelled)) {
+                        if(scan!=null)scan.Begin("检查 App Paths 登记");
+                        references=Maintenance.ScanReferences(apps,warnings,scan,exclusions).ToArray();
+                    }
+                    cancelled=scan!=null&&scan.Finish();
+                    items.AddRange(history.Select(r=>new {record=r,excluded=exclusions.BlocksPath(r.Location)})
+                        .Select(row=>(object)new {kind="历史安装目录",
+                            id=row.record.Id,name=row.record.Name,path=row.record.Location,target="",scope="原登记与卸载程序均已不存在",
+                            canReview=!cancelled&&!row.excluded,canRemove=false,revision="",
+                            reason=row.excluded?"命中路径排除规则或包含已排除的子项":""}));
+                    items.AddRange(references.Select(r=>(object)new {kind="App Paths",
+                        id=r.Path+" ["+r.Scope+"]",name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,
+                        canReview=false,canRemove=!cancelled&&complete&&r.CanRemove,revision=r.Revision,
+                        reason=complete?r.Reason:r.Reason+"。软件清单读取不完整",
+                        ownerName=r.OwnerName,ownerId=r.OwnerId}));
+                    data=new {items,warnings=warnings.ToArray()};
+                } else if(action=="remove-reference") {
+                    var apps=Inventory.Scan(warnings,true,false);
+                    if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
+                    data="已备份："+Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps);
+                } else if(action=="startup") {
+                    data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
+                } else if(action=="cleanup") {
+                    var exclusions=ScanExclusions.Load();
+                    if(scan!=null)scan.Begin("核对目标与读取软件登记");
+                    string manualPath=input.ContainsKey("manualPath")?Rescue.RequireDirectory(S(input,"manualPath")):"";
+                    var all=Inventory.Scan(warnings,true,false,scan);
+                    bool complete=warnings.Count==0, partial=false, cancelled=scan!=null&&scan.Cancelled;
+                    var rows=new List<Candidate>();
+                    Maintenance.Record history=null;
+                    AppEntry groupAnchor=null;
+                    if(!cancelled&&manualPath.Length>0) {
+                        if(scan!=null)scan.Begin("核验目录归属和内容");
+                        rows=Maintenance.ReviewDirectory(manualPath,all,complete,out history,out partial,scan,exclusions);
+                    } else if(!cancelled) {
+                        if(scan!=null)scan.Begin("核验归属和残留目录");
+                        var app=CleanupTarget(input,all,warnings,scan);
+                        if (Flag(input,"fromRescue")) {
+                            if (!complete||app.ReadOnly) throw new IOException("目前无法完整核对卸载登记，请重新定位。");
+                            Rescue.RequireCurrentRegistration(app);
+                        }
+                        if(app!=null&&(scan==null||!scan.Cancelled)) {
+                            rows=Cleanup.Scan(app,all,complete,scan,exclusions);
+                            if(complete&&!app.Historical&&(scan==null||!scan.Cancelled))
+                                groupAnchor=Cleanup.AddRegistryGroup(rows,app,all,exclusions);
+                            if(scan!=null&&!scan.Cancelled)scan.Begin("预览第一层文件");
+                            partial=Cleanup.AddFilePreviews(rows,null,scan,exclusions);
+                        }
+                    }
+                    cancelled=scan!=null&&scan.Finish();
+                    data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,
+                        risk=cancelled&&(c.CanClean||c.Parent!=null)?"扫描中断，可重新扫描核对处理条件":c.Risk,
+                        bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=!cancelled&&c.CanClean,selected=false,
+                        relatedRegistry=c.RelatedRegistry,
+                        registryBackup=cancelled||c.RegistryBackup==null?null:PackRegistration(c.RegistryBackup)}).ToArray(),
+                        registryAnchor=cancelled||groupAnchor==null?null:PackRegistration(groupAnchor),inventoryComplete=complete,filePreviewPartial=partial,
+                        manualPath,historyId=history==null?"":history.Id,historyName=history==null?"":history.Name};
+                } else if(action=="msi-inspect") {
+                    data=MsiDiagnostics.Inspect(App((Dictionary<string,object>)input["app"]),InteractiveDesktopAccount());
+                } else if(action=="msi-repair" || action=="msi-modify" || action=="msi-uninstall") {
+                    var app=App((Dictionary<string,object>)input["app"]);
+                    RequireRetry(input,app,true);
+                    var package=MsiDiagnostics.RequireOperation(app,InteractiveDesktopAccount(),action,S(input,"token"));
+                    var previousPaths=action=="msi-uninstall" ? Cleanup.CapturePaths(app) : new string[0];
+                    int exitCode;
+                    using(var process=MsiDiagnostics.Launch(package,action)) {
+                        process.WaitForExit();
+                        exitCode=process.ExitCode;
+                    }
+                    bool removed=exitCode==0 && MsiDiagnostics.IsRemoved(package);
+                    bool present;
+                    using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
+                    using(var key=root.OpenSubKey(app.Key))present=key!=null;
+                    data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed,previousPaths,account=CurrentAccount()};
+                } else if(action=="uninstall") {
+                    var app=App((Dictionary<string,object>)input["app"]);
+                    if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");
+                    if (Flag(input,"fromRescue")) {
+                        Rescue.RequireCurrentRegistration(app);
+                        Rescue.RequireLocalUninstaller(app);
+                    }
+                    RequireRetry(input,app,false);
+                    var previousPaths=Cleanup.CapturePaths(app);
+                    int exitCode;
+                    if (Flag(input,"fromQueue")) Cleanup.RequireCurrentRegistrationSnapshot(app);
+                    using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
+                    bool present=true;
+                    for(int attempt=0;attempt<6;attempt++) {
+                        using(var root=Microsoft.Win32.RegistryKey.OpenBaseKey(app.Hive,app.View))
+                        using(var key=root.OpenSubKey(app.Key))present=key!=null;
+                        if(!present||exitCode!=0)break;
+                        System.Threading.Thread.Sleep(500);
+                    }
+                    bool canReview=exitCode==0&&(!present||Cleanup.IsOrphan(app));
+                    data=new{exitCode=exitCode,recordPresent=present,canReview=canReview,name=app.Name,previousPaths=previousPaths,account=CurrentAccount()};
+                } else if(action=="recycle") {
+                    var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
+                    if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
+                    if(warnings.Count>0)throw new IOException("软件清单读取不完整，请关闭受限环境后重试。");
+                    var selected=((System.Collections.ArrayList)input["paths"]).Cast<string>().ToArray();
+                    var exclusions=ScanExclusions.Load();
+                    foreach(string path in selected)exclusions.RequirePath(path);
+                    var candidates=Cleanup.Scan(app,all,true,null,exclusions).Where(c=>c.CanClean&&c.Kind=="文件夹"&&selected.Contains(c.Path,StringComparer.OrdinalIgnoreCase)).ToArray();
+                    if(candidates.Length!=selected.Distinct(StringComparer.OrdinalIgnoreCase).Count())throw new IOException("路径状态已改变，请重新扫描。");
+                    foreach(var c in candidates)c.Selected=true;
+                    if (input.ContainsKey("receipts") && input["receipts"] is bool && (bool)input["receipts"]) {
+                        var receipts = new List<object>();
+                        var backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        string batch = S(input,"fileBatch");
+                        string error = "";
+                        try {
+                            if (batch.Length != 0) {
+                                try {
+                                    foreach (var path in Cleanup.ConfirmRecyclePaths(app, all, candidates))
+                                        backups.Add(path, FileBackups.Create(batch, path));
+                                } catch (Exception e) {
+                                    throw new IOException("独立备份未完成，尚未开始回收。\n" + e.Message, e);
+                                }
+                                all = Inventory.Scan(warnings,true,false);
+                                if (warnings.Count > 0) throw new IOException("备份已保留；重新核对软件清单失败，尚未开始回收。");
+                                app = CleanupTarget(input,all,warnings);
+                            }
+                            Action<string> verify = batch.Length == 0 ? (Action<string>)null :
+                                path => FileBackups.VerifyOriginal(batch, backups[path], path);
+                            Cleanup.Recycle(app, all, candidates,
+                                (path, recycledPath) => receipts.Add(new {path, recycledPath}), verify);
+                        } catch (Exception e) {
+                            error = e.Message;
+                        }
+                        data = new {items = receipts.ToArray(), backups = backups.Select(pair=>new {path=pair.Key, backupId=pair.Value}).ToArray(),
+                            message = batch.Length == 0 ? "已移入回收站。" : "已保存独立备份并移入回收站。", error};
+                    } else {
+                        Cleanup.Recycle(app, all, candidates);
+                        data = "已移入回收站。";
+                    }
+                } else if(action=="restore-files") {
+                    FileBackups.Restore(S(input,"batch"), S(input,"backupId"), S(input,"path"));
+                    data="已将目录恢复到原位置。独立备份已保留。";
+                } else if(action=="backup-registry") {
+                    var anchor=App((Dictionary<string,object>)input["anchor"]);
+                    var item=App((Dictionary<string,object>)input["item"]);
+                    data=ScanExclusions.ProtectKey(item.NativeKey, () => {
+                        Cleanup.RequireRegistryGroupItem(anchor,item);
+                        string account=CurrentAccount();
+                        string file=Cleanup.ExportRegistry(item.NativeKey,item.View);
+                        try {
+                            Cleanup.RequireRegistryGroupItem(anchor,item);
+                            return new {backup=file,path=item.NativeKey,view=item.View.ToString(),account,digest=BackupDigest(file)};
+                        } catch {
+                            File.Delete(file);
+                            throw;
+                        }
+                    });
+                } else if(action=="remove-registry") {
+                    var app=App((Dictionary<string,object>)input["app"]);
+                    if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
+                    if (Flag(input,"receipt")) {
+                        string account = CurrentAccount(), digest = "";
+                        string backup = Cleanup.RemoveOrphan(app, file => digest = BackupDigest(file));
+                        data = new {message="已备份："+backup, backup, path=app.NativeKey, view=app.View.ToString(), account, digest};
+                    } else data="已备份："+Cleanup.RemoveOrphan(app);
+                } else if(action=="disable"||action=="restore") {
+                    var i=(Dictionary<string,object>)input["item"];
+                    var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
+                    Microsoft.Win32.RegistryValueKind kind;if(Enum.TryParse(S(i,"valueKind"),out kind))entry.ValueKind=kind;
+                    if (action=="disable") {
+                        string record=StartupStore.Disable(entry);
+                        const string message="已备份并禁用启动入口。";
+                        data=Flag(input,"receipt") ? (object)new {message, record} : message;
+                    } else {
+                        StartupStore.Restore(entry);
+                        data="已恢复启动入口。";
+                    }
+                } else throw new InvalidOperationException("未知操作。");
+                var scanResult=scan==null?null:new {cancelled=scan.Cancelled,stage=scan.Stage,count=scan.Checked};
+                Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=true,data=data,scan=scanResult}));return 0;
+            }catch(Exception e){Console.Write("\nCLEARSWEEP_RESULT:"+Json.Serialize(new{ok=false,error=e.Message}));return 1;}
+        }
+    }
+}

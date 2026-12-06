@@ -1,0 +1,279 @@
+"""Local operation records and export formatting for the history page."""
+from datetime import datetime
+from html import escape
+import json
+import os
+from pathlib import Path
+import re
+from uuid import uuid4
+
+from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
+
+
+TRACKED = {
+    "uninstall": "卸载软件",
+    "uninstall-store": "卸载商店应用",
+    "msi-uninstall": "MSI 卸载",
+    "msi-repair": "MSI 修复",
+    "msi-modify": "MSI 修改",
+    "recycle": "回收残留",
+    "remove-registry": "移除孤立登记",
+    "backup-registry-group": "备份关联登记",
+    "disable": "禁用启动入口",
+    "restore": "恢复启动入口",
+    "restore-files": "从备份恢复目录",
+    "lock-diagnostic": "文件占用诊断",
+    "lock-close": "请求关闭占用进程",
+    "lock-end": "结束占用进程",
+}
+
+MSI_OPERATIONS = frozenset(("msi-uninstall", "msi-repair", "msi-modify"))
+RETRY_ACTIONS = frozenset(("uninstall", "msi-uninstall"))
+RETRY_FIELDS = ("id", "name", "publisher", "version", "location", "command", "key", "hive", "view", "source", "registryRevision")
+
+
+def retry_snapshot(record):
+    app = record.get("retryTarget")
+    if (record.get("action") not in RETRY_ACTIONS or not isinstance(app, dict) or app.get("category") != "apps"
+            or app.get("readOnly") is not False or not all(isinstance(app.get(field), str) for field in RETRY_FIELDS)
+            or not app["registryRevision"] or app["id"] != record.get("appId")):
+        return {}
+    return app
+
+
+def msi_outcome(action, result):
+    code = result["exitCode"]
+    if code == 0:
+        if action == "msi-uninstall" and not result["canReview"]:
+            return "待核对", "Windows Installer 已退出，尚未确认产品移除。请刷新软件清单。"
+        if result["msiRemoved"]:
+            return "完成", "Windows Installer 已确认产品移除。"
+        return "完成", "Windows Installer 维护界面已结束，返回成功。"
+    if code in (1641, 3010):
+        return "待重启", f"Windows Installer 返回 {code}，请在重启后核对结果。"
+    if code == 1602:
+        return "已取消", "Windows Installer 操作已取消。"
+    detail = {1605: "产品登记已失效", 1612: "无法获取安装源", 1618: "另一项安装正在进行",
+              1625: "系统策略阻止操作"}.get(code, "请查看 Windows Installer 提示")
+    return "失败", f"Windows Installer 返回 {code}（{detail}）。"
+
+FILE_BACKUP_KIND = "独立文件备份"
+BACKUP_ID = re.compile(r"[a-f0-9]{32}\Z")
+
+
+def write_atomic(path, data):
+    file = QSaveFile(str(path))
+    if not file.open(QIODevice.WriteOnly):
+        raise OSError(file.errorString())
+    if file.write(data) != len(data) or not file.commit():
+        raise OSError(file.errorString())
+
+
+class HiddenListings:
+    def __init__(self, path):
+        self.path = path
+        self.records = {}
+
+    @staticmethod
+    def identity(app):
+        return [app.get(key, "") for key in ("name", "publisher", "version", "location", "command")]
+
+    def load(self):
+        try:
+            records = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            records = {}
+        if not isinstance(records, dict):
+            raise ValueError("隐藏条目记录格式无效")
+        self.records = records
+
+    def contains(self, app):
+        identity = self.records.get(app.get("id", "").casefold())
+        return identity is not None and identity == self.identity(app)
+
+    def set(self, app, hidden):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(self.path) + ".lock")
+        if not lock.tryLock(250):
+            raise OSError("另一实例正在更新隐藏条目")
+        try:
+            self.load()
+            records = dict(self.records)
+            identity = app["id"].casefold()
+            if hidden:
+                records[identity] = self.identity(app)
+            elif self.contains(app):
+                records.pop(identity)
+            write_atomic(self.path, json.dumps(records, ensure_ascii=False).encode("utf-8"))
+            self.records = records
+        finally:
+            lock.unlock()
+
+
+class OperationJournal:
+    def __init__(self, directory=None, backup_root=None):
+        self.root = directory or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "Operations"
+        self.backup_root = backup_root or self.root.parent / "FileBackups"
+
+    def _save(self, record):
+        self.root.mkdir(parents=True, exist_ok=True)
+        write_atomic(self.root / (record["id"] + ".json"),
+                     json.dumps(record, ensure_ascii=False).encode("utf-8"))
+
+    def start(self, action, payload, target, related):
+        time = datetime.now().astimezone()
+        identity = time.strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid4().hex
+        record = {
+            "id": identity, "group": related or identity, "action": action, "label": TRACKED[action],
+            "time": time.isoformat(timespec="seconds"), "state": "待核对",
+            "app": target.get("name") or "未命名目标", "version": target.get("version") or "",
+            "appId": target.get("id") or "",
+            "source": target.get("source") or "", "location": target.get("location") or target.get("path") or "",
+            "items": [], "requested": payload.get("paths", []),
+            "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
+        }
+        if action == "recycle" and payload.get("backupFiles"):
+            record["fileBatch"] = identity.rsplit("-", 1)[1]
+        if action in RETRY_ACTIONS:
+            candidate = dict({key: target.get(key, "") for key in RETRY_FIELDS},
+                             category=target.get("category"), readOnly=target.get("readOnly"))
+            if retry_snapshot(dict(record, retryTarget=candidate)):
+                record["retryTarget"] = candidate
+        self._save(record)
+        return record
+
+    def backup_registrations(self, record, anchor, registrations, export, stop, progress):
+        items = []
+        total = len(registrations)
+        for registration in registrations:
+            if stop.is_set():
+                break
+            try:
+                receipt = export("backup-registry", anchor=anchor, item=registration)
+            except (OSError, RuntimeError) as error:
+                items.append(dict(kind="登记备份失败", path=registration["source"], view=registration["view"],
+                                  backup="", error=str(error)))
+            else:
+                items.append(dict(kind="注册表备份", **receipt))
+            self._save({**record, "items": items})
+            progress("正在备份关联登记", len(items))
+        completed = sum(item["kind"] == "注册表备份" for item in items)
+        failed = len(items) - completed
+        remaining = total - len(items)
+        state = ("部分完成" if completed and (remaining or failed) else
+                 "已取消" if remaining else "失败" if failed else "完成")
+        message = f"备份成功 {completed} 条，失败 {failed} 条。"
+        if remaining:
+            message += f" 已停止，剩余 {remaining} 条未处理。"
+        self._save({**record, "items": items, "state": state, "message": message})
+        return dict(message=message, state=state)
+
+    def _backup_item(self, batch, item):
+        return dict(kind=FILE_BACKUP_KIND, path=item["path"],
+                    backup=str(self.backup_root / batch / item["backupId"]), backupId=item["backupId"])
+
+    def _discover_backups(self, record):
+        batch = record.get("fileBatch")
+        if not isinstance(batch, str) or not BACKUP_ID.fullmatch(batch) or not record["id"].endswith("-" + batch):
+            return []
+        root = self.backup_root / batch
+        try:
+            entries = list(root.iterdir()) if not (root.is_symlink() or root.is_junction()
+                                                    or self.backup_root.is_symlink() or self.backup_root.is_junction()) else []
+        except OSError:
+            return []
+        requested = {path.casefold() for path in record["requested"]}
+        found = []
+        for folder in entries:
+            if not BACKUP_ID.fullmatch(folder.name):
+                continue
+            try:
+                manifest = folder / "snapshot.json"
+                if (folder.is_symlink() or folder.is_junction() or manifest.is_symlink()
+                        or not manifest.is_file() or manifest.stat().st_size > 32768):
+                    continue
+                snapshot = json.loads(manifest.read_text(encoding="utf-8"))
+                path = snapshot.get("path") if isinstance(snapshot, dict) else None
+                if isinstance(path, str) and path.casefold() in requested:
+                    found.append(self._backup_item(batch, dict(path=path, backupId=folder.name)))
+            except (OSError, ValueError):
+                continue
+        return found
+
+    def complete(self, record, data, error):
+        result = data if isinstance(data, dict) else {}
+        state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
+        attachments = []
+        action = record["action"]
+        if action == "uninstall" and not error:
+            code = result.get("exitCode")
+            state = {1602: "已取消", 3010: "待重启", 1641: "待重启"}.get(
+                code, "完成" if result.get("canReview") else "待核对" if code == 0 else "失败")
+            message = f"原卸载器退出代码 {code}。卸载登记" + ("仍存在。" if result.get("recordPresent") else "已不存在。")
+        elif action == "uninstall-store" and not error:
+            state = "完成" if result.get("verified") else "待核对"
+        elif action in MSI_OPERATIONS and not error:
+            state, message = msi_outcome(action, result)
+        elif action == "recycle":
+            for item in result.get("items", []):
+                attachments.append(dict(kind="回收站", path=item["path"], backup=item["recycledPath"]))
+            if record.get("fileBatch"):
+                attachments.extend(self._backup_item(record["fileBatch"], item) for item in result.get("backups", []))
+            if error and attachments:
+                state = "部分完成"
+            message = error or result.get("message", message)
+        elif action == "remove-registry" and not error:
+            prefix = "已备份："
+            if result.get("backup"):
+                attachments.append(dict(kind="注册表备份", path=result["path"], backup=result["backup"],
+                                        view=result["view"], account=result["account"], digest=result["digest"]))
+            elif message.startswith(prefix):
+                attachments.append(dict(kind="注册表备份", path=record["source"], backup=message[len(prefix):]))
+        elif action == "disable" and not error:
+            attachments.append(dict(kind="启动项备份", path=record["location"], backup=result.get("record", "")))
+        record = {**record, "state": state, "message": message, "items": attachments}
+        if "retryTarget" in record and isinstance(result.get("account"), str) and result["account"]:
+            record["retryAccount"] = result["account"]
+            record["retryCompleted"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        self._save(record)
+        return record
+
+    def list_entries(self):
+        records = []
+        skipped = 0
+        for path in sorted(self.root.glob("*.json"), reverse=True):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(record, dict) or not (
+                    record.get("id") == path.stem and all(isinstance(record.get(field), str) for field in
+                        ("group", "app", "action", "label", "time", "state", "message", "version", "source", "location"))
+                    and isinstance(record.get("items"), list)
+                    and isinstance(record.get("requested"), list)
+                    and all(isinstance(item, dict) and all(isinstance(item.get(key), str)
+                            for key in ("kind", "path", "backup")) for item in record["items"])
+                    and all(isinstance(item, str) for item in record["requested"])
+                ):
+                    raise ValueError("记录格式无效")
+                if record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):
+                    record["items"].extend(self._discover_backups(record))
+                records.append(record)
+            except (OSError, ValueError):
+                skipped += 1
+            if len(records) >= 250:
+                break
+        return records, skipped
+
+
+def html_table(title, headings, rows):
+    def cells(tag, row):
+        return "<tr>" + "".join(f"<{tag}>{escape(str(value))}</{tag}>" for value in row) + "</tr>"
+
+    return ('<!doctype html><html lang="zh"><meta charset="utf-8">'
+            + f'<title>{escape(title)}</title>'
+            + "<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#202332}"
+              "table{border-collapse:collapse;width:100%;table-layout:fixed}"
+              "td,th{padding:.7rem .5rem;border-bottom:1px solid #d9ddea;text-align:left;"
+              "overflow-wrap:anywhere;white-space:pre-wrap;vertical-align:top}"
+              "th{background:#edf0fa}</style>"
+            + f"<h1>{escape(title)}</h1><table><thead>{cells('th', headings)}</thead><tbody>"
+            + "".join(cells("td", row) for row in rows) + "</tbody></table></html>").encode("utf-8")

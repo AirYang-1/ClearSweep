@@ -1,0 +1,298 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtCore import QCoreApplication, QRect
+from appearance import Appearance, THEMES, _luminance, fit_window
+
+
+class AppearanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app=QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(dir=Path(__file__).parent/'fixtures')
+        self.root=Path(self.temp.name)
+        self.file=self.root/'appearance.json'
+        self.settings=Appearance(self.file)
+
+    def tearDown(self):
+        self.settings._timer.stop()
+        self.temp.cleanup()
+
+    def test_defaults_do_not_write_until_user_changes(self):
+        self.assertEqual(self.settings.themeId,'smoke')
+        self.assertEqual(len(self.settings.themes),9)
+        self.assertFalse(self.file.exists())
+
+    def test_every_preset_updates_palette_and_persists(self):
+        for theme in THEMES:
+            self.settings.selectTheme(theme['id']);self.settings.save()
+            restored=Appearance(self.file)
+            self.assertEqual(restored.accentColor,theme['accent'].upper())
+            self.assertEqual(restored.primaryColor,theme['accent'].upper())
+            self.assertFalse(restored.primaryCustomized)
+            self.assertEqual(restored.palette['panel'],theme['panel'])
+
+    def test_custom_settings_round_trip(self):
+        for key,value in dict(accentColor='#aabbcc',windowOpacity=.82,glassOpacity=.73,glowStrength=.3,animationsEnabled=False,compactRows=True,backdropEnabled=False).items():
+            self.assertTrue(self.settings.setOption(key,value))
+        self.settings.save();restored=Appearance(self.file)
+        self.assertEqual(restored.themeId, "custom")
+        self.assertEqual(restored.accentColor,'#AABBCC')
+        self.assertEqual(restored.primaryColor,'#B66BFF')
+        self.assertFalse(restored.glowFollowsPrimary)
+        self.assertEqual(restored.windowOpacity,.82)
+        self.assertEqual(restored.glassOpacity,.73)
+        self.assertEqual(restored.glowStrength,.3)
+        self.assertFalse(restored.animationsEnabled)
+        self.assertTrue(restored.compactRows)
+
+    def test_effect_switches_preserve_independent_strengths(self):
+        self.settings.setOption("animationsEnabled", True)
+        self.settings.setOption("motionStrength", .56)
+        self.settings.setOption("glowStrength", .24)
+        self.settings.setOption("glowEnabled", False)
+        self.assertEqual((self.settings.motionScale, self.settings.glowLevel), (.56, 0))
+        self.settings.setOption("animationsEnabled", False)
+        self.settings.setOption("glowEnabled", True)
+        self.assertEqual((self.settings.motionScale, self.settings.glowLevel), (0, .24))
+        self.settings.save()
+        restored = Appearance(self.file)
+        self.assertEqual((restored.motionStrength, restored.glowStrength), (.56, .24))
+        self.assertEqual((restored.motionScale, restored.glowLevel), (0, .24))
+        restored.setOption("animationsEnabled", True)
+        self.assertEqual(restored.motionScale, .56)
+
+    def test_legacy_appearance_and_system_default(self):
+        with patch("appearance.system_animations", return_value=False):
+            self.assertEqual(Appearance(self.file).motionScale, 0)
+            self.file.write_text(json.dumps({"animationsEnabled": True, "glowStrength": .32}), encoding="utf-8")
+            settings = Appearance(self.file)
+        self.assertEqual((settings.motionScale, settings.glowLevel), (1, .32))
+
+    def test_primary_color_saved_and_reset_for_each_theme(self):
+        self.assertTrue(self.settings.setPrimaryColor("#e48761"))
+        self.assertEqual((self.settings.themeId, self.settings.baseThemeId), ("custom", "smoke"))
+        self.assertEqual(self.settings.accentColor, "#E48761")
+        self.assertTrue(self.settings.glowFollowsPrimary)
+        self.settings.selectTheme("jade")
+        self.assertTrue(self.settings.setPrimaryColor("#41a7df"))
+        self.settings.setGlowColor("#E99ABF")
+        self.settings.save()
+        restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.baseThemeId), ("custom", "jade"))
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#41A7DF", "#E99ABF"))
+        self.assertFalse(restored.glowFollowsPrimary)
+        self.assertTrue(restored.primaryCustomized)
+        self.assertFalse(restored.setPrimaryColor("invalid"))
+        self.assertFalse(restored.setOption("primaryColors", {"unknown": "#123456"}))
+        restored.resetPrimaryColor()
+        restored.save()
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#6BDCC0", "#E99ABF"))
+        self.assertFalse(restored.primaryCustomized)
+        restored.selectTheme("smoke")
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#B66BFF", "#B66BFF"))
+        restored.selectTheme("custom")
+        restored.selectCustomBase("smoke")
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#E48761", "#E48761"))
+        self.assertEqual(restored.primaryColors, {"smoke": "#E48761"})
+
+    def test_custom_glow_can_be_held_and_recoupled(self):
+        self.settings.selectTheme("sand")
+        self.assertTrue(self.settings.setPrimaryColor("#9C4F17"))
+        self.assertTrue(self.settings.palette["light"])
+        self.settings.setGlowFollowsPrimary(False)
+        self.settings.setPrimaryColor("#136B42")
+        self.assertFalse(self.settings.glowFollowsPrimary)
+        self.assertEqual(self.settings.accentColor, "#9C4F17")
+        self.assertTrue(self.settings.setGlowColor("#B72680"))
+        self.assertEqual(self.settings.primaryColor, "#136B42")
+        self.settings.selectTheme("sand")
+        self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#216168", "#216168"))
+        self.settings.selectTheme("custom")
+        self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#136B42", "#B72680"))
+        self.settings.setGlowFollowsPrimary(True)
+        self.settings.setPrimaryColor("#3D4DB6")
+        self.assertTrue(self.settings.glowFollowsPrimary)
+        self.assertEqual(self.settings.accentColor, "#3D4DB6")
+
+    def test_legacy_custom_color_is_restored_in_preferences_and_import(self):
+        legacy = {"themeId": "jade", "accentColor": "#e48761"}
+        self.file.write_text(json.dumps(legacy), encoding="utf-8")
+        restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.baseThemeId), ("custom", "jade"))
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#E48761", "#E48761"))
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), legacy)
+        self.settings.setPrimaryColor("#5A99FF")
+        export = self.root / "legacy-theme.json"
+        export.write_text(json.dumps(dict(format="ClearSweep.Appearance", version=1, appearance=legacy)),
+                          encoding="utf-8")
+        self.assertTrue(self.settings.importFile(str(export)))
+        self.assertEqual(self.settings.primaryColors, {"smoke": "#5A99FF", "jade": "#E48761"})
+        self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#E48761", "#E48761"))
+
+    def test_previous_color_profiles_migrate_out_of_presets(self):
+        data = dict(themeId="jade", primaryColors={"smoke": "#AA381A", "jade": "#347ED1"}, accentColor="#E77A60")
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        migrated = Appearance(self.file)
+        self.assertEqual((migrated.themeId, migrated.baseThemeId), ("custom", "jade"))
+        self.assertEqual((migrated.primaryColor, migrated.accentColor), ("#347ED1", "#E77A60"))
+        self.assertFalse(migrated.glowFollowsPrimary)
+        migrated.selectTheme("jade")
+        self.assertEqual((migrated.primaryColor, migrated.accentColor), ("#6BDCC0", "#6BDCC0"))
+        migrated.selectTheme("custom")
+        migrated.selectCustomBase("smoke")
+        self.assertEqual((migrated.primaryColor, migrated.accentColor), ("#AA381A", "#AA381A"))
+        self.assertTrue(migrated.glowFollowsPrimary)
+        data["accentColor"] = "#6BDCC0"
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        following = Appearance(self.file)
+        self.assertTrue(following.glowFollowsPrimary)
+        self.assertEqual(following.accentColor, "#347ED1")
+
+    def test_inactive_legacy_color_remains_available(self):
+        self.file.write_text(json.dumps(dict(themeId="ice", primaryColors={"jade": "#F58730"},
+                                             accentColor="#76BAFF")), encoding="utf-8")
+        migrated = Appearance(self.file)
+        self.assertEqual((migrated.themeId, migrated.primaryColor), ("ice", "#76BAFF"))
+        migrated.selectTheme("custom")
+        self.assertEqual((migrated.baseThemeId, migrated.primaryColor), ("jade", "#F58730"))
+
+    def test_low_contrast_custom_primary_keeps_controls_visible(self):
+        for theme, color in (("smoke", "#101013"), ("sand", "#F3EBDE")):
+            with self.subTest(theme=theme):
+                self.settings.selectTheme(theme)
+                self.assertTrue(self.settings.setPrimaryColor(color))
+                self.assertEqual(self.settings.primaryColor, color)
+                foreground = _luminance(self.settings.primaryForeground) + .05
+                surface = _luminance(self.settings.palette["panel"]) + .05
+                self.assertGreaterEqual(max(foreground, surface) / min(foreground, surface), 4.5)
+        self.settings.setPrimaryColor("#00FF00")
+        self.assertEqual(self.settings.primarySelectionText, "#000000")
+
+    def test_button_shape_validation_and_theme_round_trip(self):
+        self.assertEqual((self.settings.buttonShape, self.settings.buttonCornerStrength), ("rounded", .42))
+        self.assertFalse(self.settings.setOption("buttonShape", "triangle"))
+        self.assertFalse(self.settings.setOption("buttonCornerStrength", True))
+        self.assertTrue(self.settings.setOption("buttonShape", "bevel"))
+        self.assertTrue(self.settings.setOption("buttonCornerStrength", .76))
+        self.settings.save()
+        restored = Appearance(self.file)
+        self.assertEqual((restored.buttonShape, restored.buttonCornerStrength), ("bevel", .76))
+        exported = self.root / "button-appearance.json"
+        self.assertTrue(restored.exportFile(str(exported)))
+        restored.reset()
+        self.assertEqual((restored.buttonShape, restored.buttonCornerStrength), ("rounded", .42))
+        self.assertTrue(restored.importFile(str(exported)))
+        self.assertEqual((restored.buttonShape, restored.buttonCornerStrength), ("bevel", .76))
+
+    def test_press_light_speed_and_grid_strength_round_trip(self):
+        self.assertEqual((self.settings.pressLightSpeed, self.settings.dotGridStrength), (1, 1.2))
+        self.assertFalse(self.settings.setOption("pressLightSpeed", float("inf")))
+        self.assertTrue(self.settings.setOption("pressLightSpeed", 1.65))
+        self.assertTrue(self.settings.setOption("dotGridStrength", 0))
+        self.settings.save()
+        restored = Appearance(self.file)
+        self.assertEqual((restored.pressLightSpeed, restored.dotGridStrength), (1.65, 0))
+        self.assertEqual(restored.glowLevel, .7)
+        restored.reset()
+        self.assertEqual((restored.pressLightSpeed, restored.dotGridStrength), (1, 1.2))
+        self.assertTrue(restored.setOption("dotGridStrength", 1.65))
+        self.assertEqual(restored.dotGridStrength, 1.5)
+        self.file.write_text(json.dumps({"dotGridStrength": 1.0}), encoding="utf-8")
+        self.assertEqual(Appearance(self.file).dotGridStrength, 1)
+
+    def test_invalid_types_and_nonfinite_numbers_rejected(self):
+        for key,value in [('accentColor','red'),('accentColor','#00000000'),('themeId',[]),('windowOpacity',True),('glowStrength',float('nan')),('glowStrength',float('inf')),('animationsEnabled','false'),('uninstall','anything')]:
+            self.assertFalse(self.settings.setOption(key,value),(key,value))
+        self.assertEqual(self.settings.accentColor,'#B66BFF')
+
+    def test_opacity_has_readable_lower_limit(self):
+        self.settings.setOption('windowOpacity',.05)
+        self.assertEqual(self.settings.windowOpacity,.75)
+        self.settings.setOption('glassOpacity',2)
+        self.assertEqual(self.settings.glassOpacity,1)
+
+    def test_bad_settings_file_is_not_overwritten_on_load(self):
+        self.file.write_text('{broken',encoding='utf-8')
+        loaded=Appearance(self.file);loaded.save()
+        self.assertEqual(loaded.themeId,'smoke')
+        self.assertEqual(self.file.read_text(encoding='utf-8'),'{broken')
+
+    def test_import_failure_is_atomic(self):
+        incoming=self.root/'bad.json'
+        incoming.write_text(json.dumps(dict(format='ClearSweep.Appearance',version=1,appearance=dict(accentColor='#112233',animationsEnabled='yes'))),encoding='utf-8')
+        self.assertFalse(self.settings.importFile(str(incoming)))
+        self.assertEqual(self.settings.accentColor,'#B66BFF')
+        self.assertFalse(self.file.exists())
+
+    def test_export_import_round_trip_excludes_geometry(self):
+        self.settings.setPrimaryColor("#E48761")
+        self.settings.selectTheme('jade');self.settings.setOption('glowStrength',.36)
+        self.settings.setPrimaryColor("#41A7DF")
+        self.settings.setOption("accentColor", "#E99ABF")
+        self.settings._values['windowGeometry']=dict(x=90000,y=90000,width=1200,height=800)
+        export=self.root/'theme.json'
+        self.assertTrue(self.settings.exportFile(str(export)))
+        blob=json.loads(export.read_text(encoding='utf-8'))
+        self.assertEqual(blob["version"], 2)
+        self.assertNotIn('windowGeometry',blob['appearance'])
+        self.settings.reset()
+        self.assertTrue(self.settings.importFile(str(export)))
+        self.assertEqual((self.settings.themeId, self.settings.baseThemeId), ("custom", "jade"))
+        self.assertEqual(self.settings.glowStrength,.36)
+        self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#41A7DF", "#E99ABF"))
+        self.assertEqual(self.settings.primaryColors, {"smoke": "#E48761", "jade": "#41A7DF"})
+
+    def test_incompatible_theme_and_oversized_file_rejected(self):
+        incoming=self.root/'bad.json'
+        incoming.write_text(json.dumps(dict(format='ClearSweep.Appearance',version=3,appearance=dict(themeId='jade'))),encoding='utf-8')
+        self.assertFalse(self.settings.importFile(str(incoming)))
+        incoming.write_text(' '*65537,encoding='utf-8')
+        self.assertFalse(self.settings.importFile(str(incoming)))
+
+    def test_reset_preserves_window_position_and_general_settings(self):
+        geometry=dict(x=20,y=30,width=1200,height=800)
+        self.settings._values['windowGeometry']=geometry
+        self.settings.setOption("language","zh-TW")
+        self.settings.setOption("compactRows",True)
+        self.settings.selectTheme('rose');self.settings.reset()
+        self.assertEqual(self.settings.themeId,'smoke')
+        self.assertEqual(self.settings.windowOpacity,1)
+        self.assertEqual(self.settings._values['windowGeometry'],geometry)
+        self.assertEqual(self.settings.language,"zh-TW")
+        self.assertTrue(self.settings.compactRows)
+
+    def test_save_error_keeps_settings_for_retry(self):
+        occupied=self.root/'not-a-folder';occupied.write_text('data')
+        loaded=Appearance(occupied/'settings.json')
+        loaded.selectTheme('ice');loaded.save()
+        self.assertIn('保存失败',loaded.saveMessage)
+        self.assertTrue(loaded._dirty)
+        self.assertEqual(loaded.themeId,'ice')
+
+    def test_first_launch_centers_inside_one_of_two_monitors(self):
+        for screen in [QRect(0,0,1920,1040),QRect(1920,0,1920,1040),QRect(-1600,120,1600,860)]:
+            rectangle=fit_window({},screen)
+            self.assertTrue(screen.contains(rectangle))
+            self.assertLessEqual(abs(rectangle.center().x()-screen.center().x()),1)
+
+    def test_straddled_saved_window_is_clamped_to_selected_monitor(self):
+        screen=QRect(1920,0,1920,1040)
+        rectangle=fit_window(dict(x=1400,y=100,width=1380,height=860),screen)
+        self.assertTrue(screen.contains(rectangle))
+        self.assertGreater(rectangle.x(),1920)
+
+    def test_small_work_area_and_disconnected_monitor(self):
+        screen=QRect(0,0,1024,720)
+        rectangle=fit_window(dict(x=90000,y=90000,width=1380,height=860),screen)
+        self.assertTrue(screen.contains(rectangle))
+        self.assertLessEqual(rectangle.width(),1000)
+        self.assertLessEqual(rectangle.height(),696)
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

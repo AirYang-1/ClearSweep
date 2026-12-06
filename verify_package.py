@@ -1,0 +1,82 @@
+"""Check the final one-file payload and its administrator manifest, without launching it."""
+from pathlib import Path
+import hashlib
+import json
+import marshal
+import sys
+import xml.etree.ElementTree as ET
+
+import pefile
+from PyInstaller.archive.readers import CArchiveReader
+from app_meta import VERSION
+
+
+def main():
+    root = Path(__file__).resolve().parent
+    portable = '--portable' in sys.argv
+    folder = root / 'qt-dist' / 'ClearSweep-Portable'
+    exe = folder / 'ClearSweep.exe' if portable else root / 'ClearSweep.exe'
+    external = folder / '_internal'
+    pe = pefile.PE(str(exe))
+    manifests = []
+    for resource in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+        if resource.id == 24:
+            for name in resource.directory.entries:
+                for language in name.directory.entries:
+                    entry = language.data.struct
+                    manifests.append(pe.get_data(entry.OffsetToData, entry.Size))
+    levels = [node.attrib.get('level') for raw in manifests
+              for node in ET.fromstring(raw).iter()
+              if node.tag.endswith('requestedExecutionLevel')]
+    assert levels == ['requireAdministrator'], levels
+    archive = CArchiveReader(str(exe))
+    names = list(archive.toc)
+    if portable:
+        names += [path.relative_to(external).as_posix() for path in external.rglob('*') if path.is_file()]
+    normalized={name.replace('\\','/'):name for name in names}
+    def payload(name):
+        return (external/name).read_bytes() if portable else archive.extract(normalized[name])
+    for name in ('ClearSweep.Engine.exe', 'Main.qml', 'ClearSweep.ico'):
+        assert payload(name) == (root / name).read_bytes(), f'Stale payload: {name}'
+    for path in (root/'ui').glob('*.qml'):
+        key='ui/'+path.name
+        assert key in normalized and payload(key)==path.read_bytes(),f'Stale UI module: {key}'
+    embedded=archive.open_embedded_archive('PYZ.pyz')
+    assert all(name in embedded.toc for name in ('appearance','app_meta')),'Missing settings/version module'
+    for module in ('appearance','app_meta','resources_rc','startup_feedback','bridge_client','file_dialogs','updates','space_analysis','operations','uninstall_queue','batch_residual','store_apps','lock_review'):
+        packed=embedded.extract(module)
+        assert packed==compile((root/(module+'.py')).read_bytes(),packed.co_filename,'exec',dont_inherit=True),f'Stale Python module: {module}'
+    import resources_rc
+    from PySide6.QtCore import QFile, QIODevice
+    for path in [root/'Main.qml',root/'ClearSweep.png',*sorted((root/'ui').glob('*.qml'))]:
+        resource=QFile(':/ClearSweep/'+path.relative_to(root).as_posix())
+        assert resource.open(QIODevice.ReadOnly),f'Missing QML resource: {path.name}'
+        assert bytes(resource.readAll())==path.read_bytes(),f'Stale QML resource: {path.name}'
+    packed_main=marshal.loads(archive.extract('qt_app'))
+    assert packed_main==compile((root/'qt_app.py').read_bytes(),packed_main.co_filename,'exec',dont_inherit=True),'Stale main controller'
+    filevers=pe.VS_FIXEDFILEINFO[0]
+    actual=(filevers.FileVersionMS>>16,filevers.FileVersionMS&65535,filevers.FileVersionLS>>16,filevers.FileVersionLS&65535)
+    assert actual==tuple(map(int,VERSION.split('.')))+(0,),('PE version mismatch',actual)
+    required=['python314.dll', 'Qt6Core.dll', 'Qt6Quick.dll', 'qwindows.dll', 'Qt6QuickEffects.dll', 'effectsplugin.dll', 'qschannelbackend.dll','libcrypto-3.dll','libssl-3.dll','Qt6LabsFolderListModel.dll','qmlfolderlistmodelplugin.dll']
+    if not portable:required += ['tcl86t.dll', 'tk86t.dll']
+    for suffix in required:
+        assert any(name.replace('\\', '/').endswith(suffix) for name in names), suffix
+    assert 'pyi_splash' in embedded.toc, 'Missing startup handoff module'
+    if not portable:
+        assert any(entry[-1] == 'l' for entry in archive.toc.values()), 'Missing bootloader splash resource'
+        splash=archive.extract(next(name for name,entry in archive.toc.items() if entry[-1]=='l'))
+        assert (root/'startup_activity.tcl').read_text(encoding='utf-8').encode('utf-8') in splash,'Stale or missing animated splash script'
+        from startup_splash import theme_script
+        assert theme_script().encode('utf-8') in splash,'Stale startup theme catalog or logo'
+        assert (root/'startup.png').read_bytes() in splash,'Stale splash background'
+    assert not any(name.endswith(('QtQuick.pyd','QtQuickControls2.pyd','QtOpenGL.pyd')) for name in names),'Unused Python Quick bindings remain bundled'
+    assert not any(name.replace('\\','/').rsplit('/',1)[-1].lower() in {'qopensslbackend.dll','libcrypto-3-x64.dll','libssl-3-x64.dll'} for name in names),'Duplicate optional Qt TLS backend remains'
+    assert not any(name.endswith(('QtWidgets.pyd','Qt6Widgets.dll')) for name in names),'Unused Qt Widgets runtime is bundled'
+    report = dict(sizeBytes=exe.stat().st_size, sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+                  adminManifest=levels[0], bundledEntries=len(names), payloadMatchesSource=True,version=VERSION,layout='portable' if portable else 'singlefile')
+    (root / ('portable-package-verification.json' if portable else 'package-verification.json')).write_text(json.dumps(report, indent=2), encoding='utf-8')
+    print(json.dumps(report))
+
+
+if __name__ == '__main__':
+    main()

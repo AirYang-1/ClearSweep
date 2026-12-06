@@ -1,0 +1,135 @@
+"""Failure recovery and owned uninstaller compatibility; never uninstall user apps."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from threading import Event
+import uuid
+
+from PySide6.QtCore import QCoreApplication, QThreadPool
+from bridge_client import invoke, run_scan
+from qt_app import Backend, native
+
+
+class BridgeFailureTests(unittest.TestCase):
+    def result(self, text, code=0, stderr=''):
+        return subprocess.CompletedProcess([], code, text, stderr)
+
+    def test_bad_results_fail_without_retry(self):
+        cases=[('',-1073741515),('not json',0),('[]',0),('{"ok":"true","data":[]}',0),('{"ok":true}',0),('{"ok":true,"data":[]}',1)]
+        for text,code in cases:
+            with self.subTest(text=text,code=code),patch('bridge_client.subprocess.run',return_value=self.result(text,code)) as run:
+                with self.assertRaisesRegex(RuntimeError,'读取应用清单失败'):invoke('inventory')
+                run.assert_called_once()
+
+    def test_timeout_and_missing_engine_are_actionable(self):
+        for error,expected in [(subprocess.TimeoutExpired('owned fixture',180),'超时'),(FileNotFoundError('owned fixture engine missing'),'无法启动')]:
+            with patch('bridge_client.subprocess.run',side_effect=error) as run:
+                with self.assertRaisesRegex(RuntimeError,expected):invoke('inventory')
+                run.assert_called_once()
+
+    def test_marker_unicode_and_native_error_remain_readable(self):
+        good='\ufeffowned diagnostic\nCLEARSWEEP_RESULT:'+json.dumps(dict(ok=True,data='中文路径'),ensure_ascii=False)
+        with patch('bridge_client.subprocess.run',return_value=self.result(good)):
+            self.assertEqual(invoke('cache-recycle'),'中文路径')
+        with patch('bridge_client.subprocess.run',return_value=self.result(json.dumps(dict(ok=False,error='原生错误详情')),1)):
+            with self.assertRaisesRegex(RuntimeError,'原生错误详情'):invoke('uninstall')
+
+    def test_malformed_payload_does_not_reach_the_ui(self):
+        for action,data in [('inventory',None),('startup',dict(items=[None])),('cleanup',dict(items='bad')),('uninstall',dict(exitCode='0',canReview=True)),('cache-recycle',False)]:
+            with self.subTest(action=action),patch('bridge_client.subprocess.run',return_value=self.result(json.dumps(dict(ok=True,data=data)))):
+                with self.assertRaises(RuntimeError):invoke(action)
+
+    def test_scan_stream_forwards_counts_and_stops_without_losing_a_result(self):
+        script = """
+import json, sys
+sys.stdin.readline()
+print('CLEARSWEEP_PROGRESS:' + json.dumps(dict(stage='test phase', count=3)), flush=True)
+assert sys.stdin.readline() == ''
+print('CLEARSWEEP_RESULT:' + json.dumps(dict(ok=True, data=dict(items=[dict(path='verified')]),
+      scan=dict(cancelled=True, stage='test phase', count=3))), flush=True)
+"""
+        stop, updates = Event(), []
+
+        def progress(stage, count):
+            updates.append((stage, count))
+            stop.set()
+
+        process, reason = run_scan([sys.executable, "-c", script], "{}", stop, progress, 10)
+        self.assertEqual(updates, [("test phase", 3)])
+        self.assertEqual(reason, "已取消")
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(json.loads(process.stdout.split("CLEARSWEEP_RESULT:")[1])["data"]["items"],
+                         [{"path": "verified"}])
+
+
+class WorkerRecoveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):cls.app=QCoreApplication.instance() or QCoreApplication([])
+
+    def test_repeated_workers_release_payloads_and_recover_after_failure(self):
+        backend=Backend();messages=[]
+        backend.operationFailed.connect(lambda title,message:messages.append((title,message)))
+        for index in range(30):
+            with patch('qt_app.native',side_effect=RuntimeError('owned fixture failure')) if index%2 else patch('qt_app.native',return_value=dict(items=[])):
+                backend._submit('startup');deadline=time.monotonic()+5
+                while backend.busy and time.monotonic()<deadline:self.app.processEvents();time.sleep(.002)
+                self.assertFalse(backend.busy)
+                self.assertEqual(backend._jobs,[])
+                self.assertIsNone(backend._pending)
+                QThreadPool.globalInstance().waitForDone(1000)
+        self.assertEqual(len(messages),15)
+        self.assertEqual(messages[-1],('启动项读取失败','owned fixture failure'))
+
+    def test_uninstall_errors_never_start_cleanup(self):
+        for code in (1,1603):
+            backend=Backend();messages=[]
+            backend._uninstall_target=dict(name='Owned failure fixture')
+            backend.operationFailed.connect(lambda title,message:messages.append((title,message)))
+            with patch.object(backend,'_submit') as submit:
+                backend._completed('uninstall',dict(exitCode=code,canReview=False),'')
+                submit.assert_not_called()
+            self.assertIn(str(code),messages[0][1]);self.assertIsNone(backend._pending)
+
+
+class NativeCompatibilityTests(unittest.TestCase):
+    def test_manual_directory_scan_reports_real_stages_and_read_only_findings(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder, "preview.txt")
+            path.write_bytes(b"fixture")
+            updates = []
+            result = invoke("cleanup", manualPath=folder, scan_stop=Event(),
+                            scan_progress=lambda stage, count: updates.append((stage, count)))
+            self.assertEqual([stage for stage, count in updates if count == 0],
+                             ["核对目标与读取软件登记", "核验目录归属和内容", "预览第一层文件"])
+            self.assertEqual(result["scan"], dict(cancelled=False, stage="预览第一层文件", count=1))
+            self.assertEqual([row["kind"] for row in result["items"]], ["文件夹", "文件"])
+            self.assertTrue(all(not row["canClean"] and not row["selected"] for row in result["items"]))
+            self.assertEqual(path.read_bytes(), b"fixture")
+
+    def app(self,exe,arguments):
+        return dict(name='ClearSweep owned compatibility fixture',publisher='Fixture',version='1',location=str(exe.parent),command=f'"{exe}" {arguments}',key='Software\\ClearSweepVerification\\Missing-'+uuid.uuid4().hex,hive='CurrentUser',view='Registry64',category='apps',readOnly=False)
+
+    def test_unicode_spaces_arguments_and_working_directory(self):
+        with tempfile.TemporaryDirectory(prefix='中文 软件 & ',dir=Path(__file__).parent/'fixtures') as directory:
+            root=Path(directory);exe=root/'模拟 卸载器.exe';marker=root/'工作目录.txt'
+            shutil.copyfile(Path(__file__).parent/'fixtures/FakeUninstaller.exe',exe)
+            result=native('uninstall',app=self.app(exe,f'--cwd "{marker}"'))
+            self.assertEqual(result['exitCode'],0)
+            self.assertEqual(Path(marker.read_text(encoding='utf-8-sig')),root)
+
+    def test_failure_cancel_and_restart_exit_codes(self):
+        exe=Path(__file__).parent/'fixtures/FakeUninstaller.exe'
+        for argument,code in [('--fail',1603),('--cancel',1602),('--restart',3010)]:
+            with self.subTest(argument=argument):
+                result=native('uninstall',app=self.app(exe,argument))
+                self.assertEqual(result['exitCode'],code)
+                self.assertFalse(result['canReview'])
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

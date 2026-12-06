@@ -1,11 +1,11 @@
 # Third-party notices / 第三方声明
 
-ClearSweep v2.1.2 includes the following third-party runtime components. The [MIT License](LICENSE) covers ClearSweep's own code. Each third-party component retains its respective license.
+ClearSweep uses the third-party runtime components listed below. Each component retains its respective license. The main branch's own code is licensed under [GPL-3.0-only](LICENSE).
 
 | Component | Version | License / notice | Corresponding upstream source |
 | --- | --- | --- | --- |
-| Qt / Qt Quick, QML, Controls, Effects, SVG and Shader Tools | 6.12.0 | LGPL v3 and component-specific notices | https://code.qt.io/cgit/qt/ ; release tag v6.12.0, modules qtbase, qtdeclarative, qtsvg and qtshadertools |
-| PySide6 / Shiboken6 | 6.12.0 | LGPL-3.0-only option stated in the distributed wheel metadata | https://code.qt.io/cgit/pyside/pyside-setup.git/ ; release tag v6.12.0 |
+| Qt / Qt Quick, QML, Controls, Effects, SVG and Shader Tools | 6.12.0 | LGPL v3 and component-specific notices | [qtbase](https://github.com/qt/qtbase/archive/refs/tags/v6.12.0.tar.gz), [qtdeclarative](https://github.com/qt/qtdeclarative/archive/refs/tags/v6.12.0.tar.gz), [qtsvg](https://github.com/qt/qtsvg/archive/refs/tags/v6.12.0.tar.gz), [qtshadertools](https://github.com/qt/qtshadertools/archive/refs/tags/v6.12.0.tar.gz) |
+| PySide6 / Shiboken6 | 6.12.0 | LGPL-3.0-only option stated in the distributed wheel metadata | [pyside-setup v6.12.0](https://github.com/pyside/pyside-setup/archive/refs/tags/v6.12.0.tar.gz) |
 | CPython | 3.14.3 | Python Software Foundation license and included notices | https://www.python.org/downloads/release/python-3143/ |
 | Tcl / Tk | 8.6.15 | Tcl/Tk permissive licenses | https://github.com/tcltk/tcl/tree/core-8-6-15 ; https://github.com/tcltk/tk/tree/core-8-6-15 |
 | OpenSSL | 3.0.18 | Apache License 2.0 | https://github.com/openssl/openssl/tree/openssl-3.0.18 |
@@ -15,4 +15,4 @@ The Qt/PySide libraries are dynamically loaded from the one-file program's tempo
 
 Full primary license texts are in `licenses/` and the downloadable `ThirdPartyNotices.txt`. Qt's component and bundled third-party notices are documented at https://doc.qt.io/qt-6/licenses-used-in-qt.html and the corresponding upstream module sources. Python's included license file contains additional bundled-runtime notices. Microsoft Windows and .NET Framework are system prerequisites and remain subject to their respective Microsoft licenses.
 
-ClearSweep 自有代码采用 MIT 许可证，第三方组件继续适用各自的许可条款。
+各版本的应用许可证以对应源码中的 `LICENSE` 为准，第三方组件继续适用各自的许可条款。
