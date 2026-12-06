@@ -19,6 +19,7 @@ RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'registry-original-present', 'startup-unlinked',
                    'other-account', 'modified'}
 LABELS['keyword-search']='按关键词查找文件和登记'
+LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search"))
 RESULT = "CLEARSWEEP_RESULT:"
 PROGRESS = "CLEARSWEEP_PROGRESS:"
@@ -83,7 +84,9 @@ def run_scan(command, request, stop, progress, timeout):
 def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
     try:
-        timeout = None if action in ('uninstall', 'restore-files') or payload.get('fileBatch') else 180
+        timeout = None if action in ('uninstall', 'restore-files', 'msi-uninstall', 'msi-repair', 'msi-modify') or payload.get('fileBatch') else 180
+        if action == 'msi-inspect':
+            timeout = 30
         if action == 'recovery-status':
             timeout = 8
         if action == 'rescue':
@@ -152,6 +155,14 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         data["scan"] = scan
     if action=='uninstall' and (not isinstance(data,dict) or type(data.get('exitCode')) is not int or type(data.get('canReview')) is not bool):
         raise RuntimeError(label+'失败，未能确认卸载结果；未启动残留清理。')
+    if action in ('msi-uninstall', 'msi-repair', 'msi-modify') and (not isinstance(data, dict)
+            or type(data.get('exitCode')) is not int
+            or not all(type(data.get(key)) is bool for key in ('recordPresent', 'msiRemoved', 'canReview'))):
+        raise RuntimeError(label+'结束后未能核验结果，请刷新软件清单。')
+    if action == 'msi-inspect' and (not isinstance(data, dict) or not isinstance(data.get('features'), list)
+            or not all(isinstance(data.get(key), str) for key in ('product', 'scope', 'state', 'token', 'cache', 'source', 'installedName', 'message', 'featureStatus'))
+            or not all(type(data.get(key)) is bool for key in ('canModify', 'canRepair', 'canUninstall'))):
+        raise RuntimeError(label+'失败，Windows Installer 返回的诊断数据不完整。')
     if action == 'recycle' and payload.get('receipts'):
         if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not isinstance(data.get('error'),str) or not isinstance(data.get('message'),str) or not all(
             isinstance(item,dict) and all(isinstance(item.get(key),str) for key in ('path','recycledPath')) for item in data['items']):

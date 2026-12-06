@@ -55,6 +55,10 @@ ColumnLayout {
             text: "选目录…"; iconName: "folder"
             enabled: !backend.busy; onClicked: backend.chooseRescuePath(true)
         }
+        GlassButton {
+            objectName: "rescueMsiOverview"; text: "MSI 诊断"; iconName: "settings"; quiet: true
+            enabled: !backend.busy; onClicked: backend.openMsi("list")
+        }
     }
 
     DetailText {
@@ -194,6 +198,12 @@ ColumnLayout {
                             text: "审阅残留"; iconName: "layers"; Layout.fillWidth: true
                             enabled: page.ready && !!page.match.canReview
                             onClicked: backend.useRescueMatch("review")
+                        }
+                        GlassButton {
+                            objectName: "rescueMsiAction"
+                            visible: !!page.application.msiProduct
+                            text: "MSI 诊断"; iconName: "settings"; Layout.fillWidth: true
+                            enabled: page.ready; onClicked: backend.openMsi("rescue")
                         }
                         GlassButton {
                             text: "产品网站"; iconName: "external"; Layout.fillWidth: true

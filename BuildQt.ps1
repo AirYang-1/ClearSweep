@@ -7,7 +7,8 @@ $refs+=@('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll')|F
 $engine=Join-Path $PSScriptRoot 'ClearSweep.Engine.exe'
 $shellReview=Join-Path $PSScriptRoot 'ShellReview.cs'
 $scanExclusions=Join-Path $PSScriptRoot 'ScanExclusions.cs'
-& (Join-Path $f 'csc.exe') /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 "/out:$engine" @refs (Join-Path $PSScriptRoot 'Services.cs') (Join-Path $PSScriptRoot 'ShellRecycle.cs') (Join-Path $PSScriptRoot 'FileBackups.cs') (Join-Path $PSScriptRoot 'CacheReview.cs') (Join-Path $PSScriptRoot 'Maintenance.cs') (Join-Path $PSScriptRoot 'KeywordSearch.cs') $shellReview $scanExclusions (Join-Path $PSScriptRoot 'Rescue.cs') (Join-Path $PSScriptRoot 'Bridge.cs') (Join-Path $PSScriptRoot 'UninstallWatch.cs')
+$msiDiagnostics=Join-Path $PSScriptRoot 'MsiDiagnostics.cs'
+& (Join-Path $f 'csc.exe') /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 "/out:$engine" @refs (Join-Path $PSScriptRoot 'Services.cs') (Join-Path $PSScriptRoot 'ShellRecycle.cs') (Join-Path $PSScriptRoot 'FileBackups.cs') (Join-Path $PSScriptRoot 'CacheReview.cs') (Join-Path $PSScriptRoot 'Maintenance.cs') (Join-Path $PSScriptRoot 'KeywordSearch.cs') $shellReview $scanExclusions $msiDiagnostics (Join-Path $PSScriptRoot 'Rescue.cs') (Join-Path $PSScriptRoot 'Bridge.cs') (Join-Path $PSScriptRoot 'UninstallWatch.cs')
 if($LASTEXITCODE -ne 0){throw 'Engine build failed'}
 if($EngineOnly){return}
 $python=Join-Path $PSScriptRoot '.venv-qt\Scripts\python.exe'

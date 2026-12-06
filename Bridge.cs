@@ -33,7 +33,7 @@ namespace ClearSweep
             }return file;
         }
         static object Pack(AppEntry a, bool saveIcon = true) {
-            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord,registryRevision=a.RegistryRevision};
+            return new {id=a.Id,name=a.Name,publisher=a.Publisher,version=a.Version,size=a.Size,sizeMB=a.SizeMB,date=a.Date,dateSource=a.DateSource,dateEstimated=a.DateEstimated,reportedDate=a.ReportedDate,registryUpdated=a.RegistryUpdated,website=a.Website,location=a.Location,command=a.Command,key=a.Key,hive=a.Hive.ToString(),view=a.View.ToString(),source=a.NativeKey,icon=saveIcon?SaveIcon(a):"",ownIcon=a.HasOwnIcon,category=a.Category,readOnly=a.ReadOnly,sharedUserRecord=a.SharedUserRecord,registryRevision=a.RegistryRevision,msiProduct=a.MsiProduct};
         }
         static object PackRegistration(AppEntry app) {
             return new {id=app.Id,name=app.Name,publisher=app.Publisher,version=app.Version,location=app.Location,
@@ -72,7 +72,7 @@ namespace ClearSweep
         [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
 
-        static string InteractiveStoreAccount()
+        static string InteractiveDesktopAccount()
         {
             // The desktop shell keeps the signed-in user's token when UAC runs this process as another user.
             IntPtr window = GetShellWindow();
@@ -174,7 +174,7 @@ namespace ClearSweep
                 if(action=="exclusions") {
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
                 } else if(action=="store-account") {
-                    data=new {account=InteractiveStoreAccount()};
+                    data=new {account=InteractiveDesktopAccount()};
                 } else if(action=="change-exclusion") {
                     string operation=S(input,"operation");
                     if(operation!="add"&&operation!="remove")throw new ArgumentException("排除规则操作无效。");
@@ -292,6 +292,22 @@ namespace ClearSweep
                         registryBackup=cancelled||c.RegistryBackup==null?null:PackRegistration(c.RegistryBackup)}).ToArray(),
                         registryAnchor=cancelled||groupAnchor==null?null:PackRegistration(groupAnchor),inventoryComplete=complete,filePreviewPartial=partial,
                         manualPath,historyId=history==null?"":history.Id,historyName=history==null?"":history.Name};
+                } else if(action=="msi-inspect") {
+                    data=MsiDiagnostics.Inspect(App((Dictionary<string,object>)input["app"]),InteractiveDesktopAccount());
+                } else if(action=="msi-repair" || action=="msi-modify" || action=="msi-uninstall") {
+                    var app=App((Dictionary<string,object>)input["app"]);
+                    var package=MsiDiagnostics.RequireOperation(app,InteractiveDesktopAccount(),action,S(input,"token"));
+                    var previousPaths=action=="msi-uninstall" ? Cleanup.CapturePaths(app) : new string[0];
+                    int exitCode;
+                    using(var process=MsiDiagnostics.Launch(package,action)) {
+                        process.WaitForExit();
+                        exitCode=process.ExitCode;
+                    }
+                    bool removed=exitCode==0 && MsiDiagnostics.IsRemoved(package);
+                    bool present;
+                    using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
+                    using(var key=root.OpenSubKey(app.Key))present=key!=null;
+                    data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed,previousPaths};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");

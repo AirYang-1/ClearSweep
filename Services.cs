@@ -77,6 +77,7 @@ namespace ClearSweep
         public string[] PreviousPaths { get; set; }
         internal bool Historical { get; set; }
         internal string RegistryRevision { get; set; }
+        internal string MsiProduct { get; set; }
         public bool SharedUserRecord { get; set; }
         public string Details { get { return Name+"\n"+Location+"\n"+NativeKey; } }
         public RegistryHive Hive;
@@ -219,6 +220,12 @@ namespace ClearSweep
     internal static class Inventory
     {
         public const string UninstallKey=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        internal static string MsiProductCode(RegistryKey key, string child)
+        {
+            Guid product;
+            return key!=null && Util.Text(key.GetValue("WindowsInstaller"))=="1" &&
+                Guid.TryParseExact(child,"B",out product) && product!=Guid.Empty ? product.ToString("B").ToUpperInvariant() : "";
+        }
         [DllImport("advapi32.dll",EntryPoint="RegQueryInfoKeyW")]
         static extern int RegQueryInfoKey(Microsoft.Win32.SafeHandles.SafeRegistryHandle key,
             IntPtr className,IntPtr classLength,IntPtr reserved,IntPtr subkeys,IntPtr maxSubkey,
@@ -300,7 +307,7 @@ namespace ClearSweep
                         a.ReadOnly==app.ReadOnly && a.SizeMB==app.SizeMB && a.Date==app.Date &&
                         a.DateSource==app.DateSource && a.DateEstimated==app.DateEstimated && a.IconLocation==app.IconLocation &&
                         a.ReportedDate==app.ReportedDate && a.RegistryUpdated==app.RegistryUpdated && a.Website==app.Website &&
-                        a.RegistryRevision==app.RegistryRevision);
+                        a.RegistryRevision==app.RegistryRevision && a.MsiProduct==app.MsiProduct);
                     if(shared!=null){shared.SharedUserRecord=true;continue;}
                     siblings.Add(app);
                 }
@@ -328,6 +335,7 @@ namespace ClearSweep
                                     double kb; Double.TryParse(Util.Text(key.GetValue("EstimatedSize")),out kb);
                                     var app=new AppEntry{Name=name,Publisher=Util.Text(key.GetValue("Publisher")),Version=Util.Text(key.GetValue("DisplayVersion")),SizeMB=Math.Max(0,kb/1024d),Location=Util.FilePath(Util.Text(key.GetValue("InstallLocation"))),Command=Util.Text(key.GetValue("UninstallString")),IconLocation=Util.Text(key.GetValue("DisplayIcon")),Hive=hive,View=view,Key=UninstallKey+"\\"+child};
                                     LoadDate(app,key);
+                                    app.MsiProduct=MsiProductCode(key,child);
                                     app.Website = Util.Text(key.GetValue("URLInfoAbout"));
                                     app.Category=Classify(name,app.Publisher,hidden,system);
                                     app.ReadOnly=hidden||system||Util.Text(key.GetValue("NoRemove"))=="1";

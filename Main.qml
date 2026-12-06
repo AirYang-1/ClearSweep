@@ -597,6 +597,11 @@ ApplicationWindow {
                                                 width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openRegistry()}
                                             }
                                             GlassButton {
+                                                objectName:"detailMsiAction";visible:!!backend.selected.msiProduct
+                                                text:"MSI 诊断";iconName:"settings";alignLeft:true;quiet:true
+                                                width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openMsi("details")}
+                                            }
+                                            GlassButton {
                                                 visible:!!backend.selected.productWebsite;text:"打开登记中的产品网站";iconName:"link";alignLeft:true;quiet:true
                                                 width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openProductWebsite()}
                                             }
@@ -780,8 +785,12 @@ ApplicationWindow {
                     }
                 }
                 Loader {
-                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===6
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===6&&!backend.msiPage
                     sourceComponent:RescuePage {}
+                }
+                Loader {
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.msiPage
+                    sourceComponent:MsiPage {}
                 }
                 Loader {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12
@@ -837,7 +846,8 @@ ApplicationWindow {
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
         modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80)
-        height:backend.confirmStoreUninstall?Math.max(285,Math.round(255*appearance.fontScale)):430
+        height:backend.confirmMsiOperation?Math.max(319,Math.round(277*appearance.fontScale))
+              :backend.confirmStoreUninstall?Math.max(285,Math.round(255*appearance.fontScale)):430
         padding:25;closePolicy:Popup.CloseOnEscape
         header:Text {text:confirmDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:25;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
         contentItem:ScrollView {clip:true;TextArea {text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
@@ -937,6 +947,7 @@ ApplicationWindow {
         onRouteSelected:route=>{
             if (route.settings) win.openSettings(route.settings)
             else if (route.queue) backend.openUninstallQueue()
+            else if (route.msi) backend.openMsi("list")
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else {

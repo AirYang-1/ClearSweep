@@ -12,7 +12,7 @@ import tempfile
 from PySide6.QtCore import QCoreApplication, QThreadPool
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
-from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table
+from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table, msi_outcome
 import store_apps
 
 
@@ -428,6 +428,73 @@ class NativeBridgeTests(unittest.TestCase):
         app['command']='"'+str(Path(__file__).parent/'fixtures'/'nonexistent-app'/'uninstall.exe')+'"'
         result=native('cleanup',app=app)
         self.assertFalse(any(item['kind']=='注册表' for item in result['items']))
+
+
+class MsiFlowTests(unittest.TestCase):
+    product = "{187662FB-1669-49E6-A00D-66659BF0B486}"
+
+    def setUp(self):
+        self.app = QCoreApplication.instance() or QCoreApplication([])
+        self.backend = Backend()
+        self.target = dict(entry("msi-fixture", "apps", "MSI 测试软件"), msiProduct=self.product,
+                           version="1.0", registryRevision="42", readOnly=False)
+        self.backend._all = [self.target]
+        self.backend._filter()
+        self.details = dict(product=self.product, installedName="Fixture Installer", scope="整台电脑",
+                            state="已安装", cache="已找到本机缓存", canRepair=True, canModify=False,
+                            canUninstall=True, token="fixture-token", features=[])
+
+    def test_diagnose_confirm_cancel_and_enforce_capabilities(self):
+        backend = self.backend
+        prompts = []
+        backend.confirmation.connect(lambda _title, text: prompts.append(text))
+        with patch.object(backend, "_submit") as submit:
+            backend.openMsi("details")
+            self.assertTrue(backend.msiPage)
+            self.assertEqual(backend.msiTarget["id"], self.target["id"])
+            submit.assert_called_once_with("msi-inspect", app=self.target)
+            backend._completed("msi-inspect", self.details, "")
+            backend.runMsi("msi-modify")
+            self.assertFalse(prompts)
+            backend.runMsi("msi-repair")
+            self.assertIn(self.product, prompts[0])
+            self.assertIn("Fixture Installer", prompts[0])
+            self.assertTrue(backend.confirmMsiOperation)
+            backend.cancel()
+            backend.accept()
+            self.assertEqual(submit.call_count, 1)
+            backend.runMsi("msi-uninstall")
+            self.assertEqual(backend.confirmAcceptText, "启动 MSI 卸载")
+            backend.accept()
+            submit.assert_called_with("msi-uninstall", app=self.target, token="fixture-token")
+            backend.closeMsi()
+            self.assertFalse(backend.msiPage)
+            self.assertEqual(backend.page, 0)
+
+    def test_only_verified_msi_uninstall_opens_residual_flow(self):
+        backend = self.backend
+        backend._uninstall_target = dict(self.target)
+        outcome = dict(exitCode=0, canReview=True, msiRemoved=True, recordPresent=False,
+                       previousPaths=[r"C:\ClearSweep Fixture"])
+        with patch.object(backend, "_submit") as submit:
+            backend._completed("msi-uninstall", dict(outcome, canReview=False, msiRemoved=False), "")
+            submit.assert_called_once_with("inventory")
+            submit.reset_mock()
+            backend._completed("msi-uninstall", outcome, "")
+            self.assertEqual(submit.call_args.args, ("cleanup",))
+            self.assertEqual(submit.call_args.kwargs["app"]["previousPaths"], outcome["previousPaths"])
+
+    def test_status_and_journal_for_msi_repair_cancel_and_uninstall_restart(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            journal = OperationJournal(Path(folder))
+            for code, state in ((0, "待核对"), (1602, "已取消"), (3010, "待重启"), (1612, "失败")):
+                with self.subTest(code=code):
+                    data = dict(exitCode=code, msiRemoved=False, canReview=False)
+                    record = journal.start("msi-uninstall", {}, self.target, "")
+                    logged = journal.complete(record, data, "")
+                    self.assertEqual(logged["state"], state)
+                    self.assertEqual(logged["label"], "MSI 卸载")
+            self.assertEqual(msi_outcome("msi-repair", dict(exitCode=0, msiRemoved=False))[0], "完成")
 
 
 class StoreUninstallTests(unittest.TestCase):

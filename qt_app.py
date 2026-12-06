@@ -33,7 +33,7 @@ from file_dialogs import FilePicker
 from bridge_client import invoke, NATIVE_SCANS
 from appearance import Appearance
 from app_meta import VERSION
-from operations import BACKUP_ID, FILE_BACKUP_KIND, HiddenListings, OperationJournal, TRACKED, html_table, write_atomic
+from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
 from uninstall_queue import UninstallQueue
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, remaining_rows, scan_batch
 from updates import Updates, verify_download
@@ -322,6 +322,10 @@ class Backend(QObject):
         self._rescue = {}
         self._rescue_path = ""
         self._rescue_selected = ""
+        self._msi_open = False
+        self._msi_back_page = 6
+        self._msi_target = {}
+        self._msi_result = {}
         self._app_measurements = {}
         self._journal = OperationJournal()
         self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
@@ -695,6 +699,24 @@ class Backend(QObject):
     def rescueSelected(self):
         return next((row for row in self._rescue.get("items", []) if row["app"]["id"] == self._rescue_selected), {})
 
+    @Property(bool, notify=changed)
+    def msiPage(self):
+        return self._page == 6 and self._msi_open
+
+    @Property("QVariantList", notify=changed)
+    def msiApps(self):
+        return sorted((dict(id=app['id'], name=app['name'], version=app['version'], publisher=app['publisher'],
+                            product=app['msiProduct'], iconUrl=app.get('iconUrl', ''))
+                       for app in self._all if app.get('msiProduct')), key=lambda row: row['name'].casefold())
+
+    @Property("QVariantMap", notify=changed)
+    def msiTarget(self):
+        return self._msi_target
+
+    @Property("QVariantMap", notify=changed)
+    def msiResult(self):
+        return self._msi_result
+
     @Property("QVariantMap", notify=recoveryStatusesChanged)
     def recoveryStatuses(self):
         return self._recovery_statuses
@@ -834,6 +856,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action in MSI_OPERATIONS:
+            return {"msi-repair": "开始修复", "msi-modify": "打开修改向导", "msi-uninstall": "启动 MSI 卸载"}[action]
         return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
@@ -841,6 +865,9 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def confirmStoreUninstall(self):
         return bool(self._pending and self._pending[0] == 'uninstall-store')
+    @Property(bool, notify=changed)
+    def confirmMsiOperation(self):
+        return bool(self._pending and self._pending[0] in MSI_OPERATIONS)
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -857,6 +884,9 @@ class Backend(QObject):
         return "hidden" if self._hidden_listings.contains(app) else app.get("category")
 
     def _context_status(self):
+        if self.msiPage:
+            return ("MSI 诊断 · " + self._msi_result["state"] if self._msi_result else
+                    "MSI 诊断 · 选择已登记的软件，或重新核对所选产品")
         if self.batchResidualPage:
             return self._batch_residuals.message or "批量残留审阅 · 按软件核对关联证据"
         if self.queuePage:
@@ -964,7 +994,7 @@ class Backend(QObject):
             self._history_app = {}
         self._navigate(page)
 
-    def _navigate(self, page, *, queue_view=""):
+    def _navigate(self, page, *, queue_view="", msi=False):
         page = max(0, min(7, page))
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
@@ -974,6 +1004,7 @@ class Backend(QObject):
         was_history = self._page == 5
         self._page = page
         self._queue_view = queue_view
+        self._msi_open = msi
         if self._page != 2:
             self._startup_recovery_record = None
         if self._page == 5:
@@ -991,6 +1022,9 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        if self.msiPage:
+            self.refreshMsi()
+            return
         if self.batchResidualPage:
             self._batch_residuals.scan()
             return
@@ -1049,7 +1083,7 @@ class Backend(QObject):
             elif action in ("disable", "remove-registry"):
                 payload["receipt"] = True
         self._busy = True
-        if action == 'uninstall' and not queued:
+        if action in ('uninstall', 'msi-uninstall') and not queued:
             self._uninstall_target = dict(payload['app'])
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
@@ -1069,6 +1103,10 @@ class Backend(QObject):
             self._status = "正在核对安装目录并统计文件大小…"
         if action == "rescue":
             self._status = "正在核对路径、签名与卸载登记…"
+        if action == "msi-inspect":
+            self._status = "正在读取 Windows Installer 的登记和组件…"
+        if action in MSI_OPERATIONS:
+            self._status = "正在重新核对产品，等待 Windows Installer 返回…"
         if action == "maintenance" and payload.get("section") == "references":
             self._status = "正在核对失效的 App Paths 登记…"
         if action == "maintenance" and payload.get("section") == "history":
@@ -1147,6 +1185,8 @@ class Backend(QObject):
             return
         if error:
             self._post_uninstall_stage = None
+            if action in MSI_OPERATIONS or action == 'msi-inspect':
+                self._msi_result = {}
             if action == "startup":
                 self._startup_recovery_record = None
             self._last_error=error
@@ -1207,6 +1247,15 @@ class Backend(QObject):
             if data.get("timelineWarning"):
                 self._status += " · " + data["timelineWarning"]
             self.loaded.emit()
+            if self.msiPage and self._msi_target:
+                current = next((app for app in self._all if app['id'] == self._msi_target['id'] and app.get('msiProduct')), {})
+                if current.get('registryRevision') != self._msi_target.get('registryRevision') or not current:
+                    self._msi_result = {}
+                self._msi_target = current
+                if finished and finished.payload.get('msi_recheck') and current:
+                    self._inspect_msi(current)
+                    return
+                self._status = self._context_status()
             if queued:
                 self._uninstall_queue.inventory_finished(data, "")
                 if not self._busy:
@@ -1232,6 +1281,9 @@ class Backend(QObject):
             for row in data["items"]:
                 row["iconUrl"] = icons.get(row["app"]["id"], "")
                 row["website"] = product_url(row["app"].get("website", "")).toString()
+            self._status = self._context_status()
+        elif action == "msi-inspect":
+            self._msi_result = data
             self._status = self._context_status()
         elif action in ('store', 'uninstall-store'):
             inventory = data if action == 'store' else data['inventory']
@@ -1339,15 +1391,29 @@ class Backend(QObject):
             self._cache_interruption = ""
             self.cachesChanged.emit()
             self._status = str(data)
-        elif action == 'uninstall':
+        elif action in MSI_OPERATIONS or action == 'uninstall':
             code = data.get('exitCode')
-            if code == 0 and data.get('canReview'):
+            if action in MSI_OPERATIONS:
+                self._msi_result = {}
+            if action in ('uninstall', 'msi-uninstall') and code == 0 and data.get('canReview'):
                 if data.get("previousPaths"):
                     self._uninstall_target["previousPaths"] = data["previousPaths"]
                 self._set_cleanup_target(self._uninstall_target)
                 self._cleanup_group = record["id"] if record else ""
                 self._post_uninstall_stage = 'scanning'
                 self._submit('cleanup', app=self._target)
+                return
+            if action in MSI_OPERATIONS:
+                state, self._status = msi_outcome(action, data)
+                if state == '失败':
+                    self._last_error = self._status
+                    self.operationFailed.emit(TRACKED[action] + '未完成', self._last_error)
+                else:
+                    self.information.emit(TRACKED[action] + ' · ' + state, self._status)
+                self.changed.emit()
+                if code == 0:
+                    self._submit('inventory')
+                self._load_startup_if_needed()
                 return
             if code not in (0,1602,1641,3010):
                 self._last_error=f"{self._uninstall_target.get('name','此软件')}\n\n卸载程序返回错误代码：{code}\n\n未启动残留清理。请查看原卸载器的提示。"
@@ -1605,6 +1671,60 @@ class Backend(QObject):
             self._begin_residual_review(item["app"], fromRescue=True)
         elif action == "website":
             self._open_product_website(item["website"])
+
+    @Slot(str)
+    def openMsi(self, origin):
+        if self._busy or self._uninstall_queue.running:
+            return
+        target = (self._selected if origin == 'details' else
+                  self.rescueSelected.get('app', {}) if origin == 'rescue' else {})
+        self._msi_back_page = 0 if origin == 'details' else 6
+        self._msi_target = {}
+        self._msi_result = {}
+        self._navigate(6, msi=True)
+        if target.get('msiProduct'):
+            self._inspect_msi(target)
+
+    @Slot()
+    def closeMsi(self):
+        if self.msiPage and not self._busy:
+            self._navigate(self._msi_back_page)
+
+    def _inspect_msi(self, target):
+        self._msi_target = dict(target)
+        self._msi_result = {}
+        self._submit('msi-inspect', app=self._msi_target)
+
+    @Slot(str)
+    def selectMsiTarget(self, identity):
+        if self.msiPage and not self._busy and not self._uninstall_queue.running:
+            target = next((app for app in self._all if app['id'] == identity and app.get('msiProduct')), None)
+            if target is not None:
+                self._inspect_msi(target)
+
+    @Slot()
+    def refreshMsi(self):
+        if self.msiPage and not self._busy and not self._uninstall_queue.running:
+            self._msi_result = {}
+            self._submit('inventory', msi_recheck=True)
+
+    @Slot(str)
+    def runMsi(self, action):
+        labels = {
+            'msi-repair': ('canRepair', '修复', 'Windows Installer 将修复缺失或较旧的文件，并重新应用安装信息。'),
+            'msi-modify': ('canModify', '修改', 'Windows Installer 将打开维护向导。可用选项由该软件的安装包决定。'),
+            'msi-uninstall': ('canUninstall', '卸载', 'Windows Installer 将按此产品代码运行卸载。'),
+        }
+        if not self.msiPage or action not in labels or not self._msi_target:
+            return
+        permission, verb, description = labels[action]
+        result = self._msi_result
+        if not result.get(permission) or not result.get('token'):
+            return
+        self._confirm(action, f"{verb} {self._msi_target['name']}？",
+                      f"{description}\n\nMSI 产品：{result.get('installedName') or self._msi_target['name']}\n"
+                      f"产品代码：{result['product']}\n安装范围：{result['scope']}\n缓存状态：{result['cache']}",
+                      app=dict(self._msi_target), token=result['token'])
 
     def _set_cleanup_target(self, target):
         self._target = dict(target)

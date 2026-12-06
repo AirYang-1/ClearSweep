@@ -13,6 +13,9 @@ from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 TRACKED = {
     "uninstall": "卸载软件",
     "uninstall-store": "卸载商店应用",
+    "msi-uninstall": "MSI 卸载",
+    "msi-repair": "MSI 修复",
+    "msi-modify": "MSI 修改",
     "recycle": "回收残留",
     "remove-registry": "移除孤立登记",
     "backup-registry-group": "备份关联登记",
@@ -20,6 +23,25 @@ TRACKED = {
     "restore": "恢复启动入口",
     "restore-files": "从备份恢复目录",
 }
+
+MSI_OPERATIONS = frozenset(("msi-uninstall", "msi-repair", "msi-modify"))
+
+
+def msi_outcome(action, result):
+    code = result["exitCode"]
+    if code == 0:
+        if action == "msi-uninstall" and not result["canReview"]:
+            return "待核对", "Windows Installer 已退出，尚未确认产品移除。请刷新软件清单。"
+        if result["msiRemoved"]:
+            return "完成", "Windows Installer 已确认产品移除。"
+        return "完成", "Windows Installer 维护界面已结束，返回成功。"
+    if code in (1641, 3010):
+        return "待重启", f"Windows Installer 返回 {code}，请在重启后核对结果。"
+    if code == 1602:
+        return "已取消", "Windows Installer 操作已取消。"
+    detail = {1605: "产品登记已失效", 1612: "无法获取安装源", 1618: "另一项安装正在进行",
+              1625: "系统策略阻止操作"}.get(code, "请查看 Windows Installer 提示")
+    return "失败", f"Windows Installer 返回 {code}（{detail}）。"
 
 FILE_BACKUP_KIND = "独立文件备份"
 BACKUP_ID = re.compile(r"[a-f0-9]{32}\Z")
@@ -171,6 +193,8 @@ class OperationJournal:
             message = f"原卸载器退出代码 {code}。卸载登记" + ("仍存在。" if result.get("recordPresent") else "已不存在。")
         elif action == "uninstall-store" and not error:
             state = "完成" if result.get("verified") else "待核对"
+        elif action in MSI_OPERATIONS and not error:
+            state, message = msi_outcome(action, result)
         elif action == "recycle":
             for item in result.get("items", []):
                 attachments.append(dict(kind="回收站", path=item["path"], backup=item["recycledPath"]))
