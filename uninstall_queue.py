@@ -60,6 +60,10 @@ class UninstallQueue(QObject):
     def pendingCount(self):
         return sum(row["state"] == WAITING for row in self._rows)
 
+    @Property(int, notify=changed)
+    def reviewableCount(self):
+        return sum(row["state"] == REVIEW for row in self._rows)
+
     @Property(bool, notify=changed)
     def selecting(self):
         return self._selecting
@@ -191,6 +195,7 @@ class UninstallQueue(QObject):
         if self.available and not self.running and not self._backend.busy:
             remaining = [row for row in self._rows if row["app"]["id"] != identity]
             if len(remaining) != len(self._rows) and self._save(remaining):
+                self._backend.batchResiduals.forget(identity)
                 self._status("已移出队列")
 
     def _waiting_apps(self):
@@ -297,11 +302,16 @@ class UninstallQueue(QObject):
             self._status(f"队列已暂停 · {state}")
         self._refresh()
 
+    def residual_targets(self):
+        return [dict(app=dict(row["app"], previousPaths=list(row.get("previousPaths", []))),
+                     group=row.get("operationId", ""))
+                for row in self._rows if row["state"] == REVIEW]
+
     @Slot(str)
     def review(self, identity):
         if self.running or self._backend.busy:
             return
-        row = next((row for row in self._rows if row["app"]["id"] == identity and row["state"] == REVIEW), None)
-        if row is not None:
-            app = dict(row["app"], previousPaths=row.get("previousPaths", []))
-            self._backend._begin_residual_review(app, group=row.get("operationId", ""))
+        for target in self.residual_targets():
+            if target["app"]["id"] == identity:
+                self._backend._begin_residual_review(target["app"], group=target["group"])
+                break

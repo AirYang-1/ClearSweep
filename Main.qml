@@ -753,8 +753,14 @@ ApplicationWindow {
                     sourceComponent:RescuePage {}
                 }
                 Loader {
-                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.queuePage
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12
+                    active:backend.queuePage&&!backend.batchResidualPage
                     sourceComponent:UninstallQueuePage {}
+                }
+                Loader {
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12
+                    active:backend.batchResidualPage
+                    sourceComponent:BatchResidualPage {}
                 }
             }
         }

@@ -39,14 +39,24 @@ ColumnLayout {
 
     GlassPanel {
         Layout.fillWidth: true; implicitHeight: 68
-        ColumnLayout {
-            anchors.fill: parent; anchors.margins: 13; spacing: 4
-            DetailText {
-                Layout.fillWidth: true; text: backend.cleanupName
-                color: appearance.palette.text; font.pixelSize: Math.round(16 * appearance.fontScale)
-                font.weight: Font.DemiBold; elide: Text.ElideRight
+        RowLayout {
+            anchors.fill: parent; anchors.margins: 13; spacing: 10
+            ColumnLayout {
+                Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 4
+                DetailText {
+                    Layout.fillWidth: true; text: backend.cleanupName
+                    color: appearance.palette.text; font.pixelSize: Math.round(16 * appearance.fontScale)
+                    font.weight: Font.DemiBold; elide: Text.ElideRight
+                }
+                DetailText { Layout.fillWidth: true; text: backend.cleanupSummary; elide: Text.ElideRight }
             }
-            DetailText { Layout.fillWidth: true; text: backend.cleanupSummary; elide: Text.ElideRight }
+            GlassButton {
+                objectName: "returnToBatchResiduals"
+                visible: backend.fromBatchReview
+                text: "返回批量审阅"; iconName: "layers"; quiet: true; implicitHeight: 34
+                enabled: !backend.busy
+                onClicked: backend.openBatchResiduals()
+            }
         }
     }
     GlassTabBar {

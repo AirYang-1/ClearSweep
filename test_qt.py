@@ -8,6 +8,7 @@ import csv
 import json
 import tempfile
 from PySide6.QtCore import QCoreApplication, QThreadPool
+from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table
 
@@ -522,7 +523,7 @@ class UninstallQueueTests(unittest.TestCase):
         self.assertEqual(row.payload["app"]["id"], "one")
         return row.record["id"]
 
-    def test_serial_refresh_and_residuals_retain_operation_group(self):
+    def finish_successful_queue(self):
         group = self.launch_first()
         self.assertFalse(self.backend._submit("uninstall", app=self.apps[1]))
         self.complete("uninstall", dict(exitCode=0, recordPresent=False, canReview=True, previousPaths=[r"C:\Fixture"]))
@@ -533,11 +534,117 @@ class UninstallQueueTests(unittest.TestCase):
         self.assertFalse(self.queue.running)
         self.assertEqual([row["state"] for row in self.queue.rows], ["待审阅残留", "待审阅残留"])
         self.assertEqual(len(self.backend._journal.list_entries()[0]), 2)
+        return group
+
+    def test_serial_refresh_and_residuals_retain_operation_group(self):
+        group = self.finish_successful_queue()
         self.queue.review("one")
         self.assertEqual(self.backend.page, 1)
         self.assertEqual(self.backend._cleanup_group, group)
         self.assertEqual(self.backend._jobs[0].payload["app"]["previousPaths"], [r"C:\Fixture"])
         self.complete("cleanup", {"items": []})
+
+    def test_batch_groups_share_evidence_and_revalidate_independent_ticks(self):
+        group = self.finish_successful_queue()
+        backend = self.backend
+        batch = backend.batchResiduals
+        backend.openBatchResiduals()
+        batch.scan()
+        job = backend._jobs[0]
+        self.assertEqual(job.action, BATCH_RESIDUAL_ACTION)
+        self.assertTrue(backend.batchResidualPage and backend.scanActive)
+        self.assertEqual(job.payload["targets"][0]["group"], group)
+        self.assertEqual(job.payload["targets"][0]["app"]["previousPaths"], [r"C:\Fixture"])
+        first = dict(kind="文件夹", path=r"C:\Fixture", evidence="A 的安装登记", risk="可审阅", bytes=12, canClean=True)
+        second = dict(first, path="c:/fixture/.", evidence="B 的卸载程序目录")
+        with patch("qt_app.invoke", side_effect=[{"items": [first]}, {"items": [second]}]) as scan:
+            job.run()
+        self.assertEqual([call.args for call in scan.call_args_list], [("cleanup",), ("cleanup",)])
+        self.assertEqual(batch.activeId, "one")
+        self.assertEqual(len(batch.shared), 1)
+        self.assertEqual([item["evidence"] for item in batch.shared[0]["owners"]], [first["evidence"], second["evidence"]])
+        self.assertFalse(batch.rows[0]["selected"])
+        batch.toggle(0, True)
+        batch.select("two")
+        self.assertFalse(batch.rows[0]["selected"])
+        batch.select("one")
+        self.assertTrue(batch.rows[0]["selected"])
+        batch.openReview()
+        self.assertTrue(backend.fromBatchReview)
+        self.assertEqual(backend._cleanup_group, group)
+        self.complete("cleanup", {"items": [dict(first, bytes=13)]})
+        self.assertEqual(backend.cleanCount, 0, "Changed evidence or size needs a new selection")
+        backend.toggleResidual(0, True)
+        backend.openBatchResiduals()
+        self.assertTrue(batch.rows[0]["selected"])
+        batch.openReview()
+        self.complete("cleanup", {"items": [dict(first, bytes=13)]})
+        self.assertEqual(backend.cleanCount, 1)
+        backend.openBatchResiduals()
+        backend._refresh_exclusion_results()
+        self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"])
+        self.queue.remove("one")
+        self.assertEqual(batch.activeId, "two")
+        self.assertEqual(batch.shared, [])
+
+    def test_batch_cancel_preserves_completed_groups_and_locks_partial_group(self):
+        self.finish_successful_queue()
+        backend = self.backend
+        backend.openBatchResiduals()
+        batch = backend.batchResiduals
+        batch.scan()
+        job = backend._jobs[0]
+        first = dict(kind="文件夹", path=r"C:\One", canClean=True)
+        second = dict(kind="文件夹", path=r"C:\Two", canClean=True)
+
+        def invoke(action, *, app, scan_stop, scan_progress):
+            if app["id"] == "one":
+                return {"items": [first]}
+            scan_progress("核对文件内容", 3)
+            backend.cancelScan()
+            self.assertTrue(scan_stop.is_set())
+            return dict(items=[second], scan=dict(cancelled=True, reason="用户取消"))
+
+        with patch("qt_app.invoke", side_effect=invoke):
+            job.run()
+        self.assertFalse(backend.scanActive or backend.busy)
+        self.assertIn("已停止", batch.message)
+        self.assertEqual([row["state"] for row in batch.groups], ["已扫描", "扫描中断"])
+        batch.toggle(0, True)
+        self.assertTrue(batch.rows[0]["selected"])
+        batch.select("two")
+        batch.toggle(0, True)
+        self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"])
+
+    def test_partial_recycle_removes_shared_receipts_and_keeps_history_group(self):
+        group = self.finish_successful_queue()
+        backend = self.backend
+        batch = backend.batchResiduals
+        backend.openBatchResiduals()
+        batch.scan()
+        shared = dict(kind="文件夹", path=r"C:\Fixture", evidence="安装登记", bytes=9, canClean=True)
+        child = dict(kind="文件", path=r"C:\Fixture\data.txt", canClean=False)
+        locked = dict(shared, path=r"C:\Fixture-locked")
+        rows = [shared, child, locked]
+        self.complete(BATCH_RESIDUAL_ACTION, dict(cancelled=False, total=2, reports=[
+            dict(target=target, data=dict(items=rows), error="") for target in self.queue.residual_targets()]))
+        batch.openReview()
+        self.complete("cleanup", {"items": [dict(row) for row in rows]})
+        backend.toggleResidual(0, True)
+        backend.toggleResidual(2, True)
+        confirms = []
+        backend.confirmation.connect(lambda _title, message: confirms.append(message))
+        backend.recycle()
+        self.assertIn("共享路径", confirms[0])
+        backend.accept()
+        self.complete("recycle", dict(items=[dict(path=shared["path"].lower(), recycledPath="receipt")],
+                                      error="仍占用：" + locked["path"]))
+        self.assertEqual([row["path"] for row in backend.residuals], [locked["path"]])
+        self.assertEqual([row["path"] for row in batch.shared], [locked["path"]])
+        batch.select("two")
+        self.assertEqual([row["path"] for row in batch.rows], [locked["path"]])
+        record = next(item for item in backend._journal.list_entries()[0] if item["action"] == "recycle")
+        self.assertEqual((record["group"], record["state"]), (group, "部分完成"))
 
     def test_declining_does_not_start_and_reboot_pauses_remaining(self):
         self.prepare()

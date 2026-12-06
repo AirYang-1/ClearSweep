@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance, THEMES
 from app_meta import VERSION
+from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from operations import OperationJournal
 from qt_app import Backend, Job, PYTHON_STARTED
 from updates import newest_release
@@ -847,8 +848,55 @@ def main():
             assert [app["id"] for app in backend._pending[1]["items"]] == ["ui-fixture-0", "ui-fixture-1"]
             click("confirmCancel")
             assert queue.pendingCount == 2 and not queue.running and not operations
+            assert not find("queueBatchResiduals").isEnabled()
+            assert queue._save([dict(row, state="待审阅残留", operationId="queue-history-" + row["app"]["id"])
+                                for row in queue._rows])
+            click("queueBatchResiduals")
+            assert backend.batchResidualPage and find("uninstallQueueTab").property("selected")
+            assert not operations, "Entering the review view must leave scan initiation to the user"
+            click("batchResidualScan")
+            action, payload = operations.pop()
+            assert action == BATCH_RESIDUAL_ACTION and len(payload["targets"]) == 2
+            shared_path = r"C:\Program Files\ClearSweep UI Fixture"
+            fixture = dict(kind="文件夹", path=shared_path, risk="可审阅回收", bytes=12582912, size="12 MB",
+                           canClean=True, selected=False)
+            reports = [dict(target=target, data=dict(items=[dict(fixture, evidence=evidence)]), error="")
+                       for target, evidence in zip(payload["targets"], ("卸载登记的安装目录", "原卸载器目录"))]
+            backend._completed(BATCH_RESIDUAL_ACTION, dict(reports=reports, total=2, cancelled=False), "")
+            QTest.qWait(240)
+            assert find("batchResidualGroups").property("count") == 2
+            assert find("batchApp-ui-fixture-0SelectionMarker").isVisible()
+            assert not find("batchApp-ui-fixture-1SelectionMarker").isVisible()
+            assert not find("batchResidualCheck-0").property("checked")
+            click("batchResidualCheck-0")
+            assert backend.batchResiduals.rows[0]["selected"]
+            assert inspect_buttons(window)
+            assert window.grabWindow().save(str(output / "batch-residual-apps.png"))
+            click("batchResidualSharedTab")
+            assert find("batchResidualGroups").property("count") == 1
+            assert find("batchResidualRows").property("count") == 2
+            assert find("batchResidualFocusTitle").property("text") == shared_path
+            assert not find("batchResidualCheck-0").isVisible()
+            assert inspect_buttons(window)
+            assert window.grabWindow().save(str(output / "batch-residual-shared.png"))
+            click("batchOwner-ui-fixture-1")
+            assert backend.batchResiduals.activeId == "ui-fixture-1"
+            assert find("batchApp-ui-fixture-1SelectionMarker").isVisible()
+            assert not find("batchResidualCheck-0").property("checked")
+            click("batchApp-ui-fixture-0")
+            assert find("batchResidualCheck-0").property("checked")
+            click("batchResidualOpenReview")
+            assert backend.fromBatchReview and backend._cleanup_group == "queue-history-ui-fixture-0"
+            assert operations.pop()[0] == "cleanup"
+            backend._completed("cleanup", reports[0]["data"], "")
+            QTest.qWait(240)
+            assert backend.cleanCount == 1 and find("recycleResidualAction").isEnabled()
+            click("returnToBatchResiduals")
+            assert backend.batchResidualPage and find("batchResidualCheck-0").property("checked")
+            click("batchResidualBack")
+            assert backend.queuePage and not backend.batchResidualPage
             click("queueRemove-ui-fixture-1")
-            assert queue.pendingCount == 1
+            assert queue.reviewableCount == 1 and not backend.batchResiduals.shared
             click("installedAppsTab")
             assert not backend.queuePage and find("installedAppsTab").property("selected")
         finally:
@@ -858,7 +906,7 @@ def main():
     # No read-only mock exercise was allowed to dispatch a native write.
     assert not operations,operations
     assert not warnings,warnings
-    report=dict(categories=6,themes=len(THEMES),pages=6,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),historySingleClicks=history_clicks,roundedThemeCorners=True,modalCancel=True,uninstallQueue=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
+    report=dict(categories=6,themes=len(THEMES),pages=6,navigationFocusTransitions=focus_transitions,keyboardFocus=True,topBarDragRegions=len(drag_requests),historySingleClicks=history_clicks,roundedThemeCorners=True,modalCancel=True,uninstallQueue=True,batchResidualReview=True,settingsPersist=True,sliderUpdates=True,colorPicker=True,offscreenGeometryRestored=True,monitorPlacement=displays,animationOffStopsTracking=True,nativeWrites=0,qmlWarnings=warnings,backdropAvailable=appearance.backdropAvailable)
     (output/'ui-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=True));window.close()
 

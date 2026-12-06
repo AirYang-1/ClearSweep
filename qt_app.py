@@ -35,6 +35,7 @@ from appearance import Appearance
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, HiddenListings, OperationJournal, TRACKED, html_table, write_atomic
 from uninstall_queue import UninstallQueue
+from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, remaining_rows, scan_batch
 from updates import Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 IMPORTS_READY = perf_counter()
@@ -284,13 +285,15 @@ class Job(QRunnable):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
-        self.stop = Event() if action in NATIVE_SCANS or action in ("drivers", "backup-registry-group") else None
+        self.stop = Event() if action in NATIVE_SCANS or action in ("drivers", "backup-registry-group", BATCH_RESIDUAL_ACTION) else None
 
     @Slot()
     def run(self):
         try:
             if self.action in NATIVE_SCANS:
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
+            elif self.action == BATCH_RESIDUAL_ACTION:
+                result = scan_batch(self.payload["targets"], self.stop, invoke, self.signals.progress.emit)
             elif self.action == "drivers":
                 result = driver_inventory(self.stop, self.signals.progress.emit)
             elif self.action == "backup-registry-group":
@@ -348,7 +351,8 @@ class Backend(QObject):
         self._journal = OperationJournal()
         self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
         self._uninstall_queue = UninstallQueue(self)
-        self._queue_page = False
+        self._batch_residuals = BatchResidualReview(self)
+        self._queue_view = ""
         self._history, self._selected_history = [], ""
         self._history_warning = ""
         self._history_app = {}
@@ -356,6 +360,7 @@ class Backend(QObject):
         self._recovery_job = None
         self._recovery_statuses = {}
         self._cleanup_group = ""
+        self._batch_identity = ""
         self._target = {}
         self._startup_index = -1
         self._startup_backups = False
@@ -403,14 +408,31 @@ class Backend(QObject):
     def uninstallQueue(self):
         return self._uninstall_queue
 
+    @Property(QObject, constant=True)
+    def batchResiduals(self):
+        return self._batch_residuals
+
     @Property(bool, notify=changed)
     def queuePage(self):
-        return self._page == 0 and self._queue_page
+        return self._page == 0 and bool(self._queue_view)
+
+    @Property(bool, notify=changed)
+    def batchResidualPage(self):
+        return self._page == 0 and self._queue_view == "residuals"
+
+    @Property(bool, notify=changed)
+    def fromBatchReview(self):
+        return self._page == 1 and not self._maintenance_view and bool(self._batch_identity) and self._uninstall_queue.reviewableCount > 0
 
     @Slot()
     def openUninstallQueue(self):
         self._uninstall_queue.open()
-        self._navigate(0, queue_page=True)
+        self._navigate(0, queue_view="queue")
+
+    @Slot()
+    def openBatchResiduals(self):
+        if not self._busy and not self._uninstall_queue.running and self._uninstall_queue.reviewableCount:
+            self._navigate(0, queue_view="residuals")
 
     @Slot(int)
     def setSpaceSection(self, section):
@@ -754,6 +776,7 @@ class Backend(QObject):
         self._cache_interruption = ""
         self._app_measurements.clear()
         self._space.invalidate_exclusions()
+        self._batch_residuals.rules_changed()
         self.residualsChanged.emit()
         self.cachesChanged.emit()
 
@@ -856,6 +879,8 @@ class Backend(QObject):
         return "hidden" if self._hidden_listings.contains(app) else app.get("category")
 
     def _context_status(self):
+        if self.batchResidualPage:
+            return self._batch_residuals.message or "批量残留审阅 · 按软件核对关联证据"
         if self.queuePage:
             return "卸载队列 · 按加入顺序运行"
         if self._page == 6:
@@ -957,7 +982,7 @@ class Backend(QObject):
             self._history_app = {}
         self._navigate(page)
 
-    def _navigate(self, page, *, queue_page=False):
+    def _navigate(self, page, *, queue_view=""):
         page = max(0, min(7, page))
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
@@ -966,7 +991,7 @@ class Backend(QObject):
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
         self._page = page
-        self._queue_page = queue_page
+        self._queue_view = queue_view
         if self._page != 2:
             self._startup_recovery_record = None
         if self._page == 5:
@@ -984,6 +1009,9 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        if self.batchResidualPage:
+            self._batch_residuals.scan()
+            return
         if self.queuePage:
             if not self._uninstall_queue.running:
                 self._uninstall_queue.open()
@@ -1042,7 +1070,8 @@ class Backend(QObject):
         if action == 'uninstall' and not queued:
             self._uninstall_target = dict(payload['app'])
             self._post_uninstall_stage = None
-        self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…"}.get(action, "正在执行已确认的操作…")
+        self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
+                        BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
             self._status = "正在扫描应用缓存…"
         if action == "maintenance":
@@ -1099,6 +1128,11 @@ class Backend(QObject):
         self._busy = False
         if action == "recycle" and isinstance(data, dict):
             error = error or data["error"]
+            paths = [item["path"] for item in data["items"]]
+            self._batch_residuals.recycled(paths)
+            if paths and error:
+                self._residuals = remaining_rows(self._residuals, paths)
+                self.residualsChanged.emit()
         record = getattr(finished, "record", None)
         queued = getattr(finished, "queued", False)
         history_error = ""
@@ -1119,6 +1153,12 @@ class Backend(QObject):
         if queued and action == "inventory" and error:
             self._uninstall_queue.inventory_finished(None, error)
             self._status = self._uninstall_queue.feedback
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
+        if action == BATCH_RESIDUAL_ACTION:
+            self._batch_residuals.finished(data, error)
+            self._status = self._context_status()
             self.changed.emit()
             self._load_startup_if_needed()
             return
@@ -1233,6 +1273,8 @@ class Backend(QObject):
                 path = data["manualPath"]
                 self._target = {"manualPath": path, "location": path, "historyId": data["historyId"],
                                 "name": data["historyName"] or Path(path).name or path}
+            if self._batch_identity:
+                self._batch_residuals.use_live_results(self._batch_identity, data)
             self._residuals = data["items"]
             self._registry_anchor = None if interruption else data.get("registryAnchor")
             self._residuals_scanned = True
@@ -1519,9 +1561,12 @@ class Backend(QObject):
         if not self._busy and self._selected and self._selected.get('category') != 'store':
             self._begin_residual_review(self._selected)
 
-    def _begin_residual_review(self, app, *, group="", **context):
+    def _begin_residual_review(self, app, *, group="", batch_identity="", **context):
+        if self._busy or self._uninstall_queue.running:
+            return
         self._set_cleanup_target(app)
         self._cleanup_group = group
+        self._batch_identity = batch_identity
         self.navigate(1)
         self._submit("cleanup", app=self._target, **context)
 
@@ -1561,6 +1606,7 @@ class Backend(QObject):
     def _set_cleanup_target(self, target):
         self._target = dict(target)
         self._cleanup_group = ""
+        self._batch_identity = ""
         self._maintenance_view = False
         self._residuals = []
         self._registry_anchor = None
@@ -1773,8 +1819,11 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def toggleResidual(self, index, checked):
-        if 0 <= index < len(self._residuals) and self._residuals[index]["canClean"] and self._residuals[index]["kind"] == "文件夹":
-            self._residuals[index]["selected"] = checked
+        if not self._busy and 0 <= index < len(self._residuals) and self._residuals[index]["canClean"] and self._residuals[index]["kind"] == "文件夹":
+            row = self._residuals[index]
+            row["selected"] = checked
+            if self._batch_identity:
+                self._batch_residuals.remember_selection(self._batch_identity, row, checked)
             self.residualsChanged.emit()
             self.changed.emit()
 
@@ -1782,8 +1831,10 @@ class Backend(QObject):
     def recycle(self):
         paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] == "文件夹"]
         if paths:
+            shared = self._batch_residuals.shared_in(paths)
+            shared_note = f"\n\n所选目录涉及 {shared} 条共享路径。回收后，这些路径也会从关联软件的结果中移除。" if shared else ""
             self._confirm("recycle", "将选中目录移入回收站？",
-                          f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths)
+                          f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths) + shared_note
                           + "\n\n选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。",
                           paths=paths, **self._cleanup_payload())
 

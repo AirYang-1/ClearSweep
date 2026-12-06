@@ -33,6 +33,16 @@ ColumnLayout {
                     elide: Text.ElideRight
                 }
                 GlassButton {
+                    objectName: "queueBatchResiduals"
+                    text: "批量审阅残留"
+                    iconName: "layers"
+                    quiet: true
+                    implicitHeight: 34
+                    visible: page.queue.available
+                    enabled: page.queue.reviewableCount > 0 && !page.queue.running && !backend.busy
+                    onClicked: backend.openBatchResiduals()
+                }
+                GlassButton {
                     text: "操作历史"
                     iconName: "clock"
                     quiet: true

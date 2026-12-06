@@ -12,6 +12,7 @@
 !/qt_app.py
 !/operations.py
 !/uninstall_queue.py
+!/batch_residual.py
 !/appearance.py
 !/app_meta.py
 !/bridge_client.py

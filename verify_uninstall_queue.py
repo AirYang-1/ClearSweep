@@ -1,8 +1,9 @@
-"""Run the serial queue against two isolated Windows fixture installers."""
+"""Run the queue and batch residual review against two owned Windows fixtures."""
 
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 from uuid import uuid4
@@ -18,7 +19,7 @@ UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 VIEW = winreg.KEY_WOW64_64KEY
 
 
-def register_fixture(parent, owner, name, executable):
+def register_fixture(parent, owner, name, executable, reported_location=None):
     root = parent / ("ClearSweep-E2E-" + owner)
     directory = root / "installed"
     directory.mkdir(parents=True)
@@ -34,7 +35,7 @@ def register_fixture(parent, owner, name, executable):
     except FileNotFoundError:
         pass
     values = dict(DisplayName=name, DisplayVersion="1.0", Publisher="ClearSweep queue verification",
-                  InstallLocation=str(directory), UninstallString=f'"{uninstaller}" --uninstall "{root}"',
+                  InstallLocation=str(reported_location or directory), UninstallString=f'"{uninstaller}" --uninstall "{root}"',
                   ClearSweepFixture=owner)
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE | VIEW) as record:
         for field, value in values.items():
@@ -80,10 +81,13 @@ def main(output):
         return [app for app in data["apps"] if app["key"].casefold() in owned]
 
     try:
+        shared_location = None
         for suffix in ("A", "B"):
             owner = uuid4().hex
-            key, folder = register_fixture(output, owner, family + " " + suffix, source)
+            key, folder = register_fixture(output, owner, family + " " + suffix, source, shared_location)
             owned[key.casefold()] = (key, owner, folder)
+            if shared_location is None:
+                shared_location = folder / "installed"
         first, second = sorted(inventory(), key=lambda app: app["name"])
         first_key, _, first_folder = owned[first["key"].casefold()]
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, first_key, 0, winreg.KEY_WRITE | VIEW) as record:
@@ -108,6 +112,9 @@ def main(output):
                 if launched:
                     assert (first_folder / "uninstalled.receipt").is_file()
                     assert all(item["id"] != first["id"] for item in backend._all)
+                    current = native("cleanup", app=first)
+                    shared = next(item for item in current["items"] if item["path"] == str(shared_location))
+                    assert not shared["canClean"] and "其他已安装软件" in shared["risk"]
                 launched.append(app["id"])
             return submit(action, **payload)
 
@@ -134,8 +141,45 @@ def main(output):
         wait_until(lambda: not backend.busy)
         assert backend.page == 1 and backend._cleanup_group == group
         assert any(item["path"] == first["location"] for item in backend._residuals)
+        backend.openBatchResiduals()
+        batch = backend.batchResiduals
+        batch.scan()
+        wait_until(lambda: not backend.busy)
+        assert backend.batchResidualPage and len(batch.groups) == 2
+        shared = [row for row in batch.shared if row["path"] == str(shared_location)]
+        assert len(shared) == 1 and {owner["id"] for owner in shared[0]["owners"]} == set(targets)
+        assert len({owner["evidence"] for owner in shared[0]["owners"]}) == 2
+        assert all(not entry["selection"] for entry in batch.groups)
+        batch.select(first["id"])
+        index = next(i for i, row in enumerate(batch.rows) if row["path"] == str(shared_location))
+        batch.toggle(index, True)
+        batch.select(second["id"])
+        assert all(not row["selected"] for row in batch.rows)
+        batch.select(first["id"])
+        batch.openReview()
+        wait_until(lambda: not backend.busy)
+        assert backend.cleanCount == 1 and backend._cleanup_group == group
+        backend.recycle()
+        backend.cancel()
+        assert shared_location.is_dir()
+        backend.recycle()
+        backend.accept()
+        wait_until(lambda: not backend.busy)
+        assert not shared_location.exists(), backend.status
+        try:
+            assert not batch.shared, batch.shared
+            records, skipped = backend._journal.list_entries()
+            receipt = next(record for record in records if record["action"] == "recycle")
+            assert skipped == 0 and receipt["group"] == group and receipt["appId"] == first["id"]
+            assert receipt["state"] == "完成" and receipt["items"][0]["path"] == str(shared_location)
+            assert native("recovery-status", items=receipt["items"]) == ["present"]
+        finally:
+            subprocess.run([str(first_folder / "helper.exe"), "--restore", str(first_folder)], check=True, timeout=20)
+        assert (shared_location / "fixture-data.txt").read_text() == owned[first_key.casefold()][1]
         report = dict(ownedFixtures=len(owned), serialLaunch=True, staleRegistrationRejected=True,
-                      inventoryRefreshed=True, operationRecords=len(records), residualReview=True)
+                      inventoryRefreshed=True, operationRecords=len(records), residualReview=True,
+                      installedOwnerProtected=True, batchSharedPaths=True, ownSelectionsPreserved=True,
+                      recycleCancelled=True, recycleRestored=True)
         (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report))
     finally:

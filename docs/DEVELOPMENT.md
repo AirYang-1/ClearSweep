@@ -20,6 +20,10 @@ py -3.14 -m venv .venv-qt
 
 ## 验证
 
+每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
+
+按需选用以下命令。单元测试可用 `模块.测试类.测试方法` 指定用例。改动涉及综合界面脚本覆盖的整套流程时，可以运行该脚本。
+
 ```powershell
 .\BuildFixtures.ps1
 .\.venv-qt\Scripts\python.exe -m unittest test_qt test_appearance test_startup_feedback test_compatibility test_update_and_space
@@ -31,7 +35,7 @@ py -3.14 -m venv .venv-qt
 
 `verify_core_workflow.py` 只处理自身带 GUID 标记的目录和 HKCU 登记，验证回收站与注册表备份恢复。它会创建并恢复专属测试数据，不使用真实第三方软件作为卸载目标。
 
-`verify_uninstall_queue.py` 创建两份带唯一标记的测试软件和独立队列数据。它验证登记变化拒绝启动、真实串行顺序、清单刷新、历史归属和残留审阅。运行前用 `BuildFixtures.ps1` 编译测试软件。
+`verify_uninstall_queue.py` 创建两份带唯一标记的测试软件和独立队列数据。它验证登记变化拒绝启动、真实串行顺序、清单刷新、路径仍有关联已安装软件时的保护，以及卸载后的共享路径汇总、独立勾选、真实回收和恢复。运行前用 `BuildFixtures.ps1` 编译测试软件。
 
 ### 启动计时
 
