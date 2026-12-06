@@ -248,6 +248,10 @@ ColumnLayout {
         DetailText { text: "已选 " + backend.cleanCount + " 个目录 · " + backend.cleanSize }
         Item { Layout.fillWidth: true }
         GlassButton {
+            objectName: "residualLockAction"; text: "文件占用"; iconName: "search"; quiet: true
+            visible: page.group !== "注册表"; enabled: !backend.busy; onClicked: backend.openLocks("residual")
+        }
+        GlassButton {
             objectName: "backupRegistryGroupAction"
             visible: backend.registryBackupCount > 0
             text: "备份关联登记…"

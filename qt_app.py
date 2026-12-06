@@ -30,6 +30,7 @@ IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
 from PySide6.QtQml import QQmlApplicationEngine
 IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
+from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
 from appearance import Appearance
 from app_meta import VERSION
@@ -328,6 +329,10 @@ class Backend(QObject):
         self._msi_result = {}
         self._app_measurements = {}
         self._journal = OperationJournal()
+        self._lock_review = LockReview(self)
+        self._lock_open = False
+        self._lock_back_page = 5
+        self._lock_error = {}
         self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
         self._uninstall_queue = UninstallQueue(self)
         self._batch_residuals = BatchResidualReview(self)
@@ -687,6 +692,39 @@ class Backend(QObject):
     def selectedHistory(self):
         return next((row for row in self.history if row["id"] == self._selected_history), {})
 
+    @Property(QObject, constant=True)
+    def lockReview(self):
+        return self._lock_review
+
+    @Property(bool, notify=changed)
+    def lockPage(self):
+        return self._page == 5 and self._lock_open
+
+    @Property(bool, notify=changed)
+    def lockErrorAvailable(self):
+        return bool(self._lock_error)
+
+    @Slot(str)
+    def openLocks(self, origin):
+        if self._busy or self._uninstall_queue.running:
+            return
+        record = self.selectedHistory if origin == "history" else self._lock_error if origin == "failure" else {}
+        app = self._selected if origin == "app" else self._target if origin == "residual" else {}
+        folder = next(iter(record.get("requested", [])), "") if record.get("action") == "recycle" else ""
+        self._lock_back_page = self._page if origin in ("app", "residual", "failure") else 5
+        self._lock_review.open(app, record, folder=folder)
+        self._navigate(5, locks=True)
+
+    @Slot()
+    def closeLocks(self):
+        if self.lockPage and not self._busy:
+            self._navigate(self._lock_back_page)
+
+    @Slot()
+    def clearLockError(self):
+        self._lock_error = {}
+        self.changed.emit()
+
     @Property("QVariantMap", notify=changed)
     def rescueResult(self):
         return self._rescue
@@ -856,6 +894,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action in ("lock-close", "lock-end"):
+            return "请求关闭" if action == "lock-close" else "结束进程"
         if action in MSI_OPERATIONS:
             return {"msi-repair": "开始修复", "msi-modify": "打开修改向导", "msi-uninstall": "启动 MSI 卸载"}[action]
         return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
@@ -884,6 +924,8 @@ class Backend(QObject):
         return "hidden" if self._hidden_listings.contains(app) else app.get("category")
 
     def _context_status(self):
+        if self.lockPage:
+            return self._lock_review.feedback or "占用与重试 · 选择要核对的文件"
         if self.msiPage:
             return ("MSI 诊断 · " + self._msi_result["state"] if self._msi_result else
                     "MSI 诊断 · 选择已登记的软件，或重新核对所选产品")
@@ -994,7 +1036,7 @@ class Backend(QObject):
             self._history_app = {}
         self._navigate(page)
 
-    def _navigate(self, page, *, queue_view="", msi=False):
+    def _navigate(self, page, *, queue_view="", msi=False, locks=False):
         page = max(0, min(7, page))
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
@@ -1005,6 +1047,7 @@ class Backend(QObject):
         self._page = page
         self._queue_view = queue_view
         self._msi_open = msi
+        self._lock_open = locks
         if self._page != 2:
             self._startup_recovery_record = None
         if self._page == 5:
@@ -1022,6 +1065,12 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        if self.lockPage:
+            if self._lock_review.retryResult:
+                self._lock_review.reviewRetry(self._lock_review.path)
+            elif self._lock_review.path:
+                self._lock_review.query(self._lock_review.path)
+            return
         if self.msiPage:
             self.refreshMsi()
             return
@@ -1107,6 +1156,9 @@ class Backend(QObject):
             self._status = "正在读取 Windows Installer 的登记和组件…"
         if action in MSI_OPERATIONS:
             self._status = "正在重新核对产品，等待 Windows Installer 返回…"
+        if action in LOCK_JOBS:
+            self._status = {"file-locks": "正在查询 Windows 报告的文件占用…", "retry-review": "正在重新核对卸载登记与文件…",
+                            "lock-close": "正在重新核对占用并请求关闭…", "lock-end": "正在重新核对占用并结束进程…"}[action]
         if action == "maintenance" and payload.get("section") == "references":
             self._status = "正在核对失效的 App Paths 登记…"
         if action == "maintenance" and payload.get("section") == "history":
@@ -1160,12 +1212,21 @@ class Backend(QObject):
         if record:
             try:
                 if action != "backup-registry-group":
-                    self._journal.complete(record, data, error)
+                    record = self._journal.complete(record, data, error)
             except OSError as failure:
                 self._history_warning = "本次结果未写入历史，请核对实际状态：" + str(failure)
                 history_error = self._history_warning
             if self._page == 5:
                 self._load_history()
+        if action in LOCK_JOBS:
+            self._lock_review.completed(action, data, error, getattr(finished, "payload", {}))
+            if not self._busy:
+                self._status = self._context_status()
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
+        if finished and finished.payload.get("fromRetry"):
+            self._lock_review.invalidate_retry()
         if queued and action == "uninstall":
             self._uninstall_queue.uninstall_finished(data, error or history_error, record)
             self.changed.emit()
@@ -1190,6 +1251,7 @@ class Backend(QObject):
             if action == "startup":
                 self._startup_recovery_record = None
             self._last_error=error
+            self._lock_error = record if record and action in ("uninstall", "msi-uninstall", "recycle") else {}
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
             title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','uninstall-store':'商店应用卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败','rescue':'无法定位软件'}.get(action,'操作未完成')
             if action == "cache-recycle":
@@ -1399,7 +1461,7 @@ class Backend(QObject):
                 if data.get("previousPaths"):
                     self._uninstall_target["previousPaths"] = data["previousPaths"]
                 self._set_cleanup_target(self._uninstall_target)
-                self._cleanup_group = record["id"] if record else ""
+                self._cleanup_group = record.get("group", record["id"]) if record else ""
                 self._post_uninstall_stage = 'scanning'
                 self._submit('cleanup', app=self._target)
                 return
@@ -1407,6 +1469,7 @@ class Backend(QObject):
                 state, self._status = msi_outcome(action, data)
                 if state == '失败':
                     self._last_error = self._status
+                    self._lock_error = record if record and action == 'msi-uninstall' else {}
                     self.operationFailed.emit(TRACKED[action] + '未完成', self._last_error)
                 else:
                     self.information.emit(TRACKED[action] + ' · ' + state, self._status)
@@ -1416,6 +1479,7 @@ class Backend(QObject):
                 self._load_startup_if_needed()
                 return
             if code not in (0,1602,1641,3010):
+                self._lock_error = record or {}
                 self._last_error=f"{self._uninstall_target.get('name','此软件')}\n\n卸载程序返回错误代码：{code}\n\n未启动残留清理。请查看原卸载器的提示。"
                 self.operationFailed.emit('卸载未完成',self._last_error)
             if code in (1641, 3010):

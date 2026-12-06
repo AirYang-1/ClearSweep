@@ -41,6 +41,8 @@ py -3.14 -m venv .venv-qt
 
 MSI 变更可运行 `python -m unittest test_qt.MsiFlowTests` 与 `python verify_msi_ui.py <截图目录>`，覆盖入口、权限、确认、取消和历史。真实 Windows 可核对产品、组件和新旧登记，实际维护仅针对已准备的测试产品执行。
 
+文件占用与重试变更可运行 `python verify_lock_ui.py <截图目录>`。真实 Windows 验收运行 `BuildFixtures.ps1` 后执行 `python verify_file_locks.py <测试目录>`。该脚本创建专属登记和占用窗口，核对文件未变化、占用释放、待重启拦截及登记变化后的复核。
+
 ### 启动计时
 
 先执行普通构建生成运行资源。再用 `CLEARSWEEP_DEV_BENCHMARK=1` 构建以当前权限启动的计时包。在同一台电脑上用 `benchmark_startup.py` 各运行三次对比变更前后，用中位数比较进入 Python、首帧和清单可用时间。

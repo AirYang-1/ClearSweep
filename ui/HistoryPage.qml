@@ -69,6 +69,7 @@ ColumnLayout {
             objectName: "recoveryCenterTab"
             text: "恢复中心"; iconName: "restore"; quiet:true; selectionRail:true; selected: page.recovery; onClicked: page.switchView(true)
         }
+        GlassButton {objectName:"lockReviewTab";text:"占用与重试";iconName:"search";quiet:true;enabled:!backend.busy;onClicked:backend.openLocks("overview")}
         Item { Layout.fillWidth: true }
         GlassButton {
             text: page.showPaths ? "隐藏路径" : "显示路径"
@@ -206,6 +207,12 @@ ColumnLayout {
                         visible: page.showPaths && !!page.detail.id
                         text: [page.detail.location, page.detail.source, ...(page.detail.requested || [])].filter(Boolean).join("\n")
                         Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                    }
+                    GlassButton {
+                        objectName:"historyLockReview"
+                        visible:!page.recovery && ["uninstall","msi-uninstall","recycle"].includes(page.detail.action)
+                        text:"核对占用与重试";iconName:"search";quiet:true;alignLeft:true;Layout.fillWidth:true
+                        enabled:!backend.busy;onClicked:backend.openLocks("history")
                     }
                     GlassButton {
                         objectName:"historyRelatedRecovery"

@@ -20,6 +20,7 @@ RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete',
                    'other-account', 'modified'}
 LABELS['keyword-search']='按关键词查找文件和登记'
 LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
+LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search"))
 RESULT = "CLEARSWEEP_RESULT:"
 PROGRESS = "CLEARSWEEP_PROGRESS:"
@@ -85,7 +86,7 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
     try:
         timeout = None if action in ('uninstall', 'restore-files', 'msi-uninstall', 'msi-repair', 'msi-modify') or payload.get('fileBatch') else 180
-        if action == 'msi-inspect':
+        if action in ('msi-inspect', 'file-locks', 'lock-close', 'lock-end', 'retry-review'):
             timeout = 30
         if action == 'recovery-status':
             timeout = 8
@@ -163,6 +164,17 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             or not all(isinstance(data.get(key), str) for key in ('product', 'scope', 'state', 'token', 'cache', 'source', 'installedName', 'message', 'featureStatus'))
             or not all(type(data.get(key)) is bool for key in ('canModify', 'canRepair', 'canUninstall'))):
         raise RuntimeError(label+'失败，Windows Installer 返回的诊断数据不完整。')
+    if action == 'file-locks' and (not isinstance(data,dict) or not isinstance(data.get('path'),str)
+            or not isinstance(data.get('message'),str) or not isinstance(data.get('rows'),list)
+            or not all(isinstance(row,dict) and type(row.get('pid')) is int and type(row.get('canClose')) is bool
+                       and all(isinstance(row.get(key),str) for key in ('name','start','image','kind')) for row in data['rows'])):
+        raise RuntimeError(label+'失败，Windows 返回的进程信息不完整。')
+    if action == 'retry-review' and (not isinstance(data,dict) or data.get('state') not in ('ready','gone','blocked','restart','occupied')
+            or not all(isinstance(data.get(key),str) for key in ('message','path','msiToken'))):
+        raise RuntimeError(label+'失败，无法核对重试结果。')
+    if action in ('lock-close','lock-end') and (not isinstance(data,dict) or type(data.get('exited')) is not bool
+            or not isinstance(data.get('message'),str)):
+        raise RuntimeError(label+'结束后未能核对进程状态，请重新查询。')
     if action == 'recycle' and payload.get('receipts'):
         if not isinstance(data,dict) or not isinstance(data.get('items'),list) or not isinstance(data.get('error'),str) or not isinstance(data.get('message'),str) or not all(
             isinstance(item,dict) and all(isinstance(item.get(key),str) for key in ('path','recycledPath')) for item in data['items']):

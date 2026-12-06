@@ -22,9 +22,23 @@ TRACKED = {
     "disable": "禁用启动入口",
     "restore": "恢复启动入口",
     "restore-files": "从备份恢复目录",
+    "lock-diagnostic": "文件占用诊断",
+    "lock-close": "请求关闭占用进程",
+    "lock-end": "结束占用进程",
 }
 
 MSI_OPERATIONS = frozenset(("msi-uninstall", "msi-repair", "msi-modify"))
+RETRY_ACTIONS = frozenset(("uninstall", "msi-uninstall"))
+RETRY_FIELDS = ("id", "name", "publisher", "version", "location", "command", "key", "hive", "view", "source", "registryRevision")
+
+
+def retry_snapshot(record):
+    app = record.get("retryTarget")
+    if (record.get("action") not in RETRY_ACTIONS or not isinstance(app, dict) or app.get("category") != "apps"
+            or app.get("readOnly") is not False or not all(isinstance(app.get(field), str) for field in RETRY_FIELDS)
+            or not app["registryRevision"] or app["id"] != record.get("appId")):
+        return {}
+    return app
 
 
 def msi_outcome(action, result):
@@ -120,6 +134,11 @@ class OperationJournal:
         }
         if action == "recycle" and payload.get("backupFiles"):
             record["fileBatch"] = identity.rsplit("-", 1)[1]
+        if action in RETRY_ACTIONS:
+            candidate = dict({key: target.get(key, "") for key in RETRY_FIELDS},
+                             category=target.get("category"), readOnly=target.get("readOnly"))
+            if retry_snapshot(dict(record, retryTarget=candidate)):
+                record["retryTarget"] = candidate
         self._save(record)
         return record
 
@@ -213,6 +232,9 @@ class OperationJournal:
         elif action == "disable" and not error:
             attachments.append(dict(kind="启动项备份", path=record["location"], backup=result.get("record", "")))
         record = {**record, "state": state, "message": message, "items": attachments}
+        if "retryTarget" in record and isinstance(result.get("account"), str) and result["account"]:
+            record["retryAccount"] = result["account"]
+            record["retryCompleted"] = datetime.now().astimezone().isoformat(timespec="seconds")
         self._save(record)
         return record
 

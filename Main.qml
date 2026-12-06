@@ -602,6 +602,11 @@ ApplicationWindow {
                                                 width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openMsi("details")}
                                             }
                                             GlassButton {
+                                                objectName:"detailFileLockAction";visible:!!backend.selected.id
+                                                text:"文件占用";iconName:"search";alignLeft:true;quiet:true
+                                                width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openLocks("app")}
+                                            }
+                                            GlassButton {
                                                 visible:!!backend.selected.productWebsite;text:"打开登记中的产品网站";iconName:"link";alignLeft:true;quiet:true
                                                 width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openProductWebsite()}
                                             }
@@ -777,13 +782,14 @@ ApplicationWindow {
                 Loader {
                     id:historyLoader
                     anchors.fill: parent
-                    active: backend.page === 5
+                    active: backend.page === 5 && !backend.lockPage
                     sourceComponent: HistoryPage {}
                     onLoaded:if(win.recoveryRequested){
                         win.recoveryRequested=false
                         item.switchView(true)
                     }
                 }
+                Loader { anchors.fill: parent; active: backend.lockPage; sourceComponent: LockReviewPage {} }
                 Loader {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===6&&!backend.msiPage
                     sourceComponent:RescuePage {}
@@ -868,7 +874,13 @@ ApplicationWindow {
         edgeColor:appearance.palette.warning
         header:Text {text:errorDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:24;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
         contentItem:ScrollView {clip:true;TextArea {text:errorDialog.message;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
-        footer:Row {spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:24;bottomPadding:22;GlassButton {objectName:"operationErrorClose";text:appearance.localized("知道了", appearance.language);onClicked:errorDialog.close()} GlassButton {text:appearance.localized("复制详情", appearance.language);onClicked:backend.copyErrorDetails()}}
+        footer:Row {
+            spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:24;bottomPadding:22
+            GlassButton {objectName:"operationErrorClose";text:appearance.localized("知道了", appearance.language);onClicked:errorDialog.close()}
+            GlassButton {text:appearance.localized("复制详情", appearance.language);onClicked:backend.copyErrorDetails()}
+            GlassButton {objectName:"lockFailureAction";visible:backend.lockErrorAvailable;text:"占用与重试";iconName:"search";onClicked:{backend.openLocks("failure");errorDialog.close()}}
+        }
+        onClosed:backend.clearLockError()
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
     Connections {target:backend;function onOperationFailed(title,message){errorDialog.title=title;errorDialog.message=message;errorDialog.open()}}
@@ -948,6 +960,7 @@ ApplicationWindow {
             if (route.settings) win.openSettings(route.settings)
             else if (route.queue) backend.openUninstallQueue()
             else if (route.msi) backend.openMsi("list")
+            else if (route.locks) backend.openLocks("overview")
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else {

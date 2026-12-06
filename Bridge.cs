@@ -93,6 +93,19 @@ namespace ClearSweep
             } finally { CloseHandle(process); }
         }
 
+        static UninstallRetry.Result RetryReview(Dictionary<string,object> input,AppEntry app,bool msi)
+        {
+            return UninstallRetry.Check(app,S(input,"retryAccount"),InteractiveDesktopAccount(),
+                S(input,"retryAfter"),S(input,"retryPath"),msi);
+        }
+
+        static void RequireRetry(Dictionary<string,object> input,AppEntry app,bool msi)
+        {
+            if(!Flag(input,"fromRetry"))return;
+            var review=RetryReview(input,app,msi);
+            if(review.state!="ready")throw new IOException(review.message);
+        }
+
         static string RegistryBackupStatus(Dictionary<string,object> item)
         {
             string file = Util.Full(S(item,"backup"));
@@ -175,6 +188,13 @@ namespace ClearSweep
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
                 } else if(action=="store-account") {
                     data=new {account=InteractiveDesktopAccount()};
+                } else if(action=="file-locks") {
+                    data=WindowsFileLocks.Inspect(S(input,"path"),InteractiveDesktopAccount(),UInt32.Parse(S(input,"caller")));
+                } else if(action=="lock-close" || action=="lock-end") {
+                    data=WindowsFileLocks.Release(S(input,"path"),UInt32.Parse(S(input,"pid")),S(input,"start"),
+                        S(input,"image"),InteractiveDesktopAccount(),UInt32.Parse(S(input,"caller")),action=="lock-end");
+                } else if(action=="retry-review") {
+                    data=RetryReview(input,App((Dictionary<string,object>)input["app"]),Flag(input,"msi"));
                 } else if(action=="change-exclusion") {
                     string operation=S(input,"operation");
                     if(operation!="add"&&operation!="remove")throw new ArgumentException("排除规则操作无效。");
@@ -296,6 +316,7 @@ namespace ClearSweep
                     data=MsiDiagnostics.Inspect(App((Dictionary<string,object>)input["app"]),InteractiveDesktopAccount());
                 } else if(action=="msi-repair" || action=="msi-modify" || action=="msi-uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
+                    RequireRetry(input,app,true);
                     var package=MsiDiagnostics.RequireOperation(app,InteractiveDesktopAccount(),action,S(input,"token"));
                     var previousPaths=action=="msi-uninstall" ? Cleanup.CapturePaths(app) : new string[0];
                     int exitCode;
@@ -307,7 +328,7 @@ namespace ClearSweep
                     bool present;
                     using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
                     using(var key=root.OpenSubKey(app.Key))present=key!=null;
-                    data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed,previousPaths};
+                    data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed,previousPaths,account=CurrentAccount()};
                 } else if(action=="uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");
@@ -315,6 +336,7 @@ namespace ClearSweep
                         Rescue.RequireCurrentRegistration(app);
                         Rescue.RequireLocalUninstaller(app);
                     }
+                    RequireRetry(input,app,false);
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
                     if (Flag(input,"fromQueue")) Cleanup.RequireCurrentRegistrationSnapshot(app);
@@ -327,7 +349,7 @@ namespace ClearSweep
                         System.Threading.Thread.Sleep(500);
                     }
                     bool canReview=exitCode==0&&(!present||Cleanup.IsOrphan(app));
-                    data=new{exitCode=exitCode,recordPresent=present,canReview=canReview,name=app.Name,previousPaths=previousPaths};
+                    data=new{exitCode=exitCode,recordPresent=present,canReview=canReview,name=app.Name,previousPaths=previousPaths,account=CurrentAccount()};
                 } else if(action=="recycle") {
                     var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");

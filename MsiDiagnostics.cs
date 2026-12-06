@@ -29,7 +29,7 @@ namespace ClearSweep
         {
             public string Product, Sid, Revision, Account;
             public uint Context;
-            public string Scope="未确认", State="未确认", Cache="未核验", Source="", Message="", InstalledName="";
+            public string Scope="未确认", State="未确认", Cache="未核验", CacheFile="", Source="", Message="", InstalledName="";
             public bool CanModify, CanRepair, CanUninstall;
             public string Token { get { return CanUninstall ? String.Join("|", Product, Revision, Context.ToString(), Sid, Account) : ""; } }
         }
@@ -68,7 +68,7 @@ namespace ClearSweep
             catch(NotSupportedException) { return "缓存位置无法核验"; }
         }
 
-        static Snapshot Read(AppEntry app, string account)
+        internal static Snapshot Read(AppEntry app, string account)
         {
             string prefix=Inventory.UninstallKey+"\\";
             if(app.Key==null || !app.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) ||
@@ -130,7 +130,8 @@ namespace ClearSweep
                 package.Message="只有 Windows Installer 确认已安装的产品可运行维护操作。";
                 return package;
             }
-            package.Cache=CacheStatus(Property(package,"LocalPackage"));
+            package.CacheFile=Property(package,"LocalPackage");
+            package.Cache=CacheStatus(package.CacheFile);
             package.Source=Property(package,"InstallSource");
             package.InstalledName=Property(package,"InstalledProductName");
             bool sameUser=!String.IsNullOrEmpty(account) && (package.Context==Machine || package.Sid==account);
@@ -211,6 +212,13 @@ namespace ClearSweep
         {
             uint length=32;
             return MsiGetProductInfoExW(package.Product,package.Sid,package.Context,"State",new StringBuilder(32),ref length)==UnknownProduct;
+        }
+
+        internal static bool ProductMissing(string product)
+        {
+            uint size=256, context;
+            uint error=MsiEnumProductsExW(product,null,AllContexts,0,new StringBuilder(39),out context,new StringBuilder(256),ref size);
+            return error==NoMoreItems||error==UnknownProduct;
         }
     }
 }
