@@ -82,8 +82,9 @@ def main():
         raise RuntimeError("Install GitHub CLI and sign in with gh auth login")
     if Path(run("git", "rev-parse", "--show-toplevel")).resolve() != ROOT.resolve():
         raise RuntimeError("Run the script from the ClearSweep checkout")
-    if run("git", "remote", "get-url", "origin") != ORIGIN:
-        raise RuntimeError("Unexpected origin; use the public ClearSweep repository")
+    remotes = run("git", "remote").splitlines()
+    if not any(run("git", "remote", "get-url", remote) == ORIGIN for remote in remotes):
+        raise RuntimeError("Configure a Git remote for the public ClearSweep repository")
 
     plan = prepare()
     tracked = set(run("git", "ls-files", "--cached").splitlines())

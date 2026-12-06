@@ -10,7 +10,7 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 
 **[完整使用说明](docs/USER_GUIDE.md)** · **[更新日志](CHANGELOG.md)** · **[开发路线图](docs/ROADMAP.md)** · [从源码构建](docs/DEVELOPMENT.md)
 
-主分支正在开发 v2.2.0。最新版下载为 v2.1.2，使用时可参阅 [该版本的功能说明](https://github.com/AirYang-1/ClearSweep/blob/main/docs/USER_GUIDE.md)。
+v2.2.0 增加串行卸载队列、批量残留审阅、商店应用卸载、MSI 诊断和占用重试。各版本的 EXE、校验文件和对应源码均可从 [Releases](https://github.com/AirYang-1/ClearSweep/releases) 获取。
 
 支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 
@@ -33,8 +33,8 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 - 维护工具可检查失效的静态右键菜单和「此电脑」图标登记、备份驱动包，并打开 Windows 自带维护入口。
 - 启动后后台检查新版。收到提示时可选择「稍后」，也可点击「下载最新版」打开对应的 GitHub Release。
 - 当前用户启动项可备份禁用和恢复，系统范围启动项仅供查看。
-- 开发版提供九套预设和独立的自定义主题。圆形色盘可调整主色与光效色，光效可跟随主色或独立设置。外观还支持调节动效、光效强度、透明度、壁纸和字号，主要界面支持简繁切换，启动界面同步已保存的主题。
-- 开发版「设置」分为常规、外观、扫描规则、数据与备份、系统集成、更新与关于。可以在更新与关于校验官方 EXE。扫描结果支持用本机 Ollama 模型辅助解释。
+- 提供九套预设和独立的自定义主题。圆形色盘可调整主色与光效色，光效可跟随主色或独立设置。外观还支持调节动效、光效强度、透明度、壁纸和字号，主要界面支持简繁切换，启动界面同步已保存的主题。
+- 「设置」分为常规、外观、扫描规则、数据与备份、系统集成、更新与关于。可以在更新与关于校验官方 EXE。扫描结果支持用本机 Ollama 模型辅助解释。
 
 ## 使用说明
 
@@ -62,6 +62,6 @@ Get-FileHash .\ClearSweep.exe -Algorithm SHA256
 
 ClearSweep 主分支的自有源码和构建脚本采用 [GNU GPL v3（GPL-3.0-only）](LICENSE)，版权归 AirYang-1 所有。你可以使用、修改和商用。分发修改版时，须按 GPL v3 授权并向接收者提供对应源码。Qt/PySide6、Python 等组件适用各自的许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-开发源码在私有仓库维护。公开下载与发行说明见 [ClearSweep Releases](https://github.com/AirYang-1/ClearSweep/releases)。已发布的 v2.1.2 对应本仓库 `v2.1.2-source` 的 MIT 源码快照。GPL v3 版本公开分发时提供对应源码和许可证。
+源码和构建脚本在本仓库维护。v2.2.0 及其后的 GPL v3 发行版可按 Release 标签查阅对应源码。v2.1.2 沿用当时的 MIT 许可证。
 
 [提交问题或功能建议](https://github.com/AirYang-1/ClearSweep/issues)

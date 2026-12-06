@@ -9,8 +9,8 @@
 Windows 10/11 x64、CPython 3.14、.NET Framework 4.8。构建脚本使用系统的 C# 编译器。
 
 ```powershell
-git clone https://github.com/AirYang-1/ClearSweep-source.git
-Set-Location ClearSweep-source
+git clone https://github.com/AirYang-1/ClearSweep.git
+Set-Location ClearSweep
 py -3.14 -m venv .venv-qt
 .\.venv-qt\Scripts\python.exe -m pip install -r requirements-qt.txt
 .\BuildQt.ps1
@@ -68,7 +68,7 @@ try {
 
 ## 发布
 
-开发源码、开发版[使用说明](USER_GUIDE.md)和[更新日志](../CHANGELOG.md)保存在私有仓库。用户从 [ClearSweep Releases](https://github.com/AirYang-1/ClearSweep/releases) 获取已公开的单文件 EXE 和版本说明。主分支采用 [GPL v3](../LICENSE)。已发布的 v2.1.2 源码和当时适用的 MIT 许可证见私有仓库中的 `v2.1.2-source`。
+开发源码、[使用说明](USER_GUIDE.md)、[更新日志](../CHANGELOG.md)和 [ClearSweep Releases](https://github.com/AirYang-1/ClearSweep/releases) 在同一公开仓库维护。主分支采用 [GPL v3](../LICENSE)。各版随 Release 标签提供对应源码，v2.1.2 沿用当时的 MIT 许可证。
 
 ### 源码推送与下载版节奏
 
@@ -76,8 +76,8 @@ try {
 - 每次推送同步更新 [更新日志](../CHANGELOG.md) 和 [使用说明](USER_GUIDE.md)。按验收结果在 [开发路线图](ROADMAP.md) 划掉完成项目，标注「本机已验证」。公开发布后再记对应版本。
 - 公开单文件 EXE 按能独立交付的里程碑发布。功能开发期间以约 2–4 周为参考，并以本机验收和用户试用确认作为发布时间依据。重大回归或安全修复可单独发补丁。源码中的开发版本号用于区分本机测试包，正式下载和自动更新以 GitHub Releases 为准。
 
-### 恢复公开源码后的正式版发布
+### 正式版发布
 
 1. 更新 `app_meta.py`、更新日志和第三方声明。从准备发布的源码构建 `ClearSweep.exe` 并运行 `verify_package.py`。
 2. 运行 `python tools/prepare_publication.py` 生成校验文件及第三方声明。审阅并提交计划中的文件，再将 `main` 推送到公开仓库。
-3. 使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`，并在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。
+3. 配置指向 `https://github.com/AirYang-1/ClearSweep.git` 的 Git 远端后，使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`，并在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。

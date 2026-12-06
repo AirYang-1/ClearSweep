@@ -1,6 +1,6 @@
 # ClearSweep 使用说明
 
-本页跟随主分支的 v2.2.0 开发版。当前公开下载版的操作步骤见 [v2.1.2 使用说明](https://github.com/AirYang-1/ClearSweep/blob/main/docs/USER_GUIDE.md)。
+本页适用于 ClearSweep v2.2.0。查看本版更新内容见 [更新日志](../CHANGELOG.md)。
 
 ## 1. 下载与启动
 
