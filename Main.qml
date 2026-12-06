@@ -311,7 +311,7 @@ ApplicationWindow {
                         Item {Layout.fillWidth:true}
                         GlassButton {
                             objectName:"toggleQueueSelection"
-                            visible:backend.page===0&&!backend.queuePage
+                            visible:backend.page===0&&!backend.queuePage&&(backend.category!==4||backend.uninstallQueue.selecting)
                             text:backend.uninstallQueue.selecting?"退出多选":"多选卸载"
                             quiet:true;implicitHeight:34;enabled:!backend.busy&&!backend.uninstallQueue.running
                             onClicked:backend.uninstallQueue.toggleSelection()
@@ -353,8 +353,11 @@ ApplicationWindow {
                             onActivated:backend.setCategory(model[currentIndex].category)
                         }
                         ComboBox {
-                            id:sorter;objectName:"appSort";implicitWidth:Math.round(122*appearance.fontScale);implicitHeight:37;currentIndex:backend.sortMode
-                            model:["名称 A—Z","体积由大到小","按发布者","日期由新到旧"];Accessible.name:"软件排序"
+                            id:sorter;objectName:"appSort";implicitWidth:Math.round(122*appearance.fontScale);implicitHeight:37
+                            readonly property bool storeView:backend.category===4
+                            currentIndex:storeView?(backend.sortMode===2?1:0):backend.sortMode
+                            model:storeView?["名称 A—Z","按发布者"]:["名称 A—Z","体积由大到小","按发布者","日期由新到旧"]
+                            Accessible.name:"软件排序"
                             background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.071);border.color:sorter.visualFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.153)}
                             contentItem:SmallText {text:sorter.displayText;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
                             indicator:LineIcon {name:"chevron";width:12;height:12;x:sorter.width-20;anchors.verticalCenter:parent.verticalCenter;ink:win.muted;rotation:sorter.popup.visible?180:0;Behavior on rotation {NumberAnimation {duration:win.motion}}}
@@ -369,7 +372,7 @@ ApplicationWindow {
                                 y:sorter.height+5;width:sorter.width;implicitHeight:contentItem.implicitHeight+12;padding:6
                                 contentItem:ListView {clip:true;implicitHeight:contentHeight;model:sorter.delegateModel;currentIndex:sorter.highlightedIndex}
                             }
-                            onActivated:backend.sort(currentIndex)
+                            onActivated:backend.sort(storeView&&currentIndex===1?2:currentIndex)
                         }
                         GlassButton {
                             id:appExport;objectName:"appExport";text:"导出";iconName:"export";implicitHeight:37;enabled:!backend.busy
@@ -393,8 +396,8 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth:true;Layout.leftMargin:26;Layout.rightMargin:17;Layout.bottomMargin:12;spacing:13
                             SmallText {text:appearance.localized("软件名称", appearance.language);Layout.fillWidth:true}
-                            SmallText {text:appearance.localized("占用空间", appearance.language);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
-                            SmallText {visible:win.width>=1060;text:appearance.localized("安装 / 维护日期", appearance.language);Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight}
+                            SmallText {text:appearance.localized(sorter.storeView?"版本":"占用空间", appearance.language);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
+                            SmallText {visible:win.width>=1060;text:appearance.localized(sorter.storeView?"卸载状态":"安装 / 维护日期", appearance.language);Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight}
                         }
                         ListView {
                             id:appList;objectName:"applicationList";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:backend.apps
@@ -433,17 +436,23 @@ ApplicationWindow {
                                         onClicked:backend.uninstallQueue.toggleApp(appRow.modelData.id)
                                     }
                                     Image {
+                                        id:appRowIcon
                                         source:appRow.modelData.iconUrl||"";Layout.preferredWidth:33;Layout.preferredHeight:33
                                         sourceSize.width:48;sourceSize.height:48;fillMode:Image.PreserveAspectFit
                                         scale:1+.075*appearance.motionScale*appRowLabels.pointerShift/3
+                                        LineIcon {anchors.centerIn:parent;width:19;height:19;visible:sorter.storeView&&appRowIcon.status!==Image.Ready;name:"store";ink:win.muted}
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;spacing:4
                                         Text {objectName:"appNameCell";text:appRow.modelData.name;color:win.ink;font.pixelSize:Math.round(14 * appearance.fontScale);textFormat:Text.PlainText;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0}
                                         SmallText {text:appRow.modelData.listSubtitle||appRow.modelData.publisher;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:Math.round(12 * appearance.fontScale)}
                                     }
-                                    Text {objectName:"appSizeCell";text:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
-                                    SmallText {visible:win.width>=1060;text:appRow.modelData.dateDisplay||appRow.modelData.date;Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight}
+                                    Text {objectName:"appSizeCell";text:sorter.storeView?appRow.modelData.version:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
+                                    SmallText {
+                                        visible:win.width>=1060
+                                        text:sorter.storeView?appearance.localized(appRow.modelData.readOnly?"系统中管理":"可卸载", appearance.language):appRow.modelData.dateDisplay||appRow.modelData.date
+                                        Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight
+                                    }
                                 }
                                 Rectangle {x:27;anchors.bottom:parent.bottom;width:parent.width-45;height:1;color:appRow.picked?"transparent":Qt.alpha(appearance.palette.overlay, 0.043)}
                                 HoverHandler {id:rowHover;cursorShape:Qt.PointingHandCursor}
@@ -479,6 +488,8 @@ ApplicationWindow {
                         id:inspector;objectName:"appInspector";visible:win.appDetailsOpen&&!backend.uninstallQueue.selecting
                         readonly property bool compact:height<560
                         readonly property bool dense:height<435
+                        readonly property bool storeApp:backend.selected.category==="store"
+                        readonly property bool canRemoveStore:storeApp&&!backend.selected.readOnly&&!!backend.selected.storeAccount
                         Layout.preferredWidth:win.inspectorWidth;Layout.fillHeight:true
                         ColumnLayout {
                             anchors.fill:parent;anchors.margins:inspector.dense?12:inspector.compact?16:23;spacing:0
@@ -492,6 +503,7 @@ ApplicationWindow {
                                     objectName:"detailIdentityIcon"
                                     source:backend.selected.iconUrl||"";Layout.preferredWidth:inspector.compact?45:57;Layout.preferredHeight:inspector.compact?45:57
                                     sourceSize.width:72;sourceSize.height:72;fillMode:Image.PreserveAspectFit
+                                    LineIcon {anchors.centerIn:parent;width:26;height:26;visible:inspector.storeApp&&detailIcon.status!==Image.Ready;name:"store";ink:win.muted}
                                     property real pop:0
                                     scale:1+pop*appearance.motionScale
                                     opacity:1+Math.min(0,pop)*3*appearance.motionScale
@@ -516,13 +528,19 @@ ApplicationWindow {
                                     transform:MotionOffset {id:detailsMove;horizontal:false;distance:4}
                                     opacity:detailsMove.opacityFactor
                                     MetaRow {label:"版本";value:backend.selected.version||"—";Layout.fillWidth:true}
-                                    MetaRow {label:"估算大小";value:backend.selected.size||"—";Layout.fillWidth:true}
+                                    MetaRow {visible:!inspector.storeApp;label:"估算大小";value:backend.selected.size||"—";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.measurement;label:"实测逻辑大小";value:backend.selected.measurement||"";Layout.fillWidth:true}
-                                    MetaRow {label:"安装器申报日期";value:backend.selected.reportedDate||"未提供";Layout.fillWidth:true}
+                                    MetaRow {visible:!inspector.storeApp;label:"安装器申报日期";value:backend.selected.reportedDate||"未提供";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.registryUpdated;label:"登记更新时间";value:backend.selected.registryUpdated||"";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.firstSeen;label:backend.selected.firstCatalog?"首次入库":"首次发现";value:backend.selected.firstSeen||"";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.versionChanged;label:"观察到版本变化";value:backend.selected.versionChanged||"";Layout.fillWidth:true}
-                                    MetaRow {label:"登记来源";value:backend.selected.sharedUserRecord?"用户共享登记":backend.selected.view==="Registry32"?"32 位注册表":backend.selected.view==="Registry64"?"64 位注册表":backend.selected.view==="Appx"?"当前用户 Appx":"—";Layout.fillWidth:true}
+                                    MetaRow {label:"登记来源";value:backend.selected.sharedUserRecord?"用户共享登记":backend.selected.view==="Registry32"?"32 位注册表":backend.selected.view==="Registry64"?"64 位注册表":inspector.storeApp?backend.selected.source||"Appx":"—";Layout.fillWidth:true}
+                                    SmallText {
+                                        objectName:"storeAppScope"
+                                        visible:inspector.storeApp
+                                        text:appearance.localized(backend.selected.storeReason||"可在 Windows 设置中管理。", appearance.language)
+                                        Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
+                                    }
                                     Rule {Layout.fillWidth:true;Layout.topMargin:8;Layout.bottomMargin:4}
                                     SmallText {text:appearance.localized("安装位置", appearance.language)}
                                     Rectangle {
@@ -534,6 +552,7 @@ ApplicationWindow {
                                 }
                             }
                             RowLayout {
+                                visible:!inspector.storeApp
                                 Layout.fillWidth:true;Layout.topMargin:inspector.dense?8:16
                                 Layout.bottomMargin:inspector.dense?5:inspector.compact?17:27;spacing:7
                                 Repeater {
@@ -582,6 +601,10 @@ ApplicationWindow {
                                                 width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openProductWebsite()}
                                             }
                                             GlassButton {
+                                                visible:inspector.canRemoveStore;text:"打开 Windows 设置";iconName:"settings";alignLeft:true;quiet:true
+                                                width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.openStoreSettings()}
+                                            }
+                                            GlassButton {
                                                 text:"按名称搜索";iconName:"search";alignLeft:true;quiet:true
                                                 width:206;implicitHeight:35;onClicked:{moreAppMenu.close();backend.searchProduct()}
                                             }
@@ -589,8 +612,16 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            GlassButton {objectName:"uninstallAction";text:backend.selected.category==="store"?"在系统中管理":backend.selected.readOnly?"受保护项目（只读）":"卸载软件";iconName:"trash";primary:true;implicitHeight:44;Layout.fillWidth:true;enabled:!backend.busy&&(backend.selected.category==="store"||!!backend.selected.command&&!backend.selected.readOnly);onClicked:backend.uninstall()}
-                            SmallText {visible:!inspector.dense;text:appearance.localized("将启动软件自带的卸载程序", appearance.language);font.pixelSize:Math.round(11 * appearance.fontScale);horizontalAlignment:Text.AlignHCenter;Layout.fillWidth:true;Layout.topMargin:10}
+                            GlassButton {
+                                objectName:"uninstallAction"
+                                text:inspector.storeApp?(inspector.canRemoveStore?"卸载商店应用":"打开 Windows 设置")
+                                     :backend.selected.readOnly?"受保护项目（只读）":"卸载软件"
+                                iconName:inspector.storeApp&&!inspector.canRemoveStore?"settings":"trash"
+                                primary:true;implicitHeight:44;Layout.fillWidth:true
+                                enabled:!backend.busy&&!backend.uninstallQueue.running&&(inspector.storeApp||!!backend.selected.command&&!backend.selected.readOnly)
+                                onClicked:backend.uninstall()
+                            }
+                            SmallText {visible:!inspector.dense&&!inspector.storeApp;text:appearance.localized("将启动软件自带的卸载程序", appearance.language);font.pixelSize:Math.round(11 * appearance.fontScale);horizontalAlignment:Text.AlignHCenter;Layout.fillWidth:true;Layout.topMargin:10}
                         }
                     }
                     }
@@ -805,7 +836,9 @@ ApplicationWindow {
     }
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
-        modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80);height:430;padding:25;closePolicy:Popup.CloseOnEscape
+        modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80)
+        height:backend.confirmStoreUninstall?Math.max(285,Math.round(255*appearance.fontScale)):430
+        padding:25;closePolicy:Popup.CloseOnEscape
         header:Text {text:confirmDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:25;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
         contentItem:ScrollView {clip:true;TextArea {text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
         footer:Row {

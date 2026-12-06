@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
+import base64
 from datetime import date, timedelta
+import os
 from pathlib import Path
 import uuid
 import subprocess
@@ -11,6 +13,7 @@ from PySide6.QtCore import QCoreApplication, QThreadPool
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table
+import store_apps
 
 
 def entry(identity, category, name, size=0, days=0):
@@ -390,9 +393,15 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertTrue(all(a["category"] in ("apps","hidden","system","components") for a in data["apps"]))
         self.assertTrue(all(a["readOnly"] for a in data["apps"] if a["category"] in ('hidden','system')))
 
-    def test_store_is_read_only(self):
+    def test_store_inventory_preserves_local_account_scope(self):
         data=native("store")
-        self.assertTrue(all(a["readOnly"] and not a["command"] for a in data["apps"]))
+        self.assertEqual(len({app["id"] for app in data["apps"]}), len(data["apps"]))
+        for app in data["apps"]:
+            self.assertEqual(app["category"], "store")
+            self.assertFalse(app["command"])
+            self.assertEqual(bool(app["storeAccount"]), not app["readOnly"])
+            if not data["accountVerified"]:
+                self.assertTrue(app["readOnly"])
 
     def mock_uninstall_app(self, argument):
         root=Path(__file__).parent
@@ -419,6 +428,131 @@ class NativeBridgeTests(unittest.TestCase):
         app['command']='"'+str(Path(__file__).parent/'fixtures'/'nonexistent-app'/'uninstall.exe')+'"'
         result=native('cleanup',app=app)
         self.assertFalse(any(item['kind']=='注册表' for item in result['items']))
+
+
+class StoreUninstallTests(unittest.TestCase):
+    account = "S-1-5-21-11-22-33-1000"
+    package = "ClearSweep.StoreFixture_1.0.0.0_neutral__fixture000000"
+
+    def fixture(self, **properties):
+        row = dict(id=self.package, name="商店测试应用", publisher="ClearSweep", version="1.0.0.0", eligible=True)
+        return store_apps._inventory([dict(row, **properties)], self.account)["apps"][0]
+
+    def test_unverified_or_protected_packages_keep_system_fallback(self):
+        self.assertTrue(self.fixture(eligible=False)["readOnly"])
+        with patch.object(store_apps, "_account", return_value=""), patch.object(
+                store_apps, "_run", return_value=[dict(id=self.package, eligible=True)]):
+            result = store_apps.store_inventory()
+        item = result["apps"][0]
+        self.assertFalse(result["accountVerified"])
+        self.assertTrue(item["readOnly"])
+        self.assertEqual(item["storeReason"], store_apps.ACCOUNT_REQUIRED)
+
+    def test_stale_account_protected_or_invalid_package_never_reaches_appx(self):
+        with patch.object(store_apps, "_account", return_value=self.account + "1"), patch.object(store_apps, "_run") as run:
+            for target in (self.fixture(), self.fixture(eligible=False), dict(self.fixture(), id="*")):
+                with self.subTest(target=target["id"]), self.assertRaises(RuntimeError):
+                    store_apps.uninstall_store(target)
+            run.assert_not_called()
+
+    def test_uninstall_verification_uses_exact_package_and_account(self):
+        with patch.object(store_apps, "_account", return_value=self.account), patch.object(store_apps, "_run") as run:
+            run.return_value = dict(verified=True, packages=[])
+            self.assertTrue(store_apps.uninstall_store(self.fixture())["verified"])
+            run.assert_called_once_with(store_apps.REMOVE, timeout=180, CLEARSWEEP_STORE_PACKAGE=self.package,
+                                        CLEARSWEEP_STORE_ACCOUNT=self.account)
+            run.return_value = dict(verified=True, packages=[dict(id=self.package.upper(), eligible=True)])
+            self.assertFalse(store_apps.uninstall_store(self.fixture())["verified"])
+            run.side_effect = subprocess.TimeoutExpired("Windows Appx", 180)
+            self.assertIsNone(store_apps.uninstall_store(self.fixture())["inventory"])
+
+    def test_confirmation_cancellation_result_and_history(self):
+        app = QCoreApplication.instance() or QCoreApplication([])
+        backend = Backend()
+        backend._category = 4
+        target = self.fixture()
+        backend._completed("store", dict(apps=[target], accountVerified=True), "")
+        prompts = []
+        backend.confirmation.connect(lambda _, message: prompts.append(message))
+        with patch.object(backend, "_submit") as submit, patch("qt_app.os.startfile") as settings:
+            self.assertFalse(backend.uninstallQueue._eligible(target))
+            backend.uninstall()
+            self.assertIn(self.package, prompts[0])
+            self.assertIn("当前登录账户", prompts[0])
+            self.assertEqual(backend.confirmAcceptText, "卸载此应用")
+            backend.cancel()
+            backend.accept()
+            submit.assert_not_called()
+            backend.uninstall()
+            backend.accept()
+            submit.assert_called_once_with("uninstall-store", app=target)
+            backend._selected = self.fixture(eligible=False)
+            backend.uninstall()
+            settings.assert_called_once_with("ms-settings:appsfeatures")
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            journal = OperationJournal(Path(folder))
+            for verified, state in ((True, "完成"), (False, "待核对")):
+                record = journal.start("uninstall-store", {}, target, "")
+                result = dict(inventory=dict(apps=[], accountVerified=True) if verified else None,
+                              verified=verified, message="模拟结果")
+                self.assertEqual(journal.complete(record, result, "")["state"], state)
+                backend._completed("uninstall-store", result, "")
+                self.assertEqual(backend.selected, {})
+                self.assertIsNone(backend._pending)
+                self.assertEqual(backend._store_loaded, verified)
+
+    def test_real_powershell_guard_with_inert_appx_commands(self):
+        fixture = r"""
+$ErrorActionPreference = 'Stop'
+$ordinary = [pscustomobject]@{ PackageFullName = 'ClearSweep.StoreFixture_1.0.0.0_neutral__fixture000000'
+    PackageFamilyName = 'ClearSweep.StoreFixture_fixture000000'
+    SignatureKind = 'Store'; Status = 'Ok'; IsFramework = $false; NonRemovable = $false
+    IsResourcePackage = $false; IsBundle = $false; IsDevelopmentMode = $false; IsPartiallyStaged = $false }
+function Get-AppxPackage($PackageTypeFilter) {
+    if ($PackageTypeFilter -ne 'Main') { throw 'Invalid query scope' }
+    if ($script:installed) { $ordinary }
+    elseif ($scenario -eq 'family-present') {
+        [pscustomobject]@{ PackageFullName = 'ClearSweep.StoreFixture_2.0.0.0_neutral__fixture000000'
+            PackageFamilyName = $ordinary.PackageFamilyName }
+    }
+}
+function Get-AppxPackageManifest($Package) {
+    if ($Package -ne $ordinary.PackageFullName) { throw 'Invalid manifest target' }
+    [xml]"<Package xmlns='urn:appx' xmlns:uap='urn:uap'><Applications><Application Id='Fixture'><uap:VisualElements AppListEntry='$script:entry'/></Application></Applications></Package>"
+}
+function Remove-AppxPackage {
+    [CmdletBinding(SupportsShouldProcess)]param([string]$Package)
+    if (!$script:installed -or $Package -ne $ordinary.PackageFullName) { throw 'Invalid removal target' }
+    $script:requests++
+    $script:installed = $false
+}
+if ((Get-Command Remove-AppxPackage).CommandType -ne 'Function') { throw 'Fixture is missing' }
+$current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+foreach ($scenario in @('wrong-account', 'stale-package', 'protected', 'background-only', 'allowed', 'family-present')) {
+    $script:installed = $true
+    $script:requests = 0
+    $ordinary.NonRemovable = $scenario -eq 'protected'
+    $script:entry = if ($scenario -eq 'background-only') { 'none' } else { 'default' }
+    $env:CLEARSWEEP_STORE_ACCOUNT = if ($scenario -eq 'wrong-account') { 'S-1-5-21-1-2-3-1000' } else { $current }
+    $env:CLEARSWEEP_STORE_PACKAGE = if ($scenario -eq 'stale-package') { 'ClearSweep.Missing' } else { $ordinary.PackageFullName }
+    $failed = $false
+    try { $result = & { __REMOVAL_SCRIPT__ } | ConvertFrom-Json } catch { $failed = $true }
+    if ($scenario -in @('allowed', 'family-present')) {
+        if ($failed -or $script:requests -ne 1 -or $script:installed -or ($result.verified -ne ($scenario -eq 'allowed'))) {
+            throw "Result verification failed: $scenario"
+        }
+    } elseif (!$failed -or $script:requests -or !$script:installed) { throw "Guard failed: $scenario" }
+    Write-Output $scenario
+}
+"""
+        script = store_apps.PACKAGE_FUNCTIONS + fixture.replace("__REMOVAL_SCRIPT__", store_apps.REMOVE)
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                capture_output=True, text=True, errors="replace", timeout=25)
+        self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["wrong-account", "stale-package", "protected", "background-only",
+                                                     "allowed", "family-present"])
 
 
 class UninstallFlowTests(unittest.TestCase):

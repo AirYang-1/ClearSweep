@@ -12,6 +12,7 @@ from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 
 TRACKED = {
     "uninstall": "卸载软件",
+    "uninstall-store": "卸载商店应用",
     "recycle": "回收残留",
     "remove-registry": "移除孤立登记",
     "backup-registry-group": "备份关联登记",
@@ -168,6 +169,8 @@ class OperationJournal:
             state = {1602: "已取消", 3010: "待重启", 1641: "待重启"}.get(
                 code, "完成" if result.get("canReview") else "待核对" if code == 0 else "失败")
             message = f"原卸载器退出代码 {code}。卸载登记" + ("仍存在。" if result.get("recordPresent") else "已不存在。")
+        elif action == "uninstall-store" and not error:
+            state = "完成" if result.get("verified") else "待核对"
         elif action == "recycle":
             for item in result.get("items", []):
                 attachments.append(dict(kind="回收站", path=item["path"], backup=item["recycledPath"]))

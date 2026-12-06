@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -63,6 +64,33 @@ namespace ClearSweep
         static string CurrentAccount()
         {
             using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+        [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        static string InteractiveStoreAccount()
+        {
+            // The desktop shell keeps the signed-in user's token when UAC runs this process as another user.
+            IntPtr window = GetShellWindow();
+            uint processId;
+            if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out processId) == 0) return "";
+            var process = OpenProcess(0x1000, false, processId); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (process == IntPtr.Zero) return "";
+            try {
+                IntPtr token;
+                if (!OpenProcessToken(process, 0x0008, out token)) return ""; // TOKEN_QUERY
+                try {
+                    using (var shell = new WindowsIdentity(token))
+                    using (var current = WindowsIdentity.GetCurrent()) {
+                        if (shell.IsSystem || !shell.User.Equals(current.User)) return "";
+                        return current.User.Value;
+                    }
+                } finally { CloseHandle(token); }
+            } finally { CloseHandle(process); }
         }
 
         static string RegistryBackupStatus(Dictionary<string,object> item)
@@ -145,6 +173,8 @@ namespace ClearSweep
                 object data;
                 if(action=="exclusions") {
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
+                } else if(action=="store-account") {
+                    data=new {account=InteractiveStoreAccount()};
                 } else if(action=="change-exclusion") {
                     string operation=S(input,"operation");
                     if(operation!="add"&&operation!="remove")throw new ArgumentException("排除规则操作无效。");

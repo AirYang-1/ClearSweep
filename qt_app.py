@@ -38,38 +38,11 @@ from uninstall_queue import UninstallQueue
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, remaining_rows, scan_batch
 from updates import Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
+from store_apps import store_inventory, uninstall_store
 IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE = BASE / "ClearSweep.Engine.exe"
-
-
-def store_inventory():
-    import xml.etree.ElementTree as ET
-
-    command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } | Select-Object Name,PackageFullName,InstallLocation,Publisher,Version,Architecture) | ConvertTo-Json -Compress"
-    result = subprocess.run([str(Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'), '-NoProfile', '-NonInteractive', '-Command', command], capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=subprocess.CREATE_NO_WINDOW, timeout=90)
-    if result.returncode:
-        raise RuntimeError("无法读取当前用户的商店应用：" + result.stderr.strip())
-    records = json.loads(result.stdout.lstrip('\ufeff') or '[]')
-    if isinstance(records, dict): records = [records]
-    apps = []
-    for package in records or []:
-        location = package.get('InstallLocation') or ''
-        name, icon = package['Name'], ''
-        try:
-            root = ET.parse(Path(location) / 'AppxManifest.xml').getroot()
-            for item in root.iter():
-                if item.tag.endswith('DisplayName') and item.text and not item.text.startswith('ms-resource:'):
-                    name = item.text
-                if item.tag.endswith('Logo') and item.text:
-                    candidate = Path(location) / item.text.replace('\\', '/')
-                    if candidate.resolve().is_relative_to(Path(location).resolve()):
-                        choices = [candidate] + sorted(candidate.parent.glob(candidate.stem + '.scale-*.png'))
-                        icon = next((str(p) for p in choices if p.is_file()), '')
-        except (OSError, ET.ParseError): pass
-        apps.append(dict(id=package['PackageFullName'], name=name, publisher=package.get('Publisher') or 'Windows 应用', version=str(package.get('Version') or '—'), location=location, command='', source='当前用户 Appx 软件包', size='未提供', sizeMB=0, date='未提供', category='store', readOnly=True, view='Appx', icon=icon, iconUrl=QUrl.fromLocalFile(icon).toString() if icon else '', ownIcon=bool(icon)))
-    return {'apps': apps}
 
 
 def driver_inventory(stop=None, progress=None):
@@ -255,6 +228,7 @@ def registry_location(app):
 
 def native(action: str, **payload):
     if action == 'store': return store_inventory()
+    if action == 'uninstall-store': return uninstall_store(**payload)
     if action == "inventory":
         return observe_inventory(invoke(action, **payload))
     if action == "app-size":
@@ -342,6 +316,7 @@ class Backend(QObject):
         self._registry_anchor = None
         self._category = 0
         self._store_loaded = False
+        self._store_account_verified = False
         self._startup_loaded = False
         self._selected = {}
         self._rescue = {}
@@ -859,10 +834,13 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
-        return {'uninstall':'启动卸载', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
         return bool(self._pending and self._pending[0] == 'recycle')
+    @Property(bool, notify=changed)
+    def confirmStoreUninstall(self):
+        return bool(self._pending and self._pending[0] == 'uninstall-store')
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -904,6 +882,8 @@ class Backend(QObject):
         if self._page == 2:
             return f'启动管理 · {len(self._startup)} 个入口 · 系统范围只读'
         scope = '当前用户 Appx 清单' if self._category == 4 else f'桌面记录共 {self.count} 条'
+        if self._category == 4 and self._store_loaded and not self._store_account_verified:
+            scope = '进程账户 Appx 清单 · 仅供查看'
         return f'{self.categoryLabel} · 显示 {self.visibleCount} / {self.categoryCount} 项 · {scope}'
 
     def _filter(self):
@@ -961,6 +941,8 @@ class Backend(QObject):
         next_category = max(0, min(5, category))
         if next_category == 3 and self._category != 3:
             self._sort = 3
+        elif next_category == 4 and self._sort not in (0, 2):
+            self._sort = 0
         self._category = next_category
         self._filter()
         if self._category == 4 and not self._store_loaded:
@@ -1071,6 +1053,7 @@ class Backend(QObject):
             self._uninstall_target = dict(payload['app'])
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
+                        "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
             self._status = "正在扫描应用缓存…"
@@ -1168,7 +1151,7 @@ class Backend(QObject):
                 self._startup_recovery_record = None
             self._last_error=error
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
-            title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败','rescue':'无法定位软件'}.get(action,'操作未完成')
+            title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','uninstall-store':'商店应用卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败','rescue':'无法定位软件'}.get(action,'操作未完成')
             if action == "cache-recycle":
                 self._caches = []
                 self._caches_scanned = False
@@ -1250,11 +1233,16 @@ class Backend(QObject):
                 row["iconUrl"] = icons.get(row["app"]["id"], "")
                 row["website"] = product_url(row["app"].get("website", "")).toString()
             self._status = self._context_status()
-        elif action == 'store':
-            self._store = data['apps']
-            self._store_loaded = True
+        elif action in ('store', 'uninstall-store'):
+            inventory = data if action == 'store' else data['inventory']
+            self._store = inventory['apps'] if inventory is not None else []
+            self._store_loaded = inventory is not None
+            self._store_account_verified = bool(inventory and inventory.get('accountVerified'))
             self._filter()
-            self._status = self._context_status()
+            if action == 'uninstall-store':
+                self._status = data['message']
+                title = '商店应用已卸载' if data['verified'] else '商店应用结果待核对'
+                self.information.emit(title, self._status + '\n\n可在「操作与恢复」查看本次记录。')
         elif action == "startup":
             self._startup = data["items"]
             self._startup_loaded = True
@@ -1472,11 +1460,26 @@ class Backend(QObject):
 
     @Slot()
     def uninstall(self):
+        if self._busy or self._uninstall_queue.running:
+            return
         a = self._selected
         if a.get('category') == 'store':
-            os.startfile('ms-settings:appsfeatures')
+            if a.get('storeAccount') and a.get('readOnly') is False:
+                self._confirm('uninstall-store', f"卸载 {a['name']}？",
+                              "Windows 将为当前登录账户移除此应用，该账户的应用数据可能一并删除。\n\n"
+                              f"软件包：{a['id']}\n版本：{a['version']}", app=dict(a))
+            else:
+                self.openStoreSettings()
             return
         self._confirm_uninstall(a)
+
+    @Slot()
+    def openStoreSettings(self):
+        if not self._busy:
+            try:
+                os.startfile('ms-settings:appsfeatures')
+            except OSError as error:
+                self.operationFailed.emit('无法打开 Windows 设置', str(error))
 
     def _confirm_uninstall(self, a, **context):
         if a.get('readOnly'): return
