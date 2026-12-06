@@ -68,7 +68,7 @@ try {
 
 ## 发布
 
-开发源码、[使用说明](USER_GUIDE.md)、[更新日志](../CHANGELOG.md)和 [ClearSweep Releases](https://github.com/AirYang-1/ClearSweep/releases) 在同一公开仓库维护。主分支采用 [GPL v3](../LICENSE)。各版随 Release 标签提供对应源码，v2.1.2 沿用当时的 MIT 许可证。
+开发源码、[使用说明](USER_GUIDE.md)、[更新日志](../CHANGELOG.md)和 [ClearSweep Releases](https://github.com/AirYang-1/ClearSweep/releases) 都在 `AirYang-1/ClearSweep` 维护。开发检出使用 `https://github.com/AirYang-1/ClearSweep.git` 作为 `origin`，主分支跟踪 `origin/main`。当前及历史自有源码按 [GPL-3.0-only](../LICENSE) 授权，对应源码入口见 [源码与反馈](../README.md#源码与反馈)。
 
 ### 源码推送与下载版节奏
 

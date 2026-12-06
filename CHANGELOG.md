@@ -1,5 +1,10 @@
 # 更新日志
 
+## 源码授权与仓库维护 · 2026-12-07
+
+- AirYang-1 名下的 ClearSweep 历史自有源码和构建脚本也按 `GPL-3.0-only` 授权，新增 `v2.1.2-source-gpl` 源码归档。此前已授予的许可继续有效。
+- 源码、构建说明、更新日志与单文件 EXE 统一在 `AirYang-1/ClearSweep` 维护。
+
 ## v2.2.0 · 2026-12-07
 
 - 同一公开仓库提供单文件 EXE、GPL v3 对应源码、使用说明与校验清单。
@@ -154,8 +159,8 @@
 
 ## 源码公开 · 2026-11-30
 
-- ClearSweep 自有源码和构建脚本以 MIT 许可证公开，使用说明、更新日志和单文件 EXE 下载集中在同一仓库。
-- `v2.1.2-source` 对应已发布的 v2.1.2，原 Release 下载链接继续可用。
+- ClearSweep 自有源码和构建脚本首次公开，使用说明、更新日志和单文件 EXE 下载集中在同一仓库。
+- v2.1.2 的源码现可从 `v2.1.2-source-gpl` 查阅，对应 EXE 见 [v2.1.2 Release](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.1.2)。
 
 ## v2.1.2 · 2026-11-29
 
