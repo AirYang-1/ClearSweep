@@ -41,8 +41,10 @@ class AppearanceTests(unittest.TestCase):
         for key,value in dict(accentColor='#aabbcc',windowOpacity=.82,glassOpacity=.73,glowStrength=.3,animationsEnabled=False,compactRows=True,backdropEnabled=False).items():
             self.assertTrue(self.settings.setOption(key,value))
         self.settings.save();restored=Appearance(self.file)
+        self.assertEqual(restored.themeId, "custom")
         self.assertEqual(restored.accentColor,'#AABBCC')
         self.assertEqual(restored.primaryColor,'#B66BFF')
+        self.assertFalse(restored.glowFollowsPrimary)
         self.assertEqual(restored.windowOpacity,.82)
         self.assertEqual(restored.glassOpacity,.73)
         self.assertEqual(restored.glowStrength,.3)
@@ -74,13 +76,17 @@ class AppearanceTests(unittest.TestCase):
 
     def test_primary_color_saved_and_reset_for_each_theme(self):
         self.assertTrue(self.settings.setPrimaryColor("#e48761"))
-        self.assertEqual(self.settings.accentColor, "#B66BFF")
+        self.assertEqual((self.settings.themeId, self.settings.baseThemeId), ("custom", "smoke"))
+        self.assertEqual(self.settings.accentColor, "#E48761")
+        self.assertTrue(self.settings.glowFollowsPrimary)
         self.settings.selectTheme("jade")
         self.assertTrue(self.settings.setPrimaryColor("#41a7df"))
-        self.settings.setOption("accentColor", "#E99ABF")
+        self.settings.setGlowColor("#E99ABF")
         self.settings.save()
         restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.baseThemeId), ("custom", "jade"))
         self.assertEqual((restored.primaryColor, restored.accentColor), ("#41A7DF", "#E99ABF"))
+        self.assertFalse(restored.glowFollowsPrimary)
         self.assertTrue(restored.primaryCustomized)
         self.assertFalse(restored.setPrimaryColor("invalid"))
         self.assertFalse(restored.setOption("primaryColors", {"unknown": "#123456"}))
@@ -89,13 +95,36 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual((restored.primaryColor, restored.accentColor), ("#6BDCC0", "#E99ABF"))
         self.assertFalse(restored.primaryCustomized)
         restored.selectTheme("smoke")
-        self.assertEqual(restored.primaryColor, "#E48761")
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#B66BFF", "#B66BFF"))
+        restored.selectTheme("custom")
+        restored.selectCustomBase("smoke")
+        self.assertEqual((restored.primaryColor, restored.accentColor), ("#E48761", "#E48761"))
         self.assertEqual(restored.primaryColors, {"smoke": "#E48761"})
+
+    def test_custom_glow_can_be_held_and_recoupled(self):
+        self.settings.selectTheme("sand")
+        self.assertTrue(self.settings.setPrimaryColor("#9C4F17"))
+        self.assertTrue(self.settings.palette["light"])
+        self.settings.setGlowFollowsPrimary(False)
+        self.settings.setPrimaryColor("#136B42")
+        self.assertFalse(self.settings.glowFollowsPrimary)
+        self.assertEqual(self.settings.accentColor, "#9C4F17")
+        self.assertTrue(self.settings.setGlowColor("#B72680"))
+        self.assertEqual(self.settings.primaryColor, "#136B42")
+        self.settings.selectTheme("sand")
+        self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#216168", "#216168"))
+        self.settings.selectTheme("custom")
+        self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#136B42", "#B72680"))
+        self.settings.setGlowFollowsPrimary(True)
+        self.settings.setPrimaryColor("#3D4DB6")
+        self.assertTrue(self.settings.glowFollowsPrimary)
+        self.assertEqual(self.settings.accentColor, "#3D4DB6")
 
     def test_legacy_custom_color_is_restored_in_preferences_and_import(self):
         legacy = {"themeId": "jade", "accentColor": "#e48761"}
         self.file.write_text(json.dumps(legacy), encoding="utf-8")
         restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.baseThemeId), ("custom", "jade"))
         self.assertEqual((restored.primaryColor, restored.accentColor), ("#E48761", "#E48761"))
         self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), legacy)
         self.settings.setPrimaryColor("#5A99FF")
@@ -105,6 +134,33 @@ class AppearanceTests(unittest.TestCase):
         self.assertTrue(self.settings.importFile(str(export)))
         self.assertEqual(self.settings.primaryColors, {"smoke": "#5A99FF", "jade": "#E48761"})
         self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#E48761", "#E48761"))
+
+    def test_previous_color_profiles_migrate_out_of_presets(self):
+        data = dict(themeId="jade", primaryColors={"smoke": "#AA381A", "jade": "#347ED1"}, accentColor="#E77A60")
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        migrated = Appearance(self.file)
+        self.assertEqual((migrated.themeId, migrated.baseThemeId), ("custom", "jade"))
+        self.assertEqual((migrated.primaryColor, migrated.accentColor), ("#347ED1", "#E77A60"))
+        self.assertFalse(migrated.glowFollowsPrimary)
+        migrated.selectTheme("jade")
+        self.assertEqual((migrated.primaryColor, migrated.accentColor), ("#6BDCC0", "#6BDCC0"))
+        migrated.selectTheme("custom")
+        migrated.selectCustomBase("smoke")
+        self.assertEqual((migrated.primaryColor, migrated.accentColor), ("#AA381A", "#AA381A"))
+        self.assertTrue(migrated.glowFollowsPrimary)
+        data["accentColor"] = "#6BDCC0"
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        following = Appearance(self.file)
+        self.assertTrue(following.glowFollowsPrimary)
+        self.assertEqual(following.accentColor, "#347ED1")
+
+    def test_inactive_legacy_color_remains_available(self):
+        self.file.write_text(json.dumps(dict(themeId="ice", primaryColors={"jade": "#F58730"},
+                                             accentColor="#76BAFF")), encoding="utf-8")
+        migrated = Appearance(self.file)
+        self.assertEqual((migrated.themeId, migrated.primaryColor), ("ice", "#76BAFF"))
+        migrated.selectTheme("custom")
+        self.assertEqual((migrated.baseThemeId, migrated.primaryColor), ("jade", "#F58730"))
 
     def test_low_contrast_custom_primary_keeps_controls_visible(self):
         for theme, color in (("smoke", "#101013"), ("sand", "#F3EBDE")):
@@ -183,17 +239,18 @@ class AppearanceTests(unittest.TestCase):
         export=self.root/'theme.json'
         self.assertTrue(self.settings.exportFile(str(export)))
         blob=json.loads(export.read_text(encoding='utf-8'))
+        self.assertEqual(blob["version"], 2)
         self.assertNotIn('windowGeometry',blob['appearance'])
         self.settings.reset()
         self.assertTrue(self.settings.importFile(str(export)))
-        self.assertEqual(self.settings.themeId,'jade')
+        self.assertEqual((self.settings.themeId, self.settings.baseThemeId), ("custom", "jade"))
         self.assertEqual(self.settings.glowStrength,.36)
         self.assertEqual((self.settings.primaryColor, self.settings.accentColor), ("#41A7DF", "#E99ABF"))
         self.assertEqual(self.settings.primaryColors, {"smoke": "#E48761", "jade": "#41A7DF"})
 
     def test_incompatible_theme_and_oversized_file_rejected(self):
         incoming=self.root/'bad.json'
-        incoming.write_text(json.dumps(dict(format='ClearSweep.Appearance',version=2,appearance=dict(themeId='jade'))),encoding='utf-8')
+        incoming.write_text(json.dumps(dict(format='ClearSweep.Appearance',version=3,appearance=dict(themeId='jade'))),encoding='utf-8')
         self.assertFalse(self.settings.importFile(str(incoming)))
         incoming.write_text(' '*65537,encoding='utf-8')
         self.assertFalse(self.settings.importFile(str(incoming)))

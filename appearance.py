@@ -15,6 +15,7 @@ from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegi
 from app_meta import THEMES
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
+CUSTOM_THEME = "custom"
 
 
 def _hex_color(value):
@@ -97,7 +98,7 @@ class Appearance(QObject):
         super().__init__()
         self._file_picker = picker
         self.path = Path(path) if path else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ClearSweep' / 'appearance.json'
-        self._defaults = dict(themeId='smoke', accentColor='#B66BFF', primaryColors={},
+        self._defaults = dict(themeId='smoke', customBaseTheme='smoke', primaryColors={}, manualGlowColors={},
                               windowOpacity=1.0, glassOpacity=0.91,
                               glowStrength=0.7, glowEnabled=True, animationsEnabled=system_animations(),
                               motionStrength=1.0, backdropEnabled=True, compactRows=False,
@@ -113,32 +114,34 @@ class Appearance(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
         self._timer.timeout.connect(self.save)
-        raw = {}
         try:
             raw = json.loads(self.path.read_text(encoding='utf-8'))
             if not isinstance(raw, dict): raise ValueError('Invalid preferences')
+            saved = {}
             for key, value in raw.items():
                 valid = self._validate(key, value)
-                if valid is not None: self._values[key] = valid
+                if valid is not None:
+                    saved[key] = valid
+            if "customBaseTheme" not in raw and saved.get("themeId") != CUSTOM_THEME:
+                self._migrate_legacy_theme(saved)
+            saved.pop("accentColor", None)
+            self._values.update(saved)
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError):
             self._message = '已使用默认外观；原设置文件未改动'
-        saved_accent = _hex_color(raw.get("accentColor")) if isinstance(raw, dict) else None
-        if saved_accent is None:
-            self._values["accentColor"] = self._theme()["accent"]
-        elif "primaryColors" not in raw:
-            # In the older format the glow color also acted as a theme accent.
-            self._values["primaryColors"] = self._primary_override(self.themeId, saved_accent)
 
     @staticmethod
     def _validate(key, value):
-        if key == 'themeId': return value if isinstance(value, str) and value in THEME_BY_ID else None
+        if key == "themeId":
+            return value if isinstance(value, str) and (value == CUSTOM_THEME or value in THEME_BY_ID) else None
+        if key == "customBaseTheme":
+            return value if isinstance(value, str) and value in THEME_BY_ID else None
         if key == "buttonShape":
             return value if value in ("square", "rounded", "bevel", "capsule") else None
         if key == "accentColor":
             return _hex_color(value)
-        if key == "primaryColors":
+        if key in ("primaryColors", "manualGlowColors"):
             if not isinstance(value, dict):
                 return None
             colors = {}
@@ -146,7 +149,7 @@ class Appearance(QObject):
                 color = _hex_color(candidate)
                 if identity not in THEME_BY_ID or color is None:
                     return None
-                if color != THEME_BY_ID[identity]["accent"]:
+                if key == "manualGlowColors" or color != THEME_BY_ID[identity]["accent"]:
                     colors[identity] = color
             return colors
         if key in ('fontScale','wallpaperStrength','windowOpacity', 'glassOpacity', 'glowStrength',
@@ -182,15 +185,34 @@ class Appearance(QObject):
     def themes(self): return THEMES
 
     def _theme(self):
-        return THEME_BY_ID[self.themeId]
+        return THEME_BY_ID[self.baseThemeId]
 
-    def _primary_override(self, identity, color):
-        colors = dict(self._values["primaryColors"])
-        if color == THEME_BY_ID[identity]["accent"]:
-            colors.pop(identity, None)
-        else:
-            colors[identity] = color
-        return colors
+    def _migrate_legacy_theme(self, incoming):
+        had_primary_colors = "primaryColors" in incoming
+        had_glow = "accentColor" in incoming
+        if not (had_primary_colors or had_glow or "themeId" in incoming):
+            return
+        base = incoming.get("themeId", self.baseThemeId)
+        preset = THEME_BY_ID[base]["accent"]
+        glow = incoming.pop("accentColor", preset)
+        colors = dict(incoming.get("primaryColors", self._values["primaryColors"]))
+        primary = colors.get(base, preset) if had_primary_colors else glow
+        if had_glow and not had_primary_colors:
+            # Before per-theme colors, the saved glow also supplied the primary color.
+            if primary == preset:
+                colors.pop(base, None)
+            else:
+                colors[base] = primary
+        manual = dict(self._values["manualGlowColors"])
+        independent = glow not in (preset, primary)
+        if independent:
+            manual[base] = glow
+        elif had_glow or had_primary_colors:
+            manual.pop(base, None)
+        customized = primary != preset or independent
+        saved_base = base if customized else next(iter(colors), next(iter(manual), base))
+        incoming.update(themeId=CUSTOM_THEME if customized else base, customBaseTheme=saved_base,
+                        primaryColors=colors, manualGlowColors=manual)
 
     @Property('QVariantMap', notify=changed)
     def palette(self):
@@ -205,13 +227,30 @@ class Appearance(QObject):
     @Property(str, notify=changed)
     def themeId(self): return self._values['themeId']
     @Property(str, notify=changed)
-    def accentColor(self): return self._values['accentColor']
+    def customBaseTheme(self): return self._values["customBaseTheme"]
+    @Property(str, notify=changed)
+    def baseThemeId(self): return self.customBaseTheme if self.themeId == CUSTOM_THEME else self.themeId
+    @Property("QVariantMap", notify=changed)
+    def customTheme(self):
+        base = THEME_BY_ID[self.customBaseTheme]
+        return dict(base, id=CUSTOM_THEME, name="自定义", baseName=base["name"],
+                    description="保存独立的主题主色和光效颜色",
+                    accent=self._values["primaryColors"].get(base["id"], base["accent"]))
+    @Property(bool, notify=changed)
+    def glowFollowsPrimary(self):
+        return self.themeId != CUSTOM_THEME or self.baseThemeId not in self._values["manualGlowColors"]
+    @Property(str, notify=changed)
+    def accentColor(self):
+        return self.primaryColor if self.glowFollowsPrimary else self._values["manualGlowColors"][self.baseThemeId]
     @Property("QVariantMap", notify=changed)
     def primaryColors(self): return dict(self._values["primaryColors"])
     @Property(str, notify=changed)
-    def primaryColor(self): return self._values["primaryColors"].get(self.themeId, self._theme()["accent"])
+    def primaryColor(self):
+        preset = self._theme()["accent"]
+        return self._values["primaryColors"].get(self.baseThemeId, preset) if self.themeId == CUSTOM_THEME else preset
     @Property(bool, notify=changed)
-    def primaryCustomized(self): return self.themeId in self._values["primaryColors"]
+    def primaryCustomized(self):
+        return self.themeId == CUSTOM_THEME and self.baseThemeId in self._values["primaryColors"]
     @Property(str, notify=changed)
     def primaryForeground(self):
         theme = self._theme()
@@ -273,6 +312,8 @@ class Appearance(QObject):
     def setOption(self, key, value):
         valid = self._validate(key, value)
         if valid is None: return False
+        if key == "accentColor":
+            return self.setGlowColor(valid)
         if self._values.get(key) == valid: return True
         self._values[key] = valid
         self._schedule()
@@ -281,17 +322,56 @@ class Appearance(QObject):
 
     @Slot(str)
     def selectTheme(self, identity):
-        theme = THEME_BY_ID.get(identity)
-        if not theme: return
-        self._values.update(themeId=identity, accentColor=theme['accent'])
-        self._schedule()
+        self.setOption("themeId", identity)
+
+    @Slot(str)
+    def selectCustomBase(self, identity):
+        if self.themeId == CUSTOM_THEME:
+            self.setOption("customBaseTheme", identity)
+
+    def _update_custom_theme(self, **colors):
+        changes = dict(themeId=CUSTOM_THEME, customBaseTheme=self.baseThemeId, **colors)
+        if any(self._values[key] != value for key, value in changes.items()):
+            self._values.update(changes)
+            self._schedule()
 
     @Slot(str, result=bool)
     def setPrimaryColor(self, value):
         color = _hex_color(value)
         if color is None:
             return False
-        return self.setOption("primaryColors", self._primary_override(self.themeId, color))
+        if color == self.primaryColor:
+            return True
+        colors = dict(self._values["primaryColors"])
+        if color == self._theme()["accent"]:
+            colors.pop(self.baseThemeId, None)
+        else:
+            colors[self.baseThemeId] = color
+        self._update_custom_theme(primaryColors=colors)
+        return True
+
+    @Slot(str, result=bool)
+    def setGlowColor(self, value):
+        color = _hex_color(value)
+        if color is None:
+            return False
+        if self.themeId != CUSTOM_THEME and color == self.accentColor:
+            return True
+        manual = dict(self._values["manualGlowColors"])
+        manual[self.baseThemeId] = color
+        self._update_custom_theme(manualGlowColors=manual)
+        return True
+
+    @Slot(bool)
+    def setGlowFollowsPrimary(self, enabled):
+        if self.themeId != CUSTOM_THEME or enabled == self.glowFollowsPrimary:
+            return
+        manual = dict(self._values["manualGlowColors"])
+        if enabled:
+            manual.pop(self.baseThemeId, None)
+        else:
+            manual[self.baseThemeId] = self.accentColor
+        self._update_custom_theme(manualGlowColors=manual)
 
     @Slot()
     def resetPrimaryColor(self):
@@ -307,7 +387,7 @@ class Appearance(QObject):
     @Slot(str, result=bool)
     def exportFile(self, path):
         try:
-            data=dict(format='ClearSweep.Appearance',version=1,appearance={k:v for k,v in self._values.items() if k not in ('windowGeometry','maximized','wallpaper','language')})
+            data=dict(format='ClearSweep.Appearance',version=2,appearance={k:v for k,v in self._values.items() if k not in ('windowGeometry','maximized','wallpaper','language')})
             target=QSaveFile(path)
             if not target.open(QIODevice.WriteOnly): raise OSError(target.errorString())
             blob=json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8')
@@ -322,21 +402,22 @@ class Appearance(QObject):
             file=Path(path)
             if file.stat().st_size>65536: raise ValueError('文件超过 64 KB')
             data=json.loads(file.read_text(encoding='utf-8-sig'))
-            if not isinstance(data,dict) or data.get('format')!='ClearSweep.Appearance' or type(data.get('version')) is not int or data['version']!=1: raise ValueError('主题格式或版本不支持')
+            if not isinstance(data,dict) or data.get('format')!='ClearSweep.Appearance' or type(data.get('version')) is not int or data['version'] not in (1, 2): raise ValueError('主题格式或版本不支持')
             raw=data.get('appearance')
             if not isinstance(raw,dict) or not raw: raise ValueError('主题内容为空')
             incoming={}
             for key,value in raw.items():
-                if key not in self._defaults or key in ('windowGeometry','maximized','wallpaper','language'): continue
+                legacy_glow = key == "accentColor" and data["version"] == 1
+                if not legacy_glow and (key not in self._defaults or key in ('windowGeometry','maximized','wallpaper','language')):
+                    continue
                 valid=self._validate(key,value)
                 if valid is None: raise ValueError('无效设置：'+key)
                 incoming[key]=valid
             if not incoming: raise ValueError('未找到可导入的外观设置')
-            identity = incoming.get("themeId", self.themeId)
-            if "accentColor" in incoming and "primaryColors" not in incoming:
-                incoming["primaryColors"] = self._primary_override(identity, incoming["accentColor"])
-            if "themeId" in incoming and "accentColor" not in incoming:
-                incoming["accentColor"] = THEME_BY_ID[identity]["accent"]
+            if data["version"] == 1:
+                if incoming.get("themeId") == CUSTOM_THEME or "customBaseTheme" in incoming or "manualGlowColors" in incoming:
+                    raise ValueError("主题版本与配色格式不一致")
+                self._migrate_legacy_theme(incoming)
             self._values.update(incoming);self._schedule();self.backdropChanged.emit();return True
         except (OSError,ValueError,TypeError) as error:
             self._message='导入失败：'+str(error);self.changed.emit();return False

@@ -25,6 +25,7 @@ def main():
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "settings-verification"
     output.mkdir(parents=True, exist_ok=True)
     settings = Appearance(output / "isolated.json")
+    settings.reset()
     settings.setOption("animationsEnabled", False)
     backend = Backend()
     backend._submit = lambda *_args, **_kwargs: None
@@ -84,19 +85,28 @@ def main():
     def check_primary_color(width):
         field = find("primaryColorInput")
         reset = find("resetPrimaryColor")
+        preset_card, custom_card = find("theme-smoke"), find("theme-custom")
         assert not reset.isEnabled()
         reveal(field)
         enter_hex(field, "#E48761")
+        assert settings.themeId == "custom" and settings.baseThemeId == "smoke"
+        assert custom_card.property("selected") and not preset_card.property("selected")
+        assert preset_card.property("cardAccent") == QColor("#B66BFF")
         assert settings.primaryColor == "#E48761", field.property("text")
         assert reset.isEnabled()
-        assert settings.accentColor == "#B66BFF"
+        assert settings.accentColor == "#E48761" and settings.glowFollowsPrimary
         assert find("navPage3Icon").property("ink") == QColor("#E48761")
-        settings.setOption("accentColor", "#52B3EC")
+        glow_field = find("accentColorInput")
+        reveal(glow_field)
+        enter_hex(glow_field, "#52B3EC")
+        assert settings.accentColor == "#52B3EC" and not settings.glowFollowsPrimary
         assert find("navPage3Rim").property("tint") == QColor("#52B3EC")
         assert find("navPage3Icon").property("ink") == QColor("#E48761")
         assert window.grabWindow().save(str(output / f"theme-primary-{width}.png"))
 
-        click(find("primaryColorSwatch"))
+        swatch = find("primaryColorSwatch")
+        reveal(swatch)
+        click(swatch)
         picker = window.findChild(QObject, "accentColorPicker")
         assert picker.property("visible") and picker.property("primary")
         wheel = find("colorWheel")
@@ -155,10 +165,37 @@ def main():
             QTest.qWait(100)
         assert not picker.property("visible")
 
+        reveal(preset_card)
+        click(preset_card)
+        assert (settings.themeId, settings.primaryColor, settings.accentColor) == ("smoke", "#B66BFF", "#B66BFF")
+        reveal(custom_card)
+        click(custom_card)
+        assert (settings.themeId, settings.primaryColor, settings.accentColor) == ("custom", "#6BDCC0", "#52B3EC")
+
+        base = find("customBaseThemePicker")
+        if width == 1280:
+            for identity, primary, glow in (("jade", "#6BDCC0", "#6BDCC0"), ("smoke", "#6BDCC0", "#52B3EC")):
+                reveal(base)
+                click(base)
+                popup = window.findChild(QObject, "customBaseThemePopup")
+                assert popup.property("visible")
+                item = find("customBase-" + identity)
+                assert window.grabWindow().save(str(output / f"custom-base-{identity}.png"))
+                click(item)
+                actual = settings.baseThemeId, settings.primaryColor, settings.accentColor
+                assert actual == (identity, primary, glow), (actual, identity, base.property("currentIndex"))
+
+        reveal(reset)
         click(reset)
         assert settings.primaryColor == "#B66BFF" and settings.accentColor == "#52B3EC"
         assert not reset.isEnabled() and field.property("text") == "#B66BFF"
-        settings.setOption("accentColor", "#B66BFF")
+        follow = find("glowFollowsPrimarySwitch")
+        reveal(follow)
+        click(follow)
+        assert settings.glowFollowsPrimary and settings.accentColor == "#B66BFF"
+        reveal(preset_card)
+        click(preset_card)
+        assert settings.themeId == "smoke"
 
     reports = []
     sections = ("general", "appearance", "scan", "data", "integration", "about")

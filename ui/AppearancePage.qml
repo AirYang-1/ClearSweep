@@ -10,9 +10,10 @@ ScrollView {
     clip: true
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     ScrollBar.vertical.policy: ScrollBar.AsNeeded
+    readonly property bool customThemeActive: appearance.themeId === "custom"
 
     function applyColor(primary, value) {
-        return primary ? appearance.setPrimaryColor(value) : appearance.setOption("accentColor", value)
+        return primary ? appearance.setPrimaryColor(value) : appearance.setGlowColor(value)
     }
 
     component Heading: Text {
@@ -161,14 +162,20 @@ ScrollView {
                 Accessible.name: appearance.localized(setting.label + "十六进制色值", appearance.language)
                 onColorSubmitted: value => field.invalid = !page.applyColor(setting.primary, value)
             }
-            GlassButton {
-                objectName: setting.primary ? "resetPrimaryColor" : ""
-                visible: setting.primary
-                enabled: appearance.primaryCustomized
-                text: "还原主色"
-                quiet: true
-                implicitHeight: 34
-                onClicked: appearance.resetPrimaryColor()
+            Item {
+                Layout.preferredWidth: resetColor.implicitWidth
+                Layout.preferredHeight: resetColor.implicitHeight
+                GlassButton {
+                    id: resetColor
+                    objectName: setting.primary ? "resetPrimaryColor" : ""
+                    anchors.fill: parent
+                    visible: setting.primary
+                    enabled: appearance.primaryCustomized
+                    text: "还原主色"
+                    quiet: true
+                    implicitHeight: 34
+                    onClicked: appearance.resetPrimaryColor()
+                }
             }
         }
         ControlLabel {
@@ -194,89 +201,192 @@ ScrollView {
             }
         }
         GridLayout {
+            id: themeGrid
             columns: page.availableWidth >= 450 ? 3 : 2
             rowSpacing: 7
             columnSpacing: 7
             Layout.fillWidth: true
+            component ThemeCard: AbstractButton {
+                id: themeCard
+                required property var modelData
+                property string detail: ""
+                readonly property bool selected: appearance.themeId === modelData.id
+                readonly property color cardAccent: modelData.accent
+                objectName: "theme-" + modelData.id
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.minimumWidth: 0
+                implicitHeight: 47
+                padding: 9
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                text: appearance.localized(modelData.name, appearance.language)
+                Accessible.role: Accessible.RadioButton
+                Accessible.checked: selected
+                onClicked: appearance.selectTheme(modelData.id)
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                background: Rectangle {
+                    radius: 8
+                    color: themeCard.hovered ? Qt.tint(themeCard.modelData.panel, Qt.alpha(themeCard.cardAccent,.13))
+                                             : themeCard.modelData.panel
+                    border.color: themeCard.visualFocus ? appearance.palette.text
+                                : themeCard.selected ? appearance.primaryForeground
+                                : themeCard.hovered ? themeCard.cardAccent
+                                : themeCard.modelData.line || "#595365"
+                    Behavior on color { enabled: appearance.motionScale > 0; ColorAnimation { duration: Math.round(150 * appearance.motionScale) } }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -2
+                        radius: 10
+                        color: "transparent"
+                        border.color: Qt.alpha(themeCard.cardAccent, themeCard.hovered ? .52 * appearance.glowLevel : 0)
+                    }
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    scale: themeCard.down ? 1 - .035 * appearance.motionScale : 1
+                    Behavior on scale { NumberAnimation { duration: Math.round(160 * appearance.motionScale); easing.type: Easing.OutCubic } }
+                    Rectangle {
+                        id: themeSample
+                        Layout.preferredWidth: 19
+                        Layout.preferredHeight: 19
+                        radius: 5
+                        property real lift: themeCard.hovered || themeCard.visualFocus ? 1 : 0
+                        scale: 1+.12*lift*appearance.motionScale
+                        transform: Translate { y: -1.5*themeSample.lift*appearance.motionScale }
+                        Behavior on lift {
+                            NumberAnimation {
+                                duration: Math.round(150*appearance.motionScale)
+                                easing.type:Easing.BezierSpline; easing.bezierCurve:[.2,0,0,1,1,1]
+                            }
+                        }
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: themeCard.cardAccent }
+                            GradientStop { position: 1; color: themeCard.modelData.background }
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: themeCard.text
+                        color: themeCard.modelData.text || "#F1EDF5"
+                        font.pixelSize: Math.round(13 * appearance.fontScale)
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        visible: themeCard.detail.length > 0
+                        text: themeCard.detail
+                        color: themeCard.modelData.muted || "#AAA4B5"
+                        font.pixelSize: Math.round(12 * appearance.fontScale)
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: themeCard.width * .55
+                    }
+                    LineIcon {
+                        visible: themeCard.selected && themeCard.width > 105
+                        name: "check"; ink: themeCard.modelData.text || "#F1EDF5"
+                        Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                    }
+                }
+                DarkTip { visible: themeCard.hovered; text: appearance.localized(themeCard.modelData.description, appearance.language) }
+            }
             Repeater {
                 model: appearance.themes
-                delegate: AbstractButton {
-                    id: themeCard
-                    required property var modelData
-                    readonly property bool selected: appearance.themeId === modelData.id
-                    readonly property color cardAccent: appearance.primaryColors[modelData.id] || modelData.accent
-                    objectName: "theme-" + modelData.id
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    Layout.minimumWidth: 0
-                    implicitHeight: 47
-                    padding: 9
-                    hoverEnabled: true
-                    focusPolicy: Qt.StrongFocus
-                    text: appearance.localized(modelData.name, appearance.language)
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.checked: selected
-                    onClicked: appearance.selectTheme(modelData.id)
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                delegate: ThemeCard {}
+            }
+            ThemeCard {
+                modelData: appearance.customTheme
+                detail: appearance.localized("底色 · " + modelData.baseName, appearance.language)
+                Layout.columnSpan: themeGrid.columns
+            }
+        }
+        Panel {
+            ColorSetting { primary: true }
+            Separator {}
+            ColorSetting {}
+            ControlLabel {
+                visible: !page.customThemeActive
+                text: appearance.localized("调整颜色后会切换到自定义主题。", appearance.language)
+                color: appearance.palette.muted
+                font.pixelSize: Math.round(12 * appearance.fontScale)
+            }
+            Separator { visible: page.customThemeActive }
+            SettingsToggleRow {
+                visible: page.customThemeActive
+                objectName: "followGlowSettingRow"
+                Layout.fillWidth: true
+                title: appearance.localized("光效跟随主色", appearance.language)
+                description: appearance.localized("手动选择光效颜色会关闭跟随。", appearance.language)
+                switchName: "glowFollowsPrimarySwitch"
+                checked: appearance.glowFollowsPrimary
+                onToggled: value => appearance.setGlowFollowsPrimary(value)
+            }
+            Separator { visible: page.customThemeActive }
+            RowLayout {
+                visible: page.customThemeActive
+                Layout.fillWidth: true
+                Layout.minimumHeight: 43
+                ControlLabel { text: appearance.localized("底色预设", appearance.language) }
+                ComboBox {
+                    id: baseThemePicker
+                    objectName: "customBaseThemePicker"
+                    implicitWidth: Math.round(140 * appearance.fontScale)
+                    implicitHeight: 34
+                    model: appearance.themes
+                    textRole: "name"
+                    currentIndex: appearance.themes.findIndex(theme => theme.id === appearance.customBaseTheme)
+                    Accessible.name: appearance.localized("底色预设", appearance.language)
+                    onActivated: index => appearance.selectCustomBase(appearance.themes[index].id)
                     background: Rectangle {
                         radius: 8
-                        color: themeCard.hovered ? Qt.tint(themeCard.modelData.panel, Qt.alpha(themeCard.cardAccent,.13))
-                                                 : themeCard.modelData.panel
-                        border.color: themeCard.visualFocus ? appearance.palette.text
-                                    : themeCard.selected ? appearance.primaryForeground
-                                    : themeCard.hovered ? themeCard.cardAccent
-                                    : themeCard.modelData.line || "#595365"
-                        Behavior on color { enabled: appearance.motionScale > 0; ColorAnimation { duration: Math.round(150 * appearance.motionScale) } }
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: -2
-                            radius: 10
-                            color: "transparent"
-                            border.color: Qt.alpha(themeCard.cardAccent, themeCard.hovered ? .52 * appearance.glowLevel : 0)
+                        color: Qt.alpha(appearance.palette.overlay, .07)
+                        border.color: baseThemePicker.visualFocus ? appearance.palette.focus : appearance.palette.line
+                    }
+                    contentItem: Text {
+                        text: appearance.localized(baseThemePicker.displayText, appearance.language)
+                        color: appearance.palette.text
+                        leftPadding: 10
+                        rightPadding: 22
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: Math.round(13 * appearance.fontScale)
+                        elide: Text.ElideRight
+                    }
+                    indicator: LineIcon {
+                        name: "chevron"
+                        x: baseThemePicker.width - 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 12
+                        height: 12
+                        ink: appearance.palette.muted
+                        rotation: baseThemePicker.popup.visible ? 180 : 0
+                        Behavior on rotation {
+                            NumberAnimation { duration: Math.round(150 * appearance.motionScale) }
                         }
                     }
-                    contentItem: RowLayout {
-                        spacing: 8
-                        scale: themeCard.down ? 1 - .035 * appearance.motionScale : 1
-                        Behavior on scale { NumberAnimation { duration: Math.round(160 * appearance.motionScale); easing.type: Easing.OutCubic } }
-                        Rectangle {
-                            id: themeSample
-                            Layout.preferredWidth: 19
-                            Layout.preferredHeight: 19
-                            radius: 5
-                            property real lift: themeCard.hovered || themeCard.visualFocus ? 1 : 0
-                            scale: 1+.12*lift*appearance.motionScale
-                            transform: Translate { y: -1.5*themeSample.lift*appearance.motionScale }
-                            Behavior on lift {
-                                NumberAnimation {
-                                    duration: Math.round(150*appearance.motionScale)
-                                    easing.type:Easing.BezierSpline; easing.bezierCurve:[.2,0,0,1,1,1]
-                                }
-                            }
-                            gradient: Gradient {
-                                GradientStop { position: 0; color: themeCard.cardAccent }
-                                GradientStop { position: 1; color: themeCard.modelData.background }
-                            }
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            text: themeCard.text
-                            color: themeCard.modelData.text || "#F1EDF5"
-                            font.pixelSize: Math.round(13 * appearance.fontScale)
-                            elide: Text.ElideRight
-                        }
-                        LineIcon {
-                            visible: themeCard.selected && themeCard.width > 105
-                            name: "check"; ink: themeCard.modelData.text || "#F1EDF5"
-                            Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                    delegate: GlassMenuItem {
+                        required property var modelData
+                        required property int index
+                        objectName: "customBase-" + modelData.id
+                        width: baseThemePicker.width - 10
+                        text: modelData.name
+                        highlighted: index === baseThemePicker.highlightedIndex
+                    }
+                    popup: GlassPopup {
+                        objectName: "customBaseThemePopup"
+                        y: baseThemePicker.height + 5
+                        width: baseThemePicker.width
+                        padding: 5
+                        implicitHeight: Math.min(contentItem.implicitHeight + 10, 330)
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: contentHeight
+                            model: baseThemePicker.delegateModel
+                            currentIndex: baseThemePicker.highlightedIndex
+                            ScrollBar.vertical: ScrollBar {}
                         }
                     }
-                    DarkTip { visible: themeCard.hovered; text: appearance.localized(themeCard.modelData.description, appearance.language) }
                 }
             }
         }
-        Panel { ColorSetting { primary: true } }
 
         Heading { text: appearance.localized("动效与光效", appearance.language); Layout.topMargin: 6 }
         Panel {
@@ -388,8 +498,6 @@ ScrollView {
                 from: .65; to: 1; value: appearance.glassOpacity
                 onMoved: value => appearance.setOption("glassOpacity", value)
             }
-            Separator {}
-            ColorSetting {}
             Separator {}
             SettingsToggleRow {
                 objectName: "softLightSettingRow"

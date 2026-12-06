@@ -2,6 +2,8 @@
 from pathlib import Path
 import json, socket, time
 import tkinter as tk
+from PySide6.QtCore import QCoreApplication
+from appearance import Appearance
 from startup_splash import ActivitySplash
 from app_meta import THEMES, VERSION
 
@@ -73,6 +75,37 @@ assert root.tk.call('cs_background_at', 0) == root.tk.call('cs_blend', '#101013'
 settings.write_text(json.dumps(dict(themeId='smoke', primaryColors={}, accentColor=glow)), encoding='utf-8')
 root.tk.call('cs_apply_theme', str(settings))
 assert root.tk.getvar('cs_primary') == '#B66BFF' and root.tk.getvar('cs_accent') == glow
+assert root.tk.getvar('cs_theme_id') == 'custom'
+
+settings.write_text(json.dumps(dict(themeId='smoke', primaryColors=dict(smoke=primary),
+                                   accentColor='#B66BFF')), encoding='utf-8')
+root.tk.call('cs_apply_theme', str(settings))
+assert root.tk.getvar('cs_primary') == primary and root.tk.getvar('cs_accent') == primary
+
+qt_app = QCoreApplication([])
+settings.write_text('{}', encoding='utf-8')
+preferences = Appearance(settings)
+preferences.selectTheme('sand')
+assert preferences.setPrimaryColor(primary)
+preferences.save()
+root.tk.call('cs_apply_theme', str(settings))
+assert root.tk.getvar('cs_theme_id') == 'custom'
+assert root.tk.getvar('cs_background') == '#F3EBDE'
+assert root.tk.getvar('cs_primary') == primary and root.tk.getvar('cs_accent') == primary
+assert item_option('csMainTitle', 'fill') == '#292622'
+assert preferences.setGlowColor(glow)
+preferences.save()
+root.tk.call('cs_apply_theme', str(settings))
+assert root.tk.getvar('cs_primary') == primary and root.tk.getvar('cs_accent') == glow
+preferences.selectTheme('sand')
+preferences.save()
+root.tk.call('cs_apply_theme', str(settings))
+assert root.tk.getvar('cs_theme_id') == 'sand'
+assert root.tk.getvar('cs_primary') == '#216168' and root.tk.getvar('cs_accent') == '#216168'
+preferences.selectTheme('custom')
+preferences.save()
+root.tk.call('cs_apply_theme', str(settings))
+assert root.tk.getvar('cs_primary') == primary and root.tk.getvar('cs_accent') == glow
 
 settings.write_text(json.dumps(dict(glowEnabled=False,animationsEnabled=True)),encoding='utf-8')
 root.tk.call('cs_apply_theme',str(settings))
@@ -96,5 +129,5 @@ assert root.tk.getvar('cs_edge_start') == edge_started,'A late extraction update
 # Unregister handlers before closing the test socket; production uses its normal exit command.
 root.tk.eval('foreach ch [chan names sock*] {catch {fileevent $ch readable {}};catch {close $ch}}')
 client.close();root.destroy()
-report=dict(animationFrames=frames,threeDistinctFrames=True,percentageBar=False,stages=stages,realIpcVerified=True,lateUpdateIgnored=True,themes=theme_results,invalidThemeFallsBack=True,edgeSweep=True,themeAwareText=True,independentPrimaryAndGlow=True)
+report=dict(animationFrames=frames,threeDistinctFrames=True,percentageBar=False,stages=stages,realIpcVerified=True,lateUpdateIgnored=True,themes=theme_results,invalidThemeFallsBack=True,edgeSweep=True,themeAwareText=True,independentPrimaryAndGlow=True,customThemeAndPresetVerified=True)
 (out/'verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=True))

@@ -32,6 +32,10 @@ proc cs_strength {settings key fallback} {
     if {![string is double -strict $value] || [catch {expr {min(1.0, max(0.0, double($value)))}} strength]} {return $fallback}
     return $strength
 }
+proc cs_saved_color {settings fallback args} {
+    if {[catch {dict get $settings {*}$args} color] || ![regexp {\A#[0-9a-fA-F]{6}\Z} $color]} {return $fallback}
+    return [string toupper $color]
+}
 proc cs_apply_theme {path} {
     set settings [dict create]
     if {$path ne ""} {
@@ -41,19 +45,37 @@ proc cs_apply_theme {path} {
             try {fconfigure $stream -encoding utf-8;set settings [cs_settings_dict [read $stream 65537]]} finally {close $stream}
         }
     }
-    set theme smoke
-    if {[dict exists $settings themeId] && [dict exists $::cs_themes [dict get $settings themeId]]} {set theme [dict get $settings themeId]}
-    lassign [dict get $::cs_themes $theme] ::cs_background ::cs_accent ::cs_text ::cs_muted ::cs_contrast
-    set ::cs_primary $::cs_accent
-    if {[dict exists $settings accentColor] && [regexp {\A#[0-9a-fA-F]{6}\Z} [dict get $settings accentColor]]} {set ::cs_accent [dict get $settings accentColor]}
-    if {[dict exists $settings primaryColors]} {
-        if {![catch {dict get $settings primaryColors $theme} color] && [regexp {\A#[0-9a-fA-F]{6}\Z} $color]} {
-            set ::cs_primary $color
-        }
-    } else {
-        set ::cs_primary $::cs_accent
+    set selection smoke
+    if {[dict exists $settings themeId]} {
+        set candidate [dict get $settings themeId]
+        if {$candidate eq "custom" || [dict exists $::cs_themes $candidate]} {set selection $candidate}
     }
-    set ::cs_theme_id $theme
+    set base $selection
+    if {$selection eq "custom"} {
+        set base smoke
+        if {[dict exists $settings customBaseTheme]} {
+            set candidate [dict get $settings customBaseTheme]
+            if {[dict exists $::cs_themes $candidate]} {set base $candidate}
+        }
+    }
+    lassign [dict get $::cs_themes $base] ::cs_background preset ::cs_text ::cs_muted ::cs_contrast
+    set ::cs_primary $preset
+    set ::cs_accent $preset
+    if {$selection eq "custom"} {
+        set ::cs_primary [cs_saved_color $settings $preset primaryColors $base]
+        set ::cs_accent [cs_saved_color $settings $::cs_primary manualGlowColors $base]
+    } elseif {![dict exists $settings customBaseTheme]} {
+        # Apply the same legacy migration as the main window before the settings file is saved again.
+        set savedGlow [cs_saved_color $settings $preset accentColor]
+        if {[dict exists $settings primaryColors]} {
+            set ::cs_primary [cs_saved_color $settings $preset primaryColors $base]
+        } else {
+            set ::cs_primary $savedGlow
+        }
+        set ::cs_accent [expr {$savedGlow eq $preset ? $::cs_primary : $savedGlow}]
+        if {$::cs_primary ne $preset || $::cs_accent ne $preset} {set selection custom}
+    }
+    set ::cs_theme_id $selection
     set ::cs_glow [cs_strength $settings glowStrength .7]
     if {[dict exists $settings glowEnabled] && [dict get $settings glowEnabled] eq "false"} {set ::cs_glow 0}
     set ::cs_motion [cs_strength $settings motionStrength 1]
