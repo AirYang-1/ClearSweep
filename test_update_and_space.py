@@ -411,14 +411,23 @@ class CacheRuleTests(unittest.TestCase):
             (cache / "entry").write_bytes(b"fixture")
             chat = root / "wxid_rule_fixture" / "chat.db"
             chat.write_bytes(b"private fixture")
+            shared = root / "shared.dat"
+            shared.write_bytes(b"unassigned")
+            unopened = root / "unrecognized_account" / "history.db"
+            unopened.parent.mkdir()
+            unopened.write_bytes(b"unknown")
 
-            rows = invoke("cache-scan", section="apps", custom=str(root), rules=["social"])["items"]
+            rows = invoke("cache-scan", section="apps", custom=str(root) + "\\.", rules=["social"])["items"]
             self.assertTrue(all(row["rule"] == "social" and not row["selected"] for row in rows))
             root_row = next(row for row in rows if Path(row["path"]) == root)
+            account_row = next(row for row in rows if Path(row["path"]) == chat.parent)
             cache_row = next(row for row in rows if Path(row["path"]) == cache)
-            self.assertFalse(root_row["canClean"])
-            self.assertEqual(root_row["size"], "—")
+            self.assertFalse(root_row["canClean"] or account_row["canClean"])
+            self.assertEqual(root_row["bytes"], shared.stat().st_size + unopened.stat().st_size)
+            self.assertEqual(account_row["bytes"], chat.stat().st_size)
             self.assertEqual(cache_row["bytes"], 7)
+            self.assertEqual([row["risk"] for row in (root_row, account_row, cache_row)], ["personal", "personal", "cache"])
+            self.assertTrue(all(row["source"] == "手选位置" for row in (root_row, account_row, cache_row)))
             self.assertIn("wxid_rule_fixture", cache_row["app"])
             self.assertFalse(any(Path(row["path"]) == chat for row in rows))
             self.assertFalse(invoke("cache-scan", section="apps", custom=str(root), rules=[])["items"])
@@ -426,6 +435,12 @@ class CacheRuleTests(unittest.TestCase):
                 invoke("cache-recycle", section="apps", custom=str(root), rules=["editors"], paths=[str(cache)])
             with self.assertRaisesRegex(RuntimeError, "目录已变化"):
                 invoke("cache-recycle", section="apps", custom=str(root), rules=["social"], paths=[str(root)])
+            with self.assertRaisesRegex(RuntimeError, "目录已变化"):
+                invoke("cache-recycle", section="apps", custom=str(root), rules=["social"], paths=[str(chat.parent)])
+            [chat_row] = [row for row in scan_space(folder, Event(), lambda _: None)["files"] if Path(row["path"]) == chat]
+            self.assertTrue(chat_row["protectedData"])
+            with self.assertRaisesRegex(RuntimeError, "只可查看占用"):
+                invoke("space-recycle", **{field: chat_row[field] for field in ("path", "bytes", "modified")})
             self.assertTrue(cache.is_dir() and chat.is_file())
 
     def test_invalid_or_cross_section_rules_do_not_fall_back_to_all(self):

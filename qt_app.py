@@ -49,7 +49,7 @@ CACHE_RULES = {
         ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
         ("editors", "编辑器缓存", "Visual Studio Code 渲染缓存"),
         ("ai", "AI 工具", "常见客户端的缓存、诊断日志与较早版本目录"),
-        ("social", "社交软件", "渲染缓存与微信、QQ 数据目录"),
+        ("social", "社交软件", "微信、QQ 的账户占用与渲染缓存"),
     ),
     "system": (
         ("temp", "用户临时文件", "七天未修改的文件可审阅"),
@@ -534,6 +534,16 @@ class Backend(QObject):
     def cacheRuleSelection(self):
         return sorted(self._cache_rules.get(self._cache_section(), ()))
 
+    @Property(str, notify=cachesChanged)
+    def socialDirectory(self):
+        return self._cache_roots.get("apps", "")
+
+    @Slot()
+    def clearSocialDirectory(self):
+        if not self._busy and not self._pending and self._cache_section() == "apps" and self.socialDirectory:
+            self._cache_roots.pop("apps")
+            self.scanCaches()
+
     @Property("QVariantMap", notify=cachesChanged)
     def cacheRuleStats(self):
         rows = {key: [] for key in self.cacheRuleSelection}
@@ -704,7 +714,7 @@ class Backend(QObject):
     @Slot(str)
     def recycleSpaceFile(self, path):
         row = next((item for item in self._space.files if item["path"] == path), None)
-        if row and row.get("modified") and not self._space.busy and not self._space.cancelled:
+        if row and row.get("modified") and not row.get("protectedData") and not self._space.busy and not self._space.cancelled:
             self._confirm("space-recycle","将此文件移入回收站？",
                           f"{row['size']}\n\n{path}",path=path,bytes=row["bytes"],modified=row["modified"])
 

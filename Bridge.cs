@@ -251,7 +251,7 @@ namespace ClearSweep
                         reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
                         size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
                         version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
-                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,selected=false}).ToArray(),note};
+                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,selected=false}).ToArray(),note};
                 } else if(action=="duplicate-recycle") {
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),

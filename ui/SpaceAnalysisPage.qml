@@ -198,11 +198,18 @@ ColumnLayout {
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
                     }
                     GlassButton {
-                        visible:page.showingFiles && !page.showingChanges
+                        visible:page.showingFiles && !page.showingChanges && !row.modelData.protectedData
                         text:appearance.localized("移入回收站…", appearance.language)
                         quiet:true
                         enabled:!!row.modelData.modified && !page.analysis.busy && !page.analysis.cancelled && !backend.busy
                         onClicked:backend.recycleSpaceFile(row.modelData.path)
+                    }
+                    Text {
+                        objectName: "protectedSpaceData"
+                        visible: page.showingFiles && !page.showingChanges && !!row.modelData.protectedData
+                        text: appearance.localized("社交数据 · 只读", appearance.language)
+                        color: appearance.palette.warning
+                        font.pixelSize: Math.round(12 * appearance.fontScale)
                     }
                     GlassButton {
                         objectName: "compareSnapshotAction"

@@ -20,6 +20,7 @@ SNAPSHOT_ENTRIES = 10_000
 SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 SNAPSHOT_NAME = re.compile(r"(\d{8}T\d{12})-([fp])-[0-9a-f]{32}\.json")
 SNAPSHOT_CLOCK = "%Y%m%dT%H%M%S%f"
+SOCIAL_DATA_FOLDERS = frozenset(("xwechat_files", "wechat files", "tencent files"))
 
 
 def linked(info):
@@ -139,7 +140,9 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
     total = walk(root, 0)
 
     def rows(items):
-        return [dict(bytes=size, path=path, name=name, size=size_text(size), modified=modified)
+        return [dict(bytes=size, path=path, name=name, size=size_text(size), modified=modified,
+                     protectedData=bool(modified) and any(folder.casefold() in SOCIAL_DATA_FOLDERS for folder in
+                         (Path(resolved_scope or root) / Path(path).relative_to(root)).parent.parts))
                 for size, path, name, modified in sorted(items, reverse=True)]
 
     limited = bool(reason or snapshot_limited)

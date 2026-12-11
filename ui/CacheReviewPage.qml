@@ -33,14 +33,14 @@ ColumnLayout {
         GlassButton {
             objectName: "chooseCacheRoot"
             visible:backend.spaceSection!==2
-            text:appearance.localized("另选目录", appearance.language)
+            text:appearance.localized(backend.spaceSection === 1 ? "选择社交目录" : "另选目录", appearance.language)
             iconName:"folder"
             quiet:true
             enabled: !backend.busy && (backend.spaceSection !== 1 || backend.cacheRuleSelection.indexOf("social") >= 0)
             onClicked:backend.chooseCacheRoot()
             DarkTip {
                 visible: parent.hovered && backend.spaceSection === 1
-                text: appearance.localized("选择微信或 QQ 的迁移目录", appearance.language)
+                text: appearance.localized("选择微信或 QQ 的迁移数据根目录", appearance.language)
             }
         }
         GlassButton {
@@ -138,6 +138,26 @@ ColumnLayout {
             primary: true
             enabled: !backend.busy && (!page.rulesMode || backend.cacheRuleSelection.length > 0)
             onClicked: backend.scanCaches()
+        }
+    }
+    RowLayout {
+        visible: backend.spaceSection === 1 && !!backend.socialDirectory && backend.cacheRuleSelection.indexOf("social") >= 0
+        Layout.fillWidth: true
+        Text {
+            Layout.fillWidth: true
+            text: appearance.localized("手选位置", appearance.language) + "  " + backend.socialDirectory
+            color: appearance.palette.muted
+            font.pixelSize: Math.round(12 * appearance.fontScale)
+            elide: Text.ElideMiddle
+            textFormat: Text.PlainText
+        }
+        GlassButton {
+            objectName: "clearSocialDirectory"
+            text: appearance.localized("使用默认位置", appearance.language)
+            quiet: true
+            implicitHeight: 32
+            enabled: !backend.busy
+            onClicked: backend.clearSocialDirectory()
         }
     }
     Text {
@@ -261,17 +281,30 @@ ColumnLayout {
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                         }
-                        Text {
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: entry.modelData.app + " · " + entry.modelData.type
-                            color: appearance.palette.text
-                            font.pixelSize: Math.round(14 * appearance.fontScale)
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: entry.modelData.app + " · " + entry.modelData.type
+                                color: appearance.palette.text
+                                font.pixelSize: Math.round(14 * appearance.fontScale)
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                            }
+                            Text {
+                                objectName: "socialRiskLabel"
+                                visible: !!entry.modelData.risk
+                                text: appearance.localized(entry.modelData.risk === "personal" ? "个人数据 · 只读"
+                                    : entry.modelData.canClean ? "可重建缓存" : "缓存 · 受保护", appearance.language)
+                                color: entry.modelData.risk === "personal" ? appearance.palette.warning : appearance.palette.muted
+                                font.pixelSize: Math.round(11 * appearance.fontScale)
+                            }
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: entry.modelData.reason
+                            text: entry.modelData.source ? appearance.localized(entry.modelData.source, appearance.language)
+                                + " · " + entry.modelData.reason : entry.modelData.reason
                             color: entry.modelData.canClean ? appearance.palette.success : appearance.palette.muted
                             font.pixelSize: Math.round(12 * appearance.fontScale)
                             elide: Text.ElideRight
@@ -312,7 +345,8 @@ ColumnLayout {
                     visible: hover.hovered
                     text: page.organizerMode && entry.modelData.target
                         ? entry.modelData.path + "\n" + appearance.localized("目标 ", appearance.language) + entry.modelData.target
-                        : page.rulesMode ? entry.modelData.path + "\n" + entry.modelData.reason : entry.modelData.path
+                        : page.rulesMode ? entry.modelData.path + "\n" + (entry.modelData.source ? entry.modelData.source + " · " : "")
+                            + entry.modelData.reason : entry.modelData.path
                 }
             }
             Text {

@@ -526,14 +526,16 @@ namespace ClearSweep
                 }
             }return false;
         }
-        public static long Measure(string path, ScanControl scan=null)
+        public static long Measure(string path, ScanControl scan=null, ISet<string> separateDirectories=null)
         {
             long bytes=0;int count=0;var queue=new Stack<string>();queue.Push(path);
             while(queue.Count>0)foreach(string p in Directory.EnumerateFileSystemEntries(queue.Pop())) {
                 if(scan!=null)scan.Check();
                 if(++count>25000)throw new IOException("目录过大，需要人工审阅。");
                 var attrs=File.GetAttributes(p);if((attrs&FileAttributes.ReparsePoint)!=0)continue;
-                if((attrs&FileAttributes.Directory)!=0)queue.Push(p);else bytes+=new FileInfo(p).Length;
+                if((attrs&FileAttributes.Directory)!=0) {
+                    if(separateDirectories==null||!separateDirectories.Contains(p))queue.Push(p);
+                } else bytes+=new FileInfo(p).Length;
             }return bytes;
         }
         static bool Shared(string path, AppEntry app, IEnumerable<AppEntry> all)

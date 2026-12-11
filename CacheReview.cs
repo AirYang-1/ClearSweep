@@ -14,19 +14,23 @@ namespace ClearSweep
             public string App, Type, Path, BrowsePath, Reason, Size;
             public string Version="", Modified="", Stamp="", Target="";
             public string Group="", GroupTitle="", Rule="";
+            public string Source="", Risk="";
             public long Bytes;
             public bool CanClean, CanBrowse;
         }
 
         sealed class Location
         {
-            public string App, Path, Process, Note, Rule, Type;
+            public string App, Path, Process, Note, Rule, Type, Source, Risk;
+            public ISet<string> SeparateRows;
             public bool ReadOnly, File, Aged;
         }
 
         static readonly string[] CacheNames = { "Cache", "Code Cache", "GPUCache" };
         static readonly string[] ProtectedExtensions = {".exe",".dll",".sys",".ocx",".msi",".msp",".lnk",".bat",".cmd",".ps1"};
         static readonly Regex BrowserProfile = new Regex("^Profile [0-9]+$", RegexOptions.CultureInvariant);
+        static readonly string[] SocialRoots = {"xwechat_files","WeChat Files","Tencent Files"};
+        static readonly string[] SocialCaches = {"GPUCache","Code Cache"};
         static readonly string[] AppRules = {"browser","editors","ai","social"};
         static readonly string[] SystemRules = {"temp","shader","thumbnails","windows"};
         static readonly string[] AiClients = {"Cursor","Windsurf","Trae","Claude","Codex"};
@@ -57,28 +61,64 @@ namespace ClearSweep
             foreach (string path in paths) yield return new Location { App=app, Path=path, File=true, Aged=aged, Process=process, Rule=rule };
         }
 
-        static IEnumerable<Location> Social(string root)
+        static bool IsSocialRoot(string name)
         {
-            if (!Util.LocalPath(root) || !Directory.Exists(root) || !Cleanup.AllowedPath(root)) yield break;
-            string leaf=Path.GetFileName(root);
-            bool qq=leaf.Equals("Tencent Files",StringComparison.OrdinalIgnoreCase);
-            if (!qq && !leaf.Equals("xwechat_files",StringComparison.OrdinalIgnoreCase)
-                && !leaf.Equals("WeChat Files",StringComparison.OrdinalIgnoreCase)) yield break;
-            string app=qq?"QQ":"微信";
-            yield return new Location { App=app, Path=root, ReadOnly=true, Rule="social" };
-            string[] accounts;
+            return SocialRoots.Contains(name,StringComparer.OrdinalIgnoreCase);
+        }
+
+        static bool IsSocialDataFile(string path)
+        {
+            for(string parent=Path.GetDirectoryName(path);!String.IsNullOrEmpty(parent);parent=Path.GetDirectoryName(parent))
+                if(IsSocialRoot(Path.GetFileName(parent)))return true;
+            return false;
+        }
+
+        static bool TrySocialRoot(string input,out string path)
+        {
+            path="";
+            if(!Util.LocalPath(input))return false;
             try {
-                accounts=Directory.EnumerateDirectories(root).Take(96)
-                    .Where(path=>Regex.IsMatch(Path.GetFileName(path),qq?@"^\d{5,16}$":@"^wxid_[a-zA-Z0-9_]{3,64}$"))
-                    .ToArray();
+                var drive=new DriveInfo(Path.GetPathRoot(input));
+                if(drive.DriveType!=DriveType.Fixed && drive.DriveType!=DriveType.Removable)return false;
+                string normalized=ScanExclusions.NormalizePath(input);
+                if(!IsSocialRoot(Path.GetFileName(normalized)) || !Directory.Exists(normalized))return false;
+                path=normalized;
+                return true;
+            } catch(ArgumentException) {return false;}
+            catch(IOException) {return false;}
+            catch(UnauthorizedAccessException) {return false;}
+        }
+
+        static IEnumerable<Location> Social(string root,string source,bool measure)
+        {
+            bool qq=Path.GetFileName(root).Equals("Tencent Files",StringComparison.OrdinalIgnoreCase);
+            string app=qq?"QQ":"微信";
+            string[] accounts=null;
+            try {
+                if(Cleanup.AllowedPath(root))
+                    accounts=Directory.EnumerateDirectories(root).Take(96)
+                        .Where(path=>Regex.IsMatch(Path.GetFileName(path),qq?@"^[0-9]{5,16}$":@"^wxid_[a-zA-Z0-9_]{3,64}$"))
+                        .ToArray();
+            } catch(IOException) {}
+            catch(UnauthorizedAccessException) {}
+            if(measure) {
+                yield return new Location { App=app, Path=root, ReadOnly=true, Rule="social", Source=source, Risk="personal",
+                    Type="根目录其他内容", Note=accounts==null?"无法核对账户目录，仅供查看":"账户目录另列，此项统计其余文件",
+                    SeparateRows=accounts==null?null:new HashSet<string>(accounts,StringComparer.OrdinalIgnoreCase) };
             }
-            catch(IOException) {yield break;}
-            catch(UnauthorizedAccessException) {yield break;}
+            if(accounts==null)yield break;
             foreach(var account in accounts) {
                 string cache=qq?Path.Combine(account,"nt_qq","nt_data"):Path.Combine(account,"cache");
-                foreach(var name in new[]{"GPUCache","Code Cache"})
-                    yield return new Location { App=app+" · "+Path.GetFileName(account), Path=Path.Combine(cache,name),
-                        Process=qq?"QQ;QQNT":"WeChat;Weixin", Rule="social" };
+                string label=app+" · "+Path.GetFileName(account);
+                var caches=SocialCaches.Select(name=>Path.Combine(cache,name)).ToArray();
+                if(measure)
+                    yield return new Location { App=label, Path=account, ReadOnly=true, Rule="social", Source=source, Risk="personal",
+                        Type="账户数据", Note="聊天记录、附件及其他账户文件，仅供查看。渲染缓存另列",
+                        SeparateRows=new HashSet<string>(caches,StringComparer.OrdinalIgnoreCase) };
+                if(!Cleanup.AllowedPath(cache))continue;
+                foreach(var path in caches)
+                    yield return new Location { App=label, Path=path, Process=qq?"QQ;QQNT":"WeChat;Weixin",
+                        Rule="social", Source=source, Risk="cache" };
             }
         }
 
@@ -165,7 +205,7 @@ namespace ClearSweep
             }
         }
 
-        static IEnumerable<Location> Catalog(string section,string custom,HashSet<string> rules)
+        static IEnumerable<Location> Catalog(string section,string custom,HashSet<string> rules,bool measure=false)
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -226,12 +266,16 @@ namespace ClearSweep
                             yield return new Location { App=app, Path=Path.Combine(roaming,app,name), Process=app, Rule="social" };
             }
             if (!rules.Contains("social")) yield break;
-            if (Util.LocalPath(docs)) {
-                foreach(var name in new[]{"xwechat_files","WeChat Files","Tencent Files"})
-                    foreach(var location in Social(Path.Combine(docs,name))) yield return location;
+            string chosen;
+            if(TrySocialRoot(custom,out chosen)) {
+                foreach(var location in Social(chosen,"手选位置",measure))yield return location;
             }
-            if(Util.LocalPath(custom))
-                foreach(var location in Social(custom)) yield return location;
+            if (!Util.LocalPath(docs))yield break;
+            foreach(var name in SocialRoots) {
+                string root;
+                if(!TrySocialRoot(Path.Combine(docs,name),out root) || Util.Under(root,chosen) || Util.Under(chosen,root))continue;
+                foreach(var location in Social(root,"默认位置",measure))yield return location;
+            }
         }
 
         static bool Running(string process)
@@ -248,10 +292,11 @@ namespace ClearSweep
         static Entry Inspect(Location location, bool measure, ScanControl scan=null, ScanExclusions exclusions=null)
         {
             var entry = new Entry { App=location.App, Path=location.Path, Size="—", Rule=location.Rule??"",
+                Source=location.Source??"", Risk=location.Risk??"",
                 Type=location.Type??(location.ReadOnly && location.Note==null ? "聊天数据目录" : Path.GetFileName(location.Path)) };
             try {
                 if (!Cleanup.AllowedPath(entry.Path)) {
-                    entry.Reason=location.Note??"受保护路径，或路径经过链接";
+                    entry.Reason=String.IsNullOrEmpty(location.Risk)?location.Note??"受保护路径，或路径经过链接":"路径受保护或经过链接，未扫描";
                     return entry;
                 }
                 entry.CanBrowse=true;
@@ -261,8 +306,8 @@ namespace ClearSweep
                     return entry;
                 }
                 if (location.ReadOnly) {
-                    if (measure && location.Note!=null) {
-                        entry.Bytes=Cleanup.Measure(entry.Path,scan);
+                    if (measure && location.Note!=null && (location.Risk!="personal" || location.SeparateRows!=null)) {
+                        entry.Bytes=Cleanup.Measure(entry.Path,scan,location.SeparateRows);
                         entry.Size=Util.Size(entry.Bytes);
                     }
                     entry.Reason=location.Note??"含聊天记录和附件，存储迁移或备份请在原应用中处理";
@@ -304,7 +349,7 @@ namespace ClearSweep
             var rows=new List<Entry>();
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var selectedRules=ResolveRules(section,rules);
-            var locations=Catalog(section,custom,selectedRules);
+            var locations=Catalog(section,custom,selectedRules,true);
             if(section!="system" && section!="models" && selectedRules.Contains("ai")) {
                 string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -369,6 +414,8 @@ namespace ClearSweep
             var drive=new DriveInfo(Path.GetPathRoot(path));
             if(drive.DriveType!=DriveType.Fixed || !drive.IsReady || !Cleanup.AllowedPath(path))
                 throw new IOException("保护范围内的文件不能回收。");
+            if(IsSocialDataFile(ScanExclusions.NormalizePath(path)))
+                throw new IOException("微信或 QQ 数据目录只可查看占用。已核验的渲染缓存可在应用缓存中审阅。");
             if(IsProtectedFileExtension(path)
                 || new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
                     Environment.SpecialFolder.CommonApplicationData,Environment.SpecialFolder.ApplicationData,
