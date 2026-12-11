@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
 using Microsoft.Win32;
 using ClearSweep;
 
@@ -15,8 +18,13 @@ internal static class InventoryVerification
         if(!condition)throw new Exception(label);
         Console.WriteLine("PASS: "+label);
     }
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--scan-rules") {
+            VerifyExclusions();
+            VerifyRuleTransfer();
+            return;
+        }
         var user=RegistryHive.CurrentUser;var machine=RegistryHive.LocalMachine;
         var x64=RegistryView.Registry64;var x86=RegistryView.Registry32;
         var merged=Inventory.ConsolidateSharedViews(new[]{Record(user,x64),Record(user,x86)});
@@ -86,6 +94,7 @@ internal static class InventoryVerification
         Check(!dated.DateEstimated&&dated.DateSource=="安装器登记 InstallDate","reported date clears previous reference marker");
         VerifyShortcutBackup();
         VerifyExclusions();
+        VerifyRuleTransfer();
     }
 
     static void VerifyShortcutBackup()
@@ -161,6 +170,72 @@ internal static class InventoryVerification
             ScanExclusions.TestFile=null;
             File.Delete(protectedFile);
             Directory.Delete(parent);
+            Directory.Delete(folder);
+        }
+    }
+
+    static void VerifyRuleTransfer()
+    {
+        string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ClearSweep.RuleTransfer." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string source = Path.Combine(folder, "source.json");
+        string destination = Path.Combine(folder, "destination.json");
+        string exported = Path.Combine(folder, "transfer.json");
+        string invalid = Path.Combine(folder, "invalid.json");
+        string pathRule = Path.Combine(folder, "保留目录");
+        const string sharedKey = @"HKLM\Software\TransferFixture";
+        var json = new JavaScriptSerializer();
+        Func<object,Dictionary<string,object>> result = value => json.Deserialize<Dictionary<string,object>>(json.Serialize(value));
+        try {
+            ScanExclusions.TestFile = source;
+            ScanExclusions.Change("path", pathRule, true);
+            ScanExclusions.Change("registry", sharedKey, true);
+            Check((int)result(ScanExclusions.Export(exported))["count"] == 2, "export includes both kinds of rule");
+            string profile = File.ReadAllText(exported);
+            Check(profile.Contains("ClearSweep.Configuration") && profile.Contains("保留目录"), "export writes a versioned Unicode profile");
+
+            ScanExclusions.TestFile = destination;
+            ScanExclusions.Change("registry", @"HKLM\SOFTWARE\WOW6432Node\TransferFixture [Registry32]", true);
+            const string existingKey = @"HKCU\Software\KeepLocally";
+            ScanExclusions.Change("registry", existingKey, true);
+            string before = File.ReadAllText(destination);
+            var preview = result(ScanExclusions.Import(exported, false));
+            string revision = (string)preview["revision"];
+            Check((int)preview["skipped"] == 1 && File.ReadAllText(destination) == before,
+                  "preview skips the registered alias without changing local rules");
+
+            ScanExclusions.Change("registry", @"HKCU\Software\ConcurrentRule", true);
+            try { ScanExclusions.Import(exported, true, revision); throw new Exception("Accepted a stale preview"); }
+            catch (IOException error) { Check(error.Message.Contains("已变化"), "apply rejects a changed local rule set"); }
+            revision = (string)result(ScanExclusions.Import(exported, false))["revision"];
+            File.WriteAllText(exported, profile.Replace("保留目录", "另一个目录"));
+            try { ScanExclusions.Import(exported, true, revision); throw new Exception("Accepted a changed profile"); }
+            catch (IOException error) { Check(error.Message.Contains("已变化"), "apply rejects a profile changed after preview"); }
+            File.WriteAllText(exported, profile);
+            var applied = result(ScanExclusions.Import(exported, true, revision));
+            var rules = ScanExclusions.Load();
+            Check((int)applied["added"] == 1 && rules.BlocksPath(pathRule) && rules.BlocksKey(existingKey),
+                  "apply merges rules and leaves existing protections in place");
+            Check((int)result(ScanExclusions.Import(exported, false))["skipped"] == 2,
+                  "repeated imports do not create duplicate rules");
+
+            before = File.ReadAllText(destination);
+            File.WriteAllText(invalid, profile.Replace("\"version\":1", "\"version\":2"));
+            try { ScanExclusions.Import(invalid, false); throw new Exception("Accepted an unsupported format"); }
+            catch (IOException error) { Check(error.Message.Contains("版本"), "unsupported transfer versions fail before writing"); }
+            File.WriteAllText(invalid, profile.Replace("HKEY_LOCAL_MACHINE", "HKEY_CLASSES_ROOT"));
+            try { ScanExclusions.Import(invalid, false); throw new Exception("Accepted an unsupported hive"); }
+            catch (ArgumentException) { Check(File.ReadAllText(destination) == before, "invalid path or key rules leave local settings intact"); }
+            File.WriteAllText(invalid, json.Serialize(new {format="ClearSweep.Configuration",version=1,
+                scanExclusions=new {paths=new string[0],keys=Enumerable.Range(1,256).Select(i=>@"HKCU\Software\TransferLimit\"+i).ToArray()}}));
+            try { ScanExclusions.Import(invalid, false); throw new Exception("Accepted too many rules"); }
+            catch (IOException error) { Check(error.Message.Contains("256") && File.ReadAllText(destination) == before,
+                                             "the combined rule limit is enforced during preview"); }
+            try { ScanExclusions.Export(destination); throw new Exception("Overwrote live scan rules"); }
+            catch (IOException) { Check(File.ReadAllText(destination) == before, "export cannot replace the active rule database"); }
+        } finally {
+            ScanExclusions.TestFile = null;
+            foreach (string file in new[]{source,destination,exported,invalid}) File.Delete(file);
             Directory.Delete(folder);
         }
     }

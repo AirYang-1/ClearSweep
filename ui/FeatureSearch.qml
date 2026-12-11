@@ -36,7 +36,7 @@ GlassDialog {
         {title:"Windows 工具", area:"系统工具", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},
         {title:"常规设置", area:"设置", terms:"语言 列表密度 快捷键", settings:"general"},
         {title:"外观", area:"设置", terms:"主题 光效 透明度 动效 字体 壁纸", settings:"appearance"},
-        {title:"扫描规则", area:"设置", terms:"排除项 路径保护 忽略 登记", settings:"scan"},
+        {title:"扫描规则", area:"设置", terms:"排除项 路径保护 忽略 登记 导入规则 导出规则 配置", settings:"scan"},
         {title:"数据与备份", area:"设置", terms:"备份目录 用户数据", settings:"data"},
         {title:"更新与关于", area:"设置", terms:"检查更新 下载版本 EXE 校验 启动诊断", settings:"about"}
     ]

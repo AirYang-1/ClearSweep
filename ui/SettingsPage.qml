@@ -312,8 +312,19 @@ Item {
                 SettingsBlock {
                     SettingRow {
                         title: "配置导入导出"
-                        detail: appearance.localized("通用设置和扫描规则", appearance.language)
-                        Caption { text: appearance.localized("二期规划", appearance.language) }
+                        detail: appearance.localized(backend.exclusionTransferStatus || "迁移路径和注册表排除项，预览后合并。", appearance.language)
+                        GlassButton {
+                            objectName: "settingsRulesImport"
+                            text: appearance.localized("导入规则…", appearance.language)
+                            iconName: "file"; implicitHeight: 34; enabled: !backend.busy
+                            onClicked: backend.chooseExclusionImport()
+                        }
+                        GlassButton {
+                            objectName: "settingsRulesExport"
+                            text: appearance.localized("导出规则…", appearance.language)
+                            iconName: "download"; implicitHeight: 34; enabled: !backend.busy
+                            onClicked: backend.chooseExclusionExport()
+                        }
                     }
                 }
             }

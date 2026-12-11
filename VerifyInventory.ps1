@@ -1,3 +1,4 @@
+[CmdletBinding()]param([switch]$ScanRulesOnly)
 $ErrorActionPreference='Stop'
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf=Join-Path $framework 'WPF'
@@ -6,5 +7,6 @@ $refs+=@('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll') |
 $target=Join-Path $PSScriptRoot 'fixtures\InventoryVerification.exe'
 & (Join-Path $framework 'csc.exe') /nologo /target:exe /platform:x64 /codepage:65001 "/out:$target" @refs (Join-Path $PSScriptRoot 'Services.cs') (Join-Path $PSScriptRoot 'ShellRecycle.cs') (Join-Path $PSScriptRoot 'ScanExclusions.cs') (Join-Path $PSScriptRoot 'fixtures\InventoryVerification.cs')
 if($LASTEXITCODE -ne 0){throw 'Inventory fixture compilation failed'}
-& $target
+if($ScanRulesOnly){& $target '--scan-rules'}
+else{& $target}
 if($LASTEXITCODE -ne 0){throw 'Inventory fixture verification failed'}

@@ -199,6 +199,10 @@ namespace ClearSweep
                     string operation=S(input,"operation");
                     if(operation!="add"&&operation!="remove")throw new ArgumentException("排除规则操作无效。");
                     data=ScanExclusions.Change(S(input,"kind"),S(input,"value"),operation=="add");
+                } else if(action=="export-exclusions") {
+                    data=ScanExclusions.Export(S(input,"filename"));
+                } else if(action=="preview-exclusions" || action=="import-exclusions") {
+                    data=ScanExclusions.Import(S(input,"filename"),action=="import-exclusions",S(input,"revision"));
                 } else if(action=="rescue") {
                     var path = Rescue.Inspect(S(input,"path"));
                     var apps = Inventory.Scan(warnings,true,false);

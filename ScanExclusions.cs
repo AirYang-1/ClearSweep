@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -13,6 +14,7 @@ namespace ClearSweep
     internal sealed class ScanExclusions
     {
         const int MaximumRules = 256;
+        const string TransferFormat = "ClearSweep.Configuration";
         static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 262144 };
         internal static string TestFile;
@@ -190,13 +192,7 @@ namespace ClearSweep
         {
             if (kind!="path" && kind!="registry") throw new ArgumentException("排除规则类型无效。");
             string rule = kind=="path" ? NormalizePath(value) : NormalizeKey(value);
-            if (add && kind=="path") {
-                for (string current = rule; current != null; current = Path.GetDirectoryName(current)) {
-                    var attributes=Util.AttributesOrMissing(current);
-                    if (attributes.HasValue && (attributes.Value & FileAttributes.ReparsePoint)!=0)
-                        throw new IOException("请为链接选择实际文件或目录。");
-                }
-            }
+            if (add && kind=="path") RequireUnlinkedPath(rule, "请为链接选择实际文件或目录：");
             return Locked(() => {
                 var active = Load();
                 var target = kind=="path" ? active.paths : active.keys;
@@ -208,6 +204,98 @@ namespace ClearSweep
             });
         }
 
+        static void RequireUnlinkedPath(string path, string message)
+        {
+            for (string current = path; current != null; current = Path.GetDirectoryName(current)) {
+                var attributes = Util.AttributesOrMissing(current);
+                if (attributes.HasValue && (attributes.Value & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException(message + current);
+            }
+        }
+
+        static string TransferPath(string filename)
+        {
+            string path = NormalizePath(filename);
+            if (!String.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("请选择 JSON 配置文件。");
+            return path;
+        }
+
+        public static object Export(string filename)
+        {
+            string destination = TransferPath(filename);
+            if (Names.Equals(destination, NormalizePath(StoragePath)) ||
+                Util.Under(destination, NormalizePath(Util.DataRoot)))
+                throw new IOException("请选择 ClearSweep 用户数据目录之外的位置来保存配置。");
+            RequireUnlinkedPath(destination, "请选择未经过链接的配置保存位置：");
+            var active = Load();
+            var scope = new {paths=active.paths.OrderBy(x=>x,Names).ToArray(),
+                             keys=active.keys.OrderBy(x=>x,Names).ToArray()};
+            WriteDocument(destination, new {format=TransferFormat, version=1, scanExclusions=scope});
+            return new {count=scope.paths.Length + scope.keys.Length};
+        }
+
+        static object Field(Dictionary<string,object> document, string name)
+        {
+            object value;
+            return document.TryGetValue(name, out value) ? value : null;
+        }
+
+        static ScanExclusions ReadTransfer(string filename, out int count)
+        {
+            using (var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var reader = new StreamReader(stream, new UTF8Encoding(false, true))) {
+                if (stream.Length > Json.MaxJsonLength) throw new IOException("配置文件过大。");
+                Dictionary<string,object> document;
+                try { document = Json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string,object>; }
+                catch (ArgumentException error) { throw new IOException("配置文件的 JSON 格式无效。", error); }
+                catch (InvalidOperationException error) { throw new IOException("配置文件的 JSON 格式无效。", error); }
+                if (document == null || document.Count != 3 || !Equals(Field(document,"format"), TransferFormat) ||
+                    !Equals(Field(document,"version"), 1))
+                    throw new IOException("配置文件类型或版本不受支持。请选择 ClearSweep 导出的扫描规则配置。");
+                var scope = Field(document,"scanExclusions") as Dictionary<string,object>;
+                var pathRules = scope == null ? null : Field(scope,"paths") as object[];
+                var keyRules = scope == null ? null : Field(scope,"keys") as object[];
+                if (scope == null || scope.Count != 2 || pathRules == null || keyRules == null ||
+                    pathRules.Any(rule=>!(rule is string)) || keyRules.Any(rule=>!(rule is string)))
+                    throw new IOException("配置须包含路径和注册表排除项列表，每条使用完整路径。");
+                count = pathRules.Length + keyRules.Length;
+                if (count > MaximumRules) throw new IOException("配置最多包含 " + MaximumRules + " 条排除规则。");
+                return new ScanExclusions(pathRules.Cast<string>(), keyRules.Cast<string>());
+            }
+        }
+
+        public static object Import(string filename, bool apply, string expectedRevision = null)
+        {
+            string source = TransferPath(filename);
+            return Locked<object>(() => {
+                var active = Load();
+                int count;
+                var incoming = ReadTransfer(source, out count);
+                var newPaths = incoming.paths.Except(active.paths,Names).OrderBy(x=>x,Names).ToArray();
+                var newKeys = incoming.keys.Except(active.keys,Names).OrderBy(x=>x,Names).ToArray();
+                int added = newPaths.Length + newKeys.Length;
+                if (active.paths.Count + active.keys.Count + added > MaximumRules)
+                    throw new IOException("合并后最多保存 " + MaximumRules + " 条排除规则。");
+                foreach (string path in newPaths)
+                    RequireUnlinkedPath(path, "请为链接选择实际文件或目录：");
+                string revision;
+                using (var hash = SHA256.Create()) {
+                    string snapshot = Json.Serialize(active.Pack()) + "\n" + Json.Serialize(incoming.Pack()) + "\n" + count;
+                    revision = Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(snapshot)));
+                }
+                if (!apply) return new {revision, paths=newPaths, keys=newKeys, skipped=count-added};
+                if (!String.Equals(expectedRevision, revision, StringComparison.Ordinal))
+                    throw new IOException("配置或本机排除规则已变化，请重新导入并核对预览。");
+                if (added > 0) {
+                    active.paths.UnionWith(newPaths);
+                    active.keys.UnionWith(newKeys);
+                    active.Save();
+                }
+                return new {rules=active.Pack(), added};
+            });
+        }
+
         void Save()
         {
             string file = StoragePath;
@@ -215,9 +303,16 @@ namespace ClearSweep
             Directory.CreateDirectory(folder);
             if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("排除规则目录经过重解析点。");
+            WriteDocument(file, Pack());
+        }
+
+        static void WriteDocument(string file, object document)
+        {
+            byte[] content = Encoding.UTF8.GetBytes(Json.Serialize(document));
+            if (content.Length > Json.MaxJsonLength) throw new IOException("排除规则文件过大。");
             string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
-                File.WriteAllText(temporary, Json.Serialize(Pack()), new UTF8Encoding(false));
+                File.WriteAllBytes(temporary, content);
                 if (File.Exists(file)) File.Replace(temporary, file, null);
                 else File.Move(temporary, file);
             } finally { if (File.Exists(temporary)) File.Delete(temporary); }

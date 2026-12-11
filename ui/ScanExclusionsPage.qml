@@ -101,9 +101,31 @@ ColumnLayout {
             color: appearance.palette.muted
         }
         GlassButton {
+            objectName: "scanRulesImport"
+            text: appearance.localized("导入规则…", appearance.language)
+            quiet: true; iconName: "file"; implicitHeight: 32; enabled: !backend.busy
+            onClicked: backend.chooseExclusionImport()
+        }
+        GlassButton {
+            objectName: "scanRulesExport"
+            text: appearance.localized("导出规则…", appearance.language)
+            quiet: true; iconName: "download"; implicitHeight: 32; enabled: !backend.busy
+            onClicked: backend.chooseExclusionExport()
+        }
+        GlassButton {
             text: "刷新"; quiet: true; iconName: "refresh"; implicitHeight: 32; enabled: !backend.busy
             onClicked: backend.reloadExclusions()
         }
+    }
+    Text {
+        objectName: "scanRulesTransferStatus"
+        Layout.fillWidth: true
+        visible: text !== ""
+        text: appearance.localized(backend.exclusionTransferStatus, appearance.language)
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: appearance.palette.muted
+        font.pixelSize: Math.round(12 * appearance.fontScale)
     }
     GlassPanel {
         Layout.fillWidth: true
