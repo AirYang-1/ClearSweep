@@ -2,13 +2,13 @@
 $ErrorActionPreference='Stop'
 $f=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $w=Join-Path $f 'WPF'
-$refs=@('System.dll','System.Core.dll','System.Xaml.dll','System.Xml.dll','System.Xml.Linq.dll','System.Web.Extensions.dll','System.Drawing.dll','Microsoft.VisualBasic.dll')|ForEach-Object{'/reference:'+(Join-Path $f $_)}
+$refs=@('System.dll','System.Core.dll','System.Xaml.dll','System.Xml.dll','System.Xml.Linq.dll','System.Web.Extensions.dll','System.Drawing.dll','System.IO.Compression.dll','Microsoft.VisualBasic.dll')|ForEach-Object{'/reference:'+(Join-Path $f $_)}
 $refs+=@('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll')|ForEach-Object{'/reference:'+(Join-Path $w $_)}
 $engine=Join-Path $PSScriptRoot 'ClearSweep.Engine.exe'
 $shellReview=Join-Path $PSScriptRoot 'ShellReview.cs'
 $scanExclusions=Join-Path $PSScriptRoot 'ScanExclusions.cs'
 $msiDiagnostics=Join-Path $PSScriptRoot 'MsiDiagnostics.cs'
-$extraSources=@('WindowsFileLocks.cs','UninstallRetry.cs','DesktopCleanup.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+$extraSources=@('WindowsFileLocks.cs','UninstallRetry.cs','DesktopCleanup.cs','InstallerReview.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
 & (Join-Path $f 'csc.exe') /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 "/out:$engine" @refs (Join-Path $PSScriptRoot 'Services.cs') (Join-Path $PSScriptRoot 'ShellRecycle.cs') (Join-Path $PSScriptRoot 'FileBackups.cs') (Join-Path $PSScriptRoot 'CacheReview.cs') (Join-Path $PSScriptRoot 'Maintenance.cs') (Join-Path $PSScriptRoot 'KeywordSearch.cs') $shellReview $scanExclusions $msiDiagnostics @extraSources (Join-Path $PSScriptRoot 'Rescue.cs') (Join-Path $PSScriptRoot 'Bridge.cs') (Join-Path $PSScriptRoot 'UninstallWatch.cs')
 if($LASTEXITCODE -ne 0){throw 'Engine build failed'}
 if($EngineOnly){return}

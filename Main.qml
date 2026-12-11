@@ -757,17 +757,18 @@ ApplicationWindow {
                             objectName:"spaceTabs"
                             Layout.fillWidth:true
                             GlassButton {text:appearance.localized("磁盘占用", appearance.language);iconName:"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
-                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
                             GlassButton {text:appearance.localized("AI 模型", appearance.language);iconName:"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
                             GlassButton {visible:backend.spaceSection===0;text:"Windows 存储设置";iconName:"external";quiet:true;enabled:!backend.busy;onClicked:backend.openSystemTool(1)}
                         }
                         GlassTabBar {
                             objectName:"cacheTabs"
-                            visible:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4
+                            visible:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5
                             Layout.fillWidth:true;spacing:6
                             GlassButton {text:"应用缓存";iconName:"apps";selected:backend.spaceSection===1;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
                             GlassButton {text:"临时文件";iconName:"file";selected:backend.spaceSection===2;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(2)}
+                            GlassButton {objectName:"installerReviewTab";text:appearance.localized("遗留安装包", appearance.language);iconName:"file";selected:backend.spaceSection===5;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(5)}
                             GlassButton {objectName:"desktopCleanupTab";text:appearance.localized("回收站与剪贴板", appearance.language);iconName:"folder";selected:backend.spaceSection===4;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(4)}
                             Item {Layout.fillWidth:true}
                         }

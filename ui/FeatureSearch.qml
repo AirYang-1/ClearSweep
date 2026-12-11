@@ -29,6 +29,7 @@ GlassDialog {
         {title:"磁盘占用", area:"空间管理", terms:"分析 目录大小 空间 快照历史 体积增长 保存快照", page:4, section:0},
         {title:"应用缓存", area:"空间管理", terms:"缓存 清理 浏览器 社交", page:4, section:1},
         {title:"临时文件", area:"空间管理", terms:"清理 垃圾 安装包", page:4, section:2},
+        {title:"遗留安装包", area:"空间管理", terms:"下载 文件 安装程序 MSI EXE MSIX APPX", page:4, section:5},
         {title:"回收站与剪贴板", area:"空间管理", terms:"回收站占用 逐盘 清空 剪贴板 清除 释放", page:4, section:4},
         {title:"AI 模型", area:"空间管理", terms:"模型容量 本地模型", page:4, section:3},
         {title:"启动项", area:"启动管理", terms:"开机 自启动 Run Startup", page:2},

@@ -1,11 +1,14 @@
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import tempfile
 from threading import Event
+import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
+from zipfile import ZipFile
 
 from PySide6.QtNetwork import QNetworkReply
 
@@ -146,6 +149,46 @@ class MaintenanceTests(unittest.TestCase):
             client.getresponse.side_effect=TimeoutError()
             with self.assertRaisesRegex(RuntimeError,"模型超时"):
                 ask_local_model("fixture:1","what is this","cache")
+
+
+class InstallerReviewTests(unittest.TestCase):
+    def test_scope_and_age_filter_and_changed_file_guard(self):
+        def package(path, age, version="1.2.3.4"):
+            with ZipFile(path, "w") as archive:
+                archive.writestr("AppxManifest.xml", '<Package><Identity Name="ClearSweep.Fixture" Version="'
+                                 + version + '"/></Package>')
+            stamp = time.time() - age * 86400
+            os.utime(path, (stamp, stamp))
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            old = root / "旧安装包.msix"
+            package(old, 46)
+            package(root / "recent.msix", 2)
+            nested = root / "nested"
+            nested.mkdir()
+            package(nested / "inner.msix", 46)
+            package(root / "unrelated.zip", 46)
+            package(root / "unknown.appx", 46, "invalid")
+            result = invoke("cache-scan", section="installers", custom=str(root),
+                            scan_stop=Event(), scan_progress=lambda *_: None)
+            self.assertEqual(len(result["items"]), 1)
+            row = result["items"][0]
+            self.assertEqual((row["path"], row["version"], row["type"]), (str(old), "1.2.3.4", "MSIX"))
+            self.assertFalse(row["selected"])
+            self.assertTrue(row["modified"] and row["stamp"])
+            if row["canClean"]:
+                target = {key: row[key] for key in ("path", "bytes", "stamp")}
+                package(old, 36, "2.0.0.0")
+                with self.assertRaisesRegex(RuntimeError, "已变化"):
+                    invoke("installer-recycle", custom=str(root), items=[target])
+                self.assertTrue(old.is_file())
+            with self.assertRaisesRegex(RuntimeError, "按本次审阅"):
+                invoke("cache-recycle", section="installers", custom=str(root), paths=[str(old)])
+
+    def test_windows_directory_is_outside_installer_review(self):
+        with self.assertRaisesRegex(RuntimeError, "请选择本机固定磁盘"):
+            invoke("cache-scan", section="installers", custom=os.environ["WINDIR"])
 
 
 class SpaceTests(unittest.TestCase):

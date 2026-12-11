@@ -23,7 +23,7 @@ PUBLIC_FILES = (
     "qt_app.py", "operations.py", "uninstall_queue.py", "batch_residual.py", "store_apps.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
     "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ShellRecycle.cs", "DesktopCleanup.cs", "FileBackups.cs", "Rescue.cs", "MsiDiagnostics.cs",
     "WindowsFileLocks.cs", "UninstallRetry.cs", "lock_review.py",
-    "UninstallWatch.cs", "CacheReview.cs", "Maintenance.cs", "KeywordSearch.cs", "ShellReview.cs", "ScanExclusions.cs",
+    "UninstallWatch.cs", "CacheReview.cs", "InstallerReview.cs", "Maintenance.cs", "KeywordSearch.cs", "ShellReview.cs", "ScanExclusions.cs",
     "Main.qml", "ClearSweepQt.spec", "make_icon.py", "make_splash.py", "make_version.py",
     "make_resources.py", "startup_feedback.py", "startup_splash.py", "startup_activity.tcl",
     "startup_theme.tcl", "test_qt.py", "test_appearance.py", "test_compatibility.py",

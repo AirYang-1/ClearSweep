@@ -225,11 +225,20 @@ namespace ClearSweep
                     var items = (System.Collections.ArrayList)input["items"];
                     data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
                 } else if(action=="cache-scan") {
-                    if(scan!=null)scan.Begin("核验缓存位置和目录内容");
-                    var cache=CacheReview.Scan(S(input,"section"),S(input,"custom"),scan);
+                    string section=S(input,"section"), note="";
+                    bool installers=section=="installers";
+                    if(scan!=null&&!installers)scan.Begin("核验缓存位置和目录内容");
+                    var cache=installers?InstallerReview.Scan(S(input,"custom"),scan,out note):CacheReview.Scan(section,S(input,"custom"),scan);
                     bool cancelled=scan!=null&&scan.Finish();
+                    bool accountVerified=!installers||!String.IsNullOrEmpty(InteractiveDesktopAccount());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
-                        reason=item.Reason,size=item.Size,bytes=item.Bytes,canClean=!cancelled&&item.CanClean,canBrowse=item.CanBrowse,selected=false}).ToArray()};
+                        reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
+                        size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
+                        version=item.Version,modified=item.Modified,stamp=item.Stamp,selected=false}).ToArray(),note};
+                } else if(action=="installer-recycle") {
+                    var targets=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
+                        .Select(item=>new InstallerReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))}).ToArray();
+                    data=InstallerReview.Recycle(S(input,"custom"),targets,InteractiveDesktopAccount());
                 } else if(action=="cache-recycle") {
                     data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
                 } else if(action=="space-recycle") {

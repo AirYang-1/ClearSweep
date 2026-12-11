@@ -12,6 +12,7 @@ namespace ClearSweep
         internal sealed class Entry
         {
             public string App, Type, Path, BrowsePath, Reason, Size;
+            public string Version="", Modified="", Stamp="";
             public long Bytes;
             public bool CanClean, CanBrowse;
         }
@@ -212,6 +213,7 @@ namespace ClearSweep
 
         public static string Recycle(IEnumerable<string> requested, string section,string custom)
         {
+            if (section=="installers") throw new IOException("安装包必须按本次审阅的文件状态复核。");
             var paths=requested.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var exclusions = ScanExclusions.Load();
             foreach (string path in paths) exclusions.RequirePath(path);
