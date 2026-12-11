@@ -20,7 +20,7 @@ namespace ClearSweep
 
         sealed class Location
         {
-            public string App, Path, Process, Note, Rule;
+            public string App, Path, Process, Note, Rule, Type;
             public bool ReadOnly, File, Aged;
         }
 
@@ -29,6 +29,7 @@ namespace ClearSweep
         static readonly Regex BrowserProfile = new Regex("^Profile [0-9]+$", RegexOptions.CultureInvariant);
         static readonly string[] AppRules = {"browser","editors","ai","social"};
         static readonly string[] SystemRules = {"temp","shader","thumbnails","windows"};
+        static readonly string[] AiClients = {"Cursor","Windsurf","Trae","Claude","Codex"};
 
         static IEnumerable<Location> Browser(string root, string app, string process)
         {
@@ -90,6 +91,80 @@ namespace ClearSweep
             return chosen;
         }
 
+        static Location DiagnosticLog(string app, string path)
+        {
+            return new Location { App=app, Path=path, ReadOnly=true, Rule="ai", Type="诊断日志",
+                Note="可能包含账户、会话或项目路径，仅统计目录占用" };
+        }
+
+        static Version ComparableVersion(string text)
+        {
+            Version version;
+            return Version.TryParse(text,out version)
+                ?new Version(version.Major,version.Minor,Math.Max(0,version.Build),Math.Max(0,version.Revision)):null;
+        }
+
+        static Version VerifyRuntime(string directory, string product)
+        {
+            try {
+                string name=Path.GetFileName(directory);
+                if(!name.StartsWith("app-",StringComparison.OrdinalIgnoreCase))return null;
+                var version=ComparableVersion(name.Substring(4));
+                string exe=Path.Combine(directory,product+".exe");
+                if(version==null || !Cleanup.AllowedPath(directory) || !System.IO.File.Exists(exe)
+                    || !FolderReview.Ordinary(System.IO.File.GetAttributes(exe)))return null;
+                var metadata=FileVersionInfo.GetVersionInfo(exe);
+                return String.Equals(metadata.ProductName,product,StringComparison.OrdinalIgnoreCase)
+                    && ComparableVersion(metadata.ProductVersion)==version ? version : null;
+            } catch(IOException) {return null;}
+            catch(UnauthorizedAccessException) {return null;}
+            catch(System.ComponentModel.Win32Exception) {return null;}
+        }
+
+        static IEnumerable<Location> OlderRuntimes(ScanControl scan)
+        {
+            var warnings=new List<string>();
+            if(scan!=null)scan.Begin("核对 AI 工具登记与应用版本");
+            var apps=Inventory.Scan(warnings,true,false,scan);
+            if(warnings.Count>0 || (scan!=null&&scan.Cancelled))yield break;
+            foreach(var app in apps) {
+                if(scan!=null&&scan.Cancelled)yield break;
+                string product=AiClients.FirstOrDefault(name=>String.Equals(name,app.Name,StringComparison.OrdinalIgnoreCase));
+                var registered=ComparableVersion(app.Version);
+                if(product==null || registered==null || !Util.LocalPath(app.Location))continue;
+                string root;
+                try {
+                    if(new DriveInfo(Path.GetPathRoot(app.Location)).DriveType!=DriveType.Fixed)continue;
+                    root=Rescue.RequireDirectory(app.Location);
+                    if(!Cleanup.AllowedPath(root))continue;
+                } catch(IOException) {continue;}
+                catch(ArgumentException) {continue;}
+                catch(UnauthorizedAccessException) {continue;}
+                if(Path.GetFileName(root).StartsWith("app-",StringComparison.OrdinalIgnoreCase)) {
+                    if(VerifyRuntime(root,product)!=registered)continue;
+                    root=Path.GetDirectoryName(root);
+                }
+                if(!Cleanup.AllowedPath(root))continue;
+                string[] versions;
+                try {versions=Directory.EnumerateDirectories(root,"app-*").Take(48).ToArray();}
+                catch(IOException) {continue;}
+                catch(UnauthorizedAccessException) {continue;}
+                var identified=new Dictionary<string,Version>(StringComparer.OrdinalIgnoreCase);
+                foreach(string directory in versions) {
+                    if(scan!=null&&!scan.Step())yield break;
+                    var version=VerifyRuntime(directory,product);
+                    if(version!=null)identified[directory]=version;
+                }
+                if(!identified.Values.Contains(registered))continue;
+                foreach(var candidate in identified.Where(pair=>pair.Value<registered)) {
+                    if(apps.Any(other=>other!=app && (Util.Under(other.Location,candidate.Key) ||
+                        (String.Equals(other.Location,root,StringComparison.OrdinalIgnoreCase) && ComparableVersion(other.Version)==candidate.Value))))continue;
+                    yield return new Location { App=product, Path=candidate.Key, Rule="ai", Type="较早版本目录", ReadOnly=true,
+                        Note="文件版本 "+candidate.Value+" · 登记版本 "+app.Version+" · 可能用于回退，仅供查看" };
+                }
+            }
+        }
+
         static IEnumerable<Location> Catalog(string section,string custom,HashSet<string> rules)
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -142,7 +217,7 @@ namespace ClearSweep
                     foreach (var name in CacheNames)
                         yield return new Location { App="VS Code", Path=Path.Combine(roaming,"Code",name), Process="Code", Rule="editors" };
                 if (rules.Contains("ai"))
-                    foreach (var app in new[]{"Cursor","Windsurf","Trae","Claude","Codex"})
+                    foreach (var app in AiClients)
                         foreach (var name in CacheNames)
                             yield return new Location { App=app, Path=Path.Combine(roaming,app,name), Process=app, Rule="ai" };
                 if (rules.Contains("social"))
@@ -173,7 +248,7 @@ namespace ClearSweep
         static Entry Inspect(Location location, bool measure, ScanControl scan=null, ScanExclusions exclusions=null)
         {
             var entry = new Entry { App=location.App, Path=location.Path, Size="—", Rule=location.Rule??"",
-                Type=location.ReadOnly && location.Note==null ? "聊天数据目录" : Path.GetFileName(location.Path) };
+                Type=location.Type??(location.ReadOnly && location.Note==null ? "聊天数据目录" : Path.GetFileName(location.Path)) };
             try {
                 if (!Cleanup.AllowedPath(entry.Path)) {
                     entry.Reason=location.Note??"受保护路径，或路径经过链接";
@@ -190,7 +265,7 @@ namespace ClearSweep
                         entry.Bytes=Cleanup.Measure(entry.Path,scan);
                         entry.Size=Util.Size(entry.Bytes);
                     }
-                    entry.Reason=location.Note??"聊天记录与附件目录，仅供空间分析";
+                    entry.Reason=location.Note??"含聊天记录和附件，存储迁移或备份请在原应用中处理";
                     return entry;
                 }
                 var attrs=System.IO.File.GetAttributes(entry.Path);
@@ -228,7 +303,16 @@ namespace ClearSweep
             var exclusions = ScanExclusions.Load();
             var rows=new List<Entry>();
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var location in Catalog(section,custom,ResolveRules(section,rules))) {
+            var selectedRules=ResolveRules(section,rules);
+            var locations=Catalog(section,custom,selectedRules);
+            if(section!="system" && section!="models" && selectedRules.Contains("ai")) {
+                string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if(Util.LocalPath(roaming)) locations=locations.Concat(AiClients.Select(app=>DiagnosticLog(app,Path.Combine(roaming,app,"logs"))));
+                if(Util.LocalPath(home)) locations=locations.Concat(new[]{DiagnosticLog("Codex CLI",Path.Combine(home,".codex","log"))});
+                locations=locations.Concat(OlderRuntimes(scan));
+            }
+            foreach (var location in locations) {
                 if(scan!=null&&!scan.Step())break;
                 if(!(location.File?File.Exists(location.Path):Directory.Exists(location.Path))||!seen.Add(location.Path))continue;
                 try { rows.Add(Inspect(location,true,scan,exclusions)); }

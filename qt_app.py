@@ -48,7 +48,7 @@ CACHE_RULES = {
     "apps": (
         ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
         ("editors", "编辑器缓存", "Visual Studio Code 渲染缓存"),
-        ("ai", "AI 工具缓存", "Cursor、Windsurf、Trae、Claude 和 Codex"),
+        ("ai", "AI 工具", "常见客户端的缓存、诊断日志与较早版本目录"),
         ("social", "社交软件", "渲染缓存与微信、QQ 数据目录"),
     ),
     "system": (

@@ -27,7 +27,7 @@ GlassDialog {
         {title:"历史残留", area:"残留审阅", terms:"旧残留 历史目录", mode:0},
         {title:"失效登记", area:"残留审阅", terms:"App Paths 孤立登记 失效引用", mode:6},
         {title:"磁盘占用", area:"空间管理", terms:"分析 目录大小 空间 快照历史 体积增长 保存快照", page:4, section:0},
-        {title:"应用缓存", area:"空间管理", terms:"缓存 清理规则 浏览器 配置档 社交 AI", page:4, section:1},
+        {title:"应用缓存", area:"空间管理", terms:"缓存 清理规则 浏览器 配置档 社交 AI 日志 旧运行时", page:4, section:1},
         {title:"临时文件", area:"空间管理", terms:"清理规则 垃圾 安装包 着色器 缩略图", page:4, section:2},
         {title:"遗留安装包", area:"空间管理", terms:"下载 文件 安装程序 MSI EXE MSIX APPX", page:4, section:5},
         {title:"下载文件", area:"空间管理", terms:"下载目录 修改时间 压缩包 文档 音视频 图片", page:4, section:8},

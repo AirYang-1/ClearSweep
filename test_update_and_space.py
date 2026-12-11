@@ -9,6 +9,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
+from uuid import uuid4
+import winreg
 from zipfile import ZipFile
 
 from PySide6.QtNetwork import QNetworkReply
@@ -361,6 +363,46 @@ class DownloadReviewTests(unittest.TestCase):
 
 
 class CacheRuleTests(unittest.TestCase):
+    def test_older_ai_runtime_requires_both_versions_and_cannot_be_recycled(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            install = root / "installed"
+            previous, current, mismatched = (install / name for name in ("app-1.4.0", "app-2.2.0", "app-1.3.0"))
+            compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            source = root / "RuntimeFixture.cs"
+            for directory, version in ((previous, "1.4.0"), (current, "2.2.0")):
+                directory.mkdir(parents=True)
+                source.write_text(f'using System.Reflection; [assembly: AssemblyProduct("Claude")]\n'
+                                  f'[assembly: AssemblyInformationalVersion("{version}")]\n'
+                                  'class RuntimeFixture { static void Main() {} }', encoding="utf-8")
+                subprocess.run([str(compiler), "/nologo", f"/out:{directory / 'Claude.exe'}", str(source)],
+                               capture_output=True, check=True, timeout=20)
+            mismatched.mkdir()
+            (mismatched / "Claude.exe").write_bytes((previous / "Claude.exe").read_bytes())
+            path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClearSweep.AiFixture." + uuid4().hex
+            key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY)
+            try:
+                with key:
+                    for name, value in (("DisplayName", "Claude"), ("DisplayVersion", "2.2.0"),
+                                        ("InstallLocation", str(install)), ("Publisher", "ClearSweep fixture")):
+                        winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+                def find_fixture_rows():
+                    rows = invoke("cache-scan", section="apps", rules=["ai"])["items"]
+                    return [row for row in rows if Path(row["path"]).parent == install]
+
+                rows = find_fixture_rows()
+                self.assertEqual([Path(row["path"]) for row in rows], [previous])
+                self.assertEqual(rows[0]["type"], "较早版本目录")
+                self.assertGreater(rows[0]["bytes"], 0)
+                self.assertFalse(rows[0]["canClean"] or rows[0]["selected"])
+                with self.assertRaisesRegex(RuntimeError, "目录已变化"):
+                    invoke("cache-recycle", section="apps", rules=["ai"], paths=[str(previous)])
+                (current / "Claude.exe").unlink()
+                self.assertEqual(find_fixture_rows(), [])
+                self.assertTrue((previous / "Claude.exe").is_file())
+            finally:
+                winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, path, winreg.KEY_WOW64_64KEY, 0)
+
     def test_migrated_social_cache_is_scoped_and_account_data_is_protected(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             root = Path(folder) / "xwechat_files"

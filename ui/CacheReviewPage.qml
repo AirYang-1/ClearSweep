@@ -294,7 +294,7 @@ ColumnLayout {
                     }
                     GlassButton {
                         iconName:"info";implicitWidth:29;quiet:true
-                        onClicked:backend.explainResult(page.downloadMode ? "下载文件" : page.duplicateMode ? "重复文件" : page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项", page.folderReviewMode
+                        onClicked:backend.explainResult(page.downloadMode ? "下载文件" : page.duplicateMode ? "重复文件" : page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项", page.folderReviewMode || page.rulesMode
                             ? entry.modelData.reason : entry.modelData.canClean
                             ?"该项目已通过候选规则，仍需确认是否需要保留。":"该项目可以查看占用，当前不可清理。")
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
@@ -311,7 +311,8 @@ ColumnLayout {
                 DarkTip {
                     visible: hover.hovered
                     text: page.organizerMode && entry.modelData.target
-                        ? entry.modelData.path + "\n" + appearance.localized("目标 ", appearance.language) + entry.modelData.target : entry.modelData.path
+                        ? entry.modelData.path + "\n" + appearance.localized("目标 ", appearance.language) + entry.modelData.target
+                        : page.rulesMode ? entry.modelData.path + "\n" + entry.modelData.reason : entry.modelData.path
                 }
             }
             Text {
