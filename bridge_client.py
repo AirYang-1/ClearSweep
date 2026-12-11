@@ -10,6 +10,8 @@ BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
 LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-reference':'备份并移除失效引用'})
 LABELS['space-recycle']='回收所选大文件'
+LABELS.update({'recycle-bin-summary':'读取回收站占用','recycle-bin-empty':'清空磁盘回收站',
+               'clipboard-inspect':'核对剪贴板','clipboard-clear':'清除当前剪贴板'})
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
 LABELS['recovery-status']='核验恢复条目状态'
 LABELS['rescue']='按路径定位卸载登记'
@@ -25,6 +27,15 @@ LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进�
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search"))
 RESULT = "CLEARSWEEP_RESULT:"
 PROGRESS = "CLEARSWEEP_PROGRESS:"
+
+def valid_recycle_bin(row):
+    if not isinstance(row, dict):
+        return False
+    root = row.get("root")
+    return (isinstance(root, str) and len(root) == 3 and "A" <= root[0] <= "Z" and root[1:] == ":\\"
+            and type(row.get("readable")) is bool
+            and all(type(row.get(key)) is int and row[key] >= 0 for key in ("bytes", "count"))
+            and all(isinstance(row.get(key), str) for key in ("volume", "detail")))
 
 
 def run_scan(command, request, stop, progress, timeout):
@@ -87,7 +98,7 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
     try:
         timeout = None if action in ('uninstall', 'restore-files', 'msi-uninstall', 'msi-repair', 'msi-modify') or payload.get('fileBatch') else 180
-        if action in ('msi-inspect', 'file-locks', 'lock-close', 'lock-end', 'retry-review'):
+        if action in ('msi-inspect', 'file-locks', 'lock-close', 'lock-end', 'retry-review', 'recycle-bin-summary'):
             timeout = 30
         if action == 'recovery-status':
             timeout = 8
@@ -117,6 +128,21 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise RuntimeError(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action == 'recycle-bin-summary' and (
+            not isinstance(data, dict) or not isinstance(data.get("account"), str) or not data["account"]
+            or not isinstance(data.get("items"), list) or not all(valid_recycle_bin(row) for row in data["items"])):
+        raise RuntimeError("回收站占用数据不完整。")
+    if action == 'recycle-bin-empty' and (
+            not isinstance(data, dict) or not valid_recycle_bin(data.get("item"))
+            or data["item"]["root"] != payload["root"] or not isinstance(data.get("message"), str)):
+        raise RuntimeError("清空结果无法核验，请重新读取回收站。")
+    if action == 'clipboard-inspect' and (
+            not isinstance(data, dict) or not isinstance(data.get("account"), str) or not data["account"]
+            or type(data.get("sequence")) is not int or not 0 < data["sequence"] <= 0xffffffff
+            or type(data.get("hasContent")) is not bool):
+        raise RuntimeError("剪贴板状态无法核验。")
+    if action == 'clipboard-clear' and (not isinstance(data, dict) or type(data.get("cleared")) is not bool):
+        raise RuntimeError("剪贴板清除结果无法核验。")
     if action in ('exclusions', 'change-exclusion', 'import-exclusions', 'preview-exclusions', 'export-exclusions'):
         if not isinstance(data, dict):
             raise RuntimeError(label+'失败，操作结果不完整。')

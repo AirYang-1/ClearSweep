@@ -385,6 +385,10 @@ class Backend(QObject):
         self._caches = []
         self._caches_scanned = False
         self._cache_roots = {}
+        self._recycle_bins = []
+        self._recycle_account = ""
+        self._bin_status = ""
+        self._clipboard_status = ""
 
     @Property(int, notify=cachesChanged)
     def spaceSection(self):
@@ -422,7 +426,7 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or section == self._space_section or not 0 <= section <= 3:
+        if self._busy or section == self._space_section or not 0 <= section <= 4:
             return
         self._space_section = section
         self._caches = []
@@ -435,6 +439,40 @@ class Backend(QObject):
 
     def _cache_section(self):
         return {2:"system",3:"models"}.get(self._space_section,"apps")
+
+    @Property("QVariantList", notify=changed)
+    def recycleBinRows(self):
+        return [dict(root=row["root"][:2], count=row["count"],
+                     size=size_text(row["bytes"]) if row["readable"] else "",
+                     detail=row["detail"], canEmpty=row["readable"] and bool(row["volume"]) and row["count"] > 0)
+                for row in self._recycle_bins]
+
+    @Property(str, notify=changed)
+    def recycleBinStatus(self):
+        return self._bin_status
+
+    @Property(str, notify=changed)
+    def clipboardCleanupStatus(self):
+        return self._clipboard_status
+
+    @Slot()
+    def refreshRecycleBins(self):
+        self._submit("recycle-bin-summary")
+
+    @Slot(str)
+    def confirmEmptyRecycleBin(self, drive):
+        row = next((item for item in self._recycle_bins if item["root"][:2] == drive), None)
+        if not row or not row["readable"] or not row["volume"] or row["count"] <= 0:
+            return
+        self._confirm("recycle-bin-empty", f"永久清空 {drive} 的回收站？",
+                      f"当前 Windows 账户在 {drive} 的回收站中有 {row['count']:,} 项，占用 {size_text(row['bytes'])}。\n\n"
+                      "清空后，这些文件无法从回收站还原。需要保留的文件，请先打开回收站还原。",
+                      account=self._recycle_account, root=row["root"], volume=row["volume"],
+                      count=row["count"], bytes=row["bytes"])
+
+    @Slot()
+    def inspectClipboardForClear(self):
+        self._submit("clipboard-inspect")
 
     @Property("QVariantList", notify=cachesChanged)
     def caches(self):
@@ -936,6 +974,8 @@ class Backend(QObject):
             return "请求关闭" if action == "lock-close" else "结束进程"
         if action in MSI_OPERATIONS:
             return {"msi-repair": "开始修复", "msi-modify": "打开修改向导", "msi-uninstall": "启动 MSI 卸载"}[action]
+        if action in ("recycle-bin-empty", "clipboard-clear"):
+            return "永久清空" if action == "recycle-bin-empty" else "清除当前内容"
         return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则', 'import-exclusions':'合并规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
@@ -976,6 +1016,8 @@ class Backend(QObject):
         if self._page == 5:
             return f"操作与恢复 · 显示 {len(self.history)} 条操作"
         if self._page == 4:
+            if self._space_section == 4:
+                return "回收站与剪贴板"
             if self._space_section and self._cache_interruption:
                 return self._cache_interruption
             return "空间管理 · 按文件大小统计"
@@ -1130,7 +1172,9 @@ class Backend(QObject):
             self.scanMaintenance()
             return
         if self._page == 4:
-            if self._space_section:
+            if self._space_section == 4:
+                self.refreshRecycleBins()
+            elif self._space_section:
                 self.scanCaches()
             else:
                 self._space.scan(self._space.path)
@@ -1180,6 +1224,12 @@ class Backend(QObject):
             self._status = "正在扫描应用缓存…"
         if action == "verify-download":
             self._verification_status = self._status = "正在获取官方校验文件并核对所选 EXE…"
+        if action in ("recycle-bin-summary", "recycle-bin-empty"):
+            self._bin_status = self._status = ("正在读取逐盘占用…" if action == "recycle-bin-summary"
+                                               else "正在复核并清空所选磁盘的回收站…")
+        if action in ("clipboard-inspect", "clipboard-clear"):
+            self._clipboard_status = self._status = ("正在核对剪贴板状态…" if action == "clipboard-inspect"
+                                                     else "正在清除当前剪贴板…")
         if action == "maintenance":
             self._status = "正在核对历史安装记录和 App Paths…"
         if action == "keyword-search":
@@ -1246,6 +1296,9 @@ class Backend(QObject):
             if finished is self._scan_job:
                 self._scan_job = None
         self._busy = False
+        if action == "recycle-bin-empty":
+            self._recovery_statuses = {}
+            self.recoveryStatusesChanged.emit()
         if action == "recycle" and isinstance(data, dict):
             error = error or data["error"]
             paths = [item["path"] for item in data["items"]]
@@ -1304,6 +1357,14 @@ class Backend(QObject):
             if action == "verify-download":
                 self._verification_status = error
                 title = "官方 EXE 校验未通过"
+            if action in ("recycle-bin-summary", "recycle-bin-empty"):
+                self._recycle_bins = []
+                self._recycle_account = ""
+                self._bin_status = "请重新读取回收站占用。"
+                title = "回收站操作未完成"
+            if action in ("clipboard-inspect", "clipboard-clear"):
+                self._clipboard_status = error
+                title = "剪贴板操作未完成"
             if action == "cache-recycle":
                 self._caches = []
                 self._caches_scanned = False
@@ -1500,6 +1561,31 @@ class Backend(QObject):
         elif action == "verify-download":
             self._verification_status = self._status = str(data)
             self.information.emit("官方文件校验",self._status)
+        elif action == "recycle-bin-summary":
+            self._recycle_account = data["account"]
+            self._recycle_bins = data["items"]
+            readable = [row for row in self._recycle_bins if row["readable"]]
+            total = size_text(sum(row["bytes"] for row in readable))
+            count = sum(row["count"] for row in readable)
+            self._bin_status = f"已读取 {len(readable)} 个磁盘 · {count:,} 项 · {total}" if readable else "暂无可读取的回收站占用。"
+            unavailable = len(self._recycle_bins) - len(readable)
+            if unavailable:
+                self._bin_status += f" · {unavailable} 个磁盘无法读取"
+            self._status = self._bin_status
+        elif action == "recycle-bin-empty":
+            row = data["item"]
+            self._recycle_bins = [row if item["root"] == row["root"] else item for item in self._recycle_bins]
+            self._bin_status = self._status = data["message"]
+        elif action == "clipboard-inspect":
+            self._clipboard_status = self._status = "等待确认" if data["hasContent"] else "当前剪贴板没有内容。"
+            if data["hasContent"]:
+                self._confirm("clipboard-clear", "清除当前剪贴板？",
+                              "确认后，当前复制的文本、图片或文件等内容将无法继续粘贴。"
+                              "\n\nWindows 剪贴板历史可用 Win+V 管理。",
+                              account=data["account"], sequence=data["sequence"])
+        elif action == "clipboard-clear":
+            self._clipboard_status = self._status = ("已清除当前剪贴板。" if data["cleared"]
+                                                     else "当前剪贴板没有内容。")
         elif action == "ask-local-model":
             self._status = "本机模型已回复"
             self.assistantReply.emit(str(data))
@@ -1631,6 +1717,8 @@ class Backend(QObject):
     def cancel(self):
         if self._pending and self._pending[0] == "import-exclusions":
             self._exclusion_transfer_status = self._status = "已取消导入"
+        if self._pending and self._pending[0] == "clipboard-clear":
+            self._clipboard_status = self._status = "已取消清除剪贴板。"
         self._pending = None
         self.changed.emit()
 

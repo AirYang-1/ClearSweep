@@ -20,6 +20,10 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--desktop-cleanup") {
+            VerifyDesktopCleanup();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--scan-rules") {
             VerifyExclusions();
             VerifyRuleTransfer();
@@ -95,6 +99,7 @@ internal static class InventoryVerification
         VerifyShortcutBackup();
         VerifyExclusions();
         VerifyRuleTransfer();
+        VerifyDesktopCleanup();
     }
 
     static void VerifyShortcutBackup()
@@ -238,5 +243,56 @@ internal static class InventoryVerification
             foreach (string file in new[]{source,destination,exported,invalid}) File.Delete(file);
             Directory.Delete(folder);
         }
+    }
+
+    static void VerifyDesktopCleanup()
+    {
+        const string root = @"D:\";
+        const string volume = "fixture-volume";
+        const string account = "desktop-account";
+        var before = new DesktopCleanup.Bin {root=root, readable=true, volume=volume, bytes=900, count=3};
+        var after = new DesktopCleanup.Bin {root=root, readable=true, volume=volume, bytes=0, count=0};
+        var attempts = new List<string>();
+        Func<string,int> empty = drive => { attempts.Add(drive); return 0; };
+        Func<string,DesktopCleanup.Bin> query = drive => attempts.Count == 0 ? before : after;
+        try {
+            DesktopCleanup.EmptyVerifiedBin("other-account", account, root, volume, 3, 900, query, empty);
+            throw new Exception("Cleared another account");
+        } catch(IOException) { Check(attempts.Count==0, "a changed Windows account blocks clearing the bin"); }
+        try {
+            DesktopCleanup.EmptyVerifiedBin(account, account, "", volume, 3, 900, query, empty);
+            throw new Exception("Cleared an unspecified drive");
+        } catch(ArgumentException) { Check(attempts.Count==0, "an empty drive cannot mean all recycle bins"); }
+        try {
+            DesktopCleanup.EmptyVerifiedBin(account, account, root, "other-volume", 3, 900, query, empty);
+            throw new Exception("Cleared a replaced drive");
+        } catch(IOException) { Check(attempts.Count==0, "a changed volume blocks clearing the bin"); }
+        try {
+            DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 2, 900, query, empty);
+            throw new Exception("Cleared changed contents");
+        } catch(IOException) { Check(attempts.Count==0, "a changed item count blocks clearing the bin"); }
+        try {
+            DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 899, query, empty);
+            throw new Exception("Cleared against a changed size");
+        } catch(IOException) { Check(attempts.Count==0, "a changed total size blocks clearing the bin"); }
+        var json = new JavaScriptSerializer();
+        var result = DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 900, query, empty);
+        Check(attempts.SequenceEqual(new[]{root}) && json.Serialize(result).Contains("已清空"),
+              "only the confirmed drive is cleared and the post-check verifies an empty bin");
+        result = DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 900, drive=>before, drive=>unchecked((int)0x80070005));
+        Check(json.Serialize(result).Contains("0x80070005"), "a Shell failure reports the actual result");
+        result = DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 900, drive=>before, drive=>0);
+        Check(json.Serialize(result).Contains("仍报告"), "remaining items are reported after the Shell completes");
+
+        int clears = 0;
+        Func<bool> clear = () => { clears++; return true; };
+        try {
+            DesktopCleanup.ClearVerifiedClipboard(10, () => 11, () => 1, clear);
+            throw new Exception("Cleared a different clipboard entry");
+        } catch(IOException) { Check(clears==0, "clipboard changes invalidate the confirmation"); }
+        Check(!DesktopCleanup.ClearVerifiedClipboard(10, () => 10, () => 0, clear) && clears==0,
+              "an empty clipboard needs no mutation");
+        Check(DesktopCleanup.ClearVerifiedClipboard(10, () => 10, () => 1, clear) && clears==1,
+              "the current clipboard is cleared after confirming its sequence");
     }
 }

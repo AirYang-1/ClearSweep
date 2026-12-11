@@ -23,6 +23,7 @@
 !/Bridge.cs
 !/Services.cs
 !/ShellRecycle.cs
+!/DesktopCleanup.cs
 !/FileBackups.cs
 !/Rescue.cs
 !/MsiDiagnostics.cs

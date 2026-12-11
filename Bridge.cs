@@ -186,6 +186,15 @@ namespace ClearSweep
                 object data;
                 if(action=="exclusions") {
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
+                } else if(action=="recycle-bin-summary") {
+                    data=DesktopCleanup.QueryBins(InteractiveDesktopAccount());
+                } else if(action=="recycle-bin-empty") {
+                    data=DesktopCleanup.EmptyBin(InteractiveDesktopAccount(),S(input,"account"),S(input,"root"),S(input,"volume"),
+                        Int64.Parse(S(input,"count")),Int64.Parse(S(input,"bytes")));
+                } else if(action=="clipboard-inspect") {
+                    data=DesktopCleanup.InspectClipboard(InteractiveDesktopAccount());
+                } else if(action=="clipboard-clear") {
+                    data=DesktopCleanup.ClearClipboard(InteractiveDesktopAccount(),S(input,"account"),UInt32.Parse(S(input,"sequence")));
                 } else if(action=="store-account") {
                     data=new {account=InteractiveDesktopAccount()};
                 } else if(action=="file-locks") {
