@@ -15,11 +15,9 @@ namespace ClearSweep
     internal static class InstallerReview
     {
         internal const int MinimumAgeDays = 30;
-        const int MaximumFiles = 3000, MaximumResults = 250;
+        const int MaximumFiles = 3000;
         static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
         static readonly string[] PackageExtensions = {".msi",".exe",".msix",".appx",".msixbundle",".appxbundle"};
-        static readonly string[] ProtectedFolders = {"$Recycle.Bin","System Volume Information","Windows","Windows.old",
-            "Program Files","Program Files (x86)","ProgramData","WindowsApps","WpSystem","Recovery"};
         static readonly Regex InstallerName = new Regex(@"(?:setup|installer|bootstrapper)(?:$|[\s._-]|\d)|\binstall\b|安装",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -37,30 +35,6 @@ namespace ClearSweep
         {
             public string Type, Version, Product, ProductCode;
             public bool Verified;
-        }
-
-        internal sealed class Target
-        {
-            public string Path, Stamp;
-            public long Bytes;
-        }
-
-        static string RequireFolder(string input)
-        {
-            string directory = ScanExclusions.NormalizePath(Rescue.RequireDirectory(input));
-            var drive = new DriveInfo(Path.GetPathRoot(directory));
-            if (drive.DriveType != DriveType.Fixed || !drive.IsReady || !Cleanup.AllowedPath(directory) || ProtectedPath(directory))
-                throw new IOException("请选择本机固定磁盘上的下载目录或安装包目录。");
-            return directory;
-        }
-
-        static bool ProtectedPath(string path)
-        {
-            string topLevel = path.Substring(Path.GetPathRoot(path).Length).Split('\\')[0];
-            return new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
-                Environment.SpecialFolder.CommonApplicationData,Environment.SpecialFolder.ApplicationData,
-                Environment.SpecialFolder.LocalApplicationData}.Any(folder => Util.Under(path, Environment.GetFolderPath(folder)))
-                || ProtectedFolders.Contains(topLevel, Names);
         }
 
         static string MsiValue(uint database, string name)
@@ -137,11 +111,10 @@ namespace ClearSweep
         static CacheReview.Entry Inspect(string path, IEnumerable<AppEntry> apps, bool inventoryComplete,
                                          ScanExclusions exclusions, DateTime cutoff)
         {
-            if (!PackageExtensions.Contains(Path.GetExtension(path),Names) || ProtectedPath(path) || !Cleanup.AllowedPath(path))
+            if (!PackageExtensions.Contains(Path.GetExtension(path),Names) || FolderReview.IsProtected(path) || !Cleanup.AllowedPath(path))
                 return null;
             var info = new FileInfo(path);
-            if (!info.Exists || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.System
-                    | FileAttributes.Hidden | FileAttributes.Offline)) != 0 || info.LastWriteTimeUtc > cutoff)
+            if (!info.Exists || !FolderReview.Ordinary(info.Attributes) || info.LastWriteTimeUtc > cutoff)
                 return null;
             var package = ReadPackage(path);
             if (package == null) return null;
@@ -156,13 +129,13 @@ namespace ClearSweep
             return new CacheReview.Entry {App=info.Name, Type=package.Type, Version=package.Version??"", Path=path,
                 BrowsePath=info.DirectoryName, Bytes=info.Length, Size=Util.Size(info.Length), CanBrowse=true,
                 Modified=info.LastWriteTime.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),
-                Stamp=info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)+":"+info.CreationTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture),
+                Stamp=FolderReview.Stamp(info),
                 CanClean=reason.Length==0, Reason=reason.Length==0?"安装包可能用于重新安装、修复或回退":reason};
         }
 
         internal static List<CacheReview.Entry> Scan(string input, ScanControl scan, out string note)
         {
-            string directory = RequireFolder(input);
+            string directory = FolderReview.RequireDirectory(input);
             var exclusions = ScanExclusions.Load();
             if (exclusions.SkipsSearchPath(ScanExclusions.NormalizePath(directory)))
                 throw new IOException("所选目录命中排除规则。");
@@ -178,7 +151,7 @@ namespace ClearSweep
             if (scan!=null) scan.Begin("核对所选目录中的安装包");
             foreach (string path in Directory.EnumerateFiles(directory)) {
                 if (scan!=null && !scan.Step()) break;
-                if (++checkedFiles>MaximumFiles || rows.Count>=MaximumResults || clock.Elapsed.TotalSeconds>=20) {
+                if (++checkedFiles>MaximumFiles || rows.Count>=FolderReview.MaximumResults || clock.Elapsed.TotalSeconds>=20) {
                     note="已达扫描上限，显示已核对的部分结果。";
                     break;
                 }
@@ -194,41 +167,11 @@ namespace ClearSweep
             return rows.OrderByDescending(row=>row.CanClean).ThenByDescending(row=>row.Bytes).ToList();
         }
 
-        static void CheckTarget(string directory, Target target, IEnumerable<AppEntry> apps,
-                                ScanExclusions exclusions, DateTime cutoff)
+        internal static string Recycle(string input, FolderReview.Target[] targets, string account)
         {
-            if (!Util.LocalPath(target.Path) || target.Path.IndexOf(':',2)>=0 ||
-                !Names.Equals(Path.GetFullPath(target.Path),target.Path) || !Names.Equals(Path.GetDirectoryName(target.Path),directory))
-                throw new IOException("文件超出本次确认的目录。");
-            var current = Inspect(target.Path,apps,true,exclusions,cutoff);
-            if (current==null || !current.CanClean || current.Stamp!=target.Stamp || current.Bytes!=target.Bytes)
-                throw new IOException("文件或保护状态已变化，请重新扫描："+target.Path);
-        }
-
-        internal static string Recycle(string input, Target[] targets, string account)
-        {
-            if (String.IsNullOrEmpty(account)) throw new IOException("无法核对当前桌面账户，请重新以当前 Windows 用户运行。");
-            string directory = RequireFolder(input);
-            var warnings = new List<string>();
-            var apps = Inventory.Scan(warnings,true,false);
-            if (warnings.Count>0) throw new IOException("软件清单读取不完整，无法核对安装包归属。");
-            var exclusions = ScanExclusions.Load();
             var cutoff = DateTime.UtcNow.AddDays(-MinimumAgeDays);
-            if (targets.Length==0 || targets.Length>MaximumResults || targets.Select(target=>target.Path).Distinct(Names).Count()!=targets.Length)
-                throw new IOException("待处理的安装包清单无效。");
-            foreach (var target in targets) CheckTarget(directory,target,apps,exclusions,cutoff);
-            int completed = 0;
-            foreach (var target in targets) {
-                try {
-                    CheckTarget(directory,target,apps,exclusions,cutoff);
-                    using (File.Open(target.Path,FileMode.Open,FileAccess.Read,FileShare.None)) {}
-                    ShellRecycle.Move(target.Path);
-                    completed++;
-                } catch(Exception error) {
-                    throw new IOException("已移入回收站 "+completed+" 个安装包。\n"+error.Message,error);
-                }
-            }
-            return "已移入回收站 "+completed+" 个安装包。";
+            return FolderReview.Recycle(input,targets,account,false,"个安装包",
+                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions,cutoff));
         }
     }
 }

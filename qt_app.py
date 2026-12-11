@@ -426,7 +426,7 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or section == self._space_section or not 0 <= section <= 5:
+        if self._busy or section == self._space_section or not 0 <= section <= 6:
             return
         self._space_section = section
         self._caches = []
@@ -438,11 +438,15 @@ class Backend(QObject):
             self.changed.emit()
 
     def _cache_section(self):
-        return {2:"system",3:"models",5:"installers"}.get(self._space_section,"apps")
+        return {2:"system",3:"models",5:"installers",6:"organize"}.get(self._space_section,"apps")
 
     @Property(str, notify=cachesChanged)
     def installerDirectory(self):
         return self._cache_roots.get("installers") or QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
+
+    @Property(str, notify=cachesChanged)
+    def organizerDirectory(self):
+        return self._cache_roots.get("organize", "")
 
     @Property("QVariantList", notify=changed)
     def recycleBinRows(self):
@@ -499,7 +503,7 @@ class Backend(QObject):
         if not self._busy:
             section = self._cache_section()
             custom = self.installerDirectory if section == "installers" else self._cache_roots.get(section,"")
-            if section == "installers" and (not custom or not Path(custom).is_dir()):
+            if section in ("installers", "organize") and (not custom or not Path(custom).is_dir()):
                 self.chooseCacheRoot()
                 return
             self._caches = []
@@ -511,13 +515,15 @@ class Backend(QObject):
     @Slot()
     def chooseCacheRoot(self):
         section=self._cache_section()
-        if self._busy or section not in ("apps", "models", "installers"):
+        if self._busy or section not in ("apps", "models", "installers", "organize"):
             return
-        if section == "installers":
+        if section in ("installers", "organize"):
             def selected(folder):
                 self._cache_roots[section] = folder
                 self.scanCaches()
-            self._picker.request("folder", "选择保存安装包的目录", selected, folder=self.installerDirectory)
+            title = "选择保存安装包的目录" if section == "installers" else "选择要整理的目录"
+            directory = self.installerDirectory if section == "installers" else self.organizerDirectory
+            self._picker.request("folder", title, selected, folder=directory)
             return
         valid=("models",) if section=="models" else ("xwechat_files","wechat files","tencent files")
         def selected(folder):
@@ -541,12 +547,16 @@ class Backend(QObject):
         if selected:
             paths = [row["path"] for row in selected]
             section = self._cache_section()
-            if section == "installers":
+            if section in ("installers", "organize"):
                 targets = [{key: row[key] for key in ("path", "bytes", "stamp")} for row in selected]
-                self._confirm("installer-recycle", "将选中的安装包移入回收站？",
-                              f"{len(paths)} 个安装包 · 约 {self.cacheSize}\n\n"
-                              "安装包可能用于重新安装、修复或回退。请先核对你是否还需要这些文件。\n\n"
-                              + "\n".join(paths), items=targets, custom=self.installerDirectory)
+                installer = section == "installers"
+                action = "installer-recycle" if installer else "organize-recycle"
+                title = "将选中的安装包移入回收站？" if installer else "将选中的快捷方式和空文件夹移入回收站？"
+                description = ("安装包可能用于重新安装、修复或回退。请先核对你是否还需要这些文件。"
+                               if installer else "确认前请核对每个项目的完整路径。回收时会重新检查快捷方式目标和目录内容。")
+                self._confirm(action, title, f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n{description}\n\n"
+                              + "\n".join(paths), items=targets,
+                              custom=self.installerDirectory if installer else self.organizerDirectory)
                 return
             self._confirm("cache-recycle", "将选中项目移入回收站？",
                           f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n" + "\n".join(paths),
@@ -556,7 +566,7 @@ class Backend(QObject):
     def inspectCacheSpace(self, index):
         if 0 <= index < len(self._caches) and self._caches[index]["canBrowse"] and not self._space.busy:
             row = self._caches[index]
-            if self._cache_section() == "installers":
+            if self._cache_section() in ("installers", "organize"):
                 self._open_recovery_location(row["browsePath"])
                 return
             self.setSpaceSection(0)
@@ -1002,7 +1012,7 @@ class Backend(QObject):
             return {"msi-repair": "开始修复", "msi-modify": "打开修改向导", "msi-uninstall": "启动 MSI 卸载"}[action]
         if action in ("recycle-bin-empty", "clipboard-clear"):
             return "永久清空" if action == "recycle-bin-empty" else "清除当前内容"
-        if action == "installer-recycle":
+        if action in ("installer-recycle", "organize-recycle"):
             return "移入回收站"
         return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则', 'import-exclusions':'合并规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
@@ -1249,9 +1259,12 @@ class Backend(QObject):
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
-            self._status = "正在核对安装包…" if payload.get("section") == "installers" else "正在扫描应用缓存…"
+            self._status = {"installers": "正在核对安装包…", "organize": "正在检查快捷方式和空文件夹…"
+                            }.get(payload.get("section"), "正在扫描应用缓存…")
         if action == "installer-recycle":
             self._status = "正在复核安装包并移入回收站…"
+        if action == "organize-recycle":
+            self._status = "正在复核整理项目并移入回收站…"
         if action == "verify-download":
             self._verification_status = self._status = "正在获取官方校验文件并核对所选 EXE…"
         if action in ("recycle-bin-summary", "recycle-bin-empty"):
@@ -1395,12 +1408,14 @@ class Backend(QObject):
             if action in ("clipboard-inspect", "clipboard-clear"):
                 self._clipboard_status = error
                 title = "剪贴板操作未完成"
-            if action in ("cache-recycle", "installer-recycle"):
+            if action in ("cache-recycle", "installer-recycle", "organize-recycle"):
                 self._caches = []
                 self._caches_scanned = False
                 self.cachesChanged.emit()
                 if action == "installer-recycle":
                     title = "安装包回收未完成"
+                if action == "organize-recycle":
+                    title = "文件整理未完成"
             if action in ("exclusions", "change-exclusion"):
                 self._exclusion_status = "排除规则操作未完成，请查看错误详情。"
             if action in ("preview-exclusions", "import-exclusions", "export-exclusions"):
@@ -1626,7 +1641,7 @@ class Backend(QObject):
             self._caches_scanned = True
             self._cache_interruption = interruption or data.get("note", "").strip()
             self.cachesChanged.emit()
-            label = "安装包" if self._cache_section() == "installers" else "缓存或数据目录"
+            label = {"installers": "安装包", "organize": "快捷方式或空文件夹"}.get(self._cache_section(), "缓存或数据目录")
             self._status = self._cache_interruption or f"共发现 {len(self._caches)} 个{label}"
         elif action == "cache-recycle":
             self._caches = []
@@ -1634,7 +1649,7 @@ class Backend(QObject):
             self._cache_interruption = ""
             self.cachesChanged.emit()
             self._status = str(data)
-        elif action == "installer-recycle" and finished:
+        elif action in ("installer-recycle", "organize-recycle") and finished:
             recycled = {item["path"] for item in finished.payload["items"]}
             self._caches = [row for row in self._caches if row["path"] not in recycled]
             self._cache_interruption = ""

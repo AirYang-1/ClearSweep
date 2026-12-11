@@ -27,6 +27,7 @@ internal static class InventoryVerification
         if (args.Length == 1 && args[0] == "--scan-rules") {
             VerifyExclusions();
             VerifyRuleTransfer();
+            VerifyRecycleCallback();
             return;
         }
         var user=RegistryHive.CurrentUser;var machine=RegistryHive.LocalMachine;
@@ -99,6 +100,7 @@ internal static class InventoryVerification
         VerifyShortcutBackup();
         VerifyExclusions();
         VerifyRuleTransfer();
+        VerifyRecycleCallback();
         VerifyDesktopCleanup();
     }
 
@@ -294,5 +296,16 @@ internal static class InventoryVerification
               "an empty clipboard needs no mutation");
         Check(DesktopCleanup.ClearVerifiedClipboard(10, () => 10, () => 1, clear) && clears==1,
               "the current clipboard is cleared after confirming its sequence");
+    }
+
+    static void VerifyRecycleCallback()
+    {
+        int checkedAtShell = 0;
+        var sink = new RecycleSink {BeforeRecycle=() => { checkedAtShell++; }};
+        Check(sink.PreDeleteItem(0,null)<0 && checkedAtShell==0, "the Shell callback denies permanent deletion");
+        Check(sink.PreDeleteItem(0x80,null)==0 && checkedAtShell==1, "the reviewed candidate is checked at the Shell boundary");
+        sink.BeforeRecycle=() => { throw new IOException("the directory is no longer empty"); };
+        Check(sink.PreDeleteItem(0x80,null)<0 && sink.ValidationError is IOException,
+              "a changed candidate aborts the Shell callback and keeps the validation error");
     }
 }

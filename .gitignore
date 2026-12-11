@@ -25,6 +25,8 @@
 !/ShellRecycle.cs
 !/DesktopCleanup.cs
 !/InstallerReview.cs
+!/FolderReview.cs
+!/FileOrganizer.cs
 !/FileBackups.cs
 !/Rescue.cs
 !/MsiDiagnostics.cs

@@ -153,7 +153,7 @@ namespace ClearSweep
             [PreserveSig] int GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int length,IntPtr findData,uint flags);
         }
 
-        static string ShortcutTarget(string path)
+        internal static string ShortcutTarget(string path)
         {
             object link = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
             try {

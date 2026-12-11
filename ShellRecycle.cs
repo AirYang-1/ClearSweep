@@ -51,10 +51,15 @@ namespace ClearSweep
 
         internal static string Move(string path)
         {
-            return ScanExclusions.ProtectPath(path, () => MoveToRecycleBin(path));
+            return MoveChecked(path,null);
         }
 
-        static string MoveToRecycleBin(string path)
+        internal static string MoveChecked(string path, Action verify)
+        {
+            return ScanExclusions.ProtectPath(path, () => MoveToRecycleBin(path,verify));
+        }
+
+        static string MoveToRecycleBin(string path, Action verify)
         {
             if (!Cleanup.AllowedPath(path)) throw new IOException("路径变化或受到系统保护，请重新扫描。");
             if(Thread.CurrentThread.GetApartmentState()!=ApartmentState.STA)
@@ -67,9 +72,10 @@ namespace ClearSweep
                 Check(operation.SetOperationFlags(flags));
                 var iid=typeof(IShellItem).GUID;
                 Check(SHCreateItemFromParsingName(Path.GetFullPath(path),IntPtr.Zero,ref iid,out item));
-                var sink=new RecycleSink();
+                var sink=new RecycleSink {BeforeRecycle=verify};
                 Check(operation.DeleteItem(item,sink));
                 int hr=operation.PerformOperations();
+                if(sink.ValidationError!=null)throw new IOException(sink.ValidationError.Message,sink.ValidationError);
                 bool aborted;Check(operation.GetAnyOperationsAborted(out aborted));
                 if(hr<0||sink.ItemResult<0)throw new COMException("回收站返回结果：操作 0x"+hr.ToString("X8")+"，项目 0x"+sink.ItemResult.ToString("X8")+"，标志 0x"+sink.LastFlags.ToString("X8"),hr<0?hr:sink.ItemResult);
                 if(aborted||!sink.Recycled)throw new IOException("Windows 未确认项目已进入回收站。操作已停止。",unchecked((int)0x80004004));
@@ -144,7 +150,16 @@ namespace ClearSweep
         public bool Recycled;
         public string RecycledPath="";
         public uint LastFlags;
-        public int PreDeleteItem(uint flags,IShellItem item) {LastFlags=flags;return (flags&0x80)!=0?0:unchecked((int)0x80004004);}
+        internal Action BeforeRecycle;
+        internal Exception ValidationError;
+        public int PreDeleteItem(uint flags,IShellItem item)
+        {
+            LastFlags=flags;
+            if ((flags&0x80)==0) return unchecked((int)0x80004004);
+            try { if(BeforeRecycle!=null) BeforeRecycle(); }
+            catch(Exception error) { ValidationError=error; return unchecked((int)0x80004004); }
+            return 0;
+        }
         public int PostDeleteItem(uint flags,IShellItem item,int result,IShellItem created)
         {
             ItemResult=result;Recycled=result>=0&&created!=null;

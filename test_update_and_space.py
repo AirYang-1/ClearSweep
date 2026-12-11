@@ -2,6 +2,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 from threading import Event
 import time
@@ -189,6 +190,71 @@ class InstallerReviewTests(unittest.TestCase):
     def test_windows_directory_is_outside_installer_review(self):
         with self.assertRaisesRegex(RuntimeError, "请选择本机固定磁盘"):
             invoke("cache-scan", section="installers", custom=os.environ["WINDIR"])
+
+
+class FileOrganizerTests(unittest.TestCase):
+    def test_scan_and_recheck_real_windows_shortcuts_and_empty_directories(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            keep = root / "occupied"
+            keep.mkdir()
+            present = keep / "present.txt"
+            present.write_text("fixture", encoding="utf-8")
+            empty = root / "empty"
+            empty.mkdir()
+            nested = root / "nested"
+            nested.mkdir()
+            nested_empty = nested / "空目录"
+            nested_empty.mkdir()
+            missing = root / "missing.exe"
+            used_letters = {drive[0].upper() for drive in os.listdrives()}
+            offline_letter = next(letter for letter in "ZYXWVUTSRQPONMLKJIHGFED" if letter not in used_letters)
+            model = [
+                {"path": str(root / "missing.lnk"), "target": str(missing)},
+                {"path": str(root / "present.lnk"), "target": str(present)},
+                {"path": str(root / "offline.lnk"), "target": f"{offline_letter}:\\ClearSweepFixture\\missing.exe"},
+                {"path": str(root / "network.lnk"), "target": r"\\127.0.0.1\ClearSweepFixture\missing.exe"},
+                {"path": str(root / "junction.lnk"), "target": str(root / "junction" / "missing.exe")},
+            ]
+            powershell = Path(os.environ["WINDIR"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            ps_script = ("$ErrorActionPreference='Stop'\n"
+                         "$fixture = $env:CLEARSWEEP_TEST_SHORTCUT_ROOT\n"
+                         "New-Item -ItemType Junction -Path (Join-Path $fixture 'junction') -Target (Join-Path $fixture 'occupied') | Out-Null\n"
+                         "$maker = New-Object -ComObject WScript.Shell\n"
+                         "foreach ($entry in ($env:CLEARSWEEP_TEST_SHORTCUTS | ConvertFrom-Json)) {\n"
+                         "    $shortcut = $maker.CreateShortcut($entry.path)\n"
+                         "    $shortcut.TargetPath = $entry.target\n"
+                         "    $shortcut.Save()\n"
+                         "}")
+            subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                           env=dict(os.environ, CLEARSWEEP_TEST_SHORTCUTS=json.dumps(model),
+                                    CLEARSWEEP_TEST_SHORTCUT_ROOT=str(root)), check=True,
+                           capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
+
+            result = invoke("cache-scan", section="organize", custom=str(root),
+                            scan_stop=Event(), scan_progress=lambda *_: None)
+            rows = {row["app"]: row for row in result["items"]}
+            self.assertEqual(set(rows), {"empty", "空目录", "missing.lnk", "offline.lnk", "network.lnk", "junction.lnk"})
+            self.assertEqual(rows["missing.lnk"]["target"], str(missing))
+            self.assertIn("已缺失", rows["missing.lnk"]["reason"])
+            self.assertFalse(rows["offline.lnk"]["canClean"] or rows["network.lnk"]["canClean"])
+            self.assertFalse(rows["junction.lnk"]["canClean"])
+            self.assertIn("含链接", rows["junction.lnk"]["reason"])
+            self.assertTrue(all(not row["selected"] for row in rows.values()))
+            if rows["empty"]["canClean"] and rows["missing.lnk"]["canClean"]:
+                def target(name):
+                    return {field: rows[name][field] for field in ("path", "stamp", "bytes")}
+
+                missing.write_bytes(b"target returned")
+                with self.assertRaisesRegex(RuntimeError, "已变化"):
+                    invoke("organize-recycle", custom=str(root), items=[target("空目录"), target("missing.lnk")])
+                self.assertTrue(nested_empty.is_dir())
+                (empty / "added.txt").write_text("keep", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "已变化"):
+                    invoke("organize-recycle", custom=str(root), items=[target("empty")])
+                self.assertTrue((empty / "added.txt").is_file())
+            with self.assertRaisesRegex(RuntimeError, "按本次审阅"):
+                invoke("cache-recycle", section="organize", custom=str(root), paths=[str(nested_empty)])
 
 
 class SpaceTests(unittest.TestCase):

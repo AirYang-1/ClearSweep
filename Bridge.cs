@@ -226,19 +226,21 @@ namespace ClearSweep
                     data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
                 } else if(action=="cache-scan") {
                     string section=S(input,"section"), note="";
-                    bool installers=section=="installers";
-                    if(scan!=null&&!installers)scan.Begin("核验缓存位置和目录内容");
-                    var cache=installers?InstallerReview.Scan(S(input,"custom"),scan,out note):CacheReview.Scan(section,S(input,"custom"),scan);
+                    bool scopedReview=section=="installers"||section=="organize";
+                    if(scan!=null&&!scopedReview)scan.Begin("核验缓存位置和目录内容");
+                    var cache=section=="installers"?InstallerReview.Scan(S(input,"custom"),scan,out note)
+                        :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note):CacheReview.Scan(section,S(input,"custom"),scan);
                     bool cancelled=scan!=null&&scan.Finish();
-                    bool accountVerified=!installers||!String.IsNullOrEmpty(InteractiveDesktopAccount());
+                    bool accountVerified=!scopedReview||!String.IsNullOrEmpty(InteractiveDesktopAccount());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
                         reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
                         size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
-                        version=item.Version,modified=item.Modified,stamp=item.Stamp,selected=false}).ToArray(),note};
-                } else if(action=="installer-recycle") {
+                        version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,selected=false}).ToArray(),note};
+                } else if(action=="installer-recycle"||action=="organize-recycle") {
                     var targets=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
-                        .Select(item=>new InstallerReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))}).ToArray();
-                    data=InstallerReview.Recycle(S(input,"custom"),targets,InteractiveDesktopAccount());
+                        .Select(item=>new FolderReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))}).ToArray();
+                    string folder=S(input,"custom"), account=InteractiveDesktopAccount();
+                    data=action=="installer-recycle"?InstallerReview.Recycle(folder,targets,account):FileOrganizer.Recycle(folder,targets,account);
                 } else if(action=="cache-recycle") {
                     data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
                 } else if(action=="space-recycle") {

@@ -11,6 +11,7 @@ LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'
 LABELS.update({'maintenance':'扫描历史目录和失效引用','remove-reference':'备份并移除失效引用'})
 LABELS['space-recycle']='回收所选大文件'
 LABELS['installer-recycle']='回收选中的旧安装包'
+LABELS['organize-recycle']='回收选中的文件整理项目'
 LABELS.update({'recycle-bin-summary':'读取回收站占用','recycle-bin-empty':'清空磁盘回收站',
                'clipboard-inspect':'核对剪贴板','clipboard-clear':'清除当前剪贴板'})
 LABELS.update({'shell-review':'检查外壳登记','shell-change':'备份并移除外壳登记','restore-files':'从备份恢复目录'})
@@ -183,12 +184,12 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review','keyword-search') else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
-    if action == 'cache-scan' and payload.get("section") == "installers":
+    if action == 'cache-scan' and payload.get("section") in ("installers", "organize"):
         if not isinstance(data.get("note"), str) or not all(
-                all(isinstance(row.get(key), str) for key in ("path", "browsePath", "stamp", "version", "modified"))
+                all(isinstance(row.get(key), str) for key in ("path", "browsePath", "stamp", "version", "modified", "target"))
                 and type(row.get("bytes")) is int and row["bytes"] >= 0 and type(row.get("canClean")) is bool
                 for row in data["items"]):
-            raise RuntimeError("安装包数据不完整，请重新扫描。")
+            raise RuntimeError("审阅数据不完整，请重新扫描。")
     if scan_stop is not None and action in NATIVE_SCANS:
         scan = result.get("scan")
         if (not isinstance(scan, dict) or type(scan.get("cancelled")) is not bool
@@ -229,6 +230,6 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         fields = ('message', 'backup', 'path', 'view', 'account', 'digest') if action == 'remove-registry' else ('message', 'record')
         if not isinstance(data, dict) or not all(isinstance(data.get(field), str) and data[field] for field in fields):
             raise RuntimeError(label+'未返回完整的备份记录。请到备份目录核对。')
-    elif action in ('recycle','remove-registry','disable','restore','cache-recycle','installer-recycle','remove-reference','space-recycle','shell-change','restore-files') and not isinstance(data,str):
+    elif action in ('recycle','remove-registry','disable','restore','cache-recycle','installer-recycle','organize-recycle','remove-reference','space-recycle','shell-change','restore-files') and not isinstance(data,str):
         raise RuntimeError(label+'失败，操作结果不完整。')
     return data

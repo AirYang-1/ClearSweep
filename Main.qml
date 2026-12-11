@@ -758,6 +758,7 @@ ApplicationWindow {
                             Layout.fillWidth:true
                             GlassButton {text:appearance.localized("磁盘占用", appearance.language);iconName:"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
                             GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {objectName:"fileOrganizerTab";text:appearance.localized("文件整理", appearance.language);iconName:"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
                             GlassButton {text:appearance.localized("AI 模型", appearance.language);iconName:"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
                             GlassButton {visible:backend.spaceSection===0;text:"Windows 存储设置";iconName:"external";quiet:true;enabled:!backend.busy;onClicked:backend.openSystemTool(1)}

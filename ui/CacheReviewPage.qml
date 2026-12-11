@@ -5,7 +5,9 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     readonly property bool installerMode: backend.spaceSection === 5
-    readonly property string scanText: installerMode ? "扫描安装包"
+    readonly property bool organizerMode: backend.spaceSection === 6
+    readonly property bool folderReviewMode: installerMode || organizerMode
+    readonly property string scanText: organizerMode ? "扫描快捷方式和空目录" : installerMode ? "扫描安装包"
         : ["扫描","扫描应用缓存","扫描临时文件","扫描模型"][backend.spaceSection] || "扫描"
     spacing: 12
     RowLayout {
@@ -14,6 +16,7 @@ ColumnLayout {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: page.installerMode ? appearance.localized("查找至少 30 天未修改的安装包，扫描选定目录的第一层。", appearance.language)
+                : page.organizerMode ? appearance.localized("查找失效快捷方式和空文件夹，扫描选定目录及可访问的子目录。", appearance.language)
                 : backend.spaceSection===2 ? "审阅七天未修改的用户临时文件、DirectX 缓存与缩略图"
                 : backend.spaceSection===3 ? "查看 Ollama、Hugging Face 和默认 ComfyUI 模型位置"
                 : "可重建缓存 · 关闭相关应用后可选\n聊天数据与附件 · 仅供查看占用"
@@ -41,16 +44,17 @@ ColumnLayout {
     }
     Text {
         objectName: "installerScope"
-        visible: page.installerMode
+        visible: page.folderReviewMode
         Layout.fillWidth: true
-        text: backend.installerDirectory
+        text: page.installerMode ? backend.installerDirectory
+            : backend.organizerDirectory || appearance.localized("尚未选择目录", appearance.language)
         textFormat: Text.PlainText
         elide: Text.ElideMiddle
         color: appearance.palette.text
         font.pixelSize: Math.round(12 * appearance.fontScale)
     }
     Text {
-        visible: page.installerMode && !!backend.cacheInterruption
+        visible: page.folderReviewMode && !!backend.cacheInterruption
         Layout.fillWidth: true
         text: backend.cacheInterruption
         textFormat: Text.PlainText
@@ -74,7 +78,7 @@ ColumnLayout {
                 required property var modelData
                 required property int index
                 width: ListView.view.width - 7
-                height: page.installerMode ? Math.round(98 + (appearance.fontScale - 1) * 57) : 76
+                height: page.folderReviewMode ? Math.round(98 + (appearance.fontScale - 1) * 57) : 76
                 radius: 10
                 color: Qt.alpha(appearance.palette.overlay, 0.039)
                 RowLayout {
@@ -99,6 +103,16 @@ ColumnLayout {
                             color: appearance.palette.muted
                             font.pixelSize: Math.round(11 * appearance.fontScale)
                             elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
+                        Text {
+                            objectName: "shortcutTargetDetail"
+                            visible: page.organizerMode && !!entry.modelData.target
+                            Layout.fillWidth: true
+                            text: appearance.localized("目标 ", appearance.language) + (entry.modelData.target || "")
+                            color: appearance.palette.muted
+                            font.pixelSize: Math.round(11 * appearance.fontScale)
+                            elide: Text.ElideMiddle
                             textFormat: Text.PlainText
                         }
                         Text {
@@ -134,21 +148,25 @@ ColumnLayout {
                     }
                     GlassButton {
                         iconName:"info";implicitWidth:29;quiet:true
-                        onClicked:backend.explainResult(page.installerMode ? "遗留安装包" : "缓存或存储项", page.installerMode
+                        onClicked:backend.explainResult(page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项", page.folderReviewMode
                             ? entry.modelData.reason : entry.modelData.canClean
                             ?"该项目已通过候选规则，仍需确认是否需要保留。":"该项目可以查看占用，当前不可清理。")
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
                     }
                     GlassButton {
-                        text: appearance.localized(page.installerMode ? "打开目录" : "查看占用", appearance.language)
-                        iconName: page.installerMode ? "folder" : "disk"
+                        text: appearance.localized(page.folderReviewMode ? "打开目录" : "查看占用", appearance.language)
+                        iconName: page.folderReviewMode ? "folder" : "disk"
                         quiet: true
                         enabled: entry.modelData.canBrowse && !backend.space.busy && !backend.busy
                         onClicked: backend.inspectCacheSpace(entry.index)
                     }
                 }
                 HoverHandler { id: hover }
-                DarkTip { visible: hover.hovered; text: entry.modelData.path }
+                DarkTip {
+                    visible: hover.hovered
+                    text: page.organizerMode && entry.modelData.target
+                        ? entry.modelData.path + "\n" + appearance.localized("目标 ", appearance.language) + entry.modelData.target : entry.modelData.path
+                }
             }
             Text {
                 anchors.centerIn: parent
