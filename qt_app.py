@@ -353,6 +353,7 @@ class Backend(QObject):
         self._sort = 0
         self._page = 0
         self._busy = False
+        self._verification_status = ""
         self._status = "准备读取应用…"
         self._startup_timings = {}
         self._startup_inventory_result = None
@@ -877,6 +878,9 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def status(self): return self._status
+
+    @Property(str, notify=changed)
+    def verificationStatus(self): return self._verification_status
     @Property(int, notify=changed)
     def cleanCount(self): return sum(bool(x.get("selected")) and x.get("kind") == "文件夹" for x in self._residuals)
     @Property(str, notify=changed)
@@ -1140,6 +1144,8 @@ class Backend(QObject):
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
             self._status = "正在扫描应用缓存…"
+        if action == "verify-download":
+            self._verification_status = self._status = "正在获取官方校验文件并核对所选 EXE…"
         if action == "maintenance":
             self._status = "正在核对历史安装记录和 App Paths…"
         if action == "keyword-search":
@@ -1254,6 +1260,9 @@ class Backend(QObject):
             self._lock_error = record if record and action in ("uninstall", "msi-uninstall", "recycle") else {}
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
             title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','uninstall-store':'商店应用卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败','rescue':'无法定位软件'}.get(action,'操作未完成')
+            if action == "verify-download":
+                self._verification_status = error
+                title = "官方 EXE 校验未通过"
             if action == "cache-recycle":
                 self._caches = []
                 self._caches_scanned = False
@@ -1436,7 +1445,7 @@ class Backend(QObject):
             self._status = str(data)
             self._space.scan(self._space.path)
         elif action == "verify-download":
-            self._status = str(data)
+            self._verification_status = self._status = str(data)
             self.information.emit("官方文件校验",self._status)
         elif action == "ask-local-model":
             self._status = "本机模型已回复"

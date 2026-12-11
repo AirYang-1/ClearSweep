@@ -356,10 +356,11 @@ Item {
                 SettingsBlock {
                     SettingRow {
                         title: "ClearSweep v" + backend.appVersion
-                        detail: backend.updates.status ? appearance.localized(backend.updates.status, appearance.language) : "GitHub Releases"
+                        detail: appearance.localized(backend.updates.checking ? "正在查询 GitHub 上的正式版…"
+                            : backend.updates.status || (backend.updates.version ? "打开官方发布页下载更新" : "启动时自动检查正式版"), appearance.language)
                         GlassButton {
                             objectName: "settingsUpdateAction"
-                            text: backend.updates.checking ? "检查中…" : backend.updates.version ? "下载更新" : "检查更新"
+                            text: appearance.localized(backend.updates.checking ? "检查中…" : backend.updates.version ? "下载更新" : "检查更新", appearance.language)
                             iconName: backend.updates.version ? "download" : "refresh"
                             implicitHeight: 34
                             enabled: !backend.updates.checking
@@ -370,7 +371,7 @@ Item {
                     Divider {}
                     SettingRow {
                         title: "校验官方 EXE"
-                        detail: appearance.localized("核对文件与对应版本发布的 SHA-256", appearance.language)
+                        detail: appearance.localized(backend.verificationStatus || "核对文件与对应版本发布的 SHA-256", appearance.language)
                         GlassButton { objectName: "settingsVerifyAction"; text: "选择 EXE…"; iconName: "check"; implicitHeight: 34; enabled: !backend.busy; onClicked: backend.verifyDownload() }
                     }
                     Divider {}

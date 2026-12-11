@@ -214,14 +214,14 @@ ApplicationWindow {
                             HoverHandler {cursorShape:Qt.PointingHandCursor}
                             DarkTip {
                                 visible:updateLink.hovered
-                                text:backend.updates.status||(backend.updates.version?"打开 GitHub 发布页":"检查 GitHub 最新版本")
+                                text:appearance.localized(backend.updates.status||(backend.updates.version?"打开 GitHub 发布页":"检查 GitHub 最新版本"),appearance.language)
                             }
                         }
                     }
                     SmallText {
                         objectName:"updateFeedback"
                         visible:text!==""&&(backend.page!==3||win.settingsSection!=="about")
-                        text:backend.updates.status
+                        text:appearance.localized(backend.updates.sidebarStatus,appearance.language)
                         Layout.fillWidth:true;Layout.minimumWidth:0
                         font.pixelSize:Math.round(11 * appearance.fontScale);elide:Text.ElideRight
                     }

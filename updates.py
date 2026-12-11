@@ -14,7 +14,16 @@ REPOSITORY = "AirYang-1/ClearSweep"
 LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 MAX_RESPONSE = 256 * 1024
+MAX_MANIFEST = 4096
 VERSION_TAG = re.compile(r"v?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
+
+
+def github_http_failure(status, rate_limit_remaining=""):
+    if status == 429 or (status == 403 and rate_limit_remaining == "0"):
+        return "GitHub 查询次数已达上限，请稍后重试。"
+    if 500 <= status <= 599:
+        return "GitHub 服务暂不可用，请稍后重试。"
+    return f"GitHub 请求失败（HTTP {status}），请稍后重试。"
 
 
 def executable_version(filename):
@@ -36,28 +45,44 @@ def executable_version(filename):
 
 def verify_download(filename):
     from hashlib import file_digest
-    from urllib.error import HTTPError
+    from http.client import HTTPException
+    from urllib.error import HTTPError, URLError
     from urllib.request import Request, urlopen
 
-    version = executable_version(filename)
+    path = Path(filename)
+    if not path.is_file():
+        raise ValueError("无法找到所选 EXE，请重新选择文件。")
+    version = executable_version(path)
     url = f"{RELEASES_URL}/download/v{version}/SHA256SUMS.txt"
     request = Request(url, headers={"User-Agent": "ClearSweep"})
     try:
         with urlopen(request, timeout=15) as response:
             if not response.geturl().startswith("https://"):
                 raise ValueError("校验文件地址无效。")
-            manifest = response.read(4096)
+            manifest = response.read(MAX_MANIFEST + 1)
     except HTTPError as error:
         if error.code == 404:
             raise ValueError(f"v{version} 暂无公开校验文件。可核对一个已经发布的版本。") from error
-        raise
+        remaining = error.headers.get("X-RateLimit-Remaining", "") if error.headers is not None else ""
+        raise ValueError(github_http_failure(error.code, remaining)) from error
+    except TimeoutError as error:
+        raise ValueError("获取官方校验文件超时，请稍后重试。") from error
+    except URLError as error:
+        if isinstance(error.reason, TimeoutError):
+            raise ValueError("获取官方校验文件超时，请稍后重试。") from error
+        raise ValueError("无法连接 GitHub，请检查网络后重新校验。") from error
+    except (OSError, HTTPException) as error:
+        raise ValueError("官方校验文件下载中断，请检查网络后重试。") from error
     match = re.fullmatch(rb"([0-9a-f]{64})  ClearSweep\.exe\s*", manifest)
-    if not match:
-        raise ValueError("官方校验文件格式无效。")
-    with Path(filename).open("rb") as stream:
-        actual = file_digest(stream, "sha256").hexdigest().encode("ascii")
+    if len(manifest) > MAX_MANIFEST or not match:
+        raise ValueError("官方校验文件格式无效，请稍后重试。")
+    try:
+        with path.open("rb") as stream:
+            actual = file_digest(stream, "sha256").hexdigest().encode("ascii")
+    except OSError as error:
+        raise ValueError("无法读取所选 EXE，请检查文件位置和读取权限后重试。") from error
     if actual != match.group(1):
-        raise ValueError(f"该文件与官方 v{version} 的 SHA-256 不一致。")
+        raise ValueError(f"该文件与官方 v{version} 的 SHA-256 不一致。请从官方发布页重新下载后校验。")
     return f"SHA-256 与官方 v{version} 发布文件一致。"
 
 
@@ -93,6 +118,7 @@ class Updates(QObject):
         self._version = self._url = ""
         self._status = ""
         self._manual = False
+        self._request_issue = ""
 
     @Property(str, notify=changed)
     def version(self):
@@ -101,6 +127,10 @@ class Updates(QObject):
     @Property(str, notify=changed)
     def status(self):
         return self._status
+
+    @Property(str, notify=changed)
+    def sidebarStatus(self):
+        return self._status if self._manual else ""
 
     @Property(bool, notify=changed)
     def checking(self):
@@ -122,6 +152,7 @@ class Updates(QObject):
         if self._manager is None:
             self._manager = QNetworkAccessManager(self)
         self._manual = manual
+        self._request_issue = ""
         request = QNetworkRequest(QUrl(LATEST_URL))
         request.setRawHeader(b"Accept", b"application/vnd.github+json")
         request.setRawHeader(b"User-Agent", b"ClearSweep")
@@ -132,7 +163,7 @@ class Updates(QObject):
         reply.finished.connect(self._finished)
         timeout = QTimer(reply)
         timeout.setSingleShot(True)
-        timeout.timeout.connect(reply.abort)
+        timeout.timeout.connect(lambda: self._abort(reply, "检查更新超时，请稍后重试。"))
         timeout.start(8000)
         self._status = ""
         self.changed.emit()
@@ -140,7 +171,12 @@ class Updates(QObject):
     @Slot()
     def _limit_response(self):
         if self._reply is not None and self._reply.bytesAvailable() > MAX_RESPONSE:
-            self._reply.abort()
+            self._abort(self._reply, "GitHub 返回的版本信息过大，请稍后重试。")
+
+    def _abort(self, reply, issue):
+        if self._reply is reply:
+            self._request_issue = issue
+            reply.abort()
 
     @Slot()
     def _finished(self):
@@ -149,12 +185,32 @@ class Updates(QObject):
         reply, self._reply = self._reply, None
         try:
             status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
-            if status != 200 or reply.error() != QNetworkReply.NoError or reply.bytesAvailable() > MAX_RESPONSE:
-                raise ValueError("GitHub request did not complete")
-            self._version, self._url = newest_release(json.loads(bytes(reply.readAll())))
-            self._status = "已是最新版本" if self._manual and not self._version else ""
-        except (ValueError, TypeError):
-            self._status = "检查失败，可稍后重试" if self._manual else ""
+            error = reply.error()
+            if self._request_issue:
+                self._status = self._request_issue
+            elif error == QNetworkReply.NetworkError.TimeoutError:
+                self._status = "检查更新超时，请稍后重试。"
+            elif error == QNetworkReply.NetworkError.SslHandshakeFailedError:
+                self._status = "无法建立 GitHub 安全连接，请检查系统时间和网络后重试。"
+            elif status is None:
+                self._status = "无法连接 GitHub，请检查网络后重试。"
+            elif status == 404:
+                self._status = "GitHub 暂无可用的正式版本，请稍后重试。"
+            elif status != 200:
+                remaining = ""
+                if status == 403:
+                    header = bytes(reply.rawHeader("X-RateLimit-Remaining"))
+                    remaining = header.decode("ascii", errors="replace").strip()
+                self._status = github_http_failure(status, remaining)
+            elif error != QNetworkReply.NetworkError.NoError:
+                self._status = "GitHub 连接中断，请检查网络后重试。"
+            elif reply.bytesAvailable() > MAX_RESPONSE:
+                self._status = "GitHub 返回的版本信息过大，请稍后重试。"
+            else:
+                self._version, self._url = newest_release(json.loads(bytes(reply.readAll())))
+                self._status = "" if self._version else "已是最新版本"
+        except (ValueError, TypeError, RecursionError):
+            self._status = "GitHub 返回的版本信息无效，请稍后重试。"
         finally:
             reply.deleteLater()
         self.changed.emit()
@@ -162,5 +218,6 @@ class Updates(QObject):
     @Slot()
     def download(self):
         if self._url and not QDesktopServices.openUrl(QUrl(self._url)):
+            self._manual = True
             self._status = "无法打开浏览器，请检查默认浏览器设置"
             self.changed.emit()

@@ -4,12 +4,15 @@ from pathlib import Path
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
+
+from PySide6.QtNetwork import QNetworkReply
 
 from space_analysis import compare_snapshot, scan_space
 from bridge_client import invoke
 from qt_app import ask_local_model, driver_inventory
-from updates import Updates, newest_release, verify_download
+from updates import MAX_MANIFEST, MAX_RESPONSE, Updates, newest_release, verify_download
 
 
 def release(tag, **changes):
@@ -30,8 +33,67 @@ class UpdateTests(unittest.TestCase):
                 response.geturl.return_value="https://github.com/download"
                 self.assertIn("SHA-256",verify_download(filename))
                 filename.write_bytes(b"modified")
-                with self.assertRaisesRegex(ValueError,"不一致"):
+                with self.assertRaisesRegex(ValueError,"不一致.*重新下载"):
                     verify_download(filename)
+                response.read.return_value = manifest + b" " * MAX_MANIFEST
+                with self.assertRaisesRegex(ValueError, "格式无效"):
+                    verify_download(filename)
+
+    def test_verifier_distinguishes_connection_errors_and_missing_checksums(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            filename = Path(folder) / "ClearSweep.exe"
+            filename.write_bytes(b"fixture")
+            with patch("updates.executable_version", return_value="2.1.1"), patch("urllib.request.urlopen") as opener:
+                cases = (
+                    (URLError("offline"), "无法连接 GitHub"),
+                    (URLError(TimeoutError()), "超时"),
+                    (HTTPError("https://github.com", 404, "", {}, None), "暂无公开校验文件"),
+                    (HTTPError("https://github.com", 429, "", {}, None), "次数已达上限"),
+                    (HTTPError("https://github.com", 503, "", {}, None), "服务暂不可用"),
+                )
+                for error, message in cases:
+                    with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                        opener.side_effect = error
+                        verify_download(filename)
+
+    def test_update_errors_and_successful_retry_keep_startup_feedback_in_settings(self):
+        updates = Updates()
+        reply = Mock()
+        reply.error.return_value = QNetworkReply.NetworkError.NoError
+        reply.bytesAvailable.return_value = 0
+        reply.rawHeader.return_value = b"0"
+        cases = (
+            (None, 0, "无法连接 GitHub"),
+            (403, 0, "次数已达上限"),
+            (503, 0, "服务暂不可用"),
+            (200, MAX_RESPONSE + 1, "版本信息过大"),
+            (200, 0, "版本信息无效"),
+        )
+        for status, size, message in cases:
+            with self.subTest(message=message):
+                updates._reply = reply
+                reply.attribute.return_value = status
+                reply.bytesAvailable.return_value = size
+                reply.readAll.return_value = b"malformed"
+                updates._finished()
+                self.assertIn(message, updates.status)
+                self.assertEqual(updates.sidebarStatus, "")
+                self.assertFalse(updates.checking)
+                self.assertEqual(updates.version, "")
+
+        updates._manual = True
+        updates._reply = reply
+        updates._abort(reply, "检查更新超时，请稍后重试。")
+        reply.abort.assert_called_once()
+        updates._finished()
+        self.assertIn("超时", updates.sidebarStatus)
+
+        updates._request_issue = ""
+        updates._reply = reply
+        reply.readAll.return_value = json.dumps(release("v99.0.0")).encode()
+        updates._finished()
+        self.assertEqual(updates.version, "99.0.0")
+        self.assertEqual(updates.status, "")
     def test_numeric_comparison_and_fixed_official_destination(self):
         data = release("v2.10.0", html_url="https://example.com/incorrect")
         version, url = newest_release(data, installed="2.9.9")
