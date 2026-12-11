@@ -13,20 +13,22 @@ namespace ClearSweep
         {
             public string App, Type, Path, BrowsePath, Reason, Size;
             public string Version="", Modified="", Stamp="", Target="";
-            public string Group="", GroupTitle="";
+            public string Group="", GroupTitle="", Rule="";
             public long Bytes;
             public bool CanClean, CanBrowse;
         }
 
         sealed class Location
         {
-            public string App, Path, Process, Note;
+            public string App, Path, Process, Note, Rule;
             public bool ReadOnly, File, Aged;
         }
 
         static readonly string[] CacheNames = { "Cache", "Code Cache", "GPUCache" };
         static readonly string[] ProtectedExtensions = {".exe",".dll",".sys",".ocx",".msi",".msp",".lnk",".bat",".cmd",".ps1"};
         static readonly Regex BrowserProfile = new Regex("^Profile [0-9]+$", RegexOptions.CultureInvariant);
+        static readonly string[] AppRules = {"browser","editors","ai","social"};
+        static readonly string[] SystemRules = {"temp","shader","thumbnails","windows"};
 
         static IEnumerable<Location> Browser(string root, string app, string process)
         {
@@ -41,17 +43,17 @@ namespace ClearSweep
             catch (UnauthorizedAccessException) { yield break; }
             foreach (var profile in profiles)
                 foreach (var name in CacheNames)
-                    yield return new Location { App=app+" · "+Path.GetFileName(profile), Path=Path.Combine(profile,name), Process=process };
+                    yield return new Location { App=app+" · "+Path.GetFileName(profile), Path=Path.Combine(profile,name), Process=process, Rule="browser" };
         }
 
-        static IEnumerable<Location> Files(string root, string pattern, string app, bool aged, string process="")
+        static IEnumerable<Location> Files(string root, string pattern, string app, bool aged, string process="", string rule="")
         {
             if (!Directory.Exists(root)) yield break;
             string[] paths;
             try { paths=Directory.EnumerateFiles(root,pattern).Take(1500).ToArray(); }
             catch (IOException) { yield break; }
             catch (UnauthorizedAccessException) { yield break; }
-            foreach (string path in paths) yield return new Location { App=app, Path=path, File=true, Aged=aged, Process=process };
+            foreach (string path in paths) yield return new Location { App=app, Path=path, File=true, Aged=aged, Process=process, Rule=rule };
         }
 
         static IEnumerable<Location> Social(string root)
@@ -62,7 +64,7 @@ namespace ClearSweep
             if (!qq && !leaf.Equals("xwechat_files",StringComparison.OrdinalIgnoreCase)
                 && !leaf.Equals("WeChat Files",StringComparison.OrdinalIgnoreCase)) yield break;
             string app=qq?"QQ":"微信";
-            yield return new Location { App=app, Path=root, ReadOnly=true };
+            yield return new Location { App=app, Path=root, ReadOnly=true, Rule="social" };
             string[] accounts;
             try {
                 accounts=Directory.EnumerateDirectories(root).Take(96)
@@ -74,12 +76,21 @@ namespace ClearSweep
             foreach(var account in accounts) {
                 string cache=qq?Path.Combine(account,"nt_qq","nt_data"):Path.Combine(account,"cache");
                 foreach(var name in new[]{"GPUCache","Code Cache"})
-                    yield return new Location { App=app+" · 渲染缓存", Path=Path.Combine(cache,name),
-                        Process=qq?"QQ;QQNT":"WeChat;Weixin" };
+                    yield return new Location { App=app+" · "+Path.GetFileName(account), Path=Path.Combine(cache,name),
+                        Process=qq?"QQ;QQNT":"WeChat;Weixin", Rule="social" };
             }
         }
 
-        static IEnumerable<Location> Catalog(string section,string custom)
+        static HashSet<string> ResolveRules(string section, IEnumerable<string> requested)
+        {
+            var allowed=new HashSet<string>(section=="system"?SystemRules:section=="models"?new string[0]:AppRules,StringComparer.Ordinal);
+            if(requested==null)return allowed;
+            var chosen=new HashSet<string>(requested,StringComparer.Ordinal);
+            if(!chosen.IsSubsetOf(allowed))throw new IOException("扫描类别不属于当前页面，请重新选择清理规则。");
+            return chosen;
+        }
+
+        static IEnumerable<Location> Catalog(string section,string custom,HashSet<string> rules)
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -87,16 +98,19 @@ namespace ClearSweep
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (section=="system") {
                 if (Util.LocalPath(local)) {
-                    foreach(var file in Files(Path.Combine(local,"Temp"),"*","用户临时文件",true)) yield return file;
-                    yield return new Location { App="DirectX 着色器", Path=Path.Combine(local,"D3DSCache") };
-                    foreach(var file in Files(Path.Combine(local,"Microsoft","Windows","Explorer"),"thumbcache_*.db","缩略图",false,"explorer")) yield return file;
+                    if(rules.Contains("temp"))
+                        foreach(var file in Files(Path.Combine(local,"Temp"),"*","用户临时文件",true,rule:"temp")) yield return file;
+                    if(rules.Contains("shader"))
+                        yield return new Location { App="DirectX 着色器", Path=Path.Combine(local,"D3DSCache"), Rule="shader" };
+                    if(rules.Contains("thumbnails"))
+                        foreach(var file in Files(Path.Combine(local,"Microsoft","Windows","Explorer"),"thumbcache_*.db","缩略图",false,"explorer","thumbnails")) yield return file;
                 }
                 string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-                if (Util.LocalPath(windows)) {
+                if (rules.Contains("windows") && Util.LocalPath(windows)) {
                     yield return new Location { App="Windows 更新缓存",Path=Path.Combine(windows,"SoftwareDistribution","Download"),
-                        ReadOnly=true,Note="系统管理更新状态，可在 Windows 存储设置中处理" };
+                        ReadOnly=true,Note="系统管理更新状态，可在 Windows 存储设置中处理",Rule="windows" };
                     yield return new Location { App="Windows 临时目录",Path=Path.Combine(windows,"Temp"),
-                        ReadOnly=true,Note="系统范围临时目录，可在 Windows 存储设置中处理" };
+                        ReadOnly=true,Note="系统范围临时目录，可在 Windows 存储设置中处理",Rule="windows" };
                 }
                 yield break;
             }
@@ -118,19 +132,25 @@ namespace ClearSweep
                         yield return file;
                 yield break;
             }
-            if (Util.LocalPath(local)) {
+            if (rules.Contains("browser") && Util.LocalPath(local)) {
                 foreach (var location in Browser(Path.Combine(local,"Google","Chrome","User Data"),"Chrome","chrome")) yield return location;
                 foreach (var location in Browser(Path.Combine(local,"Microsoft","Edge","User Data"),"Edge","msedge")) yield return location;
                 foreach (var location in Browser(Path.Combine(local,"BraveSoftware","Brave-Browser","User Data"),"Brave","brave")) yield return location;
             }
             if (Util.LocalPath(roaming)) {
-                foreach (var name in CacheNames) {
-                    yield return new Location { App="VS Code", Path=Path.Combine(roaming,"Code",name), Process="Code" };
-                    yield return new Location { App="Cursor", Path=Path.Combine(roaming,"Cursor",name), Process="Cursor" };
-                    foreach (var app in new[]{"Windsurf","Trae","Claude","Codex","DingTalk","Feishu"})
-                        yield return new Location { App=app, Path=Path.Combine(roaming,app,name), Process=app };
-                }
+                if (rules.Contains("editors"))
+                    foreach (var name in CacheNames)
+                        yield return new Location { App="VS Code", Path=Path.Combine(roaming,"Code",name), Process="Code", Rule="editors" };
+                if (rules.Contains("ai"))
+                    foreach (var app in new[]{"Cursor","Windsurf","Trae","Claude","Codex"})
+                        foreach (var name in CacheNames)
+                            yield return new Location { App=app, Path=Path.Combine(roaming,app,name), Process=app, Rule="ai" };
+                if (rules.Contains("social"))
+                    foreach (var app in new[]{"DingTalk","Feishu"})
+                        foreach (var name in CacheNames)
+                            yield return new Location { App=app, Path=Path.Combine(roaming,app,name), Process=app, Rule="social" };
             }
+            if (!rules.Contains("social")) yield break;
             if (Util.LocalPath(docs)) {
                 foreach(var name in new[]{"xwechat_files","WeChat Files","Tencent Files"})
                     foreach(var location in Social(Path.Combine(docs,name))) yield return location;
@@ -152,8 +172,8 @@ namespace ClearSweep
 
         static Entry Inspect(Location location, bool measure, ScanControl scan=null, ScanExclusions exclusions=null)
         {
-            var entry = new Entry { App=location.App, Path=location.Path, Size="—",
-                Type=location.ReadOnly ? "聊天数据目录" : Path.GetFileName(location.Path) };
+            var entry = new Entry { App=location.App, Path=location.Path, Size="—", Rule=location.Rule??"",
+                Type=location.ReadOnly && location.Note==null ? "聊天数据目录" : Path.GetFileName(location.Path) };
             try {
                 if (!Cleanup.AllowedPath(entry.Path)) {
                     entry.Reason=location.Note??"受保护路径，或路径经过链接";
@@ -187,6 +207,10 @@ namespace ClearSweep
                     entry.Reason="近 7 天修改，仅供查看";
                     return entry;
                 }
+                if (location.Aged && IsProtectedFileExtension(entry.Path)) {
+                    entry.Reason="程序、安装包或脚本，仅供查看";
+                    return entry;
+                }
                 bool running=Running(location.Process);
                 entry.CanClean=!running;
                 entry.Reason=running ? "应用仍在运行，请退出后重新扫描" : location.Aged?"七天未修改的临时文件":
@@ -199,12 +223,12 @@ namespace ClearSweep
             return entry;
         }
 
-        public static List<Entry> Scan(string section,string custom,ScanControl scan=null)
+        public static List<Entry> Scan(string section,string custom,ScanControl scan=null,IEnumerable<string> rules=null)
         {
             var exclusions = ScanExclusions.Load();
             var rows=new List<Entry>();
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var location in Catalog(section,custom)) {
+            foreach (var location in Catalog(section,custom,ResolveRules(section,rules))) {
                 if(scan!=null&&!scan.Step())break;
                 if(!(location.File?File.Exists(location.Path):Directory.Exists(location.Path))||!seen.Add(location.Path))continue;
                 try { rows.Add(Inspect(location,true,scan,exclusions)); }
@@ -213,7 +237,7 @@ namespace ClearSweep
             return rows.OrderByDescending(entry=>entry.CanClean).ThenByDescending(entry=>entry.Bytes).ToList();
         }
 
-        public static string Recycle(IEnumerable<string> requested, string section,string custom)
+        public static string Recycle(IEnumerable<string> requested, string section,string custom,IEnumerable<string> rules=null)
         {
             if (section=="installers") throw new IOException("安装包必须按本次审阅的文件状态复核。");
             if (section=="organize") throw new IOException("文件整理项目必须按本次审阅的状态复核。");
@@ -222,7 +246,7 @@ namespace ClearSweep
             var paths=requested.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var exclusions = ScanExclusions.Load();
             foreach (string path in paths) exclusions.RequirePath(path);
-            var catalog=Catalog(section,custom).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
+            var catalog=Catalog(section,custom,ResolveRules(section,rules)).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
                 .GroupBy(location=>location.Path,StringComparer.OrdinalIgnoreCase).Select(group=>group.First())
                 .ToDictionary(location=>location.Path,StringComparer.OrdinalIgnoreCase);
             var locations=new List<Location>();
@@ -237,10 +261,12 @@ namespace ClearSweep
                 try {
                     if (!Inspect(location,false).CanClean) throw new IOException("项目状态已变化，请重新扫描。");
                     if(location.File)using(System.IO.File.Open(location.Path,FileMode.Open,FileAccess.Read,FileShare.None)) {}
-                    ShellRecycle.Move(location.Path);
+                    ShellRecycle.MoveChecked(location.Path, () => {
+                        if (!Inspect(location,false).CanClean) throw new IOException("项目状态已变化，请重新扫描。");
+                    });
                     completed++;
                 } catch (Exception error) {
-                    throw new IOException("已移入回收站 "+completed+" 个缓存目录。\n未完成："+location.Path+"\n"+error.Message,error);
+                    throw new IOException("已移入回收站 "+completed+" 个项目。\n未完成："+location.Path+"\n"+error.Message,error);
                 }
             }
             return "已移入回收站 "+completed+" 个项目";

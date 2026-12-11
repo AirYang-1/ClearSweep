@@ -44,6 +44,20 @@ IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE = BASE / "ClearSweep.Engine.exe"
+CACHE_RULES = {
+    "apps": (
+        ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
+        ("editors", "编辑器缓存", "Visual Studio Code 渲染缓存"),
+        ("ai", "AI 工具缓存", "Cursor、Windsurf、Trae、Claude 和 Codex"),
+        ("social", "社交软件", "渲染缓存与微信、QQ 数据目录"),
+    ),
+    "system": (
+        ("temp", "用户临时文件", "七天未修改的文件可审阅"),
+        ("shader", "DirectX 着色器缓存", "可重建的图形缓存"),
+        ("thumbnails", "资源管理器缩略图", "资源管理器关闭后可审阅"),
+        ("windows", "Windows 管理的目录", "可在 Windows 存储设置中处理"),
+    ),
+}
 
 
 def driver_inventory(stop=None, progress=None):
@@ -299,6 +313,7 @@ class Backend(QObject):
     explanation = Signal(str)
     assistantReply = Signal(str)
     cachesChanged = Signal()
+    cacheSectionChanged = Signal()
     exclusionAdded = Signal()
 
     @Property(str, constant=True)
@@ -385,6 +400,7 @@ class Backend(QObject):
         self._caches = []
         self._caches_scanned = False
         self._cache_roots = {}
+        self._cache_rules = {section: {key for key, _, _ in rules} for section, rules in CACHE_RULES.items()}
         self._downloads_age = 30
         self._recycle_bins = []
         self._recycle_account = ""
@@ -433,6 +449,7 @@ class Backend(QObject):
         self._caches = []
         self._caches_scanned = False
         self._cache_interruption = ""
+        self.cacheSectionChanged.emit()
         self.cachesChanged.emit()
         if self._page == 4:
             self._status = self._context_status()
@@ -508,6 +525,46 @@ class Backend(QObject):
     def caches(self):
         return self._caches
 
+    @Property("QVariantList", notify=cacheSectionChanged)
+    def cacheRuleCatalog(self):
+        return [dict(key=key, label=label, description=description)
+                for key, label, description in CACHE_RULES.get(self._cache_section(), ())]
+
+    @Property("QStringList", notify=cachesChanged)
+    def cacheRuleSelection(self):
+        return sorted(self._cache_rules.get(self._cache_section(), ()))
+
+    @Property("QVariantMap", notify=cachesChanged)
+    def cacheRuleStats(self):
+        rows = {key: [] for key in self.cacheRuleSelection}
+        for row in self._caches:
+            if row.get("rule") in rows:
+                rows[row["rule"]].append(row)
+        return {key: dict(count=len(items),
+                          measured=size_text(sum(row["bytes"] for row in items)),
+                          eligible=size_text(sum(row["bytes"] for row in items if row["canClean"])),
+                          unmeasured=sum(row["size"] == "—" for row in items))
+                for key, items in rows.items()}
+
+    @Slot(str, bool)
+    def setCacheRule(self, key, enabled):
+        section = self._cache_section()
+        if self._busy or self._pending or key not in {key for key, _, _ in CACHE_RULES.get(section, ())}:
+            return
+        chosen = self._cache_rules[section]
+        if enabled == (key in chosen):
+            return
+        if enabled:
+            chosen.add(key)
+        else:
+            chosen.remove(key)
+        self._caches = []
+        self._caches_scanned = False
+        self._cache_interruption = ""
+        self._status = "清理规则已更新，点击扫描查看结果。" if chosen else "请至少启用一项清理规则。"
+        self.cachesChanged.emit()
+        self.changed.emit()
+
     @Property(bool, notify=cachesChanged)
     def cachesScanned(self):
         return self._caches_scanned
@@ -527,6 +584,8 @@ class Backend(QObject):
     def scanCaches(self):
         if not self._busy:
             section = self._cache_section()
+            if section in self._cache_rules and not self._cache_rules[section]:
+                return
             custom = {"installers": self.installerDirectory, "duplicates": self.duplicateDirectory,
                       "downloads": self.downloadDirectory}.get(section, self._cache_roots.get(section, ""))
             if section in ("installers", "organize", "duplicates", "downloads") and (not custom or not Path(custom).is_dir()):
@@ -537,12 +596,16 @@ class Backend(QObject):
             self._cache_interruption = ""
             self.cachesChanged.emit()
             parameters = {"age": self._downloads_age} if section == "downloads" else {}
+            if section in self._cache_rules:
+                parameters["rules"] = self.cacheRuleSelection
             self._submit("cache-scan", section=section, custom=custom, **parameters)
 
     @Slot()
     def chooseCacheRoot(self):
         section=self._cache_section()
         if self._busy or section not in ("apps", "models", "installers", "organize", "duplicates", "downloads"):
+            return
+        if section == "apps" and "social" not in self._cache_rules[section]:
             return
         if section in ("installers", "organize", "duplicates", "downloads"):
             def selected(folder):
@@ -623,9 +686,10 @@ class Backend(QObject):
                               + "\n".join(paths), items=targets,
                               custom=self.installerDirectory if installer else self.organizerDirectory)
                 return
+            scope = {"rules": self.cacheRuleSelection} if section in self._cache_rules else {}
             self._confirm("cache-recycle", "将选中项目移入回收站？",
                           f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n" + "\n".join(paths),
-                          paths=paths, section=section, custom=self._cache_roots.get(section,""))
+                          paths=paths, section=section, custom=self._cache_roots.get(section,""), **scope)
 
     @Slot(int)
     def inspectCacheSpace(self, index):
@@ -1712,6 +1776,14 @@ class Backend(QObject):
             self.assistantReply.emit(str(data))
         elif action == "cache-scan":
             self._caches = data["items"]
+            rules = CACHE_RULES.get(self._cache_section(), ())
+            if rules:
+                labels = {key: label for key, label, _ in rules}
+                order = {key: index for index, key in enumerate(labels)}
+                self._caches.sort(key=lambda row: order.get(row.get("rule"), len(order)))
+                for row in self._caches:
+                    row["group"] = row.get("rule", "")
+                    row["groupTitle"] = labels.get(row["group"], "")
             self._caches_scanned = True
             self._cache_interruption = interruption or data.get("note", "").strip()
             self.cachesChanged.emit()

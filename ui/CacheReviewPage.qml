@@ -9,6 +9,7 @@ ColumnLayout {
     readonly property bool duplicateMode: backend.spaceSection === 7
     readonly property bool downloadMode: backend.spaceSection === 8
     readonly property bool folderReviewMode: installerMode || organizerMode || duplicateMode || downloadMode
+    readonly property bool rulesMode: backend.spaceSection === 1 || backend.spaceSection === 2
     readonly property string scanText: downloadMode ? "扫描下载文件" : duplicateMode ? "扫描重复文件"
         : organizerMode ? "扫描快捷方式和空目录" : installerMode ? "扫描安装包"
         : ["扫描","扫描应用缓存","扫描临时文件","扫描模型"][backend.spaceSection] || "扫描"
@@ -35,15 +36,107 @@ ColumnLayout {
             text:appearance.localized("另选目录", appearance.language)
             iconName:"folder"
             quiet:true
-            enabled:!backend.busy
+            enabled: !backend.busy && (backend.spaceSection !== 1 || backend.cacheRuleSelection.indexOf("social") >= 0)
             onClicked:backend.chooseCacheRoot()
+            DarkTip {
+                visible: parent.hovered && backend.spaceSection === 1
+                text: appearance.localized("选择微信或 QQ 的迁移目录", appearance.language)
+            }
+        }
+        GlassButton {
+            id: rulesButton
+            objectName: "cacheRuleButton"
+            visible: page.rulesMode
+            text: appearance.localized("清理规则", appearance.language) + "  "
+                + backend.cacheRuleSelection.length + "/" + backend.cacheRuleCatalog.length
+            iconName: "settings"
+            quiet: true
+            enabled: !backend.busy
+            selected: rulesPopup.opened
+            onClicked: rulesPopup.open()
+            GlassPopup {
+                id: rulesPopup
+                objectName: "cacheRulePopup"
+                x: rulesButton.width - width
+                y: rulesButton.height + 5
+                width: Math.min(380, page.width)
+                padding: 12
+                focus: true
+                onClosed: if (rulesButton.visible && rulesButton.enabled) rulesButton.forceActiveFocus(Qt.PopupFocusReason)
+                Connections {
+                    target: backend
+                    function onCacheSectionChanged() { rulesPopup.close() }
+                }
+                contentItem: ColumnLayout {
+                    spacing: 5
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        text: appearance.localized("选择扫描类别", appearance.language)
+                        color: appearance.palette.text
+                        font.weight: Font.DemiBold
+                        font.pixelSize: Math.round(14 * appearance.fontScale)
+                    }
+                    Repeater {
+                        model: page.rulesMode ? backend.cacheRuleCatalog : []
+                        delegate: GlassCheckBox {
+                            id: ruleCheck
+                            required property var modelData
+                            readonly property var stats: backend.cacheRuleStats[modelData.key]
+                            objectName: "cacheRule_" + modelData.key
+                            Layout.fillWidth: true
+                            implicitHeight: Math.round(53 * appearance.fontScale)
+                            leftPadding: 8
+                            spacing: 10
+                            enabled: !backend.busy
+                            text: appearance.localized(modelData.label, appearance.language)
+                            checked: backend.cacheRuleSelection.indexOf(modelData.key) >= 0
+                            onClicked: backend.setCacheRule(modelData.key, checked)
+                            background: Rectangle {
+                                radius: 8
+                                color: Qt.alpha(appearance.palette.overlay, ruleCheck.hovered || ruleCheck.visualFocus ? 0.10 : 0.035)
+                                Behavior on color {
+                                    enabled: appearance.motionScale > 0
+                                    ColorAnimation { duration: Math.round(135 * appearance.motionScale) }
+                                }
+                            }
+                            contentItem: Column {
+                                leftPadding: ruleCheck.indicator.width + ruleCheck.spacing
+                                topPadding: Math.round(7 * appearance.fontScale)
+                                spacing: 3
+                                Text {
+                                    width: parent.width - parent.leftPadding
+                                    text: ruleCheck.text
+                                    elide: Text.ElideRight
+                                    color: appearance.palette.text
+                                    font.pixelSize: Math.round(13 * appearance.fontScale)
+                                }
+                                Text {
+                                    width: parent.width - parent.leftPadding
+                                    text: backend.cachesScanned && ruleCheck.stats
+                                        ? ruleCheck.stats.count + appearance.localized(" 项 · 已测 ", appearance.language)
+                                            + ruleCheck.stats.measured + appearance.localized(" · 可回收 ", appearance.language)
+                                            + ruleCheck.stats.eligible + (ruleCheck.stats.unmeasured ? " · " + ruleCheck.stats.unmeasured
+                                                + appearance.localized(" 项未统计", appearance.language) : "")
+                                        : appearance.localized(ruleCheck.modelData.description, appearance.language)
+                                    elide: Text.ElideRight
+                                    color: appearance.palette.muted
+                                    font.pixelSize: Math.round(11 * appearance.fontScale)
+                                    textFormat: Text.PlainText
+                                    DarkTip { visible: ruleCheck.hovered && parent.truncated; text: parent.text }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         GlassButton {
             objectName: "cacheScanAction"
             text: backend.busy ? "处理中…" : page.scanText
             iconName: "refresh"
             primary: true
-            enabled: !backend.busy
+            enabled: !backend.busy && (!page.rulesMode || backend.cacheRuleSelection.length > 0)
             onClicked: backend.scanCaches()
         }
     }
@@ -82,7 +175,7 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
     }
     Text {
-        visible: page.folderReviewMode && !!backend.cacheInterruption
+        visible: (page.folderReviewMode || page.rulesMode) && !!backend.cacheInterruption
         Layout.fillWidth: true
         text: backend.cacheInterruption
         textFormat: Text.PlainText
@@ -105,11 +198,11 @@ ColumnLayout {
                 id: entry
                 required property var modelData
                 required property int index
-                readonly property bool groupStart: (page.duplicateMode || page.downloadMode) && entry.modelData.groupTitle
+                readonly property bool groupStart: (page.duplicateMode || page.downloadMode || page.rulesMode) && entry.modelData.groupTitle
                     && (entry.index === 0 || backend.caches[entry.index - 1]?.group !== entry.modelData.group)
                 width: ListView.view.width - 7
-                height: page.folderReviewMode ? Math.round(98 + (appearance.fontScale - 1) * 57
-                    + (entry.groupStart ? 13 * appearance.fontScale : 0)) : 76
+                height: Math.round((page.folderReviewMode ? 98 : 76) + (appearance.fontScale - 1) * 57
+                    + (entry.groupStart ? 15 * appearance.fontScale : 0))
                 radius: 10
                 color: Qt.alpha(appearance.palette.overlay, 0.039)
                 RowLayout {
@@ -126,7 +219,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 3
                         Text {
-                            objectName: page.downloadMode ? "downloadGroupTitle" : "duplicateGroupTitle"
+                            objectName: page.rulesMode ? "cacheRuleGroupTitle" : page.downloadMode ? "downloadGroupTitle" : "duplicateGroupTitle"
                             visible: entry.groupStart
                             Layout.fillWidth: true
                             text: appearance.localized(entry.modelData.groupTitle || "", appearance.language)
@@ -227,7 +320,8 @@ ColumnLayout {
                 width: parent.width - 20
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: backend.busy ? "正在核验项目…" :
+                text: backend.busy ? "正在核验项目…" : page.rulesMode && !backend.cacheRuleSelection.length
+                    ? appearance.localized("请在清理规则中至少启用一个扫描类别", appearance.language) :
                     backend.cachesScanned ? "未发现支持的项目" : "点击「" + page.scanText + "」开始"
                 color: appearance.palette.muted
             }

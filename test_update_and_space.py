@@ -360,6 +360,38 @@ class DownloadReviewTests(unittest.TestCase):
                 self.assertTrue(document.is_file())
 
 
+class CacheRuleTests(unittest.TestCase):
+    def test_migrated_social_cache_is_scoped_and_account_data_is_protected(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder) / "xwechat_files"
+            cache = root / "wxid_rule_fixture" / "cache" / "GPUCache"
+            cache.mkdir(parents=True)
+            (cache / "entry").write_bytes(b"fixture")
+            chat = root / "wxid_rule_fixture" / "chat.db"
+            chat.write_bytes(b"private fixture")
+
+            rows = invoke("cache-scan", section="apps", custom=str(root), rules=["social"])["items"]
+            self.assertTrue(all(row["rule"] == "social" and not row["selected"] for row in rows))
+            root_row = next(row for row in rows if Path(row["path"]) == root)
+            cache_row = next(row for row in rows if Path(row["path"]) == cache)
+            self.assertFalse(root_row["canClean"])
+            self.assertEqual(root_row["size"], "—")
+            self.assertEqual(cache_row["bytes"], 7)
+            self.assertIn("wxid_rule_fixture", cache_row["app"])
+            self.assertFalse(any(Path(row["path"]) == chat for row in rows))
+            self.assertFalse(invoke("cache-scan", section="apps", custom=str(root), rules=[])["items"])
+            with self.assertRaisesRegex(RuntimeError, "目录已变化"):
+                invoke("cache-recycle", section="apps", custom=str(root), rules=["editors"], paths=[str(cache)])
+            with self.assertRaisesRegex(RuntimeError, "目录已变化"):
+                invoke("cache-recycle", section="apps", custom=str(root), rules=["social"], paths=[str(root)])
+            self.assertTrue(cache.is_dir() and chat.is_file())
+
+    def test_invalid_or_cross_section_rules_do_not_fall_back_to_all(self):
+        for rules in (["browser"], "temp", [1]):
+            with self.subTest(rules=rules), self.assertRaisesRegex(RuntimeError, "扫描类别"):
+                invoke("cache-scan", section="system", rules=rules)
+
+
 class SpaceTests(unittest.TestCase):
     def test_catalog_distinguishes_custom_comfy_model_and_chat_data(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:

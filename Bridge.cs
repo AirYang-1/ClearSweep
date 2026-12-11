@@ -22,6 +22,14 @@ namespace ClearSweep
         {
             return new FolderReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))};
         }
+        static IEnumerable<string> CacheRules(Dictionary<string,object> input)
+        {
+            if (!input.ContainsKey("rules")) return null;
+            var rules=input["rules"] as System.Collections.ArrayList;
+            if (rules==null || rules.Count>4 || rules.Cast<object>().Any(rule=>!(rule is string)))
+                throw new IOException("扫描类别无效，请重新选择清理规则。");
+            return rules.Cast<string>();
+        }
         static AppEntry App(Dictionary<string,object> d) {
             var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
             return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
@@ -236,14 +244,14 @@ namespace ClearSweep
                         :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note)
                         :section=="duplicates"?DuplicateReview.Scan(S(input,"custom"),scan,out note)
                         :section=="downloads"?DownloadReview.Scan(S(input,"custom"),Int32.Parse(S(input,"age")),scan,out note)
-                        :CacheReview.Scan(section,S(input,"custom"),scan);
+                        :CacheReview.Scan(section,S(input,"custom"),scan,CacheRules(input));
                     bool cancelled=scan!=null&&scan.Finish();
                     bool accountVerified=!scopedReview||!String.IsNullOrEmpty(InteractiveDesktopAccount());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
                         reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
                         size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
                         version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
-                        group=item.Group,groupTitle=item.GroupTitle,selected=false}).ToArray(),note};
+                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,selected=false}).ToArray(),note};
                 } else if(action=="duplicate-recycle") {
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),
@@ -257,7 +265,7 @@ namespace ClearSweep
                         :action=="download-recycle"?DownloadReview.Recycle(folder,Int32.Parse(S(input,"age")),targets,account)
                         :FileOrganizer.Recycle(folder,targets,account);
                 } else if(action=="cache-recycle") {
-                    data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
+                    data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"),CacheRules(input));
                 } else if(action=="space-recycle") {
                     data=CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")));
                 } else if(action=="inventory") {
