@@ -34,7 +34,7 @@ from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
 from appearance import Appearance
 from app_meta import VERSION
-from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
+from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
 from uninstall_queue import UninstallQueue
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, remaining_rows, scan_batch
 from updates import Updates, verify_download
@@ -349,6 +349,11 @@ class Backend(QObject):
         self._lock_back_page = 5
         self._lock_error = {}
         self._hidden_listings = HiddenListings(self._journal.root.parent / "HiddenListings.json")
+        self._inventory_view = InventoryView(self._journal.root.parent / "InventoryView.json")
+        try:
+            self._inventory_view.load()
+        except (OSError, ValueError):
+            pass
         self._uninstall_queue = UninstallQueue(self)
         self._batch_residuals = BatchResidualReview(self)
         self._queue_view = ""
@@ -762,6 +767,51 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=appsChanged)
     def apps(self): return self._filtered
+
+    @Property("QStringList", notify=appsChanged)
+    def appColumns(self): return self._inventory_view.state["columns"]
+
+    @Property(bool, notify=appsChanged)
+    def appGroupsVisible(self): return self._inventory_view.state["grouped"]
+
+    @Property("QStringList", notify=appsChanged)
+    def appGroupNames(self):
+        names = {name for app in self._all if (name := self._inventory_view.group_for(app))}
+        return sorted(names, key=str.casefold)
+
+    @Property(str, notify=changed)
+    def selectedAppGroup(self): return self._inventory_view.group_for(self._selected)
+
+    @Property(bool, notify=changed)
+    def canHideSelectedApp(self):
+        app = self._selected
+        return app.get("category") == "apps" and not app.get("readOnly") and not self._hidden_listings.contains(app)
+
+    def _change_inventory_view(self, change, *arguments):
+        if self._busy or self._pending or self._category == 4 or self._uninstall_queue.selecting:
+            return False
+        try:
+            change(*arguments)
+        except (OSError, ValueError) as error:
+            self.operationFailed.emit("未能保存软件视图设置", str(error))
+            return False
+        self._filter()
+        return True
+
+    @Slot(str, bool)
+    def setAppColumn(self, key, shown): self._change_inventory_view(self._inventory_view.show_column, key, shown)
+
+    @Slot()
+    def resetAppColumns(self): self._change_inventory_view(self._inventory_view.reset_columns)
+
+    @Slot(bool)
+    def setAppGroupsVisible(self, visible): self._change_inventory_view(self._inventory_view.show_groups, visible)
+
+    @Slot(str, str, result=bool)
+    def setAppGroup(self, identity, name):
+        if self._selected.get("id") != identity or self._selected.get("category") != "apps":
+            return False
+        return self._change_inventory_view(self._inventory_view.assign_group, self._selected, name)
     @Property("QVariantList", notify=startupsChanged)
     def startups(self): return self._startup
     @Property("QVariantList", notify=residualsChanged)
@@ -1225,14 +1275,15 @@ class Backend(QObject):
         for group in groups.values():
             versions = [a.get('version', '—') for a in group]
             for index, a in enumerate(sorted(group, key=lambda x: x['id']), 1):
-                parts = [a['publisher']]
+                disambiguation = []
                 version = a.get('version', '—')
                 if len(group) > 1:
                     if version not in ('', '—'):
-                        parts.append(version)
+                        disambiguation.append(version)
                     if versions.count(version) > 1:
-                        parts.append(f'同名登记 {index}/{len(group)}')
-                a['listSubtitle'] = ' · '.join(parts)
+                        disambiguation.append(f'同名登记 {index}/{len(group)}')
+                a['listDisambiguation'] = ' · '.join(disambiguation)
+                a['listSubtitle'] = ' · '.join([a['publisher'], *disambiguation])
                 a['dateDisplay'] = a['date'] + (' *' if a.get('dateEstimated') else '')
                 if self._category == 3:
                     latest = activity_date(a, today)
@@ -1245,6 +1296,15 @@ class Backend(QObject):
         keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(),
                 lambda a: activity_date(a, today) if self._category == 3 else a["date"] if a['date'] != '未提供' else '']
         self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
+        visible_groups = {a["id"]: self._inventory_view.group_for(a) for a in self._filtered} if self.appGroupsVisible and self._category != 4 else {}
+        grouped = any(visible_groups.values())
+        if grouped:
+            self._filtered.sort(key=lambda a: (not visible_groups[a["id"]], visible_groups[a["id"]].casefold()))
+        previous_group = None
+        for a in self._filtered:
+            label = visible_groups.get(a["id"], "")
+            a["viewGroupTitle"] = (label or "未分组") if grouped and label != previous_group else ""
+            previous_group = label
         if self._selected.get('id') not in {a['id'] for a in self._filtered}:
             self._selected = self._filtered[0] if self._filtered else {}
         else:
@@ -1913,9 +1973,11 @@ class Backend(QObject):
             self._uninstall_queue.start_confirmed(pending[1]["items"])
             return
         if pending and pending[0] == "hide-listing":
-            app = pending[1]["app"]
-            if self._cleanup_listing() == app:
+            app = self._hideable_listing(pending[1]["app"])
+            if app:
                 self._change_listing_visibility(app, True)
+            else:
+                self.information.emit("清单条目已变化", "请刷新清单后再试。")
             return
         if pending and pending[0] == 'show-cleanup':
             self._target = pending[1]['app']
@@ -2403,17 +2465,27 @@ class Backend(QObject):
             self._confirm("remove-registry", "备份并移除这条记录？",
                           "先导出 .reg 备份，成功后移除孤立卸载记录。\n\n" + rows[0]["path"], app=self._target)
 
-    def _cleanup_listing(self):
-        identity = self._target.get("id", "").casefold()
+    def _hideable_listing(self, target):
+        identity = target.get("id", "").casefold()
         return next((app for app in self._all if app["id"].casefold() == identity and not app.get("readOnly")
-                     and self._hidden_listings.identity(app) == self._hidden_listings.identity(self._target)), {})
+                     and self._hidden_listings.identity(app) == self._hidden_listings.identity(target)), {})
+
+    def _cleanup_listing(self):
+        return self._hideable_listing(self._target)
+
+    def _confirm_hide_listing(self, app):
+        self._confirm("hide-listing", "隐藏这条软件清单记录？",
+                      app["name"] + "\n\n更改仅保存在 ClearSweep。可从「隐藏项目」恢复清单显示。", app=dict(app))
+
+    @Slot()
+    def hideSelectedListing(self):
+        if self.canHideSelectedApp:
+            self._confirm_hide_listing(self._selected)
 
     @Slot()
     def hideCleanupListing(self):
         if self.canHideListing:
-            app = self._cleanup_listing()
-            self._confirm("hide-listing", "隐藏这条软件清单记录？",
-                          app["name"] + "\n\n更改仅保存在 ClearSweep。可从「隐藏项目」恢复清单显示。", app=dict(app))
+            self._confirm_hide_listing(self._cleanup_listing())
 
     @Slot()
     def showSelectedListing(self):

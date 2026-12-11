@@ -24,7 +24,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!backend.picker.active)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -43,7 +43,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||backend.picker.active?1:appearance.windowOpacity
+    opacity:confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -309,6 +309,10 @@ ApplicationWindow {
                             onClicked:backend.openUninstallQueue()
                         }
                         Item {Layout.fillWidth:true}
+                        InventoryViewMenu {
+                            id: inventoryViewMenu
+                            visible: backend.page === 0 && !backend.queuePage && backend.category !== 4
+                        }
                         GlassButton {
                             objectName:"toggleQueueSelection"
                             visible:backend.page===0&&!backend.queuePage&&(backend.category!==4||backend.uninstallQueue.selecting)
@@ -396,11 +400,16 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth:true;Layout.leftMargin:26;Layout.rightMargin:17;Layout.bottomMargin:12;spacing:13
                             SmallText {text:appearance.localized("软件名称", appearance.language);Layout.fillWidth:true}
-                            SmallText {text:appearance.localized(sorter.storeView?"版本":"占用空间", appearance.language);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
-                            SmallText {visible:win.width>=1060;text:appearance.localized(sorter.storeView?"卸载状态":"安装 / 维护日期", appearance.language);Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight}
+                            SmallText {objectName:"appVersionHeading";visible:appList.showVersion;text:appearance.localized("版本", appearance.language);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
+                            SmallText {visible:appList.showSize;text:appearance.localized(sorter.storeView?"版本":"占用空间", appearance.language);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight}
+                            SmallText {visible:appList.showDate;text:appearance.localized(sorter.storeView?"卸载状态":"安装 / 维护日期", appearance.language);Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
                         }
                         ListView {
                             id:appList;objectName:"applicationList";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:backend.apps
+                            readonly property bool showSize: sorter.storeView || backend.appColumns.indexOf("size") >= 0
+                            readonly property bool showDate: sorter.storeView || backend.appColumns.indexOf("date") >= 0
+                            readonly property bool showPublisher: sorter.storeView || backend.appColumns.indexOf("publisher") >= 0
+                            readonly property bool showVersion: !sorter.storeView && backend.appColumns.indexOf("version") >= 0
                             boundsBehavior:Flickable.StopAtBounds;reuseItems:true;spacing:2;ScrollBar.vertical:SlimBar {}
                             currentIndex:backend.apps.findIndex(row=>row.id===backend.selected.id)
                             keyNavigationEnabled:false
@@ -408,14 +417,30 @@ ApplicationWindow {
                             highlightMoveDuration:Math.round(245*appearance.motionScale)
                             highlightResizeVelocity:-1
                             highlightResizeDuration:win.motion
-                            highlight:SelectionRow {
-                                objectName:"applicationSelection"
-                                cornerRadius:15
-                                markerHeight:24
+                            highlight:Item {
+                                SelectionRow {
+                                    objectName:"applicationSelection"
+                                    anchors.fill:parent
+                                    anchors.topMargin:appList.currentItem ? appList.currentItem.groupHeight : 0
+                                    cornerRadius:15
+                                    markerHeight:24
+                                }
                             }
                             delegate:Item {
-                                id:appRow;required property var modelData;width:ListView.view.width;height:appearance.compactRows?52:65
+                                id:appRow;required property var modelData;width:ListView.view.width
+                                readonly property int groupHeight: modelData.viewGroupTitle ? Math.round(28 * appearance.fontScale) : 0
+                                height:groupHeight+(appearance.compactRows?52:65)
                                 readonly property bool picked:backend.selected.id===modelData.id
+                                Text {
+                                    objectName:"appGroupHeading"
+                                    visible:appRow.groupHeight>0
+                                    x:26;width:parent.width-43;height:appRow.groupHeight
+                                    text:appRow.modelData.viewGroupTitle||"";textFormat:Text.PlainText;elide:Text.ElideRight
+                                    verticalAlignment:Text.AlignVCenter
+                                    color:win.muted;font.weight:Font.DemiBold;font.pixelSize:Math.round(12*appearance.fontScale)
+                                }
+                                Item {
+                                anchors.fill:parent;anchors.topMargin:appRow.groupHeight
                                 Rectangle {anchors.fill:parent;anchors.margins:1;anchors.leftMargin:9;radius:14;color:!appRow.picked&&rowHover.hovered?Qt.alpha(appearance.palette.overlay,.05):"transparent";Behavior on color {ColorAnimation {duration:win.motion}}}
                                 RowLayout {
                                     id:appRowLabels
@@ -445,19 +470,26 @@ ApplicationWindow {
                                     ColumnLayout {
                                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;spacing:4
                                         Text {objectName:"appNameCell";text:appRow.modelData.name;color:win.ink;font.pixelSize:Math.round(14 * appearance.fontScale);textFormat:Text.PlainText;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0}
-                                        SmallText {text:appRow.modelData.listSubtitle||appRow.modelData.publisher;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:Math.round(12 * appearance.fontScale)}
+                                        SmallText {
+                                            objectName:"appPublisherCell"
+                                            visible:!!text
+                                            text:appList.showPublisher ? appRow.modelData.listSubtitle||appRow.modelData.publisher : appRow.modelData.listDisambiguation||""
+                                            elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:Math.round(12 * appearance.fontScale)
+                                        }
                                     }
-                                    Text {objectName:"appSizeCell";text:sorter.storeView?appRow.modelData.version:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
+                                    SmallText {objectName:"appVersionCell";visible:appList.showVersion;text:appRow.modelData.version;Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
+                                    Text {objectName:"appSizeCell";visible:appList.showSize;text:sorter.storeView?appRow.modelData.version:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
                                     SmallText {
-                                        visible:win.width>=1060
+                                        objectName:"appDateCell";visible:appList.showDate
                                         text:sorter.storeView?appearance.localized(appRow.modelData.readOnly?"系统中管理":"可卸载", appearance.language):appRow.modelData.dateDisplay||appRow.modelData.date
-                                        Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight
+                                        Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight
                                     }
                                 }
                                 Rectangle {x:27;anchors.bottom:parent.bottom;width:parent.width-45;height:1;color:appRow.picked?"transparent":Qt.alpha(appearance.palette.overlay, 0.043)}
                                 HoverHandler {id:rowHover;cursorShape:Qt.PointingHandCursor}
                                 TapHandler {enabled:!backend.uninstallQueue.selecting;onTapped:backend.select(appRow.modelData.id)}
                                 DarkTip {visible:rowHover.hovered;text:appRow.modelData.listTooltip||appRow.modelData.name}
+                                }
                             }
                             SmallText {visible:appList.count===0&&!backend.busy;anchors.centerIn:parent;text:appearance.localized("没有找到匹配的软件", appearance.language)}
                         }

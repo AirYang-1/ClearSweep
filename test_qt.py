@@ -12,7 +12,7 @@ import tempfile
 from PySide6.QtCore import QCoreApplication, QThreadPool
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
-from operations import FILE_BACKUP_KIND, HiddenListings, OperationJournal, html_table, msi_outcome
+from operations import FILE_BACKUP_KIND, HiddenListings, InventoryView, OperationJournal, html_table, msi_outcome
 import store_apps
 
 
@@ -38,6 +38,62 @@ class HiddenListingTests(unittest.TestCase):
             second.set(app, False)
             first.load()
             self.assertFalse(first.contains(app))
+
+
+class InventoryViewTests(unittest.TestCase):
+    def test_view_edits_preserve_other_instance_changes_and_product_identity(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            first = InventoryView(Path(directory) / "InventoryView.json")
+            second = InventoryView(first.path)
+            app = entry("Registry64/fixture", "apps", "Example App")
+            first.show_column("version", True)
+            second.assign_group(app, " Review   Tools ")
+            first.show_column("version", False)
+            self.assertEqual(first.group_for(dict(app, version="2.0")), "Review Tools")
+            self.assertFalse(first.group_for(dict(app, publisher="Another publisher")))
+            self.assertFalse(first.group_for(dict(app, id="Registry32/fixture")))
+            second.load()
+            self.assertEqual(second.state["columns"], list(second.default_columns))
+            second.show_column("date", False)
+            first.reset_columns()
+            second.load()
+            self.assertTrue(second.state["grouped"])
+            self.assertEqual(second.state["columns"], list(second.default_columns))
+            second.assign_group(app, "")
+            self.assertFalse(second.group_for(app))
+
+    def test_grouping_uses_filtered_rows_and_preserves_uninstall_identity_and_export(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            backend = Backend()
+            backend._inventory_view = InventoryView(Path(directory) / "InventoryView.json")
+            backend._hidden_listings = HiddenListings(Path(directory) / "HiddenListings.json")
+            backend._all = [dict(entry("a", "apps", "Normal A", 12), version="1.0"),
+                            dict(entry("b", "apps", "Normal B", 8), version="2.0")]
+            backend._filter()
+            backend.select("b")
+            self.assertTrue(backend.setAppGroup("b", "测试分组"))
+            self.assertEqual([(app["id"], app["viewGroupTitle"]) for app in backend.apps],
+                             [("b", "测试分组"), ("a", "未分组")])
+            backend.setAppColumn("publisher", False)
+            self.assertEqual(backend.selected["id"], "b")
+            with patch.object(backend, "_choose_html") as export:
+                backend.exportAppsHtml()
+                self.assertEqual([row[:3] for row in export.call_args.args[-1]],
+                                 [("Normal B", "Example", "2.0"), ("Normal A", "Example", "1.0")])
+            backend.hideSelectedListing()
+            backend.cancel()
+            self.assertEqual(backend.visibleCount, 2)
+            backend.hideSelectedListing()
+            backend.accept()
+            self.assertEqual([app["id"] for app in backend.apps], ["a"])
+            backend.setCategory(2)
+            self.assertEqual(backend.selectedAppGroup, "测试分组")
+            backend.showSelectedListing()
+            backend.setCategory(0)
+            backend.search("Normal B")
+            self.assertEqual([(app["id"], app["viewGroupTitle"]) for app in backend.apps], [("b", "测试分组")])
+            backend.setAppGroupsVisible(False)
+            self.assertEqual(backend.apps[0]["viewGroupTitle"], "")
 
 
 class OperationJournalTests(unittest.TestCase):

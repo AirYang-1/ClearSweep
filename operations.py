@@ -110,6 +110,94 @@ class HiddenListings:
             lock.unlock()
 
 
+class InventoryView:
+    columns = ("publisher", "size", "date", "version")
+    default_columns = columns[:3]
+
+    def __init__(self, path):
+        self.path = path
+        self.state = dict(version=1, columns=list(self.default_columns), grouped=False, groups={})
+
+    @staticmethod
+    def group_name(text):
+        return " ".join(text.split())
+
+    @staticmethod
+    def product_identity(app):
+        return [str(app.get(key) or "").strip().casefold() for key in ("name", "publisher")]
+
+    def _read(self):
+        try:
+            state = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return dict(version=1, columns=list(self.default_columns), grouped=False, groups={})
+        if (not isinstance(state, dict) or state.get("version") != 1 or not isinstance(state.get("columns"), list)
+                or type(state.get("grouped")) is not bool or not isinstance(state.get("groups"), dict)):
+            raise ValueError("软件视图设置格式无效")
+        state["columns"] = [key for key in self.columns if key in state["columns"]]
+        return state
+
+    def load(self):
+        self.state = self._read()
+
+    def _update(self, edit):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(self.path) + ".lock")
+        if not lock.tryLock(250):
+            raise OSError("另一实例正在更新软件视图设置")
+        try:
+            state = self._read()
+            edit(state)
+            write_atomic(self.path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
+            self.state = state
+        finally:
+            lock.unlock()
+
+    def show_column(self, key, shown):
+        if key not in self.columns:
+            raise ValueError("未知列")
+        def choose(state):
+            current = set(state["columns"])
+            if shown:
+                current.add(key)
+            else:
+                current.discard(key)
+            state["columns"] = [column for column in self.columns if column in current]
+        self._update(choose)
+
+    def reset_columns(self):
+        self._update(lambda state: state.update(columns=list(self.default_columns)))
+
+    def show_groups(self, visible):
+        self._update(lambda state: state.update(grouped=visible))
+
+    def group_for(self, app):
+        row = self.state["groups"].get(app.get("id", "").casefold())
+        if isinstance(row, dict) and row.get("product") == self.product_identity(app):
+            name = row.get("name")
+            if isinstance(name, str) and 0 < len(name) <= 40 and name.isprintable():
+                return name
+        return ""
+
+    def assign_group(self, app, name):
+        name = self.group_name(name)
+        if len(name) > 40 or (name and not name.isprintable()):
+            raise ValueError("分组名称最多 40 个字符")
+        if name == "未分组":
+            raise ValueError("请选择其他分组名称。未分组用于显示尚未分配的项目。")
+        def assign(state):
+            groups = state["groups"]
+            identity = app["id"].casefold()
+            if not name:
+                groups.pop(identity, None)
+                return
+            existing = (row.get("name") for row in groups.values() if isinstance(row, dict))
+            label = next((value for value in existing if isinstance(value, str) and value.casefold() == name.casefold()), name)
+            groups[identity] = dict(name=label, product=self.product_identity(app))
+            state["grouped"] = True
+        self._update(assign)
+
+
 class OperationJournal:
     def __init__(self, directory=None, backup_root=None):
         self.root = directory or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "Operations"

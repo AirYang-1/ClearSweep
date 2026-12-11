@@ -38,7 +38,7 @@ PUBLIC_FILES = (
     "ui/DarkTip.qml", "ui/DesktopCleanupPage.qml", "ui/FeatureSearch.qml", "ui/FeedbackPulse.qml", "ui/FilePickerDialog.qml",
     "ui/GlassButton.qml", "ui/GlassCheckBox.qml", "ui/GlassDialog.qml", "ui/GlassMenuItem.qml",
     "ui/GlassOverlay.qml", "ui/GlassPanel.qml", "ui/GlassPopup.qml", "ui/GlassSlider.qml",
-    "ui/GlassSwitch.qml", "ui/GlassTabBar.qml", "ui/Glow.qml", "ui/HistoryPage.qml",
+    "ui/GlassSwitch.qml", "ui/GlassTabBar.qml", "ui/Glow.qml", "ui/HistoryPage.qml", "ui/InventoryViewMenu.qml",
     "ui/LineIcon.qml", "ui/LockReviewPage.qml", "ui/MaintenancePage.qml", "ui/MotionOffset.qml", "ui/MsiPage.qml",
     "ui/RescuePage.qml", "ui/ResidualPage.qml", "ui/RimLight.qml", "ui/ScanExclusionsPage.qml",
     "ui/SelectionFace.qml", "ui/SelectionMarker.qml", "ui/SelectionRail.qml", "ui/SelectionRow.qml",
