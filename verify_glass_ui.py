@@ -707,21 +707,24 @@ def main():
         baseline=test_root/'isolated-baseline.json'
         with patch.object(backend.space,'_snapshot_file',return_value=baseline):
             click('saveSnapshotAction')
-            assert baseline.is_file()
-            saved=baseline.read_bytes()
+            first=backend.space.snapshotHistory[0]['id']
+            stored=baseline.with_suffix('')/first
+            saved=stored.read_bytes()
             (child/'growth.bin').write_bytes(b'larger than before')
             backend.space.scan(str(backend.space.path))
             for _ in range(100):
                 if not backend.space.busy:
                     break
                 QTest.qWait(20)
+            click('snapshotHistoryAction')
             click('compareSnapshotAction')
             assert any(row['name']==child.name and row['size'].startswith('+') for row in backend.space.changes)
-            click('saveSnapshotAction')
-            assert backend._pending[0]=='replace-snapshot'
-            click('confirmCancel')
-            assert baseline.read_bytes()==saved
             assert window.grabWindow().save(str(output/'snapshot-comparison.png'))
+            click('saveSnapshotAction')
+            assert len(backend.space.snapshotHistory)==2
+            assert stored.read_bytes()==saved
+            click('backToSnapshotHistory')
+            assert find('spaceResults').property('count')==2
 
         click('cacheTab')
         backend._completed('cache-scan', dict(items=[

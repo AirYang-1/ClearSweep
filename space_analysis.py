@@ -1,17 +1,25 @@
 """Directory totals and snapshot comparison, computed from local scan results."""
-from datetime import datetime
+from datetime import datetime, timezone
+from hashlib import sha256
 import heapq
 import json
 import os
 from pathlib import Path
+import re
 import stat
 from threading import Event
 from time import monotonic
+from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QObject, Property, QRunnable, QSaveFile, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from bridge_client import invoke
 
+
+SNAPSHOT_ENTRIES = 10_000
+SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
+SNAPSHOT_NAME = re.compile(r"(\d{8}T\d{12})-([fp])-[0-9a-f]{32}\.json")
+SNAPSHOT_CLOCK = "%Y%m%dT%H%M%S%f"
 
 
 def linked(info):
@@ -43,7 +51,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
 
     entries = skipped = unreadable = 0
     excluded = 0
-    reason = ""
+    reason = limit_detail = ""
     next_progress = monotonic()
     deadline = next_progress + max_seconds
     directories, files = [], []
@@ -51,12 +59,14 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
     omitted = set()
     snapshot_limited = False
 
-    def record(name, size):
+    def record(name, size=None):
         nonlocal snapshot_limited
-        if len(snapshot) < 10000:
-            snapshot[name] = size
-        else:
+        if len(snapshot) + len(omitted) >= SNAPSHOT_ENTRIES:
             snapshot_limited = True
+        elif size is None:
+            omitted.add(name)
+        else:
+            snapshot[name] = size
 
     def remember(results, item, limit=100):
         if len(results) < limit:
@@ -65,7 +75,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
             heapq.heappushpop(results, item)
 
     def walk(directory, depth):
-        nonlocal entries, skipped, unreadable, excluded, next_progress, reason
+        nonlocal entries, skipped, unreadable, excluded, next_progress, reason, limit_detail
         total = 0
         try:
             with os.scandir(directory) as children:
@@ -73,6 +83,8 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                     now = monotonic()
                     if stop.is_set() or entries >= max_entries or now >= deadline:
                         reason = "已取消" if stop.is_set() else "已达扫描上限"
+                        if reason != "已取消":
+                            limit_detail = "已达检查项数上限" if entries >= max_entries else "已达扫描时间上限"
                         break
                     entries += 1
                     if now >= next_progress:
@@ -81,7 +93,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                     if scope and prefix + os.path.normcase(child.path)[len(raw_prefix):] in scope:
                         excluded += 1
                         if depth == 0:
-                            omitted.add(child.name)
+                            record(child.name)
                         continue
                     try:
                         info = child.stat(follow_symlinks=False)
@@ -89,12 +101,12 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                         skipped += 1
                         unreadable += 1
                         if depth == 0:
-                            omitted.add(child.name)
+                            record(child.name)
                         continue
                     if linked(info):
                         skipped += 1
                         if depth == 0:
-                            omitted.add(child.name)
+                            record(child.name)
                     elif stat.S_ISDIR(info.st_mode):
                         if depth >= 95:
                             skipped += 1
@@ -106,7 +118,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                         if depth == 0:
                             remember(directories, (size, child.path, child.name, ""))
                             if reason or previous_unreadable != unreadable:
-                                omitted.add(child.name)
+                                record(child.name)
                             else:
                                 record(child.name, size)
                         if reason:
@@ -131,8 +143,10 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                 for size, path, name, modified in sorted(items, reverse=True)]
 
     limited = bool(reason or snapshot_limited)
+    details = dict(reason=limit_detail or ("已达快照记录上限" if snapshot_limited else ""),
+                   skipped=skipped, excluded=excluded)
     coverage = None if stop.is_set() or (limited and not snapshot) else dict(
-        entries=snapshot, omitted=sorted(omitted), complete=not limited, exclusions=sorted(scope))
+        entries=snapshot, omitted=sorted(omitted), complete=not limited, exclusions=sorted(scope), details=details)
     return dict(directories=rows(directories), files=rows(files), entries=entries,
                 skipped=skipped, excluded=excluded, total=total, reason=reason or ("已取消" if stop.is_set() else ""),
                 snapshot=coverage)
@@ -140,7 +154,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
 
 def compare_snapshot(root, before, after):
     if before.get("exclusions", []) != after.get("exclusions", []):
-        raise ValueError("两次扫描的路径排除规则不同，请按当前规则重新保存基线。")
+        raise ValueError("两次扫描的路径排除规则不同。请选择同一口径的快照，或保存本次扫描。")
     previous, current = before["entries"], after["entries"]
     complete = before.get("complete", True) and after.get("complete", True)
     covered = previous.keys() | current.keys() if complete else previous.keys() & current.keys()
@@ -149,6 +163,47 @@ def compare_snapshot(root, before, after):
     ranked = sorted((row for row in changes if row[0]), key=lambda row: (-abs(row[0]), row[1].casefold()))
     return [dict(name=name, path=str(Path(root) / name), size=("+" if change > 0 else "−") + size_text(abs(change)))
             for change, name in ranked[:100]]
+
+
+def partial_snapshot(snapshot):
+    return not snapshot.get("complete", True) or bool(snapshot["omitted"]) or bool(snapshot.get("details", {}).get("skipped"))
+
+
+def snapshot_coverage(snapshot):
+    parts = ["部分范围" if partial_snapshot(snapshot) else "完整范围"]
+    details = snapshot.get("details", {})
+    if details.get("reason"):
+        parts.append(details["reason"])
+    for field, label in (("skipped", "跳过"), ("excluded", "排除")):
+        if details.get(field):
+            parts.append(f"{label} {details[field]:,} 项")
+    return " · ".join(parts)
+
+
+def read_saved_snapshot(path, scope=None):
+    with path.open("rb") as stream:
+        content = stream.read(SNAPSHOT_MAX_BYTES + 1)
+    if len(content) > SNAPSHOT_MAX_BYTES:
+        raise ValueError("快照文件过大。")
+    record = json.loads(content)
+    if not isinstance(record, dict) or (scope is not None and (record.get("version") != 1 or record.get("scope") != scope)):
+        raise ValueError("快照版本或目录不匹配。")
+    created = datetime.fromisoformat(record["created"])
+    data = record["data"]
+    def valid_name(name):
+        return (isinstance(name, str) and name not in ("", ".", "..") and
+                not any(char in name for char in ("/", "\\", ":", "\x00")))
+    entries, omitted = data["entries"], data["omitted"]
+    exclusions, details = data.get("exclusions", []), data.get("details", {})
+    if (not isinstance(entries, dict) or not isinstance(omitted, list)
+            or not isinstance(exclusions, list) or not all(isinstance(rule, str) for rule in exclusions)
+            or type(data.get("complete", True)) is not bool or not isinstance(details, dict)
+            or not isinstance(details.get("reason", ""), str)
+            or any(type(details.get(key, 0)) is not int or details.get(key, 0) < 0 for key in ("skipped", "excluded"))
+            or not all(valid_name(name) and type(size) is int and size >= 0 for name, size in entries.items())
+            or not all(valid_name(name) for name in omitted)):
+        raise ValueError("快照统计数据无效。")
+    return created.astimezone(), data
 
 
 def size_text(size):
@@ -196,6 +251,10 @@ class SpaceAnalysis(QObject):
         self._picker = picker
         self._snapshot = None
         self._changes = []
+        self._snapshot_history = []
+        self._history_warning = ""
+        self._comparison_coverage = ""
+        self._saved_current_snapshot = False
 
     @Property(str, notify=changed)
     def path(self):
@@ -233,57 +292,128 @@ class SpaceAnalysis(QObject):
     def canSnapshot(self):
         return not self.busy and self._snapshot is not None
 
-    def has_saved_snapshot(self):
-        return bool(self._path and self._snapshot_file().is_file())
+    @Property(bool, notify=changed)
+    def canSaveSnapshot(self):
+        return self.canSnapshot and not self._saved_current_snapshot
+
+    @Property("QVariantList", notify=changed)
+    def snapshotHistory(self):
+        return self._snapshot_history
+
+    @Property(str, notify=changed)
+    def historyWarning(self):
+        return self._history_warning
+
+    @Property(str, notify=changed)
+    def comparisonCoverage(self):
+        return self._comparison_coverage
 
     @Property("QVariantList", notify=changed)
     def changes(self):
         return self._changes
 
-    def _snapshot_file(self):
-        from hashlib import sha256
+    def _snapshot_scope(self):
+        return os.path.normcase(os.path.abspath(self._path))
 
+    def _snapshot_file(self):
         root = Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "DiskSnapshots"
-        identity = os.path.normcase(os.path.abspath(self._path))
+        identity = self._snapshot_scope()
         return root / (sha256(identity.encode("utf-8")).hexdigest() + ".json")
+
+    def _load_snapshot_history(self):
+        self._snapshot_history = []
+        self._history_warning = ""
+        if not self._path:
+            return
+        legacy = self._snapshot_file()
+        history = []
+        try:
+            for entry in legacy.with_suffix("").iterdir():
+                match = SNAPSHOT_NAME.fullmatch(entry.name)
+                if not match or not entry.is_file():
+                    continue
+                try:
+                    created = datetime.strptime(match[1], SNAPSHOT_CLOCK).replace(tzinfo=timezone.utc).astimezone()
+                except (ValueError, OverflowError):
+                    continue
+                coverage = "完整范围" if match[2] == "f" else "部分范围"
+                history.append((created, entry.name, coverage))
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            self._history_warning = f"无法读取快照历史：{error}"
+        try:
+            created, old = read_saved_snapshot(legacy)
+            history.append((created, "legacy", "旧版基线 · " + snapshot_coverage(old)))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            self._history_warning = self._history_warning or "旧版基线无法读取。"
+        self._snapshot_history = [
+            dict(id=identity, created=created.strftime("%Y-%m-%d %H:%M:%S"), coverage=coverage)
+            for created, identity, coverage in sorted(history, reverse=True)
+        ]
+
+    @Slot()
+    def refreshSnapshots(self):
+        self._load_snapshot_history()
+        self.changed.emit()
 
     @Slot()
     def saveSnapshot(self):
-        if not self.canSnapshot:
+        if not self.canSaveSnapshot:
             return
         try:
-            path = self._snapshot_file()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            data = json.dumps(dict(created=datetime.now().isoformat(timespec="seconds"), data=self._snapshot),
-                              ensure_ascii=False).encode("utf-8")
+            directory = self._snapshot_file().with_suffix("")
+            directory.mkdir(parents=True, exist_ok=True)
+            created = datetime.now(timezone.utc)
+            mark = "p" if partial_snapshot(self._snapshot) else "f"
+            path = directory / f"{created.strftime(SNAPSHOT_CLOCK)}-{mark}-{uuid4().hex}.json"
+            record = dict(version=1, scope=self._snapshot_scope(), created=created.isoformat(), data=self._snapshot)
+            data = json.dumps(record, ensure_ascii=False).encode("utf-8")
+            if len(data) > SNAPSHOT_MAX_BYTES:
+                raise OSError("快照数据超过保存上限。")
             output = QSaveFile(str(path))
             if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data) or not output.commit():
                 raise OSError(output.errorString())
-            self._status = "已保存本目录的基线快照"
-            if not self._snapshot["complete"] or self._snapshot["omitted"]:
+            self._saved_current_snapshot = True
+            self._load_snapshot_history()
+            self._status = f"已保存本次快照 · 本目录有 {len(self._snapshot_history)} 条记录"
+            if partial_snapshot(self._snapshot):
                 self._status += " · 部分范围"
         except OSError as error:
             self._status = f"保存快照失败：{error}"
         self.changed.emit()
 
-    @Slot()
-    def compareSnapshot(self):
+    @Slot(str, result=bool)
+    def compareSnapshot(self, identity):
         if not self.canSnapshot:
-            return
+            return False
         self._changes = []
+        self._comparison_coverage = ""
         try:
-            snapshot = json.loads(self._snapshot_file().read_text(encoding="utf-8"))
-            previous = snapshot["data"]
+            if not any(row["id"] == identity for row in self._snapshot_history):
+                raise ValueError("请选择本目录的一条历史快照。")
+            legacy = self._snapshot_file()
+            path = legacy if identity == "legacy" else legacy.with_suffix("") / identity
+            created, previous = read_saved_snapshot(path, None if identity == "legacy" else self._snapshot_scope())
             self._changes = compare_snapshot(self._path, previous, self._snapshot)
-            self._status = f"基线 {snapshot['created'].replace('T', ' ')} · 显示 {len(self._changes)} 项变化"
-            if (not previous.get("complete",True) or not self._snapshot["complete"] or
-                previous["omitted"] or self._snapshot["omitted"]):
+            self._status = f"{created:%Y-%m-%d %H:%M:%S} 与本次扫描 · {len(self._changes)} 项变化"
+            self._comparison_coverage = (
+                f"逻辑大小 · 历史：{snapshot_coverage(previous)}\n"
+                f"本次：{snapshot_coverage(self._snapshot)}"
+            )
+            if partial_snapshot(previous) or partial_snapshot(self._snapshot):
                 self._status += " · 部分对比"
+            self.changed.emit()
+            return True
         except FileNotFoundError:
-            self._status = "请先保存基线快照，重新扫描同一目录后再对比"
-        except (OSError, ValueError, KeyError, AttributeError, TypeError) as error:
-            self._status = f"读取快照失败：{error}"
+            self._load_snapshot_history()
+            self._status = "这条快照已找不到，请选择本目录的其他快照。"
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RecursionError) as error:
+            self._status = f"无法对比快照：{error}"
         self.changed.emit()
+        return False
 
     @Slot()
     def choose(self):
@@ -295,9 +425,13 @@ class SpaceAnalysis(QObject):
         if self.busy or not path:
             return
         self._path = path
+        self._snapshot_history = []
+        self._history_warning = ""
         self._directories, self._files = [], []
         self._snapshot = None
+        self._saved_current_snapshot = False
         self._changes = []
+        self._comparison_coverage = ""
         self._status = "正在读取目录…"
         self._cancelled = False
         self._rules_changed = False
@@ -329,6 +463,7 @@ class SpaceAnalysis(QObject):
         self._directories, self._files = [], []
         self._snapshot = None
         self._changes = []
+        self._comparison_coverage = ""
         self._status = "排除规则已更新，请重新扫描。"
         self.changed.emit()
 
@@ -368,4 +503,5 @@ class SpaceAnalysis(QObject):
             if result["reason"] or result["skipped"]:
                 parts.append((result["reason"] + " · " if result["reason"] else "") + "部分结果")
             self._status = " · ".join(parts)
+        self._load_snapshot_history()
         self.changed.emit()

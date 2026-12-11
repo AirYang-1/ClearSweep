@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 
 from PySide6.QtNetwork import QNetworkReply
 
-from space_analysis import compare_snapshot, scan_space
+from space_analysis import SpaceAnalysis, compare_snapshot, scan_space
 from bridge_client import invoke
 from qt_app import ask_local_model, driver_inventory
 from updates import MAX_MANIFEST, MAX_RESPONSE, Updates, newest_release, verify_download
@@ -181,6 +181,71 @@ class SpaceTests(unittest.TestCase):
         after=dict(entries={"photo":7,"not scanned":20},omitted=["unread"])
         result=compare_snapshot(Path("C:/Example"),before,after)
         self.assertEqual([(row["name"],row["size"]) for row in result],[("removed","−8.0 B"),("photo","+4.0 B")])
+
+    def test_snapshot_history_preserves_legacy_and_uses_the_selected_baseline(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            work = Path(folder)
+            root = work / "data"
+            root.mkdir()
+            sample = root / "历史占用.bin"
+            space = SpaceAnalysis(picker=None)
+            space._path = str(root)
+            with patch.dict("os.environ", {"LOCALAPPDATA": str(work)}):
+                legacy = space._snapshot_file()
+                legacy.parent.mkdir(parents=True)
+                old = dict(created="2022-01-02T12:00:00", data=dict(entries={sample.name: 1}, omitted=[]))
+                legacy.write_text(json.dumps(old), encoding="utf-8")
+                for size in (4, 8):
+                    sample.write_bytes(b"x" * size)
+                    space._snapshot = scan_space(root, Event(), lambda _: None)["snapshot"]
+                    space._saved_current_snapshot = False
+                    space.saveSnapshot()
+                    space.saveSnapshot()  # A second click on the same scan cannot add a duplicate.
+                self.assertEqual(len(space.snapshotHistory), 3)
+                self.assertEqual(space.snapshotHistory[-1]["id"], "legacy")
+                self.assertEqual(json.loads(legacy.read_bytes()), old)
+                self.assertTrue(space.compareSnapshot(space.snapshotHistory[1]["id"]))
+                self.assertEqual(space.changes[0]["size"], "+4.0 B")
+                self.assertTrue(space.compareSnapshot("legacy"))
+                self.assertEqual(space.changes[0]["size"], "+7.0 B")
+                self.assertIn("逻辑大小", space.comparisonCoverage)
+
+                other = work / "other"
+                other.mkdir()
+                space._path = str(other)
+                space.refreshSnapshots()
+                self.assertEqual(space.snapshotHistory, [])
+                self.assertFalse(space.compareSnapshot("legacy"))
+
+    def test_partial_history_preserves_coverage_and_rejects_an_unsafe_entry(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            work = Path(folder)
+            root = work / "data"
+            root.mkdir()
+            for name in ("first", "second"):
+                (root / name).write_bytes(b"x")
+            space = SpaceAnalysis(picker=None)
+            space._path = str(root)
+            with patch.dict("os.environ", {"LOCALAPPDATA": str(work)}):
+                before = scan_space(root, Event(), lambda _: None, max_entries=1)["snapshot"]
+                space._snapshot = before
+                space.saveSnapshot()
+                saved = space.snapshotHistory[0]
+                self.assertEqual(saved["coverage"], "部分范围")
+                self.assertIn("已达检查项数上限", before["details"]["reason"])
+                visited = next(iter(before["entries"]))
+                (root / visited).write_bytes(b"grown")
+                (root / "third").write_bytes(b"new")
+                space._snapshot = scan_space(root, Event(), lambda _: None)["snapshot"]
+                self.assertTrue(space.compareSnapshot(saved["id"]))
+                self.assertEqual([row["name"] for row in space.changes], [visited])
+                self.assertIn("已达检查项数上限", space.comparisonCoverage)
+                path = space._snapshot_file().with_suffix("") / saved["id"]
+                record = json.loads(path.read_bytes())
+                record["data"]["entries"]["../outside"] = 42
+                path.write_text(json.dumps(record), encoding="utf-8")
+                self.assertFalse(space.compareSnapshot(saved["id"]))
+                self.assertEqual(space.changes, [])
 
     def test_large_file_changed_since_scan_is_not_recycled(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:

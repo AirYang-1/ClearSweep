@@ -1609,10 +1609,6 @@ class Backend(QObject):
         if pending and pending[0] == "start-uninstall-queue":
             self._uninstall_queue.start_confirmed(pending[1]["items"])
             return
-        if pending and pending[0] == "replace-snapshot":
-            if pending[1]["path"] == self._space.path:
-                self._space.saveSnapshot()
-            return
         if pending and pending[0] == "hide-listing":
             app = pending[1]["app"]
             if self._cleanup_listing() == app:
@@ -1640,12 +1636,7 @@ class Backend(QObject):
 
     @Slot()
     def saveSpaceSnapshot(self):
-        if not self._space.canSnapshot or self._busy:
-            return
-        if self._space.has_saved_snapshot():
-            self._confirm("replace-snapshot","替换已有的基线快照？",
-                          "将用本次扫描结果更新此目录的基线。\n\n"+self._space.path,path=self._space.path)
-        else:
+        if not self._busy:
             self._space.saveSnapshot()
 
     @Slot()
