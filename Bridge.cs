@@ -18,6 +18,10 @@ namespace ClearSweep
         static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=16000000};
         static string S(Dictionary<string,object> d,string name){return d.ContainsKey(name)?Util.Text(d[name]):"";}
         static bool Flag(Dictionary<string,object> d,string name){object value;return d.TryGetValue(name,out value)&&value is bool&&(bool)value;}
+        static FolderReview.Target FolderTarget(Dictionary<string,object> item)
+        {
+            return new FolderReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))};
+        }
         static AppEntry App(Dictionary<string,object> d) {
             var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
             return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
@@ -226,21 +230,32 @@ namespace ClearSweep
                     data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
                 } else if(action=="cache-scan") {
                     string section=S(input,"section"), note="";
-                    bool scopedReview=section=="installers"||section=="organize";
+                    bool scopedReview=section=="installers"||section=="organize"||section=="duplicates"||section=="downloads";
                     if(scan!=null&&!scopedReview)scan.Begin("核验缓存位置和目录内容");
                     var cache=section=="installers"?InstallerReview.Scan(S(input,"custom"),scan,out note)
-                        :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note):CacheReview.Scan(section,S(input,"custom"),scan);
+                        :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note)
+                        :section=="duplicates"?DuplicateReview.Scan(S(input,"custom"),scan,out note)
+                        :section=="downloads"?DownloadReview.Scan(S(input,"custom"),Int32.Parse(S(input,"age")),scan,out note)
+                        :CacheReview.Scan(section,S(input,"custom"),scan);
                     bool cancelled=scan!=null&&scan.Finish();
                     bool accountVerified=!scopedReview||!String.IsNullOrEmpty(InteractiveDesktopAccount());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
                         reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
                         size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
-                        version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,selected=false}).ToArray(),note};
-                } else if(action=="installer-recycle"||action=="organize-recycle") {
+                        version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
+                        group=item.Group,groupTitle=item.GroupTitle,selected=false}).ToArray(),note};
+                } else if(action=="duplicate-recycle") {
+                    var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
+                        .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),
+                            KeepPath=S(item,"keepPath"),KeepStamp=S(item,"keepStamp")}).ToArray();
+                    data=DuplicateReview.Recycle(S(input,"custom"),choices,InteractiveDesktopAccount());
+                } else if(action=="installer-recycle"||action=="organize-recycle"||action=="download-recycle") {
                     var targets=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
-                        .Select(item=>new FolderReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))}).ToArray();
+                        .Select(FolderTarget).ToArray();
                     string folder=S(input,"custom"), account=InteractiveDesktopAccount();
-                    data=action=="installer-recycle"?InstallerReview.Recycle(folder,targets,account):FileOrganizer.Recycle(folder,targets,account);
+                    data=action=="installer-recycle"?InstallerReview.Recycle(folder,targets,account)
+                        :action=="download-recycle"?DownloadReview.Recycle(folder,Int32.Parse(S(input,"age")),targets,account)
+                        :FileOrganizer.Recycle(folder,targets,account);
                 } else if(action=="cache-recycle") {
                     data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"));
                 } else if(action=="space-recycle") {

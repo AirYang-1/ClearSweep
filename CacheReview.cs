@@ -13,6 +13,7 @@ namespace ClearSweep
         {
             public string App, Type, Path, BrowsePath, Reason, Size;
             public string Version="", Modified="", Stamp="", Target="";
+            public string Group="", GroupTitle="";
             public long Bytes;
             public bool CanClean, CanBrowse;
         }
@@ -24,6 +25,7 @@ namespace ClearSweep
         }
 
         static readonly string[] CacheNames = { "Cache", "Code Cache", "GPUCache" };
+        static readonly string[] ProtectedExtensions = {".exe",".dll",".sys",".ocx",".msi",".msp",".lnk",".bat",".cmd",".ps1"};
         static readonly Regex BrowserProfile = new Regex("^Profile [0-9]+$", RegexOptions.CultureInvariant);
 
         static IEnumerable<Location> Browser(string root, string app, string process)
@@ -215,6 +217,8 @@ namespace ClearSweep
         {
             if (section=="installers") throw new IOException("安装包必须按本次审阅的文件状态复核。");
             if (section=="organize") throw new IOException("文件整理项目必须按本次审阅的状态复核。");
+            if (section=="duplicates") throw new IOException("重复文件必须按本次核验的副本清单复核。");
+            if (section=="downloads") throw new IOException("下载文件必须按本次审阅的状态复核。");
             var paths=requested.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var exclusions = ScanExclusions.Load();
             foreach (string path in paths) exclusions.RequirePath(path);
@@ -242,6 +246,11 @@ namespace ClearSweep
             return "已移入回收站 "+completed+" 个项目";
         }
 
+        internal static bool IsProtectedFileExtension(string path)
+        {
+            return ProtectedExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
+        }
+
         public static string RecycleAnalyzedFile(string path,long bytes,long modified)
         {
             if (!Util.LocalPath(path) || path.IndexOf(':',2)>=0) throw new IOException("仅支持本机普通文件。");
@@ -250,8 +259,7 @@ namespace ClearSweep
             var drive=new DriveInfo(Path.GetPathRoot(path));
             if(drive.DriveType!=DriveType.Fixed || !drive.IsReady || !Cleanup.AllowedPath(path))
                 throw new IOException("保护范围内的文件不能回收。");
-            string[] protectedExtensions={".exe",".dll",".sys",".ocx",".msi",".msp",".lnk",".bat",".cmd",".ps1"};
-            if(protectedExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase)
+            if(IsProtectedFileExtension(path)
                 || new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
                     Environment.SpecialFolder.CommonApplicationData,Environment.SpecialFolder.ApplicationData,
                     Environment.SpecialFolder.LocalApplicationData}.Any(root=>Util.Under(path,Environment.GetFolderPath(root))))

@@ -257,6 +257,109 @@ class FileOrganizerTests(unittest.TestCase):
                 invoke("cache-recycle", section="organize", custom=str(root), paths=[str(nested_empty)])
 
 
+class DuplicateReviewTests(unittest.TestCase):
+    def test_hash_groups_keep_hard_links_distinct_and_recheck_files(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            original = root / "原始.txt"
+            independent = root / "独立.txt"
+            alias = root / "alias.txt"
+            different = root / "different.txt"
+            program = root / "portable.exe"
+            original.write_bytes(b"the same bytes")
+            independent.write_bytes(original.read_bytes())
+            program.write_bytes(original.read_bytes())
+            different.write_bytes(b"distinct data!")
+            os.link(original, alias)
+            result = invoke("cache-scan", section="duplicates", custom=str(root),
+                            scan_stop=Event(), scan_progress=lambda *_: None)
+            rows = {row["app"]: row for row in result["items"]}
+            self.assertEqual(set(rows), {original.name, independent.name, alias.name, program.name})
+            self.assertEqual(len({row["group"] for row in rows.values()}), 1)
+            self.assertIn("3 份独立文件", rows[original.name]["groupTitle"])
+            self.assertFalse(rows[original.name]["canClean"] or rows[alias.name]["canClean"] or rows[program.name]["canClean"])
+            self.assertEqual(rows[original.name]["stamp"], rows[alias.name]["stamp"])
+            self.assertNotEqual(rows[original.name]["stamp"], rows[independent.name]["stamp"])
+            self.assertTrue(all(not row["selected"] for row in rows.values()))
+            if rows[independent.name]["canClean"]:
+                row = rows[independent.name]
+                pick = {key: row[key] for key in ("path", "bytes", "stamp", "group")}
+                pick.update(keepPath=str(independent), keepStamp=row["stamp"])
+                with self.assertRaisesRegex(RuntimeError, "每组须保留"):
+                    invoke("duplicate-recycle", custom=str(root), items=[pick])
+                pick.update(keepPath=str(original), keepStamp=rows[original.name]["stamp"])
+                modified = independent.stat().st_mtime_ns
+                independent.write_bytes(b"changed bytes!")
+                os.utime(independent, ns=(modified, modified))
+                with self.assertRaisesRegex(RuntimeError, "内容已与原重复组不同|已变化"):
+                    invoke("duplicate-recycle", custom=str(root), items=[pick])
+                self.assertTrue(independent.is_file() and original.is_file())
+
+    def test_replaced_retained_copy_stops_recycle(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            original = root / "retain.txt"
+            candidate = root / "candidate.txt"
+            original.write_bytes(b"verified")
+            candidate.write_bytes(b"verified")
+            rows = {row["app"]: row for row in invoke("cache-scan", section="duplicates", custom=str(root))["items"]}
+            if rows[candidate.name]["canClean"]:
+                row = rows[candidate.name]
+                pick = {key: row[key] for key in ("path", "bytes", "stamp", "group")}
+                pick.update(keepPath=str(original), keepStamp=rows[original.name]["stamp"])
+                replacement = root / "replacement.txt"
+                replacement.write_bytes(b"verified")
+                replacement.replace(original)
+                with self.assertRaisesRegex(RuntimeError, "保留副本已变化"):
+                    invoke("duplicate-recycle", custom=str(root), items=[pick])
+                self.assertTrue(candidate.is_file())
+
+
+class DownloadReviewTests(unittest.TestCase):
+    def test_filters_groups_and_reads_only_the_download_zone_marker(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            document = root / "旧文档.pdf"
+            archive = root / "old.zip"
+            image = root / "recent.jpg"
+            program = root / "setup.exe"
+            partial = root / "still.crdownload"
+            nested = root / "nested"
+            nested.mkdir()
+            files = [(archive, 100), (image, 15), (program, 100), (partial, 100), (nested / "old.txt", 100)]
+            document.write_bytes(b"owned document")
+            with open(str(document) + ":Zone.Identifier", "w", encoding="ascii") as marker:
+                marker.write("[ZoneTransfer]\nZoneId=3\nHostUrl=https://fixture.invalid/private-token\n")
+            stamp = time.time() - 45 * 86400
+            os.utime(document, (stamp, stamp))
+            for path, age in files:
+                path.write_bytes(b"fixture")
+                stamp = time.time() - age * 86400
+                os.utime(path, (stamp, stamp))
+
+            def scan(days):
+                result = invoke("cache-scan", section="downloads", custom=str(root), age=days)
+                return {row["app"]: row for row in result["items"]}
+
+            rows = scan(30)
+            self.assertEqual(set(rows), {document.name, archive.name, program.name, partial.name})
+            self.assertIn("互联网下载标记", rows[document.name]["target"])
+            self.assertNotIn("private-token", json.dumps(rows, ensure_ascii=False))
+            self.assertIn("文档与数据", rows[document.name]["groupTitle"])
+            self.assertFalse(rows[program.name]["canClean"] or rows[partial.name]["canClean"])
+            self.assertIn(image.name, scan(7))
+            self.assertEqual(set(scan(90)), {archive.name, program.name, partial.name})
+            self.assertTrue(all(not row["selected"] for row in rows.values()))
+            if rows[document.name]["canClean"]:
+                target = {key: rows[document.name][key] for key in ("path", "bytes", "stamp")}
+                with self.assertRaisesRegex(RuntimeError, "已变化"):
+                    invoke("download-recycle", custom=str(root), age=90, items=[target])
+                document.write_bytes(b"edited download")
+                with self.assertRaisesRegex(RuntimeError, "已变化"):
+                    invoke("download-recycle", custom=str(root), age=30, items=[target])
+                self.assertTrue(document.is_file())
+
+
 class SpaceTests(unittest.TestCase):
     def test_catalog_distinguishes_custom_comfy_model_and_chat_data(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:

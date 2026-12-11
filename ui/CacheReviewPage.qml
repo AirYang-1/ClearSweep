@@ -6,8 +6,11 @@ ColumnLayout {
     id: page
     readonly property bool installerMode: backend.spaceSection === 5
     readonly property bool organizerMode: backend.spaceSection === 6
-    readonly property bool folderReviewMode: installerMode || organizerMode
-    readonly property string scanText: organizerMode ? "扫描快捷方式和空目录" : installerMode ? "扫描安装包"
+    readonly property bool duplicateMode: backend.spaceSection === 7
+    readonly property bool downloadMode: backend.spaceSection === 8
+    readonly property bool folderReviewMode: installerMode || organizerMode || duplicateMode || downloadMode
+    readonly property string scanText: downloadMode ? "扫描下载文件" : duplicateMode ? "扫描重复文件"
+        : organizerMode ? "扫描快捷方式和空目录" : installerMode ? "扫描安装包"
         : ["扫描","扫描应用缓存","扫描临时文件","扫描模型"][backend.spaceSection] || "扫描"
     spacing: 12
     RowLayout {
@@ -15,7 +18,9 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: page.installerMode ? appearance.localized("查找至少 30 天未修改的安装包，扫描选定目录的第一层。", appearance.language)
+            text: page.downloadMode ? appearance.localized("按最后修改时间审阅所选目录第一层的下载文件。", appearance.language)
+                : page.duplicateMode ? appearance.localized("按文件大小和 SHA-256 查重，每组至少保留一份独立文件。", appearance.language)
+                : page.installerMode ? appearance.localized("查找至少 30 天未修改的安装包，扫描选定目录的第一层。", appearance.language)
                 : page.organizerMode ? appearance.localized("查找失效快捷方式和空文件夹，扫描选定目录及可访问的子目录。", appearance.language)
                 : backend.spaceSection===2 ? "审阅七天未修改的用户临时文件、DirectX 缓存与缩略图"
                 : backend.spaceSection===3 ? "查看 Ollama、Hugging Face 和默认 ComfyUI 模型位置"
@@ -46,12 +51,35 @@ ColumnLayout {
         objectName: "installerScope"
         visible: page.folderReviewMode
         Layout.fillWidth: true
-        text: page.installerMode ? backend.installerDirectory
-            : backend.organizerDirectory || appearance.localized("尚未选择目录", appearance.language)
+        text: (page.downloadMode ? backend.downloadDirectory : page.duplicateMode ? backend.duplicateDirectory : page.installerMode
+            ? backend.installerDirectory : backend.organizerDirectory) || appearance.localized("尚未选择目录", appearance.language)
         textFormat: Text.PlainText
         elide: Text.ElideMiddle
         color: appearance.palette.text
         font.pixelSize: Math.round(12 * appearance.fontScale)
+    }
+    RowLayout {
+        visible: page.downloadMode
+        Layout.fillWidth: true
+        Text {
+            text: appearance.localized("至少未修改", appearance.language)
+            color: appearance.palette.muted
+            font.pixelSize: Math.round(12 * appearance.fontScale)
+        }
+        Repeater {
+            model: [7, 30, 90]
+            delegate: GlassButton {
+                required property int modelData
+                objectName: "downloadAge" + modelData
+                text: modelData + appearance.localized(" 天", appearance.language)
+                selected: backend.downloadAge === modelData
+                quiet: true
+                implicitHeight: 32
+                enabled: !backend.busy
+                onClicked: backend.setDownloadAge(modelData)
+            }
+        }
+        Item { Layout.fillWidth: true }
     }
     Text {
         visible: page.folderReviewMode && !!backend.cacheInterruption
@@ -77,8 +105,11 @@ ColumnLayout {
                 id: entry
                 required property var modelData
                 required property int index
+                readonly property bool groupStart: (page.duplicateMode || page.downloadMode) && entry.modelData.groupTitle
+                    && (entry.index === 0 || backend.caches[entry.index - 1]?.group !== entry.modelData.group)
                 width: ListView.view.width - 7
-                height: page.folderReviewMode ? Math.round(98 + (appearance.fontScale - 1) * 57) : 76
+                height: page.folderReviewMode ? Math.round(98 + (appearance.fontScale - 1) * 57
+                    + (entry.groupStart ? 13 * appearance.fontScale : 0)) : 76
                 radius: 10
                 color: Qt.alpha(appearance.palette.overlay, 0.039)
                 RowLayout {
@@ -94,6 +125,17 @@ ColumnLayout {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 3
+                        Text {
+                            objectName: page.downloadMode ? "downloadGroupTitle" : "duplicateGroupTitle"
+                            visible: entry.groupStart
+                            Layout.fillWidth: true
+                            text: appearance.localized(entry.modelData.groupTitle || "", appearance.language)
+                            color: appearance.palette.text
+                            font.weight: Font.DemiBold
+                            font.pixelSize: Math.round(12 * appearance.fontScale)
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
                         Text {
                             objectName: "installerVersionDetail"
                             visible: page.installerMode
@@ -113,6 +155,17 @@ ColumnLayout {
                             color: appearance.palette.muted
                             font.pixelSize: Math.round(11 * appearance.fontScale)
                             elide: Text.ElideMiddle
+                            textFormat: Text.PlainText
+                        }
+                        Text {
+                            objectName: "downloadFileSource"
+                            visible: page.downloadMode
+                            Layout.fillWidth: true
+                            text: appearance.localized("修改 ", appearance.language) + (entry.modelData.modified || "—")
+                                + " · " + appearance.localized(entry.modelData.target || "", appearance.language)
+                            color: appearance.palette.muted
+                            font.pixelSize: Math.round(11 * appearance.fontScale)
+                            elide: Text.ElideRight
                             textFormat: Text.PlainText
                         }
                         Text {
@@ -148,7 +201,7 @@ ColumnLayout {
                     }
                     GlassButton {
                         iconName:"info";implicitWidth:29;quiet:true
-                        onClicked:backend.explainResult(page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项", page.folderReviewMode
+                        onClicked:backend.explainResult(page.downloadMode ? "下载文件" : page.duplicateMode ? "重复文件" : page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项", page.folderReviewMode
                             ? entry.modelData.reason : entry.modelData.canClean
                             ?"该项目已通过候选规则，仍需确认是否需要保留。":"该项目可以查看占用，当前不可清理。")
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}

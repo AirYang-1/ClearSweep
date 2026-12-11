@@ -27,6 +27,8 @@
 !/InstallerReview.cs
 !/FolderReview.cs
 !/FileOrganizer.cs
+!/DuplicateReview.cs
+!/DownloadReview.cs
 !/FileBackups.cs
 !/Rescue.cs
 !/MsiDiagnostics.cs
