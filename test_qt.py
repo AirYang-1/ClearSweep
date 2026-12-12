@@ -11,7 +11,7 @@ import json
 import tempfile
 from PySide6.QtCore import QCoreApplication, QThreadPool
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
-from qt_app import Backend, Startup, native, observe_inventory, product_url, registry_location
+from qt_app import ALL_APPS_CATEGORY, FAVORITES_CATEGORY, Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, InventoryView, OperationJournal, html_table, msi_outcome
 import store_apps
 
@@ -94,6 +94,67 @@ class InventoryViewTests(unittest.TestCase):
             self.assertEqual([(app["id"], app["viewGroupTitle"]) for app in backend.apps], [("b", "测试分组")])
             backend.setAppGroupsVisible(False)
             self.assertEqual(backend.apps[0]["viewGroupTitle"], "")
+
+    def test_all_visible_search_and_favorites_preserve_scope_and_identity(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            backend = Backend()
+            path = Path(directory) / "InventoryView.json"
+            backend._inventory_view = InventoryView(path)
+            backend._hidden_listings = HiddenListings(Path(directory) / "HiddenListings.json")
+            app = dict(entry("desktop", "apps", "Desktop client"), location=r"C:\Programs\Common\Client")
+            hidden = entry("hidden", "apps", "Hidden client")
+            backend._hidden_listings.set(hidden, True)
+            backend._all = [app, hidden, entry("system", "system", "System client")]
+            with patch.object(backend, "_submit") as submit:
+                backend.setCategory(ALL_APPS_CATEGORY)
+                submit.assert_called_once_with("store")
+            self.assertEqual({row["id"] for row in backend.apps}, {"desktop", "system"})
+            store = dict(entry("store", "store", "Store client"), storeAccount="account", readOnly=False)
+            backend._completed("store", dict(apps=[store], accountVerified=True), "")
+            self.assertEqual({row["listCategory"] for row in backend.apps}, {"应用程序", "系统组件", "商店应用"})
+            backend.search("Programs/Common")
+            self.assertEqual([row["id"] for row in backend.apps], ["desktop"])
+            backend.setAppFavorite("desktop", True)
+            backend.search("")
+            backend.setAppFavorite("store", True)
+            reopened = InventoryView(path)
+            reopened.load()
+            self.assertTrue(reopened.is_favorite(dict(app, version="2.0")))
+            self.assertFalse(reopened.is_favorite(dict(app, publisher="Different")))
+            self.assertFalse(reopened.is_favorite(store))
+            backend.setCategory(FAVORITES_CATEGORY)
+            self.assertEqual([row["id"] for row in backend.apps], ["desktop"])
+            backend.setAppFavorite("desktop", False)
+            self.assertFalse(backend.apps)
+
+    def test_quick_uninstall_confirms_clicked_row_and_protects_hidden_or_ineligible_apps(self):
+        backend = Backend()
+        apps = [dict(entry(identity, "apps", name), readOnly=False, command=identity + ".exe", registryRevision="initial")
+                for identity, name in (("a", "First"), ("b", "Second"), ("c", "Stale"))]
+        apps[2]["registryRevision"] = ""
+        backend._all = apps + [dict(entry("driver", "components", "Protected"), readOnly=True)]
+        backend._store = [dict(entry("pkg", "store", "Store App"), readOnly=False, storeAccount="account", version="1")]
+        backend._store_loaded = backend._store_account_verified = True
+        backend.setCategory(ALL_APPS_CATEGORY)
+        backend.select("a")
+        with patch.object(backend, "_submit") as submit:
+            for denied in ("c", "driver", "missing"):
+                backend.uninstallFromList(denied)
+                self.assertIsNone(backend._pending)
+            backend.uninstallFromList("b")
+            self.assertEqual(backend._pending[1]["app"]["id"], "b")
+            self.assertEqual(backend.selected["id"], "a")
+            backend.uninstallFromList("pkg")
+            self.assertEqual(backend._pending[0], "uninstall")
+            backend.cancel()
+            submit.assert_not_called()
+            backend.uninstallFromList("pkg")
+            self.assertEqual(backend._pending[0], "uninstall-store")
+            backend.accept()
+            self.assertEqual(submit.call_args.kwargs["app"]["id"], "pkg")
+        backend.search("first")
+        backend.uninstallFromList("b")
+        self.assertIsNone(backend._pending)
 
 
 class OperationJournalTests(unittest.TestCase):
@@ -427,7 +488,7 @@ class FilterTests(unittest.TestCase):
 
     def test_sidebar_counts_keep_category_ids_and_store_unknown(self):
         counts={item['category']:item['count'] for item in self.backend.categoryItems}
-        self.assertEqual(set(counts),{0,1,2,3,4,5})
+        self.assertEqual(set(counts), {0, 1, 2, 3, 4, 5, ALL_APPS_CATEGORY, FAVORITES_CATEGORY})
         self.assertEqual(counts[0],2)
         self.assertEqual(counts[4],-1)
         self.backend._store_loaded=True

@@ -41,6 +41,11 @@ Canvas {
         case "chip": box(6,6,12,12,2);box(9,9,6,6,1);for(var j=8;j<18;j+=4){line([j,2,j,5]);line([j,19,j,22]);line([2,j,5,j]);line([19,j,22,j]);}break
         case "eye": line([2,12,6,6,12,4,18,6,22,12,18,18,12,20,6,18,2,12]);circle(12,12,3);break
         case "check": line([5,12,10,17,20,6]);break
+        case "star":
+        case "star-filled":
+            c.beginPath();c.moveTo(12,2.8);c.lineTo(14.8,8.7);c.lineTo(21.5,9.6);c.lineTo(16.7,14.2);c.lineTo(17.8,20.8);
+            c.lineTo(12,17.7);c.lineTo(6.2,20.8);c.lineTo(7.3,14.2);c.lineTo(2.5,9.6);c.lineTo(9.2,8.7);c.closePath();
+            if(name==="star-filled")c.fill();else c.stroke();break
         case "info": circle(12,12,9);line([12,11,12,17]);circle(12,7,.6);break
         case "sparkles": line([12,2,14,8,20,10,14,12,12,18,10,12,4,10,10,8,12,2]);line([20,15,21,18,24,19,21,20,20,23,19,20,16,19,19,18,20,15]);break
         case "settings": circle(12,12,4);for(var k=0;k<8;k++){var a=k*Math.PI/4;line([12+Math.cos(a)*7,12+Math.sin(a)*7,12+Math.cos(a)*10,12+Math.sin(a)*10]);}circle(12,12,8);break

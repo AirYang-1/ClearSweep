@@ -116,7 +116,10 @@ class InventoryView:
 
     def __init__(self, path):
         self.path = path
-        self.state = dict(version=1, columns=list(self.default_columns), grouped=False, groups={})
+        self.state = self._defaults()
+
+    def _defaults(self):
+        return dict(version=1, columns=list(self.default_columns), grouped=False, groups={}, favorites={})
 
     @staticmethod
     def group_name(text):
@@ -130,11 +133,13 @@ class InventoryView:
         try:
             state = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return dict(version=1, columns=list(self.default_columns), grouped=False, groups={})
+            return self._defaults()
         if (not isinstance(state, dict) or state.get("version") != 1 or not isinstance(state.get("columns"), list)
                 or type(state.get("grouped")) is not bool or not isinstance(state.get("groups"), dict)):
             raise ValueError("软件视图设置格式无效")
         state["columns"] = [key for key in self.columns if key in state["columns"]]
+        if not isinstance(state.setdefault("favorites", {}), dict):
+            raise ValueError("软件收藏记录格式无效")
         return state
 
     def load(self):
@@ -170,6 +175,18 @@ class InventoryView:
 
     def show_groups(self, visible):
         self._update(lambda state: state.update(grouped=visible))
+
+    def is_favorite(self, app):
+        return self.state["favorites"].get(app["id"].casefold()) == self.product_identity(app)
+
+    def set_favorite(self, app, starred):
+        def edit(state):
+            identity = app["id"].casefold()
+            if starred:
+                state["favorites"][identity] = self.product_identity(app)
+            elif state["favorites"].get(identity) == self.product_identity(app):
+                state["favorites"].pop(identity)
+        self._update(edit)
 
     def group_for(self, app):
         row = self.state["groups"].get(app.get("id", "").casefold())

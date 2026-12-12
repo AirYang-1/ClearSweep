@@ -44,6 +44,13 @@ IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE = BASE / "ClearSweep.Engine.exe"
+APP_CATEGORY_NAMES = {
+    "apps": "应用程序", "system": "系统组件", "hidden": "隐藏项目", "recent": "最近安装",
+    "store": "商店应用", "components": "驱动与运行库", "across": "全部可见软件", "favorites": "收藏软件",
+}
+APP_CATEGORY_KEYS = tuple(APP_CATEGORY_NAMES)
+ALL_APPS_CATEGORY = APP_CATEGORY_KEYS.index("across")
+FAVORITES_CATEGORY = APP_CATEGORY_KEYS.index("favorites")
 CACHE_RULES = {
     "apps": (
         ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
@@ -812,6 +819,13 @@ class Backend(QObject):
         if self._selected.get("id") != identity or self._selected.get("category") != "apps":
             return False
         return self._change_inventory_view(self._inventory_view.assign_group, self._selected, name)
+
+    @Slot(str, bool)
+    def setAppFavorite(self, identity, starred):
+        app = next((record for record in self._filtered if record["id"] == identity and record.get("listCanFavorite")), None)
+        if app:
+            self._change_inventory_view(self._inventory_view.set_favorite, app, starred)
+
     @Property("QVariantList", notify=startupsChanged)
     def startups(self): return self._startup
     @Property("QVariantList", notify=residualsChanged)
@@ -892,7 +906,7 @@ class Backend(QObject):
     @Property(int, notify=changed)
     def categoryCount(self): return len(self._category_records())
     @Property(str, notify=changed)
-    def categoryLabel(self): return ['应用程序', '系统组件', '隐藏项目', '最近安装', '商店应用', '驱动与运行库'][self._category]
+    def categoryLabel(self): return APP_CATEGORY_NAMES[APP_CATEGORY_KEYS[self._category]]
     @Property(int, notify=changed)
     def visibleCount(self): return len(self._filtered)
     @Property(str, notify=changed)
@@ -902,6 +916,9 @@ class Backend(QObject):
     def totalSize(self): return size_label(sum(a.get("sizeMB", 0) for a in self._category_records()))
     @Property(int, notify=changed)
     def category(self): return self._category
+
+    @Property(bool, notify=changed)
+    def crossCategoryApps(self): return self._category == ALL_APPS_CATEGORY
     @Property(int, notify=changed)
     def sortMode(self): return self._sort
     @Property('QVariantList', notify=changed)
@@ -911,9 +928,11 @@ class Backend(QObject):
         today = date.today().isoformat()
         counts['recent']=sum(self._listing_category(a)=='apps' and recent<=activity_date(a,today) for a in self._all)
         counts['store']=len(self._store) if self._store_loaded else -1
-        return [dict(label=label,category=index,icon=icon,count=counts[key]) for label,index,icon,key in [
-            ('应用程序',0,'apps','apps'),('驱动与运行库',5,'chip','components'),('系统组件',1,'layers','system'),
-            ('隐藏项目',2,'eye','hidden'),('最近安装',3,'clock','recent'),('商店应用',4,'store','store')]]
+        counts['favorites']=sum(self._listing_category(a)=='apps' and self._inventory_view.is_favorite(a) for a in self._all)
+        counts['across']=len(self._all)-counts['hidden']+len(self._store)
+        return [dict(label=APP_CATEGORY_NAMES[key],category=APP_CATEGORY_KEYS.index(key),icon=icon,count=counts[key]) for key,icon in [
+            ('apps','apps'),('across','search'),('favorites','star'),('recent','clock'),('store','store'),
+            ('components','chip'),('system','layers'),('hidden','eye')]]
     @Property(int, notify=changed)
     def page(self): return self._page
 
@@ -1218,11 +1237,16 @@ class Backend(QObject):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
 
     def _category_records(self):
+        if self._category == ALL_APPS_CATEGORY:
+            return [a for a in self._all if self._listing_category(a) != 'hidden'] + self._store
+        if self._category == FAVORITES_CATEGORY:
+            return [a for a in self._all if self._listing_category(a) == 'apps' and self._inventory_view.is_favorite(a)]
+        if self._category == 4:
+            return self._store
         recent = (date.today() - timedelta(days=30)).isoformat()
         today = date.today().isoformat()
-        source = self._store if self._category == 4 else self._all
-        category = ['apps', 'system', 'hidden', 'recent', 'store', 'components'][self._category]
-        return [a for a in source if category == 'store' or self._listing_category(a) == category
+        category = APP_CATEGORY_KEYS[self._category]
+        return [a for a in self._all if self._listing_category(a) == category
                 or (category == 'recent' and self._listing_category(a) == 'apps' and recent <= activity_date(a, today))]
 
     def _listing_category(self, app):
@@ -1263,10 +1287,13 @@ class Backend(QObject):
         scope = '当前用户 Appx 清单' if self._category == 4 else f'桌面记录共 {self.count} 条'
         if self._category == 4 and self._store_loaded and not self._store_account_verified:
             scope = '进程账户 Appx 清单 · 仅供查看'
+        if self.crossCategoryApps:
+            scope = '含商店应用' if self._store_loaded else '商店应用尚未载入 · 可刷新重试'
         return f'{self.categoryLabel} · 显示 {self.visibleCount} / {self.categoryCount} 项 · {scope}'
 
     def _filter(self):
         q = self._query.casefold()
+        path_query = q.replace('/', '\\')
         records = self._category_records()
         today = date.today().isoformat()
         groups = {}
@@ -1284,15 +1311,22 @@ class Backend(QObject):
                         disambiguation.append(f'同名登记 {index}/{len(group)}')
                 a['listDisambiguation'] = ' · '.join(disambiguation)
                 a['listSubtitle'] = ' · '.join([a['publisher'], *disambiguation])
+                listing = self._listing_category(a)
+                a['listCategory'] = APP_CATEGORY_NAMES.get(listing, '')
+                a['listCanFavorite'] = listing == 'apps'
+                a['listFavorite'] = a['listCanFavorite'] and self._inventory_view.is_favorite(a)
+                a['listCanUninstall'] = self._can_uninstall_from_list(a)
                 a['dateDisplay'] = a['date'] + (' *' if a.get('dateEstimated') else '')
                 if self._category == 3:
                     latest = activity_date(a, today)
                     if latest and (a['date'] == '未提供' or latest > a['date']):
                         a['dateDisplay'] = latest + (' *' if latest == a.get("registryUpdated") else '')
                 date_info = f"日期：{a['date']}" + (f" · {a['dateSource']}" if a.get('dateSource') else '')
-                a['listTooltip'] = '\n'.join(filter(None, [a['name'], f'版本：{version}', date_info, a.get('location'), a.get('source'), a.get('view')]))
+                a['listTooltip'] = '\n'.join(filter(None, [a['name'], a['listCategory'], a['publisher'], f'版本：{version}', date_info,
+                                                            a.get('location'), a.get('source'), a.get('view')]))
         self._filtered = [a for a in records if any(q in (a.get(field) or "").casefold()
-                                                    for field in ("name", "publisher", "location"))]
+                                                    for field in ("name", "publisher"))
+                          or path_query in (a.get('location') or '').casefold().replace('/', '\\')]
         keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(),
                 lambda a: activity_date(a, today) if self._category == 3 else a["date"] if a['date'] != '未提供' else '']
         self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
@@ -1327,14 +1361,14 @@ class Backend(QObject):
     @Slot(int)
     def setCategory(self, category):
         if self._busy: return
-        next_category = max(0, min(5, category))
+        next_category = max(0, min(len(APP_CATEGORY_KEYS) - 1, category))
         if next_category == 3 and self._category != 3:
             self._sort = 3
         elif next_category == 4 and self._sort not in (0, 2):
             self._sort = 0
         self._category = next_category
         self._filter()
-        if self._category == 4 and not self._store_loaded:
+        if self._category in (4, ALL_APPS_CATEGORY) and not self._store_loaded:
             self._submit('store')
 
     @Slot(str)
@@ -1425,6 +1459,9 @@ class Backend(QObject):
         if self._page == 1 and self.manualCleanup:
             if not self._busy:
                 self._review_directory(self._target["manualPath"])
+            return
+        if self._page == 0 and self.crossCategoryApps:
+            self._submit("inventory", refreshStore=True)
             return
         self._submit("store" if self._page == 0 and self._category == 4 else "startup" if self._page == 2 else "cleanup" if self._page == 1 and self._target else "inventory",
                      **(self._cleanup_payload() if self._page == 1 and self._target else {}))
@@ -1703,6 +1740,8 @@ class Backend(QObject):
                 self.changed.emit()
                 self._load_startup_if_needed()
                 return
+            if finished and finished.payload.get("refreshStore") and self._page == 0 and self.crossCategoryApps:
+                self._submit("store")
         elif action == "app-size":
             if finished:
                 key = tuple(finished.payload[name] for name in ("id", "location", "version"))
@@ -2014,7 +2053,24 @@ class Backend(QObject):
     def uninstall(self):
         if self._busy or self._uninstall_queue.running:
             return
-        a = self._selected
+        self._choose_uninstall(self._selected)
+
+    def _can_uninstall_from_list(self, app):
+        if app.get("readOnly") is not False:
+            return False
+        if app.get("category") == "store":
+            return self._store_account_verified and bool(app.get("storeAccount"))
+        return self._listing_category(app) == "apps" and bool(app.get("command") and app.get("registryRevision"))
+
+    @Slot(str)
+    def uninstallFromList(self, identity):
+        if self._busy or self._pending or self._page != 0 or self.queuePage or self._uninstall_queue.running or self._uninstall_queue.selecting:
+            return
+        app = next((row for row in self._filtered if row["id"] == identity), None)
+        if app and self._can_uninstall_from_list(app):
+            self._choose_uninstall(app)
+
+    def _choose_uninstall(self, a):
         if a.get('category') == 'store':
             if a.get('storeAccount') and a.get('readOnly') is False:
                 self._confirm('uninstall-store', f"卸载 {a['name']}？",
@@ -2037,7 +2093,7 @@ class Backend(QObject):
         if a.get('readOnly'): return
         if a and a.get("command"):
             self._confirm("uninstall", f"卸载 {a['name']}？",
-                          "将启动此软件自带的卸载程序。后续选项由你确认。\n\n" + a["command"], app=a, **context)
+                          "将启动此软件自带的卸载程序。后续选项由你确认。\n\n" + a["command"], app=dict(a), **context)
 
     @Slot()
     def copyCommand(self):

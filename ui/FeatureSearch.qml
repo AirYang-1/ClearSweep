@@ -18,7 +18,7 @@ GlassDialog {
         {title:"恢复中心", area:"操作与恢复", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
         {title:"右键菜单", area:"系统工具 · 桌面集成", terms:"外壳 菜单 资源管理器", mode:1},
         {title:"驱动包", area:"系统工具", terms:"驱动设备 驱动备份", mode:3},
-        {title:"软件清单", area:"软件管理", terms:"已安装 应用 查软件 搜软件 导出 视图 分组 显示列 隐藏软件", page:0},
+        {title:"软件清单", area:"软件管理", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},
         {title:"卸载队列", area:"软件管理", terms:"多选 批量 串行 软件卸载", queue:true},
         {title:"卸载救援", area:"软件管理", terms:"定位软件 安装路径 EXE 快捷方式", page:6},
         {title:"MSI 诊断", area:"软件管理 · 卸载救援", terms:"组件 Windows Installer 修复 修改 产品代码", msi:true},
