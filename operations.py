@@ -379,11 +379,11 @@ class OperationJournal:
         return records, skipped
 
 
-def html_table(title, headings, rows):
+def html_table(title, headings, rows, *, language="zh"):
     def cells(tag, row):
         return "<tr>" + "".join(f"<{tag}>{escape(str(value))}</{tag}>" for value in row) + "</tr>"
 
-    return ('<!doctype html><html lang="zh"><meta charset="utf-8">'
+    return (f'<!doctype html><html lang="{escape(language)}"><meta charset="utf-8">'
             + f'<title>{escape(title)}</title>'
             + "<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#202332}"
               "table{border-collapse:collapse;width:100%;table-layout:fixed}"

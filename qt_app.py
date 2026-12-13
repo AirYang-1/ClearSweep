@@ -374,6 +374,7 @@ class Backend(QObject):
         self._queue_view = ""
         self._history, self._selected_history = [], ""
         self._history_warning = ""
+        self._history_write_warning = ""
         self._history_app = {}
         self._recovery_request = None
         self._recovery_job = None
@@ -1058,7 +1059,7 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def historyWarning(self):
-        return self._history_warning
+        return self._history_write_warning or self._history_warning
     @Property(bool, notify=changed)
     def busy(self): return self._busy
 
@@ -1494,7 +1495,7 @@ class Backend(QObject):
             except OSError as error:
                 self._last_error = str(error)
                 self._status = "无法保存操作记录，未开始执行。"
-                self.operationFailed.emit(self._status, self._last_error)
+                self.operationFailed.emit(self.ui_text(self._status), self._last_error)
                 self.changed.emit()
                 return False
             if action == "recycle":
@@ -1617,8 +1618,8 @@ class Backend(QObject):
                 if action != "backup-registry-group":
                     record = self._journal.complete(record, data, error)
             except OSError as failure:
-                self._history_warning = "本次结果未写入历史，请核对实际状态：" + str(failure)
-                history_error = self._history_warning
+                history_error = "本次结果未写入历史，请核对实际状态：" + str(failure)
+            self._history_write_warning = history_error
             if self._page == 5:
                 self._load_history()
         if action in LOCK_JOBS:
@@ -1691,6 +1692,8 @@ class Backend(QObject):
                 self._maintenance_message = "操作未完成，可重新扫描"
             known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue"))
             display_error = self.ui_text(error) if known_error else error
+            if action == "restore-files":
+                display_error = review_text(error, self.ui_text)
             self.operationFailed.emit(self.ui_text(title), display_error)
             self.changed.emit()
             return
@@ -1813,7 +1816,8 @@ class Backend(QObject):
                 self._startup_index = next((index for index, item in enumerate(self._startup)
                     if item.get("disabled") and item.get("record") and Path(item["record"]) == wanted), -1)
                 if self._startup_index < 0:
-                    self.information.emit("找不到这份启动项备份", "备份可能已恢复、移除或无法读取。请核对启动管理中的当前状态。")
+                    self.information.emit(self.ui_text("找不到这份启动项备份"),
+                                          self.ui_text("备份可能已恢复、移除或无法读取。请核对启动管理中的当前状态。"))
             self.startupsChanged.emit()
             self._status = self._context_status()
         elif action == "cleanup":
@@ -1997,7 +2001,7 @@ class Backend(QObject):
         else:
             self._status = data["message"] if action in ("recycle", "remove-registry", "disable") and isinstance(data, dict) else str(data)
         if action == "restore-files":
-            self.information.emit("目录恢复完成", self._status)
+            self.information.emit(self.ui_text("目录恢复完成"), review_text(self._status, self.ui_text))
         self.changed.emit()
         if action == 'cleanup' and self._post_uninstall_stage == 'scanning':
             self._post_uninstall_stage = 'refreshing'
@@ -2646,9 +2650,9 @@ class Backend(QObject):
             self._history, skipped = self._journal.list_entries()
         except OSError as error:
             self._history_warning = "无法读取操作历史：" + str(error)
-            return
-        if skipped:
-            self._history_warning = f"有 {skipped} 条记录无法读取，已保留原文件。"
+            self._history = []
+        else:
+            self._history_warning = f"有 {skipped} 条记录无法读取，已保留原文件。" if skipped else ""
         rows = self.history
         if not any(row["id"] == self._selected_history for row in rows):
             self._selected_history = rows[0]["id"] if rows else ""
@@ -2709,7 +2713,7 @@ class Backend(QObject):
         try:
             subprocess.Popen([str(Path(os.environ["WINDIR"]) / "explorer.exe"), target])
         except OSError as error:
-            self.information.emit("无法打开恢复位置", str(error))
+            self.information.emit(self.ui_text("无法打开恢复位置"), str(error))
 
     @Slot()
     def openRecycleBin(self):
@@ -2721,7 +2725,7 @@ class Backend(QObject):
         if root.is_dir():
             self._open_recovery_location(str(root))
         else:
-            self.information.emit("用户数据目录", "当前用户的数据目录尚未生成。")
+            self.information.emit(self.ui_text("用户数据目录"), self.ui_text("当前用户的数据目录尚未生成。"))
 
     @Slot()
     def openRegistryBackups(self):
@@ -2729,10 +2733,11 @@ class Backend(QObject):
         if root.is_dir() and not linked(root.lstat()):
             self._open_recovery_location(str(root))
         else:
-            self.information.emit("注册表备份", "当前用户没有可打开的备份目录。")
+            self.information.emit(self.ui_text("注册表备份"), self.ui_text("当前用户没有可打开的备份目录。"))
 
     @Slot(int)
     def openRecoveryItem(self, index):
+        tr = self.ui_text
         selected = self.selectedHistory
         items = selected.get("items", [])
         if not 0 <= index < len(items):
@@ -2747,7 +2752,7 @@ class Backend(QObject):
             self.setStartupBackups(True)
             if not item["backup"]:
                 self.navigate(2)
-                self.information.emit("旧启动项记录", "这条历史记录没有唯一备份编号。可在启动管理中核对已禁用项。")
+                self.information.emit(tr("旧启动项记录"), tr("这条历史记录没有唯一备份编号。可在启动管理中核对已禁用项。"))
                 return
             self._startup_recovery_record = Path(item["backup"])
             self.navigate(2)
@@ -2758,10 +2763,10 @@ class Backend(QObject):
             if not (isinstance(batch, str) and BACKUP_ID.fullmatch(batch) and selected["id"].endswith("-" + batch)
                     and isinstance(identity, str) and BACKUP_ID.fullmatch(identity)
                     and item["path"].casefold() in {path.casefold() for path in selected["requested"]}):
-                self.information.emit("无法定位文件备份", "备份编号或原路径与所选操作不匹配。")
+                self.information.emit(tr("无法定位文件备份"), tr("备份编号或原路径与所选操作不匹配。"))
                 return
-            self._confirm("restore-files", "将备份恢复到原位置？",
-                          "将核验备份内容和当前账户。原位置存在同名项目时会停止。\n\n" + item["path"],
+            self._confirm("restore-files", tr("将备份恢复到原位置？"),
+                          tr("将核验备份内容和当前账户。原位置存在同名项目时会停止。") + "\n\n" + item["path"],
                           batch=batch, backupId=identity, path=item["path"], related=selected["group"],
                           paths=[item["path"]], item={"name": selected["app"], "path": item["path"]})
         elif item["kind"] == "注册表备份":
@@ -2769,31 +2774,36 @@ class Backend(QObject):
             root = self._journal.root.parent / "Backups"
             try:
                 if backup.parent != root or backup.suffix.casefold() != ".reg" or linked(root.lstat()):
-                    raise ValueError("备份位置与 ClearSweep 的备份目录不匹配。")
+                    raise ValueError(tr("备份位置与 ClearSweep 的备份目录不匹配。"))
                 if not backup.is_file() or linked(backup.lstat()):
-                    raise ValueError("找不到普通的备份文件。")
+                    raise ValueError(tr("找不到普通的备份文件。"))
             except (OSError, ValueError) as error:
-                self.information.emit("无法定位备份", str(error))
+                self.information.emit(tr("无法定位备份"), str(error))
                 return
             self._open_recovery_location("/select," + str(backup))
 
     @Slot(bool)
-    def exportHistory(self, show_paths):
+    @Slot(bool, str)
+    def exportHistory(self, show_paths, language="zh-CN"):
         selected = self.selectedHistory
         if self._busy or not selected:
             return
         related = [row for row in self._history if row["group"] == selected["group"]]
+        tr = self.ui_text
         rows = []
         for row in reversed(related):
-            detail = row["message"] if show_paths else "路径和诊断详情已隐藏"
+            detail = tr("路径和诊断详情已隐藏")
             if show_paths:
-                detail = "\n".join(filter(None, [detail, row["source"], row["location"],
-                    *row["requested"], *[" · ".join(filter(None, (item["kind"], item["path"], item.get("view"),
-                                                item["backup"], item.get("error"))))
-                                         for item in row["items"]]]))
-            rows.append((row["id"], row["time"], row["app"], row["label"], row["state"], detail))
+                message = row["message"] if language == "zh-CN" else review_text(row["message"], tr)
+                parts = [message, row["source"], row["location"], *row["requested"]]
+                for item in row["items"]:
+                    fields = (tr(item["kind"]), item["path"], item.get("view"), item["backup"], item.get("error"))
+                    parts.append(" · ".join(str(field) for field in fields if field))
+                detail = "\n".join(filter(None, parts))
+            rows.append((row["id"], row["time"], row["app"], tr(row["label"]), tr(row["state"]), detail))
+        headings = ("操作编号", "时间", "目标", "操作", "结果", "详情")
         self._choose_html("卸载结果报告", "ClearSweep-report.html",
-                          ("操作编号", "时间", "目标", "操作", "结果", "详情"), rows)
+                          tuple(map(tr, headings)), rows, language=language)
 
     @Slot()
     def exportAppsHtml(self):
@@ -2804,14 +2814,15 @@ class Backend(QObject):
             self._choose_html("应用清单", "ClearSweep-apps.html",
                               ("应用", "发布者", "版本", "估算大小", "日期", "日期依据"), rows)
 
-    def _choose_html(self, title, filename, headings, rows):
+    def _choose_html(self, title, filename, headings, rows, *, language="zh"):
+        report_title = self.ui_text(title) if language != "zh" else title
         def save(path):
             try:
-                write_atomic(path, html_table(title, headings, rows))
+                write_atomic(path, html_table(report_title, headings, rows, language=language))
                 self._status = "已导出 " + title
             except OSError as error:
                 self._status = str(error)
-                self.operationFailed.emit("导出未完成", self._status)
+                self.operationFailed.emit(self.ui_text("导出未完成"), self._status)
             self.changed.emit()
         self._picker.request("save", "导出" + title, save, extension=".html", filename=filename)
 

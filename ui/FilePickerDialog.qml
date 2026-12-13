@@ -203,8 +203,9 @@ GlassDialog {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: dialog.picker.notice
-                color: "#F1BC8A"
+                objectName: "pickerNotice"
+                text: appearance.localizedReview(dialog.picker.notice, appearance.language)
+                color: appearance.palette.warning
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }

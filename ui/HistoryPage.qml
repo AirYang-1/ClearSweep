@@ -8,25 +8,38 @@ ColumnLayout {
     property bool recovery: false
     property string recoveryGroup: ""
     property bool showPaths: false
+    readonly property string query: searchBox.text.trim().toLowerCase()
     readonly property var visibleRows: backend.history.filter(row =>
         (!recovery || row.items.some(item => item.kind !== "登记备份失败")) &&
         (!recoveryGroup || row.group === recoveryGroup) &&
-        (!searchBox.text || (row.app + " " + row.label + " " + row.state).toLowerCase().includes(searchBox.text.toLowerCase().trim())))
+        (!query || page.matches(row)))
     readonly property var selected: backend.selectedHistory
     readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
+    readonly property string detailId: detail.id || ""
     readonly property var recoveryStatuses: backend.recoveryStatuses.record === detail.id
                                             ? backend.recoveryStatuses.states || [] : []
     spacing: 12
+    onVisibleRowsChanged: Qt.callLater(page.selectVisibleRecord)
+    onDetailIdChanged: if (detailScroll.contentItem) detailScroll.contentItem.contentY = 0
+
+    function label(key) { return appearance.localized(key, appearance.language) }
+    function summary(row) { return label(row.label) + " · " + label(row.state) }
+    function matches(row) {
+        const name = row.app.toLowerCase()
+        if (name.includes(query)) return true
+        const keywords = appearance.historyKeywords(row.label, row.state)
+        return keywords.includes(query) || (query.includes(" ") &&
+            keywords.split("\n").some(pair => (name + " " + pair).includes(query)))
+    }
 
     function switchView(restore, group) {
         recovery = restore
         recoveryGroup = restore && group ? group : ""
         if (recoveryGroup) searchBox.clear()
-        selectVisibleRecord()
     }
 
     function selectVisibleRecord() {
-        if (visibleRows.length && !visibleRows.some(row => row.id === detail.id))
+        if (visibleRows.length && !detailId)
             backend.selectHistory(visibleRows[0].id)
     }
 
@@ -57,9 +70,29 @@ ColumnLayout {
         textFormat: Text.PlainText
     }
 
-    Text {
-        text:"操作与恢复";color:appearance.palette.text
-        font.pixelSize:Math.round(21 * appearance.fontScale);font.weight:Font.DemiBold
+    RowLayout {
+        Layout.fillWidth: true
+        Text {
+            text: page.label("操作与恢复")
+            color: appearance.palette.text
+            font.pixelSize: Math.round(21 * appearance.fontScale)
+            font.weight: Font.DemiBold
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+        }
+        GlassButton {
+            objectName: "historyPathsAction"
+            text: page.showPaths ? "隐藏路径" : "显示路径"
+            iconName: "eye"; quiet: true; selected: page.showPaths
+            onClicked: page.showPaths = !page.showPaths
+        }
+        GlassButton {
+            objectName: "historyExportAction"
+            text: "导出报告"
+            iconName: "export"; primary: true
+            enabled: !!page.detailId && !backend.busy
+            onClicked: backend.exportHistory(page.showPaths, appearance.language)
+        }
     }
     GlassTabBar {
         objectName: "historyTabs"
@@ -71,35 +104,28 @@ ColumnLayout {
         }
         GlassButton {objectName:"lockReviewTab";text:"占用与重试";iconName:"search";quiet:true;enabled:!backend.busy;onClicked:backend.openLocks("overview")}
         Item { Layout.fillWidth: true }
-        GlassButton {
-            text: page.showPaths ? "隐藏路径" : "显示路径"
-            iconName: "eye"; quiet: true; onClicked: page.showPaths = !page.showPaths
-        }
-        GlassButton {
-            objectName: "historyExportAction"
-            text: "导出报告"
-            iconName: "export"; primary: true
-            enabled: !!page.detail.id && !backend.busy
-            onClicked: backend.exportHistory(page.showPaths)
-        }
     }
     RowLayout {
         Layout.fillWidth:true;visible:!!backend.historyAppName||!!page.recoveryGroup
         LabelText {
-            text:backend.historyAppName ? "软件 · "+backend.historyAppName : "当前操作的关联备份"
+            text: [page.recoveryGroup ? page.label("当前操作的关联备份") : "",
+                   backend.historyAppName].filter(Boolean).join(" · ")
             Layout.fillWidth:true;elide:Text.ElideRight
         }
         GlassButton {
-            text:page.recoveryGroup?"查看所有备份":"查看所有软件的记录";quiet:true;implicitHeight:32
+            objectName: "historyClearScope"
+            text: page.recoveryGroup ? (backend.historyAppName ? "查看此软件的备份" : "查看所有备份") : "查看所有软件的记录"
+            quiet:true;implicitHeight:32
             onClicked:{
-                page.recoveryGroup=""
-                backend.clearHistoryApp()
-                page.selectVisibleRecord()
+                if (page.recoveryGroup) page.recoveryGroup = ""
+                else backend.clearHistoryApp()
             }
         }
     }
     LabelText {
-        visible: !!backend.historyWarning; text: backend.historyWarning
+        visible: !!backend.historyWarning
+        text: appearance.localizedReview(backend.historyWarning, appearance.language)
+        color: appearance.palette.warning
         Layout.fillWidth: true; wrapMode: Text.Wrap
     }
     RowLayout {
@@ -114,16 +140,20 @@ ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 13
                 spacing: 9
-                LabelText { text: page.recovery ? "包含回收项或备份的操作" : "最近操作" }
+                LabelText {
+                    objectName: "historyCount"
+                    text: page.label(page.recovery ? "备份与回收项" : "最近操作") + " · " + page.visibleRows.length
+                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                }
                 TextField {
                     id: searchBox
                     objectName: "historySearch"
                     Layout.fillWidth: true
-                    placeholderText: "搜索目标、操作或结果"
+                    placeholderText: page.label("搜索目标、操作或结果")
+                    Accessible.name: placeholderText
                     color: appearance.palette.text
                     placeholderTextColor: appearance.palette.muted
                     selectByMouse: true
-                    onTextEdited: page.selectVisibleRecord()
                     background: Rectangle { radius: 9; color: Qt.alpha(appearance.palette.overlay, 0.094); border.color: searchBox.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.204) }
                 }
                 ListView {
@@ -148,11 +178,30 @@ ColumnLayout {
                             anchors.left: parent.left; anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter; anchors.margins: 11; anchors.leftMargin: 19
                             spacing: 4
-                            LabelText { text: recordRow.modelData.app; color: appearance.palette.text; elide: Text.ElideRight; Layout.fillWidth: true }
                             LabelText {
-                                text: recordRow.modelData.label + " · " + recordRow.modelData.state
-                                color: recordRow.selected ? appearance.palette.text : appearance.palette.muted
+                                text: recordRow.modelData.app
+                                color: appearance.palette.text; font.weight: Font.DemiBold
                                 elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+                            LabelText {
+                                text: page.label(recordRow.modelData.label)
+                                elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                LabelText {
+                                    objectName: "historyRowState"
+                                    text: page.label(recordRow.modelData.state)
+                                    color: recordRow.modelData.state === "完成" ? appearance.palette.success :
+                                           recordRow.modelData.state === "已取消" ? appearance.palette.muted : appearance.palette.warning
+                                }
+                                LabelText {
+                                    readonly property string stamp: recordRow.modelData.time.replace("T", " ")
+                                    text: stamp.slice(width >= 118 ? 0 : width >= 83 ? 5 : 11, 16)
+                                    Layout.fillWidth: true; Layout.preferredWidth: 0
+                                    font.pixelSize: Math.round(11 * appearance.fontScale)
+                                    horizontalAlignment: Text.AlignRight; elide: Text.ElideLeft
+                                }
                             }
                         }
                         HoverHandler { id: hit }
@@ -160,14 +209,15 @@ ColumnLayout {
                         activeFocusOnTab: true
                         Keys.onReturnPressed: backend.selectHistory(modelData.id)
                         Accessible.role: Accessible.Button
-                        Accessible.name: modelData.app + " · " + modelData.label + " · " + modelData.state
+                        Accessible.name: modelData.app + " · " + page.summary(modelData) + "\n" + modelData.time
                         Accessible.onPressAction: backend.selectHistory(modelData.id)
-                        DarkTip { visible: hit.hovered; text: recordRow.modelData.app + "\n" + recordRow.modelData.time }
+                        DarkTip { visible: hit.hovered; text: recordRow.Accessible.name }
                     }
                     LabelText {
                         anchors.centerIn: parent
                         visible: !page.visibleRows.length
-                        text: searchBox.text ? "没有匹配的记录" : page.recovery ? "暂无关联备份" : "暂无操作记录"
+                        text: page.label(page.query ? "没有匹配的记录" : page.recovery ? "暂无关联备份" : "暂无操作记录")
+                        width: parent.width; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
@@ -177,6 +227,7 @@ ColumnLayout {
             Layout.fillHeight: true
             ScrollView {
                 id: detailScroll
+                objectName: "historyDetailScroll"
                 anchors.fill: parent
                 anchors.margins: 16
                 clip: true
@@ -185,7 +236,7 @@ ColumnLayout {
                     width: detailScroll.availableWidth
                     spacing: page.height < 590 ? 8 : 11
                     LabelText {
-                        text: page.detail.app || (page.recovery ? "恢复入口" : "选择一条操作")
+                        text: page.detail.app || page.label(page.recovery ? "恢复中心" : "选择一条操作")
                         color: appearance.palette.text
                         font.pixelSize: Math.round(20 * appearance.fontScale)
                         font.weight: Font.DemiBold
@@ -194,14 +245,18 @@ ColumnLayout {
                     }
                     LabelText {
                         visible: !!page.detail.id
-                        text: (page.detail.label || "") + " · " + (page.detail.state || "") + " · " + (page.detail.time || "").replace("T", " ")
+                        objectName: "historySummary"
+                        text: page.detailId ? page.summary(page.detail) + (width < 405 ? "\n" : " · ") +
+                                              page.detail.time.replace("T", " ") : ""
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                     }
                     LabelText {
                         visible: !!page.detail.id
-                        text: page.showPaths ? (page.detail.message || "") : "路径和诊断详情已隐藏。导出将采用相同设置。"
-                        Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                        objectName: "historyDiagnostic"
+                        text: page.showPaths ? appearance.localizedReview(page.detail.message || "", appearance.language)
+                                             : page.label("路径和诊断详情已隐藏。导出将采用相同设置。")
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
                     }
                     LabelText {
                         visible: page.showPaths && !!page.detail.id
@@ -232,22 +287,24 @@ ColumnLayout {
                             spacing: 4
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(appearance.palette.overlay, 0.145) }
                             LabelText {
-                                text: modelData.kind === "独立文件备份" ? modelData.kind + " · " + modelData.path.split(/[\\/]/).pop() : modelData.kind
+                                text: page.label(modelData.kind) + (modelData.kind === "独立文件备份" ? " · " + modelData.path.split(/[\\/]/).pop() : "")
                                 color: appearance.palette.text
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             }
                             LabelText {
                                 objectName: "recoveryStateLabel" + index
-                                text: page.recoveryText(modelData.kind, recoveryItem.checkStatus)
+                                text: page.label(page.recoveryText(modelData.kind, recoveryItem.checkStatus))
                                 visible: !!text
-                                color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus) ? appearance.palette.success : appearance.palette.muted
+                                color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus)
+                                       ? appearance.palette.success : recoveryItem.checkStatus === "checking"
+                                       ? appearance.palette.muted : appearance.palette.warning
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                             LabelText {
                                 objectName: "registryBackupView" + index
                                 visible: !!text
-                                text: modelData.view === "Registry32" ? "原登记视图 · 32 位" :
-                                      modelData.view === "Registry64" ? "原登记视图 · 64 位" : ""
+                                text: modelData.view === "Registry32" ? page.label("原登记视图 · 32 位") :
+                                      modelData.view === "Registry64" ? page.label("原登记视图 · 64 位") : ""
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
                             }
                             LabelText {
@@ -276,7 +333,7 @@ ColumnLayout {
                         }
                     }
                     LabelText {
-                        visible: page.recovery; text: "系统恢复入口"; color: appearance.palette.text
+                        visible: page.recovery; text: page.label("系统恢复入口"); color: appearance.palette.text
                         Layout.topMargin: 8
                     }
                     GlassButton {

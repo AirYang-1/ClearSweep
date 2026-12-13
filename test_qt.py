@@ -180,6 +180,43 @@ class OperationJournalTests(unittest.TestCase):
         content = html_table("记录", ("应用",), [("<script>alert(1)</script>",)]).decode("utf-8")
         self.assertNotIn("<script>", content)
         self.assertIn("&lt;script&gt;", content)
+        self.assertIn('lang="zh"', content)
+        self.assertNotIn('lang="en" ', html_table("title", (), [], language='en" onload="x').decode())
+
+    def test_history_refresh_clears_stale_selection_and_read_warnings(self):
+        backend = Backend()
+        backend._history = [dict(id="old")]
+        backend._selected_history = "old"
+        with patch.object(backend._journal, "list_entries", side_effect=[OSError("offline"), ([], 2), ([], 0)]):
+            backend._load_history()
+            self.assertEqual(backend.selectedHistory, {})
+            self.assertIn("offline", backend.historyWarning)
+            backend._load_history()
+            self.assertIn("2", backend.historyWarning)
+            backend._load_history()
+            self.assertEqual(backend.historyWarning, "")
+
+    def test_localized_restore_rejects_mismatched_path_or_backup_identity(self):
+        backend = Backend()
+        backend.ui_text = lambda key: "tr-" + key
+        batch = "b" * 32
+        path = r"C:\Fixture\设置"
+        item = dict(kind=FILE_BACKUP_KIND, path=path, backupId="a" * 32)
+        record = dict(id="operation-" + batch, app="设置", group="group", fileBatch=batch,
+                      requested=[path], items=[item])
+        backend._selected_history = record["id"]
+        messages = []
+        backend.information.connect(lambda title, body: messages.append((title, body)))
+        for change in (dict(requested=[]), dict(fileBatch="c" * 32), dict(items=[dict(item, backupId="bad")])):
+            backend._history = [dict(record, **change)]
+            backend.openRecoveryItem(0)
+            self.assertIsNone(backend._pending)
+            self.assertEqual(messages.pop(), ("tr-无法定位文件备份", "tr-备份编号或原路径与所选操作不匹配。"))
+        backend._history = [record]
+        backend.openRecoveryItem(0)
+        self.assertEqual(backend._pending[1]["path"], path)
+        self.assertEqual(backend._pending[1]["related"], "group")
+        backend.cancel()
 
     def test_interrupted_recycle_only_indexes_committed_backups_for_requested_paths(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:

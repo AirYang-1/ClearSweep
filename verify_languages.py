@@ -97,6 +97,124 @@ def verify(root, temp, output, mode=""):
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
 
+    def history_flow():
+        from html import escape
+        journal = backend._journal
+        path = r"C:\测试\设置 · %1 {name}"
+        app = dict(fixture, name="设置 · <Example> & %1", location=path, source=r"HKCU\Software\测试")
+        backend._all = [app]
+        backend._filter()
+        backend.select(app["id"])
+        uninstall = journal.start("uninstall", {}, app, "")
+        journal.complete(uninstall, dict(exitCode=3010, canReview=False, recordPresent=True), "")
+        group = uninstall["id"]
+        cleanup = journal.start("recycle", dict(paths=[path], backupFiles=True), app, group)
+        journal.complete(cleanup, dict(items=[dict(path=path, recycledPath="bin-receipt")],
+                                      backups=[dict(path=path, backupId="a" * 32)],
+                                      message="已保存独立备份并移入回收站。"), "")
+        registry = journal.start("remove-registry", {}, app, "")
+        journal.complete(registry, dict(path=app["source"], view="Registry32", account="test", digest="",
+                                        backup="registry.reg", message="已备份：registry.reg"), "")
+        other = journal.start("disable", {}, dict(app, id="other"), "")
+        journal.complete(other, dict(record="other-record", message="已备份并禁用启动入口。"), "")
+        snapshot = {p: p.read_bytes() for p in journal.root.glob("*.json")}
+        tr = prefs.ui_text
+
+        def query(value):
+            find("historySearch").setProperty("text", value)
+            QTest.qWait(110)
+
+        def statuses(*values):
+            backend._recovery_statuses = dict(record=backend.selectedHistory["id"], states=list(values))
+            backend.recoveryStatusesChanged.emit()
+            QTest.qWait(85)
+
+        with patch.object(backend, "_start_recovery_check"):
+            for language, theme, width in (("en-US", "smoke", 1120), ("ja-JP", "sand", 840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("fontScale", 1.15)
+                prefs.setOption("language", language)
+                window.resize(width, 700)
+                backend.showSelectedAppHistory()
+                QTest.qWait(160)
+                assert {row["id"] for row in backend.history} == {group, cleanup["id"], registry["id"]}
+                assert find("historySearch").property("placeholderText") == tr("搜索目标、操作或结果")
+                query(app["name"] + " Uninstall")
+                assert backend.selectedHistory["id"] == group
+                query("missing-query")
+                assert not find("historyExportAction").isEnabled()
+                for lang in ("zh-CN", "zh-TW", "ja-JP", "en-US"):
+                    query(prefs.localized("待重启", lang))
+                    assert backend.selectedHistory["id"] == group and find("historyExportAction").isEnabled()
+                assert tr("卸载软件") in find("historySummary").property("text")
+                assert "3010" not in find("historyDiagnostic").property("text")
+                capture(language + "-history")
+                window.resize(840, 700)
+                capture(language + "-history-compact")
+                state = find("historyRowState")
+                assert state.property("text") == tr("待重启") and state.property("implicitWidth") <= state.width() + 1
+                click("historyExportAction")
+                report = temp / (language + "-设置「%1」.html")
+                backend.picker.accept(str(report))
+                QTest.qWait(100)
+                hidden = report.read_text(encoding="utf-8")
+                assert f'lang="{language}"' in hidden and tr("操作编号") in hidden
+                assert tr("路径和诊断详情已隐藏") in hidden and escape(app["name"]) in hidden
+                assert all(s not in hidden for s in (path, "bin-receipt", "3010", app["source"], "<Example>"))
+                assert hidden.index(group) < hidden.index(cleanup["id"]) and other["id"] not in hidden
+                click("historyPathsAction")
+                assert tr("卸载登记仍存在。") in find("historyDiagnostic").property("text")
+                click("historyExportAction")
+                backend.picker.accept(str(report))
+                QTest.qWait(100)
+                assert find("pickerNotice").property("text") == tr("文件「{name}」已存在。确认替换？").format(name=report.name)
+                assert report.read_text(encoding="utf-8") == hidden
+                backend.picker.accept(str(report))
+                QTest.qWait(100)
+                shown = report.read_text(encoding="utf-8")
+                assert all(s in shown for s in (tr("卸载结果报告"), tr("独立文件备份"), tr("回收残留"),
+                                                path, "bin-receipt", "3010", app["source"], tr("卸载登记仍存在。")))
+                assert registry["id"] not in shown and other["id"] not in shown
+                click("historyPathsAction")
+                click("historyRelatedRecovery")
+                assert backend.selectedHistory["id"] == cleanup["id"]
+                assert find("historyCount").property("text").endswith(" · 1")
+                statuses("present", "conflict")
+                assert find("recoveryStateLabel1").property("text") == tr("原位置已有同名项目")
+                capture(language + "-recovery")
+                window.resize(width, 700)
+                QTest.qWait(110)
+                statuses("present", "present")
+                scroll = find("historyDetailScroll").property("contentItem")
+                restore = find("restoreFileBackupAction")
+                scroll.setProperty("contentY", max(0, min(scroll.property("contentHeight") - scroll.height(),
+                                                        restore.mapToItem(scroll, QPointF()).y() - 40)))
+                QTest.qWait(80)
+                click("restoreFileBackupAction")
+                assert backend._pending[1]["backupId"] == "a" * 32 and backend._pending[1]["related"] == group
+                assert prompts[-1][0] == tr("将备份恢复到原位置？") and prompts[-1][1].endswith("\n\n" + path)
+                capture(language + "-restore")
+                click("confirmCancel")
+                assert backend._pending is None and not requests
+                click("historyClearScope")
+                assert backend.historyAppName == app["name"] and find("historyCount").property("text").endswith(" · 2")
+                query("移除孤立登记")
+                statuses("registry-clear")
+                assert backend.selectedHistory["id"] == registry["id"] and scroll.property("contentY") == 0
+                assert find("registryBackupView0").property("text") == tr("原登记视图 · 32 位")
+                capture(language + "-registry")
+                click("historyClearScope")
+                query("disable startup")
+                assert backend.selectedHistory["id"] == other["id"]
+                for lang in ("zh-TW", "zh-CN"):
+                    prefs.setOption("language", lang)
+                    QTest.qWait(90)
+                    assert find("locateStartupBackupAction").property("displayLabel") == tr("定位启动项备份")
+                    assert backend.selectedHistory["id"] == other["id"]
+                backend.navigate(0)
+                QTest.qWait(140)
+        assert not requests and {p: p.read_bytes() for p in journal.root.glob("*.json")} == snapshot
+
     def rescue_flow():
         name = "设置 · 检查 %1 {code}"
         path = r"C:\测试\设置 · %1\检查.exe"
@@ -466,6 +584,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--history":
+            history_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four-language history search, scoped backups, restore cancellation and HTML privacy")
+            return
         if mode == "--rescue":
             rescue_flow()
             assert not overflows, overflows
@@ -563,4 +687,5 @@ if __name__ == "__main__":
         font.setPixelSize(13)
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
-        verify(root, Path(directory), output, next((arg for arg in sys.argv[2:] if arg in ("--review", "--tools", "--rescue")), ""))
+        verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
+               if arg in ("--review", "--tools", "--rescue", "--history")), ""))

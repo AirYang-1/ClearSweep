@@ -359,6 +359,12 @@ class Appearance(QObject):
         return review_text(message, lambda key: self.localized(key, language))
 
     @Slot(str, str, result=str)
+    @lru_cache(maxsize=128)
+    def historyKeywords(self, action, state):
+        return "\n".join(self.localized(action, lang) + " " + self.localized(state, lang)
+                         for lang in LANGUAGES).lower()
+
+    @Slot(str, str, result=str)
     def localizedMaintenance(self, message, language):
         if language == "zh-CN":
             return message

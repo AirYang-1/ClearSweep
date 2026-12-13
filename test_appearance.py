@@ -107,14 +107,34 @@ class AppearanceTests(unittest.TestCase):
 
     def test_language_catalog_covers_review_pages_and_saved_queue_states(self):
         import re
+        from operations import TRACKED
         from ui_strings import LABELS
         from uninstall_queue import TERMINAL, RUNNING, WAITING
         self.assertFalse((TERMINAL | {RUNNING, WAITING}) - LABELS.keys())
+        self.assertFalse(set(TRACKED.values()) - LABELS.keys())
         for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage", "MaintenancePage",
-                     "RescuePage", "MsiPage", "LockReviewPage"):
+                     "RescuePage", "MsiPage", "LockReviewPage", "HistoryPage"):
             source = (Path(__file__).parent / "ui" / (page + ".qml")).read_text(encoding="utf-8")
             strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"', source)
             self.assertEqual(set(strings) - LABELS.keys(), set(), page)
+
+    def test_language_history_preserves_paths_filenames_and_unrecognized_diagnostics(self):
+        settings = self.settings
+        path = r"C:\设置 · 失败\测试「%1」{name}.html"
+        error = "原位置已有同名文件或目录，已停止恢复："
+        for language in ("zh-TW", "en-US", "ja-JP"):
+            def localize(message):
+                return settings.localizedReview(message, language)
+            self.assertEqual(localize(error + path), settings.localized(error, language) + path)
+            self.assertIn(path, localize(f"文件「{path}」已存在。确认替换？"))
+            self.assertEqual(localize("原卸载器退出代码 -5。" + path), "原卸载器退出代码 -5。" + path)
+            self.assertIn("17", localize("有 17 条记录无法读取，已保留原文件。"))
+            for outcome in ("卸载登记仍存在。", "卸载登记已不存在。"):
+                text = localize("原卸载器退出代码 -5。" + outcome)
+                self.assertIn("-5", text)
+                self.assertTrue(text.endswith(settings.localized(outcome, language)))
+            self.assertIn(settings.localized("部分完成", language).lower(),
+                          settings.historyKeywords("回收残留", "部分完成"))
 
     def test_language_maintenance_preserves_owner_keyword_and_diagnostics(self):
         settings = self.settings
