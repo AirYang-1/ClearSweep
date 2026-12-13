@@ -86,8 +86,12 @@ qt_app = QCoreApplication([])
 settings.write_text('{}', encoding='utf-8')
 preferences = Appearance(settings)
 preferences.selectTheme('sand')
+preferences.setThemeWallpaperEnabled(True)
+preferences.setOption("wallpaper", r"C:\Fixture\{wallpaper} [set ::cs_injected 1].png")
 assert preferences.setPrimaryColor(primary)
+preferences.setOption("wallpaperStrength", .17)
 preferences.save()
+assert len(json.loads(settings.read_text(encoding="utf-8"))["themeWallpapers"]) == 2
 root.tk.call('cs_apply_theme', str(settings))
 assert root.tk.getvar('cs_theme_id') == 'custom'
 assert root.tk.getvar('cs_background') == '#F3EBDE'
@@ -111,7 +115,8 @@ settings.write_text(json.dumps(dict(glowEnabled=False,animationsEnabled=True)),e
 root.tk.call('cs_apply_theme',str(settings))
 root.tk.call('cs_start_edge')
 assert not edge_positions(), 'Disabled glow left the edge animation active'
-for damaged in ['{"themeId":"jade"',json.dumps({'themeId':'[set ::cs_injected 1]','accentColor':'invalid'}),'x'*65537]:
+for damaged in ['{"themeId":"jade"', '{"themeId":"jade",}', '{"themeId":"jade","a":{"b":{"c":{}}}}',
+                json.dumps({'themeId':'[set ::cs_injected 1]','accentColor':'invalid'}),'x'*65537]:
     settings.write_text(damaged,encoding='utf-8');root.tk.call('cs_apply_theme',str(settings))
     assert root.tk.getvar('cs_theme_id')=='smoke' and root.tk.getvar('cs_accent')=='#B66BFF'
 assert not root.tk.call('info','exists','cs_injected'),'Settings were evaluated as code'

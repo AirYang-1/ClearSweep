@@ -58,6 +58,7 @@ def main():
     actual=(filevers.FileVersionMS>>16,filevers.FileVersionMS&65535,filevers.FileVersionLS>>16,filevers.FileVersionLS&65535)
     assert actual==tuple(map(int,VERSION.split('.')))+(0,),('PE version mismatch',actual)
     required=['python314.dll', 'Qt6Core.dll', 'Qt6Quick.dll', 'qwindows.dll', 'Qt6QuickEffects.dll', 'effectsplugin.dll', 'qschannelbackend.dll','libcrypto-3.dll','libssl-3.dll','Qt6LabsFolderListModel.dll','qmlfolderlistmodelplugin.dll']
+    required += ['imageformats/qjpeg.dll', 'imageformats/qwebp.dll']
     if not portable:required += ['tcl86t.dll', 'tk86t.dll']
     for suffix in required:
         assert any(name.replace('\\', '/').endswith(suffix) for name in names), suffix

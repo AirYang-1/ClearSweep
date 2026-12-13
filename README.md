@@ -12,7 +12,7 @@ Windows 软件管理与卸载工具 · 深色玻璃界面 · 单文件免安装
 
 v2.2.0 增加串行卸载队列、批量残留审阅、商店应用卸载、MSI 诊断和占用重试。各版 EXE 和校验文件见 [Releases](https://github.com/AirYang-1/ClearSweep/releases)，源码入口见 [源码与反馈](#源码与反馈)。
 
-主分支已加入软件分组、收藏和[配置迁移](docs/USER_GUIDE.md#迁移软件视图与扫描规则)。这些功能将在后续下载版提供，进度见[未发布更新](CHANGELOG.md#未发布)。
+主分支已加入软件分组、收藏、[配置迁移](docs/USER_GUIDE.md#迁移软件视图与扫描规则)和[分主题壁纸](docs/USER_GUIDE.md#分主题壁纸)。这些功能将在后续下载版提供，进度见[未发布更新](CHANGELOG.md#未发布)。
 
 支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 

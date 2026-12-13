@@ -71,11 +71,18 @@ ApplicationWindow {
         layer.enabled:win.visibility!==Window.Maximized
         layer.effect:MultiEffect {maskEnabled:true;maskSource:windowMask;maskThresholdMin:.5;maskSpreadAtMin:.5;autoPaddingEnabled:false}
         Image {
+            id:wallpaper
             objectName:"desktopWallpaper"
-            anchors.fill:parent;clip:true;asynchronous:true
+            anchors.fill:parent;clip:true;asynchronous:true;cache:false;autoTransform:true
             source:appearance.wallpaperSource
             visible:status===Image.Ready
-            opacity:appearance.wallpaperStrength
+            property real reveal:status===Image.Ready?1:0
+            Behavior on reveal {
+                enabled:wallpaper.status===Image.Ready && appearance.motionScale>0
+                NumberAnimation {duration:Math.round(190*appearance.motionScale);easing.type:Easing.OutCubic}
+            }
+            opacity:appearance.wallpaperStrength * reveal
+            onStatusChanged:if(status===Image.Error)Qt.callLater(appearance.wallpaperLoadFailed,source.toString())
             fillMode:[Image.PreserveAspectCrop,Image.PreserveAspectFit,Image.Pad][appearance.wallpaperMode]
         }
         Rectangle {
@@ -1056,7 +1063,8 @@ ApplicationWindow {
                 if (route.section!==undefined) backend.setSpaceSection(route.section)
             }
             Qt.callLater(function() {
-                if (route.page===0) searchBox.forceActiveFocus()
+                if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
+                else if (route.page===0) searchBox.forceActiveFocus()
                 else win.contentItem.forceActiveFocus(Qt.OtherFocusReason)
             })
         }

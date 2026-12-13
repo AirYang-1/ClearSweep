@@ -1,10 +1,13 @@
 """Exercise all six Qt settings sections and their controls at desktop sizes."""
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
+from time import monotonic
 
 from PySide6.QtCore import QObject, QPointF, QUrl, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QImage
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
@@ -13,6 +16,113 @@ from PySide6.QtWidgets import QApplication
 from appearance import Appearance
 from qt_app import Backend
 from verify_layout import inspect_buttons, visual_items
+
+
+def verify_wallpaper(window, settings, backend, find, click, folder, output, warnings):
+    def wait_for(check):
+        deadline = monotonic() + 4
+        while not check() and monotonic() < deadline:
+            QTest.qWait(30)
+        assert check(), (settings.wallpaperIssue, warnings)
+
+    def submit(path):
+        click(find("chooseWallpaper"))
+        QTest.qWait(260)
+        assert backend.picker.active and "*.webp" in backend.picker.nameFilters
+        find("pickerFilename").setProperty("text", path.name)
+        click(find("pickerAccept"))
+        QTest.qWait(270)
+        assert not backend.picker.active, backend.picker.notice
+
+    def choose(path):
+        submit(path)
+        wait_for(lambda: find("desktopWallpaper").isVisible() and settings.wallpaperName == path.name)
+        wait_for(lambda: find("wallpaperThumbnail").opacity() > .99)
+
+    def check_visible(name):
+        item = find(name)
+        scroll = find("appearanceSettingsScroll")
+        location = item.mapToItem(scroll, QPointF(0, 0))
+        assert location.x() >= 0 and location.y() >= -1, (name, location)
+        assert location.x()+item.width() <= scroll.width()+1 and location.y()+item.height() <= scroll.height()+1, (name, location)
+
+    first = folder / "共用壁纸.png"
+    second = folder / "烟黑紫 {专属} #1 - 长文件名测试 - 墙纸图片.webp"
+    image = QImage(460, 260, QImage.Format_RGB32)
+    image.fill(QColor("#1C6379"))
+    assert image.save(str(first))
+    image.fill(QColor("#855995"))
+    assert image.save(str(second))
+    backend.picker.browse(str(folder))
+    window.resize(1280, 720)
+    QTest.qWait(200)
+    assert not find("settingsPageLoader").property("active")
+    QTest.keyClick(window, Qt.Key_K, Qt.ControlModifier)
+    QTest.qWait(120)
+    find("featureSearchField").setProperty("text", "壁纸")
+    QTest.qWait(90)
+    QTest.keyClick(window, Qt.Key_Return)
+    QTest.qWait(220)
+    assert window.property("settingsSection") == "appearance", warnings
+    check_visible("chooseWallpaper")
+    assert find("wallpaperShared").property("selected") and not find("removeWallpaper").isEnabled()
+    choose(first)
+    invalid = folder / "无效.jpg"
+    invalid.write_bytes(b"not a JPEG")
+    submit(invalid)
+    assert "未更换" in find("wallpaperInfo").property("text")
+    assert find("desktopWallpaper").isVisible() and settings.wallpaperName == first.name
+    click(find("wallpaperMode-1"))
+    assert settings.wallpaperMode == 1
+    click(find("wallpaperForTheme"))
+    assert settings.themeWallpaperEnabled and not settings.wallpaperIssue
+    settings.setOption("animationsEnabled", True)
+    choose(second)
+    click(find("wallpaperMode-0"))
+    slider = find("wallpaperStrengthSlider")
+    point = slider.mapToScene(QPointF(slider.width()*.77, slider.height()/2)).toPoint()
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+    QTest.qWait(260)
+    strength = settings.wallpaperStrength
+    assert .38 < strength < .48 and abs(find("desktopWallpaper").opacity() - strength) < .01
+    for width, height, scale in ((1280, 720, 1.), (1120, 700, 1.15), (840, 700, 1.15)):
+        window.resize(width, height)
+        settings.setOption("fontScale", scale)
+        QTest.qWait(150)
+        click(find("wallpaperBackToThemes"))
+        click(find("wallpaperShortcut"))
+        QTest.qWait(200)
+        for control in ("wallpaperShared", "wallpaperForTheme", "chooseWallpaper", "removeWallpaper", "wallpaperMode-2", "wallpaperStrengthSlider"):
+            check_visible(control)
+        assert window.grabWindow().save(str(output / f"wallpaper-{width}.png"))
+    settings.setOption("animationsEnabled", False)
+    click(find("wallpaperShared"))
+    assert settings.wallpaperName == first.name and settings.wallpaperMode == 1
+    click(find("wallpaperForTheme"))
+    assert settings.wallpaperName == second.name and settings.wallpaperStrength == strength
+    click(find("wallpaperBackToThemes"))
+    click(find("theme-sand"))
+    click(find("wallpaperShortcut"))
+    QTest.qWait(160)
+    assert settings.wallpaperName == first.name and not settings.themeWallpaperEnabled
+    assert window.grabWindow().save(str(output / "wallpaper-light.png"))
+    click(find("wallpaperBackToThemes"))
+    click(find("theme-smoke"))
+    click(find("wallpaperShortcut"))
+    wait_for(lambda: settings.wallpaperName == second.name and find("desktopWallpaper").isVisible())
+    settings.save()
+    assert Appearance(settings.path).wallpaperName == second.name
+    second.rename(folder / "moved.webp")
+    wait_for(lambda: bool(settings.wallpaperIssue))
+    QTest.qWait(180)
+    assert not find("desktopWallpaper").isVisible() and find("removeWallpaper").isEnabled()
+    assert window.grabWindow().save(str(output / "wallpaper-missing.png"))
+    click(find("removeWallpaper"))
+    assert settings.themeWallpaperEnabled and not settings.wallpaperName and not settings.wallpaperIssue
+    click(find("wallpaperShared"))
+    assert settings.wallpaperName == first.name and first.exists()
+    assert not warnings, warnings
+    print("PASS: wallpaper search, scope, switching, slider, missing file, 1280/1120/840, no QML warnings")
 
 
 def main():
@@ -24,10 +134,14 @@ def main():
     root = Path(__file__).resolve().parent
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "settings-verification"
     output.mkdir(parents=True, exist_ok=True)
-    settings = Appearance(output / "isolated.json")
+    wallpaper_only = "--wallpaper-only" in sys.argv
+    if wallpaper_only:
+        sandbox = tempfile.TemporaryDirectory(dir=root / "fixtures")
+        os.environ["LOCALAPPDATA"] = sandbox.name
+    backend = Backend()
+    settings = Appearance((Path(sandbox.name) if wallpaper_only else output) / "isolated.json", picker=backend.picker)
     settings.reset()
     settings.setOption("animationsEnabled", False)
-    backend = Backend()
     backend._submit = lambda *_args, **_kwargs: None
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("appearance", settings)
@@ -37,7 +151,8 @@ def main():
     engine.load(QUrl.fromLocalFile(str(root / "Main.qml")))
     assert engine.rootObjects(), warnings
     window = engine.rootObjects()[0]
-    backend.navigate(3)
+    if not wallpaper_only:
+        backend.navigate(3)
     window.requestActivate()
     assert QTest.qWaitForWindowActive(window), "Settings test window could not gain focus"
     window.setMinimumWidth(840)
@@ -60,6 +175,16 @@ def main():
         assert 0 <= point.x() < window.width() and 0 <= point.y() < window.height(), (item.objectName(), point)
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
         QTest.qWait(55)
+
+    if wallpaper_only:
+        verify_wallpaper(window, settings, backend, find, click, Path(sandbox.name), output, warnings)
+        settings.reset()
+        settings.save()
+        window.close()
+        engine.deleteLater()
+        QTest.qWait(70)
+        sandbox.cleanup()
+        return
 
     def enter_hex(field, value):
         click(field)

@@ -12,6 +12,14 @@ ScrollView {
     ScrollBar.vertical.policy: ScrollBar.AsNeeded
     readonly property bool customThemeActive: appearance.themeId === "custom"
 
+    function showWallpaper() {
+        const view = page.contentItem
+        view.cancelFlick()
+        view.contentY = Math.max(0, Math.min(wallpaperHeading.y, view.contentHeight - view.height))
+        const current = appearance.themeWallpaperEnabled ? themeOnly : shared
+        current.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
+
     function applyColor(primary, value) {
         return primary ? appearance.setPrimaryColor(value) : appearance.setGlowColor(value)
     }
@@ -192,6 +200,14 @@ ScrollView {
         RowLayout {
             Layout.fillWidth: true
             Heading { text: appearance.localized("主题", appearance.language) }
+            GlassButton {
+                objectName: "wallpaperShortcut"
+                text: "壁纸设置"
+                iconName: "layers"
+                implicitHeight: 34
+                quiet: true
+                onClicked: page.showWallpaper()
+            }
             GlassButton {
                 objectName: "restoreAppearance"
                 text: "恢复默认外观"
@@ -388,6 +404,176 @@ ScrollView {
             }
         }
 
+        RowLayout {
+            id: wallpaperHeading
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            Heading { text: appearance.localized("主题壁纸", appearance.language) }
+            GlassButton {
+                objectName: "wallpaperBackToThemes"
+                text: "切换主题"
+                implicitHeight: 32; quiet: true
+                onClicked: {
+                    page.contentItem.cancelFlick()
+                    page.contentItem.contentY = 0
+                    for (let card of themeGrid.children) {
+                        if (card.selected) {
+                            card.forceActiveFocus(Qt.ShortcutFocusReason)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        Panel {
+            id: wallpaperPanel
+            objectName: "wallpaperPanel"
+            readonly property bool hasImage: !!appearance.wallpaperName
+            readonly property bool available: !!appearance.wallpaperSource
+            readonly property bool compact: width < 525 * appearance.fontScale
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.minimumHeight: 40
+                spacing: 7
+                ControlLabel {
+                    objectName: "wallpaperThemeName"
+                    text: appearance.localized(appearance.wallpaperThemeName, appearance.language)
+                    font.weight: Font.DemiBold
+                }
+                GlassButton {
+                    id: shared
+                    objectName: "wallpaperShared"
+                    text: "共用壁纸"; implicitHeight: 33
+                    selected: !appearance.themeWallpaperEnabled
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checked: selected
+                    onClicked: appearance.setThemeWallpaperEnabled(false)
+                }
+                GlassButton {
+                    id: themeOnly
+                    objectName: "wallpaperForTheme"
+                    text: "仅此主题"; implicitHeight: 33
+                    selected: appearance.themeWallpaperEnabled
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checked: selected
+                    onClicked: appearance.setThemeWallpaperEnabled(true)
+                }
+            }
+            ControlLabel {
+                text: appearance.localized(appearance.themeWallpaperEnabled
+                    ? "图片、显示方式和强度单独保存。切回共用时保留这套设置。"
+                    : "使用共用壁纸的主题会同步更改。", appearance.language)
+                font.pixelSize: Math.round(12 * appearance.fontScale)
+                color: appearance.palette.muted
+                Layout.bottomMargin: 8
+            }
+            Separator {}
+            GridLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                Layout.bottomMargin: 5
+                columns: wallpaperPanel.compact ? 1 : 2
+                rowSpacing: 8; columnSpacing: 12
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 12
+                    Rectangle {
+                        Layout.preferredWidth: 84
+                        Layout.preferredHeight: 52
+                        radius: 7
+                        border.color: appearance.palette.line
+                        color: Qt.tint(appearance.palette.background, Qt.alpha(appearance.primaryColor,.08))
+                        Image {
+                            objectName: "wallpaperThumbnail"
+                            anchors.fill: parent; anchors.margins: 5
+                            fillMode: Image.PreserveAspectCrop
+                            clip: true; asynchronous: true; cache: false; autoTransform: true
+                            sourceSize: Qt.size(170, 100)
+                            source: appearance.wallpaperSource
+                            opacity: status === Image.Ready ? 1 : 0
+                            Behavior on opacity {
+                                enabled: appearance.motionScale > 0
+                                NumberAnimation { duration: Math.round(160 * appearance.motionScale) }
+                            }
+                        }
+                        LineIcon {
+                            anchors.centerIn: parent
+                            visible: !wallpaperPanel.available
+                            name: appearance.wallpaperIssue ? "info" : "layers"
+                            ink: appearance.wallpaperIssue ? appearance.palette.warning : appearance.primaryForeground
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 4
+                        ControlLabel {
+                            id: filename
+                            objectName: "wallpaperFilename"
+                            text: appearance.wallpaperName || appearance.localized("未设置壁纸", appearance.language)
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideMiddle
+                            HoverHandler { id: filenameHover }
+                            DarkTip { visible: filenameHover.hovered && filename.truncated; text: filename.text }
+                        }
+                        ControlLabel {
+                            objectName: "wallpaperInfo"
+                            text: appearance.localized(appearance.wallpaperIssue || "JPG、PNG、WebP · 最大 48 MB", appearance.language)
+                            font.pixelSize: Math.round(12 * appearance.fontScale)
+                            color: appearance.wallpaperIssue ? appearance.palette.warning : appearance.palette.muted
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignRight
+                    spacing: 6
+                    GlassButton {
+                        objectName: "chooseWallpaper"
+                        text: wallpaperPanel.hasImage ? "更换图片…" : "选择图片…"
+                        iconName: "folder"; implicitHeight: 34
+                        onClicked: appearance.chooseWallpaper()
+                    }
+                    GlassButton {
+                        objectName: "removeWallpaper"
+                        text: "移除"; quiet: true; implicitHeight: 34
+                        enabled: wallpaperPanel.hasImage
+                        Accessible.name: appearance.localized("移除壁纸", appearance.language)
+                        onClicked: appearance.setOption("wallpaper", "")
+                    }
+                }
+            }
+            Separator { visible: wallpaperPanel.available }
+            RowLayout {
+                visible: wallpaperPanel.available
+                Layout.fillWidth: true
+                Layout.minimumHeight: 42
+                spacing: 5
+                ControlLabel {
+                    text: appearance.localized("显示方式", appearance.language)
+                    visible: !wallpaperPanel.compact
+                }
+                Repeater {
+                    model: ["填充", "完整显示", "原始大小"]
+                    delegate: GlassButton {
+                        required property string modelData
+                        required property int index
+                        objectName: "wallpaperMode-" + index
+                        text: modelData; selected: appearance.wallpaperMode === index; implicitHeight: 32
+                        Layout.fillWidth: wallpaperPanel.compact
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checked: selected
+                        onClicked: appearance.setOption("wallpaperMode", index)
+                    }
+                }
+            }
+            SliderRow {
+                visible: wallpaperPanel.available
+                title: "壁纸强度"; sliderName: "wallpaperStrengthSlider"; to: .55; value: appearance.wallpaperStrength
+                onMoved: value => appearance.setOption("wallpaperStrength", value)
+            }
+        }
+
         Heading { text: appearance.localized("动效与光效", appearance.language); Layout.topMargin: 6 }
         Panel {
             objectName: "interfaceOptionsPanel"
@@ -510,38 +696,12 @@ ScrollView {
             }
         }
 
-        Heading { text: appearance.localized("字体与壁纸", appearance.language); Layout.topMargin: 6 }
+        Heading { text: appearance.localized("字体", appearance.language); Layout.topMargin: 6 }
         Panel {
             SliderRow {
                 title: "字体大小"; sliderName: "settingsFontSlider"
                 from: .9; to: 1.15; stepSize: .05; value: appearance.fontScale
                 onMoved: value => appearance.setOption("fontScale", value)
-            }
-            Separator {}
-            Flow {
-                Layout.fillWidth: true
-                spacing: 6
-                GlassButton { text: "选择壁纸"; iconName: "folder"; implicitHeight: 34; onClicked: appearance.chooseWallpaper() }
-                GlassButton { text: "移除壁纸"; quiet: true; implicitHeight: 34; enabled: !!appearance.wallpaperSource; onClicked: appearance.setOption("wallpaper", "") }
-            }
-            Flow {
-                visible: !!appearance.wallpaperSource
-                Layout.fillWidth: true
-                spacing: 5
-                Repeater {
-                    model: ["填充", "完整显示", "原始大小"]
-                    delegate: GlassButton {
-                        required property string modelData
-                        required property int index
-                        text: modelData; selected: appearance.wallpaperMode === index; implicitHeight: 32
-                        onClicked: appearance.setOption("wallpaperMode", index)
-                    }
-                }
-            }
-            SliderRow {
-                visible: !!appearance.wallpaperSource
-                title: "壁纸强度"; to: .55; value: appearance.wallpaperStrength
-                onMoved: value => appearance.setOption("wallpaperStrength", value)
             }
         }
         Heading { text: appearance.localized("主题文件", appearance.language); Layout.topMargin: 6 }
@@ -550,6 +710,11 @@ ScrollView {
             spacing: 6
             GlassButton { text: "导入主题"; iconName: "folder"; onClicked: appearance.importTheme() }
             GlassButton { text: "导出主题"; iconName: "export"; onClicked: appearance.exportTheme() }
+        }
+        ControlLabel {
+            text: appearance.localized("壁纸和显示方式仅保存在本机，导入主题不会覆盖壁纸设置。", appearance.language)
+            color: appearance.palette.muted
+            font.pixelSize: Math.round(12 * appearance.fontScale)
         }
         Item { implicitHeight: 8 }
     }

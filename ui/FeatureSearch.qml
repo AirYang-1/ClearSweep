@@ -40,7 +40,8 @@ GlassDialog {
         {title:"此电脑图标", area:"系统工具 · 桌面集成", terms:"失效图标 资源管理器", mode:2},
         {title:"Windows 工具", area:"系统工具", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},
         {title:"常规设置", area:"设置", terms:"语言 列表密度 快捷键", settings:"general"},
-        {title:"外观", area:"设置", terms:"主题 光效 透明度 动效 字体 壁纸", settings:"appearance"},
+        {title:"外观", area:"设置", terms:"主题 光效 透明度 动效 字体", settings:"appearance"},
+        {title:"主题壁纸", area:"设置 · 外观", terms:"共用壁纸 独立壁纸 仅此主题 背景图片 填充 完整显示 强度 墙纸", settings:"appearance", wallpaper:true},
         {title:"扫描规则", area:"设置", terms:"排除项 路径保护 忽略 登记 导入规则 导出规则 配置", settings:"scan"},
         {title:"数据与备份", area:"设置", terms:"备份目录 用户数据 配置导入导出 导入配置 导出配置 预览导入 配置迁移 列与分组显示 分组与收藏 扫描排除规则 JSON", settings:"data"},
         {title:"更新与关于", area:"设置", terms:"检查更新 下载版本 EXE 校验 启动诊断", settings:"about"}

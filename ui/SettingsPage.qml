@@ -27,6 +27,11 @@ Item {
             button.forceActiveFocus(Qt.ShortcutFocusReason)
     }
 
+    function showWallpaper() {
+        if (section === "appearance" && sectionLoader.item)
+            sectionLoader.item.showWallpaper()
+    }
+
     function selectRelative(index, delta) {
         const next = (index + categories.length + delta) % categories.length
         categoryButtons.itemAt(next).forceActiveFocus()
@@ -201,6 +206,7 @@ Item {
                 }
             }
             Loader {
+                id: sectionLoader
                 objectName: "settingsSectionLoader"
                 Layout.fillWidth: true
                 Layout.fillHeight: true

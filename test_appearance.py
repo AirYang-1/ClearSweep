@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QRect
+from PySide6.QtCore import QCoreApplication, QRect, QUrl
+from PySide6.QtGui import QImage
 from appearance import Appearance, THEMES, _luminance, fit_window
 
 
@@ -27,6 +28,135 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(self.settings.themeId,'smoke')
         self.assertEqual(len(self.settings.themes),9)
         self.assertFalse(self.file.exists())
+
+    def image(self, name):
+        path = self.root / name
+        image = QImage(32, 24, QImage.Format_RGB32)
+        image.fill(0xff216168)
+        self.assertTrue(image.save(str(path)))
+        return str(path)
+
+    def test_wallpaper_legacy_scope_toggle_clear_and_restart(self):
+        shared = self.image("共用 100% #1.png")
+        local = self.image("仅此主题.webp")
+        old = dict(themeId="ice", wallpaper=shared, wallpaperMode=1, wallpaperStrength=.35)
+        self.file.write_text(json.dumps(old), encoding="utf-8")
+        settings = Appearance(self.file)
+        self.assertEqual(json.loads(self.file.read_text()), old)
+        self.assertFalse(settings.themeWallpaperEnabled)
+        self.assertEqual(Path(QUrl(settings.wallpaperSource).toLocalFile()), Path(shared))
+        settings.setThemeWallpaperEnabled(True)
+        self.assertEqual((settings.wallpaperMode, settings.wallpaperStrength), (1, .35))
+        self.assertTrue(settings._use_wallpaper(local))
+        settings.setOption("wallpaperMode", 2)
+        settings.setOption("wallpaperStrength", .45)
+        settings.setThemeWallpaperEnabled(False)
+        self.assertEqual((settings.wallpaperName, settings.wallpaperMode, settings.wallpaperStrength),
+                         (Path(shared).name, 1, .35))
+        settings.save()
+        restored = Appearance(self.file)
+        restored.setThemeWallpaperEnabled(True)
+        self.assertEqual((restored.wallpaperName, restored.wallpaperMode, restored.wallpaperStrength),
+                         (Path(local).name, 2, .45))
+        restored.setOption("wallpaper", "")
+        restored.save()
+        again = Appearance(self.file)
+        self.assertTrue(again.themeWallpaperEnabled)
+        self.assertEqual(again.wallpaperSource, "")
+        again.selectTheme("sand")
+        self.assertEqual(again.wallpaperName, Path(shared).name)
+        self.assertTrue(Path(local).exists())
+
+    def test_wallpaper_custom_bases_are_independent_of_presets(self):
+        settings = self.settings
+        settings.setThemeWallpaperEnabled(True)
+        self.assertTrue(settings._use_wallpaper(self.image("烟黑紫.jpg")))
+        settings.setPrimaryColor("#112233")
+        self.assertEqual(settings.wallpaperName, "烟黑紫.jpg")
+        self.assertTrue(settings._use_wallpaper(self.image("自定义.jpeg")))
+        settings.selectCustomBase("sand")
+        self.assertFalse(settings.themeWallpaperEnabled)
+        self.assertEqual(settings.wallpaperSource, "")
+        settings.setThemeWallpaperEnabled(True)
+        settings.setOption("wallpaperStrength", .07)
+        settings.selectTheme("smoke")
+        self.assertEqual(settings.wallpaperName, "烟黑紫.jpg")
+        settings.setGlowColor("#612233")
+        self.assertEqual(settings.wallpaperName, "自定义.jpeg")
+        settings.save()
+        restored = Appearance(self.file)
+        self.assertEqual(restored.wallpaperName, "自定义.jpeg")
+        restored.selectCustomBase("sand")
+        self.assertEqual(restored.wallpaperStrength, .07)
+        restored.selectTheme("sand")
+        self.assertFalse(restored.themeWallpaperEnabled)
+        self.assertEqual(restored.wallpaperStrength, .28)
+        restored.reset()
+        restored.save()
+        self.assertEqual(json.loads(self.file.read_text())["themeWallpapers"], {})
+
+    def test_wallpaper_is_local_and_theme_import_cannot_replace_it(self):
+        settings = self.settings
+        settings._use_wallpaper(self.image("private.png"))
+        settings.setThemeWallpaperEnabled(True)
+        settings._use_wallpaper(self.image("private-override.png"))
+        settings.setOption("wallpaperMode", 2)
+        export = self.root / "theme.json"
+        self.assertTrue(settings.exportFile(str(export)))
+        text = export.read_text(encoding="utf-8")
+        self.assertNotIn("wallpaper", text.casefold())
+        self.assertNotIn("private", text)
+        doc = json.loads(text)
+        doc["appearance"].update(wallpaper="C:/Other.png", themeWallpapers={}, wallpaperMode=1, wallpaperStrength=0)
+        export.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertTrue(settings.importFile(str(export)))
+        self.assertEqual((settings.wallpaperName, settings.wallpaperMode), ("private-override.png", 2))
+        settings.setThemeWallpaperEnabled(False)
+        self.assertEqual((settings.wallpaperName, settings.wallpaperMode, settings.wallpaperStrength),
+                         ("private.png", 0, .28))
+
+    def test_wallpaper_missing_corrupt_and_unsupported_profiles(self):
+        shared = self.image("可用.png")
+        missing = str(self.root / "已移动.png")
+        profile = dict(enabled=True, wallpaper=missing, wallpaperMode=2, wallpaperStrength=.2)
+        self.file.write_text(json.dumps(dict(wallpaper=shared, themeWallpapers=dict(
+            smoke=profile, ice=dict(profile, wallpaperMode=True), sand=dict(profile, wallpaper="https://example.org/a.png"),
+            other=profile, jade=dict(profile, enabled="yes")))), encoding="utf-8")
+        settings = Appearance(self.file)
+        self.assertEqual(settings.wallpaperSource, "")
+        self.assertTrue(settings.wallpaperIssue)
+        self.assertEqual(settings.wallpaperName, "已移动.png")
+        settings.setOption("wallpaper", "")
+        self.assertEqual(settings.wallpaperIssue, "")
+        settings.selectTheme("ice")
+        self.assertEqual(settings.wallpaperName, "可用.png")
+        bad = self.root / "bad.jpg"
+        bad.write_bytes(b"not an image")
+        self.assertFalse(settings._use_wallpaper(str(bad)))
+        self.assertEqual(settings.wallpaperName, "可用.png")
+        self.assertIn("未更换", settings.wallpaperIssue)
+        settings.selectTheme("sand")
+        self.assertEqual(settings.wallpaperIssue, "")
+        self.assertEqual(settings.wallpaperName, "可用.png")
+        self.assertFalse(settings.setOption("themeWallpapers", {}))
+        settings.save()
+        self.assertEqual(list(json.loads(self.file.read_text(encoding="utf-8"))["themeWallpapers"]), ["smoke"])
+
+    def test_wallpaper_changes_do_not_reopen_images_on_each_slider_tick(self):
+        self.settings._use_wallpaper(self.image("背景.png"))
+        original = self.settings.wallpaperSource
+        self.assertTrue(original)
+        with patch.object(self.settings, "_check_image") as check:
+            for i in range(20):
+                self.settings.setOption("wallpaperStrength", i / 100)
+                self.assertEqual(self.settings.wallpaperSource, original)
+            check.assert_not_called()
+        self.settings._use_wallpaper(self.image("替换.png"))
+        self.settings.wallpaperLoadFailed(original)
+        self.assertTrue(self.settings.wallpaperSource)
+        self.settings.wallpaperLoadFailed(self.settings.wallpaperSource)
+        self.assertEqual(self.settings.wallpaperSource, "")
+        self.assertTrue(self.settings.wallpaperIssue)
 
     def test_every_preset_updates_palette_and_persists(self):
         for theme in THEMES:

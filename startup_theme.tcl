@@ -1,21 +1,35 @@
 # Read the app's supported settings schema using data operations only, never eval.
 proc cs_settings_dict {raw} {
-    set raw [string trim $raw]
-    if {[string index $raw 0] ne "\{" || [string index $raw end] ne "\}"} {error "Invalid settings object"}
-    set rest [string trim [string range $raw 1 end-1]]
+    set rest [string trim $raw]
+    set result [cs_settings_object rest 0]
+    if {$rest ne ""} {error "Trailing settings content"}
+    return $result
+}
+# A local wallpaper profile adds a second level. Braces inside a quoted filename
+# are part of its value. Do not interpret strings as Tcl lists or commands.
+proc cs_settings_object {source depth} {
+    upvar 1 $source rest
+    if {$depth > 2 || [string index $rest 0] ne "\{"} {error "Invalid settings object"}
+    set rest [string trimleft [string range $rest 1 end]]
     set result [dict create]
-    set pattern {\A\s*"([A-Za-z][A-Za-z0-9]*)"\s*:\s*("(?:[^"\\]|\\.)*"|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|\{[^{}]*\})\s*(,|$)}
-    while {$rest ne ""} {
-        if {![regexp $pattern $rest matched key value separator]} {error "Invalid settings value"}
-        set rest [string trimleft [string range $rest [string length $matched] end]]
-        if {$separator eq "," && $rest eq ""} {error "Trailing comma"}
-        if {[string index $value 0] eq "\{"} {
-            set value [cs_settings_dict $value]
-        } elseif {[string index $value 0] eq "\""} {
-            set value [string range $value 1 end-1]
+    set scalar {\A(?:"(?:[^"\\]|\\.)*"|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)}
+    while {[string index $rest 0] ne "\}"} {
+        if {![regexp {\A"([A-Za-z][A-Za-z0-9]*)"\s*:\s*} $rest field key]} {error "Invalid settings key"}
+        set rest [string range $rest [string length $field] end]
+        if {[string index $rest 0] eq "\{"} {
+            set value [cs_settings_object rest [expr {$depth + 1}]]
+        } else {
+            if {![regexp $scalar $rest value]} {error "Invalid settings value"}
+            set rest [string trimleft [string range $rest [string length $value] end]]
+            if {[string index $value 0] eq "\""} {set value [string range $value 1 end-1]}
         }
         dict set result $key $value
+        if {[string index $rest 0] eq "\}"} {break}
+        if {[string index $rest 0] ne ","} {error "Missing separator"}
+        set rest [string trimleft [string range $rest 1 end]]
+        if {[string index $rest 0] eq "\}"} {error "Trailing comma"}
     }
+    set rest [string trimleft [string range $rest 1 end]]
     return $result
 }
 proc cs_blend {background foreground fraction} {

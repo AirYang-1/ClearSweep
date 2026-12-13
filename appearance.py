@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QObject, Property, QSaveFile, QIODevice, QTimer, QUrl, Signal, Slot, QRect
+from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QSaveFile, QIODevice, QTimer, QUrl, Signal, Slot, QRect
 from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegion
 
 
@@ -16,6 +16,10 @@ from app_meta import THEMES
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
 CUSTOM_THEME = "custom"
+WALLPAPER_FIELDS = ("wallpaper", "wallpaperMode", "wallpaperStrength")
+WALLPAPER_FORMATS = (".jpg", ".jpeg", ".png", ".webp")
+WALLPAPER_PROFILES = set(THEME_BY_ID) | {"custom" + key.capitalize() for key in THEME_BY_ID}
+LOCAL_SETTINGS = {"windowGeometry", "maximized", "language", "themeWallpapers", *WALLPAPER_FIELDS}
 
 
 def _hex_color(value):
@@ -105,11 +109,15 @@ class Appearance(QObject):
                               pressLightSpeed=1.0, dotGridStrength=1.2,
                               windowGeometry={}, maximized=False, fontScale=1.0,
                               buttonShape="rounded", buttonCornerStrength=0.42,
-                              wallpaper="", wallpaperMode=0, wallpaperStrength=0.28, language="zh-CN")
+                              wallpaper="", wallpaperMode=0, wallpaperStrength=0.28, themeWallpapers={}, language="zh-CN")
         self._values = dict(self._defaults)
         self._dirty = False
         self._message = '设置会自动保存'
         self._backdrop_available = False
+        self._wallpaper_file = self._wallpaper_url = self._wallpaper_issue = ""
+        self._wallpaper_scope = None
+        self._wallpaper_watcher = None
+        self._wallpaper_revision = 0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
@@ -130,6 +138,7 @@ class Appearance(QObject):
             pass
         except (OSError, ValueError, TypeError):
             self._message = '已使用默认外观；原设置文件未改动'
+        self._sync_wallpaper()
 
     @staticmethod
     def _validate(key, value):
@@ -162,11 +171,23 @@ class Appearance(QObject):
             return max(low, min(high, float(value)))
         if key == 'wallpaper':
             if value == "": return value
-            if not isinstance(value,str) or len(value)>1024: return None
+            if not isinstance(value,str) or len(value)>1024 or "\0" in value: return None
             path=Path(value)
-            if not path.is_absolute() or len(path.drive)!=2 or path.suffix.lower() not in ('.jpg','.jpeg','.png','.webp'):
+            if not path.is_absolute() or len(path.drive)!=2 or path.suffix.lower() not in WALLPAPER_FORMATS:
                 return None
             return str(path)
+        if key == "themeWallpapers":
+            if not isinstance(value, dict):
+                return None
+            profiles = {}
+            for identity, profile in value.items():
+                if (identity not in WALLPAPER_PROFILES or not isinstance(profile, dict)
+                        or type(profile.get("enabled")) is not bool):
+                    continue
+                fields = {field: Appearance._validate(field, profile.get(field)) for field in WALLPAPER_FIELDS}
+                if None not in fields.values():
+                    profiles[identity] = dict(fields, enabled=profile["enabled"])
+            return profiles
         if key == 'wallpaperMode':
             return value if type(value) is int and value in (0,1,2) else None
         if key == 'language':
@@ -289,14 +310,31 @@ class Appearance(QObject):
     def compactRows(self): return self._values['compactRows']
     @Property(float, notify=changed)
     def fontScale(self): return self._values['fontScale']
+    def _wallpaper_key(self):
+        return "custom" + self.baseThemeId.capitalize() if self.themeId == CUSTOM_THEME else self.themeId
+
+    def _wallpaper_values(self):
+        profile = self._values["themeWallpapers"].get(self._wallpaper_key())
+        return profile if profile and profile["enabled"] else self._values
+
+    @Property(bool, notify=changed)
+    def themeWallpaperEnabled(self):
+        return self._wallpaper_values() is not self._values
+
     @Property(str, notify=changed)
-    def wallpaperSource(self):
-        filename=self._values['wallpaper']
-        return QUrl.fromLocalFile(filename).toString() if filename and Path(filename).is_file() else ""
+    def wallpaperThemeName(self):
+        return ("自定义 · " if self.themeId == CUSTOM_THEME else "") + self._theme()["name"]
+
+    @Property(str, notify=changed)
+    def wallpaperName(self): return Path(self._wallpaper_file).name if self._wallpaper_file else ""
+    @Property(str, notify=changed)
+    def wallpaperIssue(self): return self._wallpaper_issue
+    @Property(str, notify=changed)
+    def wallpaperSource(self): return self._wallpaper_url
     @Property(int, notify=changed)
-    def wallpaperMode(self): return self._values['wallpaperMode']
+    def wallpaperMode(self): return self._wallpaper_values()['wallpaperMode']
     @Property(float, notify=changed)
-    def wallpaperStrength(self): return self._values['wallpaperStrength']
+    def wallpaperStrength(self): return self._wallpaper_values()['wallpaperStrength']
     @Property(str, notify=changed)
     def language(self): return self._values['language']
 
@@ -310,12 +348,15 @@ class Appearance(QObject):
 
     @Slot(str, 'QVariant', result=bool)
     def setOption(self, key, value):
+        if key == "themeWallpapers":
+            return False
         valid = self._validate(key, value)
         if valid is None: return False
         if key == "accentColor":
             return self.setGlowColor(valid)
-        if self._values.get(key) == valid: return True
-        self._values[key] = valid
+        target = self._wallpaper_values() if key in WALLPAPER_FIELDS else self._values
+        if target.get(key) == valid: return True
+        target[key] = valid
         self._schedule()
         if key == 'backdropEnabled': self.backdropChanged.emit()
         return True
@@ -332,6 +373,11 @@ class Appearance(QObject):
     def _update_custom_theme(self, **colors):
         changes = dict(themeId=CUSTOM_THEME, customBaseTheme=self.baseThemeId, **colors)
         if any(self._values[key] != value for key, value in changes.items()):
+            # Editing a preset's colors shouldn't make its wallpaper disappear.
+            if self.themeId != CUSTOM_THEME and self.themeWallpaperEnabled:
+                profiles = dict(self._values["themeWallpapers"])
+                profiles.setdefault("custom" + self.baseThemeId.capitalize(), dict(self._wallpaper_values()))
+                changes["themeWallpapers"] = profiles
             self._values.update(changes)
             self._schedule()
 
@@ -387,7 +433,7 @@ class Appearance(QObject):
     @Slot(str, result=bool)
     def exportFile(self, path):
         try:
-            data=dict(format='ClearSweep.Appearance',version=2,appearance={k:v for k,v in self._values.items() if k not in ('windowGeometry','maximized','wallpaper','language')})
+            data=dict(format='ClearSweep.Appearance',version=2,appearance={k:v for k,v in self._values.items() if k not in LOCAL_SETTINGS})
             target=QSaveFile(path)
             if not target.open(QIODevice.WriteOnly): raise OSError(target.errorString())
             blob=json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8')
@@ -408,7 +454,7 @@ class Appearance(QObject):
             incoming={}
             for key,value in raw.items():
                 legacy_glow = key == "accentColor" and data["version"] == 1
-                if not legacy_glow and (key not in self._defaults or key in ('windowGeometry','maximized','wallpaper','language')):
+                if not legacy_glow and (key not in self._defaults or key in LOCAL_SETTINGS):
                     continue
                 valid=self._validate(key,value)
                 if valid is None: raise ValueError('无效设置：'+key)
@@ -436,20 +482,91 @@ class Appearance(QObject):
     @Slot()
     def chooseWallpaper(self):
         if self._file_picker is not None:
-            self._file_picker.request("open", "选择壁纸（PNG、JPEG 或 WebP）", self._use_wallpaper)
+            scope = self.wallpaperThemeName if self.themeWallpaperEnabled else "共用"
+            self._file_picker.request("open", "选择壁纸 · " + scope, self._use_wallpaper,
+                                      extensions=WALLPAPER_FORMATS)
+
+    @Slot(bool)
+    def setThemeWallpaperEnabled(self, enabled):
+        if enabled == self.themeWallpaperEnabled:
+            return
+        key = self._wallpaper_key()
+        profiles = dict(self._values["themeWallpapers"])
+        # A disabled override stays available. An explicit empty image means no wallpaper for this theme.
+        saved = profiles.get(key, self._values)
+        profiles[key] = dict({field: saved[field] for field in WALLPAPER_FIELDS}, enabled=enabled)
+        self._values["themeWallpapers"] = profiles
+        self._schedule()
+
+    @staticmethod
+    def _check_image(filename):
+        if (not Appearance._validate("wallpaper", filename)
+                or Path(filename).stat().st_size > 48 * 1024**2):
+            raise ValueError("请选择本机 JPG、PNG 或 WebP 图片，最大 48 MB。")
+        reader = QImageReader(filename)
+        reader.setAutoDetectImageFormat(False)
+        reader.setFormat(Path(filename).suffix[1:].lower().encode("ascii"))
+        size = reader.size()
+        if not reader.canRead() or size.isEmpty() or size.width() * size.height() > 48_000_000:
+            raise ValueError("图片无法读取或超过 4800 万像素。")
+
+    def _sync_wallpaper(self, *, reload=False):
+        filename = self._wallpaper_values()["wallpaper"]
+        scope = (self._wallpaper_key(), self.themeWallpaperEnabled)
+        if not reload and filename == self._wallpaper_file and (
+                not self._wallpaper_issue or self._wallpaper_scope == scope):
+            self._wallpaper_scope = scope
+            return
+        self._wallpaper_scope = scope
+        if self._wallpaper_watcher and self._wallpaper_watcher.files():
+            self._wallpaper_watcher.removePaths(self._wallpaper_watcher.files())
+        self._wallpaper_file = filename
+        self._wallpaper_url = self._wallpaper_issue = ""
+        if not filename:
+            return
+        try:
+            self._check_image(filename)
+        except OSError:
+            self._wallpaper_issue = "原图已移走或不可访问，请重新选择。"
+            return
+        except ValueError as error:
+            self._wallpaper_issue = str(error)
+            return
+        if self._wallpaper_watcher is None:
+            self._wallpaper_watcher = QFileSystemWatcher(self)
+            self._wallpaper_watcher.fileChanged.connect(self._wallpaper_changed)
+        self._wallpaper_watcher.addPath(filename)
+        self._wallpaper_revision += 1
+        url = QUrl.fromLocalFile(filename)
+        url.setQuery("revision=" + str(self._wallpaper_revision))
+        self._wallpaper_url = url.toString()
+
+    def _wallpaper_changed(self, filename):
+        if filename == self._wallpaper_file:
+            self._sync_wallpaper(reload=True)
+            self.changed.emit()
+
+    @Slot(str)
+    def wallpaperLoadFailed(self, source):
+        if source and QUrl(source) == QUrl(self._wallpaper_url):
+            self._wallpaper_issue = "壁纸解码失败，请更换图片。"
+            self._wallpaper_url = ""
+            self.changed.emit()
 
     def _use_wallpaper(self, filename):
         try:
-            if not self._validate("wallpaper",filename) or Path(filename).stat().st_size>48*1024**2:
-                raise ValueError("请选择本机 JPG、PNG 或 WebP 图片，最大 48 MB。")
-            reader=QImageReader(filename)
-            size=reader.size()
-            if not size.isValid() or size.width()*size.height()>48_000_000:
-                raise ValueError("图片无法解码或像素数超过限制。")
-            self.setOption("wallpaper",filename)
+            self._check_image(filename)
+            filename = str(Path(filename))
+            if filename == self._wallpaper_file:
+                self._sync_wallpaper(reload=True)
+                self._message = "壁纸已重新加载"
+                self.changed.emit()
+            else:
+                self.setOption("wallpaper",filename)
             return True
         except (OSError,ValueError) as error:
-            self._message=str(error)
+            self._wallpaper_issue = "未更换壁纸。" + (str(error) if isinstance(error, ValueError) else "请检查图片是否可访问。")
+            self._message = "壁纸选择失败"
             self.changed.emit()
             return False
 
@@ -478,6 +595,7 @@ class Appearance(QObject):
         if self._values['maximized']:window.showMaximized()
 
     def _schedule(self):
+        self._sync_wallpaper()
         self._dirty = True
         self._message = '正在保存设置…'
         self.changed.emit()
