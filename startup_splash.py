@@ -3,6 +3,32 @@ from pathlib import Path
 import json
 from PyInstaller.building.splash import Splash
 from app_meta import THEMES, VERSION
+from ui_strings import LANGUAGES
+
+
+# The bootloader runs before Python and Qt. Embed a small, self-contained
+# catalog instead of depending on a Qt translator or reading a second file.
+CAPTIONS = {
+    "subtitle": ("桌面软件管理", "桌面軟體管理", "App manager", "アプリ管理"),
+    "initial": ("正在准备启动…", "正在準備啟動…", "Starting up…", "起動を準備中…"),
+    "details": ("即将打开主界面，软件清单随后加载", "即將開啟主畫面，軟體清單隨後載入",
+                "The app list will load after the window opens.", "画面を開いた後にアプリ一覧を読み込みます。"),
+    "waiting": ("启动中，请稍候", "啟動中，請稍候", "Please wait", "しばらくお待ちください"),
+    "files": ("正在准备运行文件…", "正在準備執行檔案…", "Preparing files…", "ファイルを準備中…"),
+    "components": ("正在加载界面组件…", "正在載入介面元件…", "Loading interface components…", "画面の部品を読み込み中…"),
+    "interface": ("正在构建主界面…", "正在建立主畫面…", "Building the interface…", "メイン画面を構築中…"),
+    "window": ("正在显示主窗口…", "正在顯示主視窗…", "Opening the main window…", "メインウィンドウを表示中…"),
+}
+
+
+def caption_script():
+    lines = []
+    for key, labels in CAPTIONS.items():
+        for language, text in zip(LANGUAGES, labels, strict=True):
+            # Escape even Tcl metacharacters. All phrases fit in the Unicode BMP.
+            escaped = "".join(f"\\u{ord(char):04x}" for char in text)
+            lines.append(f'dict set ::cs_captions {language} {key} "{escaped}"')
+    return "\n".join(lines) + "\n"
 
 def theme_script():
     root=Path(__file__).parent
@@ -14,7 +40,8 @@ def theme_script():
     alpha=json.loads((root/'startup_logo.json').read_text(encoding='ascii'))
     assert len(alpha)==3600 and all(type(v) is int and 0<=v<=255 for v in alpha)
     return ('set ::cs_version {' + VERSION + '}\nset ::cs_themes {' + palettes + '}\nset ::cs_logo_alpha {'
-            + ' '.join(map(str,alpha)) + '}\n' + (root/'startup_theme.tcl').read_text(encoding='utf-8'))
+            + ' '.join(map(str,alpha)) + '}\n' + caption_script()
+            + (root/'startup_theme.tcl').read_text(encoding='utf-8'))
 
 
 class ActivitySplash(Splash):

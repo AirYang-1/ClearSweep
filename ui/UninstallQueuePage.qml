@@ -26,8 +26,9 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     color: appearance.palette.text
-                    text: appearance.localized(page.queue.pendingCount + " 项待运行 · 共 " + page.queue.rows.length + " 项",
-                                               appearance.language)
+                    objectName: "queueSummary"
+                    text: appearance.localized("%1 项待运行 · 共 %2 项", appearance.language)
+                                    .arg(page.queue.pendingCount).arg(page.queue.rows.length)
                     font.pixelSize: Math.round(14 * appearance.fontScale)
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
@@ -71,7 +72,8 @@ ColumnLayout {
             Text {
                 Layout.fillWidth: true
                 color: appearance.palette.muted
-                text: appearance.localized(page.queue.feedback || "按加入顺序逐个启动原卸载器。", appearance.language)
+                objectName: "queueFeedback"
+                text: appearance.localizedReview(page.queue.feedback || "按加入顺序逐个启动原卸载器。", appearance.language)
                 font.pixelSize: Math.round(12 * appearance.fontScale)
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -93,6 +95,7 @@ ColumnLayout {
         delegate: GlassPanel {
             id: row
             required property var modelData
+            readonly property string message: appearance.localizedReview(modelData.message, appearance.language)
             readonly property color statusColor: modelData.canReview ? appearance.palette.success
                                                    : modelData.state === "卸载中" ? appearance.primaryForeground
                                                    : modelData.state === "排队中" ? appearance.palette.muted
@@ -124,7 +127,7 @@ ColumnLayout {
                     Text {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: [row.modelData.version, row.modelData.message].filter(Boolean).join(" · ")
+                        text: [row.modelData.version, row.message].filter(Boolean).join(" · ")
                         color: appearance.palette.muted
                         textFormat: Text.PlainText
                         font.pixelSize: Math.round(12 * appearance.fontScale)
@@ -160,7 +163,7 @@ ColumnLayout {
             DarkTip {
                 visible: rowHover.hovered
                 text: [row.modelData.name, row.modelData.source + " [" + row.modelData.view + "]",
-                       row.modelData.command, row.modelData.message].filter(Boolean).join("\n")
+                       row.modelData.command, row.message].filter(Boolean).join("\n")
             }
         }
 

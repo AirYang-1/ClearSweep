@@ -340,11 +340,238 @@ LABELS = {
     "商店应用尚未载入 · 可刷新重试": ("Refresh to load Store apps", "更新してストアアプリを読み込み"),
     "桌面记录共 %1 条": ("Desktop records · %1", "デスクトップ登録数 · %1"),
 
+    # Serial uninstall queue. State values in UninstallQueue.json are stable.
+    "%1 项待运行 · 共 %2 项": ("%1 pending · %2 total", "待機 %1 件 · 全 %2 件"),
+    "批量审阅残留": ("Batch review", "一括確認"),
+    "暂停队列": ("Pause", "一時停止"),
+    "正在暂停…": ("Pausing…", "停止中…"),
+    "重新读取": ("Reload", "再読み込み"),
+    "按加入顺序逐个启动原卸载器。": ("Each app’s uninstaller runs in the order added.", "追加順に各アプリのアンインストーラーを実行します。"),
+    "移出": ("Remove", "外す"),
+    "队列为空": ("Queue is empty", "キューは空です"),
+    "选择软件": ("Choose apps", "アプリを選択"),
+    "排队中": ("Queued", "待機中"),
+    "卸载中": ("Uninstalling", "削除中"),
+    "待审阅残留": ("Ready for review", "残留確認待ち"),
+    "待核对": ("Check result", "要確認"),
+    "已取消": ("Canceled", "キャンセル済み"),
+    "待重启": ("Restart needed", "再起動待ち"),
+    "失败": ("Failed", "失敗"),
+    "登记已变化": ("Entry changed", "登録変更あり"),
+    "已不在清单": ("No longer listed", "一覧にありません"),
+    "正在卸载": ("Uninstalling", "削除中"),
+    "无法使用卸载队列": ("Queue unavailable", "キューを使用できません"),
+    "无法读取卸载队列。": ("Cannot read the queue.", "キューを読み込めません。"),
+    "无法保存卸载队列。": ("Cannot save the queue.", "キューを保存できません。"),
+    "队列记录格式无效": ("Invalid queue data", "キューのデータ形式が無効です"),
+    "另一实例正在使用卸载队列。关闭该实例后可重新读取。": ("Close the other ClearSweep window using this queue, then reload.", "別の ClearSweep がキューを使用中です。そちらを閉じて再読み込みしてください。"),
+    "上次运行中断。请核对清单和卸载历史。": ("The last run was interrupted. Check the app list and history.", "前回の処理が中断されました。アプリ一覧と履歴を確認してください。"),
+    "等待确认后启动原卸载器。": ("Waiting for confirmation to launch the uninstaller.", "確認後にアンインストーラーを起動します。"),
+    "所选软件的登记已变化，请刷新后重新选择。": ("The selected entries changed. Refresh and select again.", "登録が変更されました。更新して選び直してください。"),
+    "未加入队列": ("Nothing added", "追加できませんでした"),
+    "已加入 {count} 项": ("Added · {count}", "追加 · {count} 件"),
+    "{count} 项登记已变化": ("Changed entries skipped · {count}", "登録変更によりスキップ · {count} 件"),
+    "已移出队列": ("Removed from queue", "キューから外しました"),
+    "运行 {count} 项卸载队列？": ("Run uninstall queue ({count})?", "キューの {count} 件を実行しますか？"),
+    "按下列顺序逐个重新核对登记并启动原卸载器。卸载器中的步骤由你确认。": ("ClearSweep will recheck each entry in order and launch the app’s uninstaller. Confirm the steps in each uninstaller.", "以下の順に登録を再確認し、各アプリのアンインストーラーを起動します。操作は各画面で確認してください。"),
+    "遇到未完成或待重启的结果会暂停队列。残留可在结果中按软件审阅。": ("The queue pauses if a step is incomplete or requires a restart. You can review leftovers by app afterward.", "未完了や再起動が必要な場合は一時停止します。結果からアプリ別に残留項目を確認できます。"),
+    "仍有待核对或待重启的项目。确认相关原卸载器已经结束，再运行剩余项。": ("Some results need checking or a restart. Make sure those uninstallers have exited before continuing.", "要確認または再起動待ちの項目があります。該当するアンインストーラーが終了したことを確認してから続けてください。"),
+    "完成当前步骤后暂停": ("Pausing after this step", "現在の処理後に一時停止します"),
+    "正在核对最新软件清单…": ("Checking the latest app list…", "最新のアプリ一覧を確認中…"),
+    "无法刷新软件清单，队列已暂停。": ("Cannot refresh the app list. Queue paused.", "一覧を更新できないため一時停止しました。"),
+    "清单读取不完整，队列已暂停。": ("Incomplete app list. Queue paused.", "一覧をすべて取得できないため一時停止しました。"),
+    "请刷新后再继续。": ("Refresh before continuing.", "更新してから続けてください。"),
+    "队列已暂停": ("Queue paused", "一時停止中"),
+    "本批卸载已结束，可按软件审阅残留。": ("Queue finished. Review leftovers by app.", "処理が終了しました。アプリ別に残留項目を確認できます。"),
+    "请在最新清单中核对该软件，再决定是否重新加入。": ("Check the latest app list before adding this app again.", "再追加する前に最新のアプリ一覧を確認してください。"),
+    "正在等待原卸载器结束。": ("Waiting for the uninstaller to exit.", "アンインストーラーの終了を待っています。"),
+    "本次调用未能启动，请核对操作提示。": ("Could not start. Check the operation details.", "起動できませんでした。操作の詳細を確認してください。"),
+    "无法开始已确认的卸载，队列已暂停。": ("Could not start the confirmed uninstall. Queue paused.", "削除を開始できないため一時停止しました。"),
+    "原卸载器退出代码 {code}。": ("Uninstaller exit code {code}.", "アンインストーラーの終了コードは {code} です。"),
+    "请重启 Windows 后核对清单。": ("Restart Windows and check the app list.", "Windows を再起動し、一覧を確認してください。"),
+    "可打开此软件的残留审阅。": ("You can review this app’s leftovers.", "このアプリの残留項目を確認できます。"),
+    "尚未确认软件移除，请核对登记。": ("Removal is unconfirmed. Check the registration.", "削除を確認できません。登録を確認してください。"),
+
+    # Batch review and individual evidence
+    "批量残留审阅": ("Batch review", "残留項目の一括確認"),
+    "返回队列": ("Back to queue", "キューに戻る"),
+    "扫描 %1 个软件": ("Scan apps (%1)", "スキャン (%1 件)"),
+    "共享路径": ("Shared paths", "共有パス"),
+    "暂无共享路径": ("No shared paths", "共有パスはありません"),
+    "暂无软件残留结果": ("No results yet", "まだ結果はありません"),
+    "关联 %1 个软件": ("Linked apps · %1", "関連アプリ · %1 件"),
+    "同一路径关联多个软件时，可在这里核对各自的证据。": ("Compare the evidence for each app that shares a path.", "同じパスに関連するアプリごとの根拠を確認できます。"),
+    "扫描队列中已卸载的软件，查看各自的残留候选。": ("Scan uninstalled apps in the queue to review possible leftovers.", "キューで削除済みのアプリをスキャンし、残留候補を確認します。"),
+    "查看该软件": ("View app", "アプリを表示"),
+    "正在核对关联残留…": ("Checking for leftovers…", "残留項目を確認中…"),
+    "共享结果会归并为一条路径": ("Shared results are grouped by path", "共有項目はパス別にまとめられます"),
+    "此组暂无残留候选": ("No leftovers in this group", "このグループに残留候補はありません"),
+    "点击上方扫描开始": ("Select Scan above to begin", "上のスキャンボタンで開始"),
+    "已选 %1 个目录": ("Folders selected · %1", "選択中 · %1 フォルダー"),
+    "打开单项审阅": ("Review app", "個別に確認"),
+    "读取失败": ("Read failed", "読み込み失敗"),
+    "扫描中断": ("Scan interrupted", "スキャン中断"),
+    "保留本组的部分证据": ("Partial evidence kept for this group", "このグループの一部の根拠を保持"),
+    "清单读取受限": ("Limited inventory", "一覧の取得に制限あり"),
+    "可查看已读取的证据，重新扫描后再勾选。": ("Review the available evidence. Rescan before selecting items.", "取得した根拠を確認できます。再スキャン後に選択してください。"),
+    "预览部分内容": ("Partial preview", "一部のみ表示"),
+    "已扫描": ("Scanned", "スキャン済み"),
+    "可在此勾选目录并打开单项审阅。": ("Select folders here, then review the app.", "フォルダーを選択して個別に確認できます。"),
+    "需重新扫描": ("Rescan needed", "再スキャンが必要"),
+    "排除规则已更新，重新扫描后可核对可用操作。": ("Exclusions changed. Rescan to see available actions.", "除外ルールが変わりました。再スキャンして操作を確認してください。"),
+    "排除规则已更新，可重新扫描以核对处理条件。": ("Exclusions changed. Rescan to check eligibility.", "除外ルールが変わりました。再スキャンして処理条件を確認してください。"),
+    "批量残留审阅 · 按软件核对关联证据": ("Batch review · Check evidence by app", "一括確認 · アプリ別に根拠を確認"),
+    "批量扫描未完成": ("Batch scan incomplete", "一括スキャン未完了"),
+    "扫描已停止": ("Scan stopped", "スキャン停止"),
+    "扫描已结束": ("Scan complete", "スキャン終了"),
+    "已处理 {done} / {total} 组": ("Groups checked · {done} / {total}", "処理済み · {done} / {total} グループ"),
+    "{count} 组读取失败": ("Failed groups · {count}", "読み込み失敗 · {count} グループ"),
+    "尚未选择应用": ("No app selected", "アプリ未選択"),
+    "返回批量审阅": ("Back to batch", "一括確認に戻る"),
+    "全部": ("All", "すべて"),
+    "目录": ("Folders", "フォルダー"),
+    "文件夹": ("Folder", "フォルダー"),
+    "文件": ("File", "ファイル"),
+    "快捷方式": ("Shortcut", "ショートカット"),
+    "卸载登记": ("Entries", "削除登録"),
+    "32 位": ("32-bit", "32 ビット"),
+    "64 位": ("64-bit", "64 ビット"),
+    "关联登记": ("Related entry", "関連登録"),
+    "所选登记": ("Selected entry", "選択した登録"),
+    "随目录处理": ("With folder", "親と一緒に処理"),
+    "内容预览": ("Preview", "プレビュー"),
+    "需单独确认": ("Confirm separately", "個別確認が必要"),
+    "可审阅回收": ("Review & recycle", "確認後にごみ箱へ"),
+    "可备份": ("Can back up", "バックアップ可"),
+    "诊断": ("Diagnostic", "診断"),
+    "正在审阅关联路径…": ("Checking related paths…", "関連パスを確認中…"),
+    "此类别没有结果": ("No results in this category", "この分類に該当する項目はありません"),
+    "证据详情": ("Evidence", "判定根拠"),
+    "选择一项查看路径、依据和可用操作。": ("Select an item to see its path, evidence and available actions.", "項目を選択するとパス、根拠、可能な操作を確認できます。"),
+    "查看所在目录": ("View parent folder", "親フォルダーを表示"),
+    "在资源管理器中定位": ("Show in Explorer", "エクスプローラーで表示"),
+    "复制路径": ("Copy path", "パスをコピー"),
+    "隐藏清单条目…": ("Hide entry…", "一覧から隠す…"),
+    "备份后移除登记…": ("Back up & remove…", "保存して登録削除…"),
+    "关联登记备份进度": ("Entry backup progress", "登録のバックアップ進捗"),
+    "已处理 %1 / %2": ("Processed %1 / %2", "処理済み %1 / %2"),
+    "备份关联登记…": ("Back up entries…", "登録を保存…"),
+    "移入回收站…": ("Recycle…", "ごみ箱へ…"),
+    "在软件详情中选择「审阅残留」": ("Choose Leftovers in app details.", "アプリの詳細で「残留項目」を選択してください。"),
+    "正在核验关联路径…": ("Verifying paths…", "関連パスを検証中…"),
+    "可刷新以重新审阅关联路径": ("Refresh to review related paths again", "更新して関連パスを再確認"),
+    "重新扫描后可核对处理条件": ("Rescan to check eligibility", "再スキャンして処理条件を確認"),
+    "目录归属已核验，可审阅回收": ("Ownership verified. Review before recycling.", "所有元を確認済みです。確認後にごみ箱へ移動できます。"),
+    "目录诊断 · 可核对路径和证据": ("Folder diagnostic · Review the path and evidence", "フォルダー診断 · パスと根拠を確認"),
+    "{count} 个可审阅目录": ("Folders to review · {count}", "確認可能 · {count} フォルダー"),
+    "{count} 项诊断": ("Diagnostics · {count}", "診断 · {count} 件"),
+    "{count} 条登记可分组备份": ("Entries for backup · {count}", "一括保存可能 · {count} 件"),
+    "{count} 条孤立登记": ("Orphaned entries · {count}", "孤立した登録 · {count} 件"),
+    "清单读取不完整": ("Incomplete app list", "一覧の取得が不完全です"),
+    "部分目录内容预览": ("Partial folder preview", "一部の内容のみ表示"),
+    "选择要审阅的目录": ("Choose a folder to review", "確認するフォルダーを選択"),
+    "已复制所选条目的路径": ("Path copied", "パスをコピーしました"),
+    "无法定位条目": ("Cannot locate this item", "項目が見つかりません"),
+    "该路径需要手工核对。": ("Check the path manually.", "パスを手動で確認してください。"),
+    "卸载未完成": ("Uninstall incomplete", "アンインストール未完了"),
+    "此软件": ("This app", "このアプリ"),
+    "移入回收站未完成": ("Recycling incomplete", "ごみ箱への移動が未完了です"),
+    "操作未完成": ("Action incomplete", "操作未完了"),
+    "卸载未完成，未启动残留清理。": ("Uninstall incomplete. Cleanup did not start.", "アンインストールが未完了のため、クリーンアップは開始していません。"),
+    "操作未完成，详情见提示；可刷新后重试。": ("Action incomplete. Check the details, refresh and retry.", "操作は未完了です。詳細を確認し、更新して再試行してください。"),
+    "卸载程序返回错误代码：{code}": ("Uninstaller error code · {code}", "アンインストーラーのエラーコード · {code}"),
+    "未启动残留清理。请查看原卸载器的提示。": ("Cleanup did not start. Check the uninstaller’s message.", "クリーンアップは開始していません。アンインストーラーの表示を確認してください。"),
+    "卸载程序提示需要重启。请重启后再核对清单和审阅残留。": ("Restart required. Restart Windows before checking the list and reviewing leftovers.", "再起動が必要です。Windows を再起動後、一覧と残留項目を確認してください。"),
+    "卸载已取消，未启动清理。": ("Uninstall canceled. Cleanup did not start.", "削除をキャンセルしました。クリーンアップは開始していません。"),
+    "卸载程序已结束，但尚未确认软件移除。可稍后刷新清单。": ("The uninstaller exited. Removal is unconfirmed. Refresh the list later.", "アンインストーラーは終了しましたが、削除は未確認です。後で一覧を更新してください。"),
+    "卸载程序返回错误代码 {code}，未启动清理。": ("Uninstaller error {code}. Cleanup did not start.", "アンインストーラーのエラー {code}。クリーンアップは開始していません。"),
+    "将选中目录移入回收站？": ("Recycle the selected folders?", "選択したフォルダーをごみ箱に移動しますか？"),
+    "{count} 个目录 · 约 {size}": ("Folders · {count} · About {size}", "フォルダー {count} 件 · 約 {size}"),
+    "所选目录涉及 {count} 条共享路径。回收后，这些路径也会从关联软件的结果中移除。": ("Shared paths in these folders · {count}. Recycling also removes these paths from the results for related apps.", "共有パスが {count} 件含まれています。ごみ箱に移すと関連アプリの結果からも消えます。"),
+    "选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。": ("Choose Back up & recycle to keep a copy. Restore individual folders in Recovery.", "「保存してごみ箱へ」でコピーを保存すると、復元センターでフォルダーごとに復元できます。"),
+    "备份 {count} 条关联卸载登记？": ("Back up related uninstall entries ({count})?", "関連するアンインストール登録 {count} 件を保存しますか？"),
+    "每条登记分别导出为 .reg 文件，原登记保留。": ("Each entry is exported to a separate .reg file. The original entries stay in place.", "登録ごとに .reg ファイルを作成し、元の登録は残します。"),
+    "备份并移除这条记录？": ("Back up and remove this entry?", "この登録をバックアップして削除しますか？"),
+    "先导出 .reg 备份，成功后移除孤立卸载记录。": ("The orphaned uninstall entry will be removed only after its .reg backup succeeds.", ".reg バックアップの成功後にのみ、孤立したアンインストール登録を削除します。"),
+
+    # Evidence and safeguards reported by the Windows engine
+    "卸载登记的安装目录": ("Registered installation folder", "登録されたインストール先"),
+    "卸载程序所在目录": ("Uninstaller folder", "アンインストーラーのフォルダー"),
+    "当前用户 AppData中的应用全名": ("Exact app name in user AppData", "ユーザーの AppData でアプリ名が完全一致"),
+    "当前用户 AppData中的发布者 / 应用名": ("Publisher / app name in user AppData", "ユーザーの AppData で発行元とアプリ名が一致"),
+    "当前用户 AppData中的安装目录名称": ("Installation folder name in user AppData", "ユーザーの AppData でインストール先の名前が一致"),
+    "共享 ProgramData中的应用全名": ("Exact app name in shared ProgramData", "共有 ProgramData でアプリ名が完全一致"),
+    "共享 ProgramData中的发布者 / 应用名": ("Publisher / app name in shared ProgramData", "共有 ProgramData で発行元とアプリ名が一致"),
+    "共享 ProgramData中的安装目录名称": ("Installation folder name in shared ProgramData", "共有 ProgramData でインストール先の名前が一致"),
+    "来自本机历史清单，原卸载登记及卸载程序已不存在": ("Recorded locally. Both the entry and uninstaller are gone.", "ローカル履歴に記録。登録とアンインストーラーは両方とも消失"),
+    "卸载前已记录该目录": ("Recorded before uninstall", "削除前に記録済み"),
+    "受保护路径，或路径经过链接": ("Protected path or path through a link", "保護されたパスまたはリンク経由のパス"),
+    "命中路径排除规则或包含已排除的子项": ("Excluded path or contains excluded items", "除外対象のパスまたは除外項目を含むパス"),
+    "目录内包含链接": ("Folder contains links", "フォルダーにリンクがあります"),
+    "软件清单读取不完整": ("Incomplete app list", "一覧の取得が不完全です"),
+    "系统或隐藏条目": ("System or hidden entry", "システムまたは非表示の項目"),
+    "应用可能仍在使用，或卸载登记已变化": ("The app may still be in use or its uninstall entry changed.", "アプリが使用中の可能性があるか、アンインストール登録が変わりました。"),
+    "与其他已安装软件的安装或卸载路径重叠": ("Overlaps another installed app’s installation or uninstaller path.", "他のアプリのインストール先またはアンインストーラーのパスと重複します。"),
+    "仅按目录名称发现，归属待确认": ("Folder name match only. Ownership is unconfirmed.", "フォルダー名のみ一致。所有元は未確認です。"),
+    "可由你审阅后移入回收站": ("You can recycle this folder after review.", "確認後にごみ箱へ移動できます。"),
+    "无法完整核验目录：": ("Could not fully verify the folder. ", "フォルダーを完全に検証できません。"),
+    "系统或隐藏登记受保护": ("System and hidden entries are protected.", "システム登録と非表示の登録は保護されています。"),
+    "命中注册表排除规则或包含已排除的子项": ("Excluded key or contains excluded subkeys", "除外対象のキーまたは除外サブキーを含むキー"),
+    "需要单独确认并先备份 .reg": ("Requires separate confirmation and a .reg backup first.", "個別の確認と事前の .reg バックアップが必要です。"),
+    "安装目录或原卸载器仍在，或未能核实两处均已缺失": ("The installation folder or uninstaller still exists, or their absence could not be verified.", "インストール先かアンインストーラーが残っているか、両方の消失を確認できません。"),
+    "已验证登记的安装目录和原卸载程序均已缺失": ("The registered folder and uninstaller are both confirmed missing.", "登録されたフォルダーとアンインストーラーの消失を確認済みです。"),
+    "来自当前 Windows 卸载登记": ("Current Windows uninstall entry", "現在の Windows アンインストール登録"),
+    "位于已核验残留目录的第一层": ("Directly inside a verified leftover folder", "確認済みの残留フォルダー直下"),
+    "位于指定目录的第一层": ("Directly inside the specified folder", "指定フォルダー直下"),
+    "通过所在目录审阅和回收": ("Review and recycle via the parent folder.", "親フォルダーから確認し、ごみ箱へ移動します。"),
+    "仅支持定位和复制路径": ("Only locate and copy path are available.", "場所の表示とパスのコピーのみ可能です。"),
+    "应用名称、发布者、安装目录及目录内的卸载程序均与所选登记一致。": ("The app name, publisher, installation folder and uninstaller inside it match the selected entry.", "アプリ名、発行元、インストール先とその中のアンインストーラーが選択した登録と一致します。"),
+    "命中注册表排除规则": ("Excluded by registry rule", "レジストリルールで除外"),
+    "可随关联登记组导出备份": ("Can be backed up with related entries", "関連登録と一括保存できます"),
+    "系统、组件、隐藏登记或登记状态无法核验": ("System, component, hidden or unverified entry", "システム、コンポーネント、非表示または未確認の登録"),
+    "手动指定的本机目录": ("Manually selected local folder", "手動で指定したローカルフォルダー"),
+    "只统计普通文件，跳过重解析点": ("Regular files only. Reparse points skipped.", "通常のファイルのみ集計。再解析ポイントは除外"),
+    "受保护或共享的目录入口，仅供核对路径。": ("Protected or shared folder. Path review only.", "保護または共有フォルダー。パスの確認のみ可能です。"),
+    "软件清单读取不完整，无法核对目录归属。": ("Incomplete app list. Folder ownership could not be verified.", "一覧が不完全なためフォルダーの所有元を確認できません。"),
+    "此目录与已安装软件「{name}」的路径重叠。": ("This folder overlaps the installed app “{name}”.", "インストール済みの「{name}」のパスと重複します。"),
+    "过去 90 天的本机历史清单没有该目录的精确记录，归属待确认。": ("No exact match in the last 90 days of local history. Ownership is unconfirmed.", "過去 90 日間の履歴に完全一致する記録がなく、所有元は未確認です。"),
+    "多个历史安装记录指向同一目录，无法确认唯一归属。": ("Multiple installations used this folder. Ownership is ambiguous.", "複数のインストール履歴があり、所有元を特定できません。"),
+    "历史记录仍有关联登记或卸载程序，或无法确认两者均已不存在。": ("A historical entry or uninstaller remains, or their absence could not be verified.", "履歴に関連する登録かアンインストーラーが残っているか、両方の消失を確認できません。"),
+    "无法完整核验本机历史安装记录。": ("Could not fully verify the local installation history.", "ローカルのインストール履歴を完全に検証できません。"),
+    "无法完整统计目录：": ("Could not measure the whole folder. ", "フォルダーを完全に集計できません。"),
+    "扫描中断，可重新扫描核对处理条件": ("Scan interrupted. Rescan to check eligibility.", "スキャン中断。再スキャンして処理条件を確認してください。"),
+    "正在核对残留": ("Checking leftovers", "残留項目を確認中"),
+    "核对目标与读取软件登记": ("Checking the target and app entries", "対象とアプリの登録を確認中"),
+    "核验目录归属和内容": ("Checking folder ownership and contents", "フォルダーの所有元と内容を検証中"),
+    "核验归属和残留目录": ("Checking ownership and leftover folders", "所有元と残留フォルダーを検証中"),
+    "预览第一层文件": ("Previewing top-level files", "直下のファイルを確認中"),
+    "正在审阅关联目录…": ("Checking related folders…", "関連フォルダーを確認中…"),
+    "正在扫描队列中的关联残留…": ("Scanning the queue for leftovers…", "キューの残留項目をスキャン中…"),
+    "正在执行已确认的操作…": ("Running the confirmed action…", "確認済みの操作を実行中…"),
+    "正在复制和校验独立备份，校验成功后才会回收…": ("Creating and verifying a backup before recycling…", "バックアップを作成中です。検証成功後にごみ箱へ移動します…"),
+    "正在备份关联登记": ("Backing up related entries", "関連登録を保存中"),
+    "当前登记处理完后停止备份…": ("Stopping after this entry…", "現在の登録の処理後に停止します…"),
+    "正在停止扫描…": ("Stopping scan…", "スキャンを停止中…"),
+    "已达扫描时间上限": ("Scan time limit reached", "スキャンの制限時間に達しました"),
+    "本阶段已检查 {count} 次": ("Checks this stage · {count}", "この段階の確認回数 · {count}"),
+    "停在「{stage}」": ("Stopped at “{stage}”", "「{stage}」で停止"),
+    "保留 {count} 项部分结果，仅供查看": ("Partial results · {count} · Read only", "途中結果 · {count} 件 · 読み取り専用"),
+    "暂无已核验结果": ("No verified results yet", "検証済みの結果はありません"),
+    "{count} 个关联项": ("Related items · {count}", "関連項目 · {count} 件"),
+    "关联登记备份结果": ("Entry backup results", "関連登録のバックアップ結果"),
+    "备份成功 {done} 条，失败 {failed} 条。": ("Backed up · {done}. Failed · {failed}.", "保存成功 {done} 件、失敗 {failed} 件。"),
+    "已停止，剩余 {count} 条未处理。": ("Stopped. Remaining · {count}.", "停止しました。未処理 {count} 件。"),
+    "逐项结果见「卸载历史」。": ("See History for individual results.", "個別の結果は操作履歴で確認できます。"),
+    "已备份：": ("Backup saved · ", "保存先 · "),
+    "已移入回收站。": ("Moved to the Recycle Bin.", "ごみ箱に移動しました。"),
+    "已保存独立备份并移入回收站。": ("Backup saved. Moved to the Recycle Bin.", "独立したバックアップを保存し、ごみ箱に移動しました。"),
+
     # Tool finder, section tabs and startup
     "常规设置": ("General settings", "一般設定"),
     "按软件": ("By app", "アプリ別"),
     "按软件审阅": ("Review by app", "アプリ別に確認"),
     "关键词查找": ("Keyword search", "キーワード検索"),
+    "查找": ("Search", "検索"),
     "历史残留": ("Old leftovers", "過去の残留"),
     "失效登记": ("Broken entries", "無効な登録"),
     "指定目录…": ("Folder…", "場所を選択…"),
@@ -502,7 +729,94 @@ def translate(text, language):
     return text
 
 
-def status_text(message, language):
+# Match complete messages from the queue journal and Windows engine. Do not
+# split names, command lines or exception text on punctuation used by the UI.
+_REVIEW_COUNTS = {
+    re.compile(re.escape(key).replace(r"\{count\}", r"([\d,]+)")): key
+    for key in (
+        "已加入 {count} 项", "{count} 项登记已变化", "{count} 组读取失败",
+        "{count} 个可审阅目录", "{count} 项诊断", "{count} 条登记可分组备份",
+        "{count} 条孤立登记", "{count} 个关联项", "本阶段已检查 {count} 次",
+        "保留 {count} 项部分结果，仅供查看", "已停止，剩余 {count} 条未处理。",
+    )
+}
+
+
+def _review_part(text, tr):
+    if text in LABELS:
+        return tr(text)
+    for pattern, key in _REVIEW_COUNTS.items():
+        match = pattern.fullmatch(text)
+        if match:
+            return tr(key).format(count=match[1])
+    match = re.fullmatch(r"已处理 (\d+) / (\d+) 组", text)
+    if match:
+        return tr("已处理 {done} / {total} 组").format(done=match[1], total=match[2])
+    match = re.fullmatch(r"停在「(.+)」", text)
+    if match:
+        return tr("停在「{stage}」").format(stage=tr(match[1]) if match[1] in LABELS else match[1])
+    return None
+
+
+def review_text(text, tr):
+    """Localize known review messages, leaving interpolated user data verbatim."""
+    if not text or text in LABELS:
+        return tr(text)
+    for label in ("已备份：", "无法完整核验目录："):
+        if text.startswith(label):
+            return tr(label) + text[len(label):]
+    title, separator, value = text.partition(" · ")
+    if separator and title in ("正在卸载", "批量扫描未完成"):
+        return tr(title) + separator + value
+    head, newline, detail = text.partition("\n")
+    if head in ("无法读取卸载队列。", "无法保存卸载队列。", "清单读取不完整，队列已暂停。"):
+        return tr(head) + newline + (tr(detail) if detail == "队列记录格式无效" else detail)
+    if text == "清单读取不完整，队列已暂停。请刷新后再继续。":
+        return tr("清单读取不完整，队列已暂停。") + " " + tr("请刷新后再继续。")
+    match = re.fullmatch(r"卸载程序返回错误代码 (-?\d+)，未启动清理。", text)
+    if match:
+        return tr("卸载程序返回错误代码 {code}，未启动清理。").format(code=match[1])
+    match = re.fullmatch(r"原卸载器退出代码 (-?\d+)。(.*)", text)
+    if match and match[2] in ("", "请重启 Windows 后核对清单。", "可打开此软件的残留审阅。", "尚未确认软件移除，请核对登记。"):
+        return tr("原卸载器退出代码 {code}。").format(code=match[1]) + (" " + tr(match[2]) if match[2] else "")
+    match = re.fullmatch(r"此目录与已安装软件「(.+)」的路径重叠。", text, re.DOTALL)
+    if match:
+        return tr("此目录与已安装软件「{name}」的路径重叠。").format(name=match[1])
+    reason, marker, error = text.partition(" 无法完整统计目录：")
+    if marker:
+        return review_text(reason, tr) + " " + tr("无法完整统计目录：") + error
+    match = re.fullmatch(r"备份成功 (\d+) 条，失败 (\d+) 条。(?: (已停止，剩余 \d+ 条未处理。))?", text)
+    if match:
+        result = tr("备份成功 {done} 条，失败 {failed} 条。").format(done=match[1], failed=match[2])
+        return result + (" " + _review_part(match[3], tr) if match[3] else "")
+    # Evidence may combine multiple sources. Unknown evidence stays untouched.
+    if "、" in text or "；" in text:
+        sources = re.split("[、；]", text)
+        if all(source in LABELS for source in sources):
+            return " · ".join(tr(source) for source in sources)
+    # Preserve the middle field even if an app name is itself a UI label or
+    # contains another separator, for example "设置 · 文件".
+    match = re.fullmatch(r"(残留审阅|队列已暂停) · (.+) · (\d+ 个关联项|登记已变化|已不在清单)", text, re.DOTALL)
+    if match:
+        return " · ".join((tr(match[1]), match[2], _review_part(match[3], tr)))
+    stage, marker, checks = text.rpartition(" · 本阶段已检查 ")
+    if marker and " · 本阶段已检查 " not in stage and re.fullmatch(r"[\d,]+ 次", checks):
+        return review_text(stage, tr) + " · " + _review_part("本阶段已检查 " + checks, tr)
+    match = re.fullmatch(r"(\d+/\d+ · .+) · ([^·]+)", text, re.DOTALL)
+    if match and match[2] in LABELS:
+        return match[1] + " · " + tr(match[2])
+    match = re.fullmatch(r"正在备份关联登记 · (\d+/\d+)", text)
+    if match:
+        return tr("正在备份关联登记") + " · " + match[1]
+    parts = [_review_part(part, tr) for part in text.split(" · ")]
+    return " · ".join(parts) if all(parts) else text
+
+
+def status_text(message, language, tr=None):
+    if tr and language != "zh-CN":
+        localized = review_text(message, tr)
+        if localized != message:
+            return localized
     if language not in _LANGUAGE_COLUMN:
         return message
     match = _INVENTORY.fullmatch(message)

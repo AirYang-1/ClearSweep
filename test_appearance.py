@@ -80,6 +80,41 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(s.localizedStatus("应用程序 · 显示 2 / 33 项 · 桌面记录共 67 条", "en-US"),
                          "Desktop apps · Showing 2 of 33 · Desktop records · 67")
 
+    def test_language_queue_and_review_messages_preserve_raw_data(self):
+        render = self.settings.localizedReview
+        status = self.settings.localizedStatus
+        app = "设置 · 文件 · %1 {name}"
+        error = r"C:\临时\设置、文件；软件.exe · 文件"
+        for language in ("zh-CN", "zh-TW", "en-US", "ja-JP"):
+            for message in (f"正在卸载 · {app}", f"队列已暂停 · {app} · 登记已变化",
+                            f"此目录与已安装软件「{app}」的路径重叠。"):
+                self.assertIn(app, render(message, language))
+            self.assertIn(app, status(f"残留审阅 · {app} · 31 个关联项", language))
+            self.assertIn(app, status(f"1/3 · {app} · 预览第一层文件 · 本阶段已检查 1,200 次", language))
+            for message in (error, "无法完整核验目录：" + error, "无法读取卸载队列。\n" + error):
+                self.assertTrue(render(message, language).endswith(error))
+        for message in (
+            "已加入 12 项 · 2 项登记已变化", "原卸载器退出代码 3010。请重启 Windows 后核对清单。",
+            "扫描已停止 · 已处理 1 / 3 组 · 1 组读取失败", "正在备份关联登记 · 2/3",
+            "已取消 · 停在「核验归属和残留目录」 · 保留 3 项部分结果，仅供查看",
+            "2 个可审阅目录 · 1 项诊断 · 2 条登记可分组备份 · 1 条孤立登记 · 部分目录内容预览",
+            "备份成功 1 条，失败 1 条。 已停止，剩余 3 条未处理。",
+            "当前用户 AppData中的应用全名、卸载登记的安装目录；卸载前已记录该目录",
+        ):
+            self.assertNotRegex(render(message, "en-US"), r"[\u4e00-\u9fff]", message)
+            self.assertNotEqual(render(message, "ja-JP"), message)
+            self.assertEqual(render(message, "zh-CN"), message)
+
+    def test_language_catalog_covers_review_pages_and_saved_queue_states(self):
+        import re
+        from ui_strings import LABELS
+        from uninstall_queue import TERMINAL, RUNNING, WAITING
+        self.assertFalse((TERMINAL | {RUNNING, WAITING}) - LABELS.keys())
+        for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage"):
+            source = (Path(__file__).parent / "ui" / (page + ".qml")).read_text(encoding="utf-8")
+            strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"', source)
+            self.assertFalse(set(strings) - LABELS.keys(), page)
+
     def image(self, name):
         path = self.root / name
         image = QImage(32, 24, QImage.Format_RGB32)

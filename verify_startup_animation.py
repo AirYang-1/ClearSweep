@@ -4,7 +4,7 @@ import json, socket, time
 import tkinter as tk
 from PySide6.QtCore import QCoreApplication
 from appearance import Appearance
-from startup_splash import ActivitySplash
+from startup_splash import ActivitySplash, CAPTIONS, LANGUAGES
 from app_meta import THEMES, VERSION
 
 base=Path(__file__).parent;out=base/'startup-verification'/'activity';out.mkdir(parents=True,exist_ok=True)
@@ -119,17 +119,41 @@ for damaged in ['{"themeId":"jade"', '{"themeId":"jade",}', '{"themeId":"jade","
                 json.dumps({'themeId':'[set ::cs_injected 1]','accentColor':'invalid'}),'x'*65537]:
     settings.write_text(damaged,encoding='utf-8');root.tk.call('cs_apply_theme',str(settings))
     assert root.tk.getvar('cs_theme_id')=='smoke' and root.tk.getvar('cs_accent')=='#B66BFF'
+settings.write_text(json.dumps(dict(language='[set ::cs_injected 1]')), encoding='utf-8')
+root.tk.call('cs_apply_theme', str(settings))
+assert root.tk.getvar('cs_language') == 'zh-CN'
 assert not root.tk.call('info','exists','cs_injected'),'Settings were evaluated as code'
 port=int(root.tk.getvar('env(_PYI_SPLASH_IPC)'))
 client=socket.create_connection(('127.0.0.1',port),timeout=2)
 def update(value):
     client.sendall(('update_text('+value+')\r').encode('utf-8'));advance(80)
     return item_option('csStage','text')
-stages=[update('PySide6/QtCore.dll'),update('cs:components'),update('cs:interface'),update('cs:window')]
+def check_caption(tag, text):
+    assert item_option(tag, 'text') == text, (tag, item_option(tag, 'text'), text)
+    x1, y1, x2, y2 = root.tk.call(canvas, 'bbox', tag)
+    assert 0 < x1 < x2 <= 423 and 0 < y1 < y2 < 240, (tag, text, x1, y1, x2, y2)
+
+for i, language in enumerate(LANGUAGES):
+    settings.write_text(json.dumps(dict(language=language, themeId="sand", animationsEnabled=True)), encoding="utf-8")
+    root.tk.call('set', 'cs_stage_key', 'initial')
+    root.tk.call('set', 'cs_stage_rank', 0)
+    root.tk.call('cs_apply_theme', str(settings))
+    check_caption('csSubtitle', CAPTIONS['subtitle'][i] + '  ·  v' + VERSION)
+    for tag, key in [('csDetails', 'details'), ('csWaiting', 'waiting'), ('csStage', 'initial')]:
+        check_caption(tag, CAPTIONS[key][i])
+    stages = []
+    for key in ('files', 'components', 'interface', 'window'):
+        stages.append(update('PySide6/QtCore.dll' if key == 'files' else 'cs:' + key))
+        check_caption('csStage', CAPTIONS[key][i])
+    assert update('late-file.dll') == stages[-1]
+    if language == 'zh-CN':
+        chinese_stages = stages
+print("PASS: localized captions, bounds and stage IPC", LANGUAGES)
+stages = chinese_stages
 assert stages==['正在准备运行文件…','正在加载界面组件…','正在构建主界面…','正在显示主窗口…'],stages
 assert edge_positions(), 'A genuine stage transition did not start the edge animation'
 edge_started = root.tk.getvar('cs_edge_start')
-assert update('late-file.dll')==stages[-1],'A late extraction update replaced the real application stage'
+assert update('late-file.dll')==CAPTIONS['window'][-1],'A late extraction update replaced the real application stage'
 assert root.tk.getvar('cs_edge_start') == edge_started,'A late extraction update restarted the edge animation'
 # Unregister handlers before closing the test socket; production uses its normal exit command.
 root.tk.eval('foreach ch [chan names sock*] {catch {fileevent $ch readable {}};catch {close $ch}}')

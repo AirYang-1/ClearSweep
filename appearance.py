@@ -13,7 +13,7 @@ from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegi
 
 
 from app_meta import THEMES
-from ui_strings import LANGUAGES, status_text, translate
+from ui_strings import LANGUAGES, review_text, status_text, translate
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
 CUSTOM_THEME = "custom"
@@ -350,7 +350,13 @@ class Appearance(QObject):
 
     @Slot(str, str, result=str)
     def localizedStatus(self, message, language):
-        return status_text(message, language)
+        return status_text(message, language, lambda key: self.localized(key, language))
+
+    @Slot(str, str, result=str)
+    def localizedReview(self, message, language):
+        if language == "zh-CN":
+            return message
+        return review_text(message, lambda key: self.localized(key, language))
 
     @Property(str, notify=changed)
     def saveMessage(self): return self._message

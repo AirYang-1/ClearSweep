@@ -34,6 +34,7 @@ from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance
+from ui_strings import review_text
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
 from uninstall_queue import UninstallQueue
@@ -906,7 +907,7 @@ class Backend(QObject):
             self._startup_index = -1
         self.changed.emit()
     @Property(str, notify=changed)
-    def cleanupName(self): return self._target.get("name", "尚未选择应用")
+    def cleanupName(self): return self._target.get("name", "")
     @Property(int, notify=changed)
     def count(self): return len(self._all)
     @Property(int, notify=changed)
@@ -1683,7 +1684,7 @@ class Backend(QObject):
             if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers", "keyword-search"):
                 self._maintenance_rows = []
                 self._maintenance_message = "操作未完成，可重新扫描"
-            self.operationFailed.emit(title,error)
+            self.operationFailed.emit(self.ui_text(title), error)
             self.changed.emit()
             return
         interruption = ""
@@ -1965,8 +1966,11 @@ class Backend(QObject):
                 return
             if code not in (0,1602,1641,3010):
                 self._lock_error = record or {}
-                self._last_error=f"{self._uninstall_target.get('name','此软件')}\n\n卸载程序返回错误代码：{code}\n\n未启动残留清理。请查看原卸载器的提示。"
-                self.operationFailed.emit('卸载未完成',self._last_error)
+                self._last_error = "\n\n".join((
+                    self._uninstall_target.get("name") or self.ui_text("此软件"),
+                    self.ui_text("卸载程序返回错误代码：{code}").format(code=code),
+                    self.ui_text("未启动残留清理。请查看原卸载器的提示。")))
+                self.operationFailed.emit(self.ui_text("卸载未完成"), self._last_error)
             if code in (1641, 3010):
                 self._status = '卸载程序提示需要重启。请重启后再核对清单和审阅残留。'
             elif code == 1602:
@@ -1977,7 +1981,8 @@ class Backend(QObject):
                 self._status = f'卸载程序返回错误代码 {code}，未启动清理。'
         elif action == "backup-registry-group":
             self._status = data["message"]
-            self.information.emit("关联登记备份结果", self._status + "\n\n逐项结果见「卸载历史」。")
+            self.information.emit(self.ui_text("关联登记备份结果"), review_text(self._status, self.ui_text)
+                                  + "\n\n" + self.ui_text("逐项结果见「卸载历史」。"))
             if data.get("state") == "完成":
                 self.registryBackupSucceeded.emit()
         else:
@@ -1994,7 +1999,7 @@ class Backend(QObject):
             name = self._uninstall_target.get('name', '此软件')
             folders = sum(x['kind'] == '文件夹' for x in self._residuals)
             keys = sum(x['kind'] == '注册表' and x['canClean'] for x in self._residuals)
-            result = self._residual_interruption or self.ui_text(
+            result = review_text(self._residual_interruption, self.ui_text) or self.ui_text(
                 "发现 {folders} 个关联目录、{keys} 条孤立卸载记录。").format(folders=folders, keys=keys)
             self._confirm('show-cleanup', self.ui_text("查看“{name}”的关联残留？").format(name=name),
                           "\n\n".join((self.ui_text("卸载程序已结束，清单已刷新。"), result,
@@ -2522,10 +2527,12 @@ class Backend(QObject):
         paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] == "文件夹"]
         if paths:
             shared = self._batch_residuals.shared_in(paths)
-            shared_note = f"\n\n所选目录涉及 {shared} 条共享路径。回收后，这些路径也会从关联软件的结果中移除。" if shared else ""
-            self._confirm("recycle", "将选中目录移入回收站？",
-                          f"{len(paths)} 个目录 · 约 {self.cleanSize}\n\n" + "\n".join(paths) + shared_note
-                          + "\n\n选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。",
+            tr = self.ui_text
+            notes = [tr("{count} 个目录 · 约 {size}").format(count=len(paths), size=self.cleanSize), "\n".join(paths)]
+            if shared:
+                notes.append(tr("所选目录涉及 {count} 条共享路径。回收后，这些路径也会从关联软件的结果中移除。").format(count=shared))
+            notes.append(tr("选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。"))
+            self._confirm("recycle", tr("将选中目录移入回收站？"), "\n\n".join(notes),
                           paths=paths, **self._cleanup_payload())
 
     @Slot()
@@ -2534,8 +2541,8 @@ class Backend(QObject):
             return
         rows = [row for row in self._residuals if row.get("registryBackup")]
         paths = [row["path"] for row in rows]
-        self._confirm("backup-registry-group", f"备份 {len(rows)} 条关联卸载登记？",
-                      "每条登记分别导出为 .reg 文件，原登记保留。\n\n" + "\n".join(paths),
+        self._confirm("backup-registry-group", self.ui_text("备份 {count} 条关联卸载登记？").format(count=len(rows)),
+                      self.ui_text("每条登记分别导出为 .reg 文件，原登记保留。") + "\n\n" + "\n".join(paths),
                       anchor=dict(self._registry_anchor),
                       registrations=[dict(row["registryBackup"]) for row in rows], paths=paths)
 
@@ -2543,8 +2550,8 @@ class Backend(QObject):
     def removeRegistry(self):
         rows = [x for x in self._residuals if x["kind"] == "注册表" and x["canClean"]]
         if len(rows) == 1:
-            self._confirm("remove-registry", "备份并移除这条记录？",
-                          "先导出 .reg 备份，成功后移除孤立卸载记录。\n\n" + rows[0]["path"], app=self._target)
+            self._confirm("remove-registry", self.ui_text("备份并移除这条记录？"),
+                          self.ui_text("先导出 .reg 备份，成功后移除孤立卸载记录。") + "\n\n" + rows[0]["path"], app=self._target)
 
     def _hideable_listing(self, target):
         identity = target.get("id", "").casefold()
@@ -2596,10 +2603,10 @@ class Backend(QObject):
             path = Path(self._residuals[index]["path"])
             try:
                 if not path.is_absolute() or len(path.drive) != 2 or linked(path.lstat()):
-                    raise ValueError("该路径需要手工核对。")
+                    raise ValueError(self.ui_text("该路径需要手工核对。"))
                 self._open_recovery_location("/select," + str(path))
             except (OSError, ValueError) as error:
-                self.information.emit("无法定位条目", str(error))
+                self.information.emit(self.ui_text("无法定位条目"), str(error))
 
     @Slot()
     def changeStartup(self):

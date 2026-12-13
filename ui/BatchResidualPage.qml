@@ -11,6 +11,8 @@ ColumnLayout {
     property string pathKey: ""
     readonly property var pickedPath: review.shared.find(row => row.key === pathKey) || review.shared[0] || ({})
     readonly property var pickedApp: review.groups.find(row => row.id === review.activeId) || ({})
+    function label(value) { return appearance.localized(value || "", appearance.language) }
+    function evidence(value) { return appearance.localizedReview(value || "", appearance.language) }
 
     component Caption: Text {
         color: appearance.palette.muted
@@ -40,7 +42,7 @@ ColumnLayout {
         }
         GlassButton {
             objectName: "batchResidualScan"
-            text: "扫描 " + backend.uninstallQueue.reviewableCount + " 个软件"
+            text: page.label("扫描 %1 个软件").arg(backend.uninstallQueue.reviewableCount)
             iconName: "search"; primary: true; implicitHeight: 34
             enabled: backend.uninstallQueue.reviewableCount > 0 && !backend.uninstallQueue.running && !backend.busy
             onClicked: page.review.scan()
@@ -58,7 +60,7 @@ ColumnLayout {
         }
         GlassButton {
             objectName: "batchResidualSharedTab"
-            text: "共享路径 · " + page.review.shared.length; iconName: "layers"; selected: page.showShared
+            text: page.label("共享路径") + " · " + page.review.shared.length; iconName: "layers"; selected: page.showShared
             quiet: true; selectionRail: true; implicitHeight: 34
             onClicked: page.showShared = true
         }
@@ -98,6 +100,7 @@ ColumnLayout {
                         objectName: (choiceRow.isPath ? "batchPath-" : "batchApp-") + (row.key || row.id)
                         x: 9; width: parent.width - x; height: parent.height
                         text: choiceLabel.elidedText
+                        translateLabel: false
                         iconName: choiceRow.isPath ? (row.kind === "文件夹" ? "folder" : "file") : "apps"
                         alignLeft: true; quiet: true; selectionRail: true
                         selected: choiceRow.isPath ? page.pickedPath.key === row.key : page.review.activeId === row.id
@@ -140,19 +143,20 @@ ColumnLayout {
                 Heading {
                     objectName: "batchResidualFocusTitle"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
-                    text: page.showShared ? (page.pickedPath.path || "共享路径")
-                          : ([page.pickedApp.name, page.pickedApp.version].filter(Boolean).join(" · ") || "按软件审阅")
+                    text: page.showShared ? (page.pickedPath.path || page.label("共享路径"))
+                          : ([page.pickedApp.name, page.pickedApp.version].filter(Boolean).join(" · ") || page.label("按软件审阅"))
                     elide: Text.ElideMiddle
                     HoverHandler { id: headingHover }
                     DarkTip { visible: headingHover.hovered && !!page.pickedPath.path && page.showShared; text: page.pickedPath.path || "" }
                 }
                 Caption {
                     Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
-                    text: appearance.localized(page.showShared
-                          ? (page.pickedPath.path ? page.pickedPath.kind + " · 关联 " + page.pickedPath.owners.length + " 个软件"
-                                                 : "同一路径关联多个软件时，可在这里核对各自的证据。")
-                          : (page.pickedApp.id ? page.pickedApp.state + " · " + page.pickedApp.detail
-                                               : "扫描队列中已卸载的软件，查看各自的残留候选。"), appearance.language)
+                    text: page.showShared
+                          ? (page.pickedPath.path ? page.label(page.pickedPath.kind) + " · " + page.label("关联 %1 个软件").arg(page.pickedPath.owners.length)
+                                                 : page.label("同一路径关联多个软件时，可在这里核对各自的证据。"))
+                          : (page.pickedApp.id ? page.label(page.pickedApp.state) + " · " +
+                                (page.pickedApp.state === "读取失败" ? page.pickedApp.detail : page.evidence(page.pickedApp.detail))
+                                               : page.label("扫描队列中已卸载的软件，查看各自的残留候选。"))
                 }
                 ListView {
                     id: details
@@ -188,14 +192,14 @@ ColumnLayout {
                                     DarkTip { visible: pathHover.hovered && !page.showShared; text: evidenceCard.modelData.path || "" }
                                 }
                                 Caption {
-                                    Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.WrapAnywhere
-                                    text: [evidenceCard.modelData.kind, evidenceCard.modelData.size,
-                                           evidenceCard.modelData.evidence].filter(Boolean).join(" · ")
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
+                                    text: [page.label(evidenceCard.modelData.kind), evidenceCard.modelData.size,
+                                           page.evidence(evidenceCard.modelData.evidence)].filter(Boolean).join(" · ")
                                 }
                                 Caption {
-                                    Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.WrapAnywhere
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
                                     visible: !!evidenceCard.modelData.risk
-                                    text: evidenceCard.modelData.risk || ""
+                                    text: page.evidence(evidenceCard.modelData.risk)
                                 }
                             }
                             GlassButton {
@@ -223,7 +227,7 @@ ColumnLayout {
                     visible: !page.showShared && !!page.pickedApp.id
                     Caption {
                         Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight
-                        text: appearance.localized("已选 " + (page.pickedApp.selection || 0) + " 个目录", appearance.language)
+                        text: page.label("已选 %1 个目录").arg(page.pickedApp.selection || 0)
                     }
                     GlassButton {
                         objectName: "batchResidualOpenReview"

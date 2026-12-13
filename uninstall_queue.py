@@ -5,6 +5,7 @@ import json
 from PySide6.QtCore import QObject, Property, QLockFile, Signal, Slot
 
 from operations import write_atomic
+from ui_strings import review_text
 
 
 WAITING = "排队中"
@@ -88,6 +89,10 @@ class UninstallQueue(QObject):
         self._feedback = text
         self.changed.emit()
 
+    def _notify(self, title):
+        tr = self._backend.ui_text
+        self._backend.information.emit(tr(title), review_text(self._feedback, tr))
+
     @staticmethod
     def _valid_row(row):
         app = row.get("app") if isinstance(row, dict) else None
@@ -150,7 +155,7 @@ class UninstallQueue(QObject):
         if self._backend.busy or self.running:
             return
         if not self.open():
-            self._backend.information.emit("无法使用卸载队列", self._feedback)
+            self._notify("无法使用卸载队列")
             return
         self._selecting = not self._selecting
         self._marked.clear()
@@ -179,7 +184,7 @@ class UninstallQueue(QObject):
         if not additions:
             self._marked.clear()
             self._status("所选软件的登记已变化，请刷新后重新选择。")
-            self._backend.information.emit("未加入队列", self._feedback)
+            self._notify("未加入队列")
             return
         if self._save(self._rows + additions):
             skipped = len(self._marked) - len(additions)
@@ -188,7 +193,7 @@ class UninstallQueue(QObject):
             self._status(f"已加入 {len(additions)} 项" + (f" · {skipped} 项登记已变化" if skipped else ""))
             self._backend.openUninstallQueue()
         else:
-            self._backend.information.emit("未加入队列", self._feedback)
+            self._notify("未加入队列")
 
     @Slot(str)
     def remove(self, identity):
@@ -210,13 +215,13 @@ class UninstallQueue(QObject):
             return
         details = "\n\n".join(f"{index}. {app['name']} · {app['version']}\n{app['source']} [{app['view']}]\n{app['command']}"
                                for index, app in enumerate(items, 1))
-        resume = ("\n仍有待核对或待重启的项目。确认相关原卸载器已经结束，再运行剩余项。"
-                  if any(row["state"] in (VERIFY, "待重启") for row in self._rows) else "")
-        self._backend._confirm("start-uninstall-queue", f"运行 {len(items)} 项卸载队列？",
-                               "按下列顺序逐个重新核对登记并启动原卸载器。卸载器中的步骤由你确认。"
-                               "遇到未完成或待重启的结果会暂停队列。残留可在结果中按软件审阅。"
-                               + resume + "\n\n" + details,
-                               items=items)
+        tr = self._backend.ui_text
+        notes = [tr("按下列顺序逐个重新核对登记并启动原卸载器。卸载器中的步骤由你确认。"),
+                 tr("遇到未完成或待重启的结果会暂停队列。残留可在结果中按软件审阅。")]
+        if any(row["state"] in (VERIFY, "待重启") for row in self._rows):
+            notes.append(tr("仍有待核对或待重启的项目。确认相关原卸载器已经结束，再运行剩余项。"))
+        self._backend._confirm("start-uninstall-queue", tr("运行 {count} 项卸载队列？").format(count=len(items)),
+                               "\n".join(notes) + "\n\n" + details, items=items)
 
     def start_confirmed(self, items):
         if not self.available or self.running or self._backend.busy or items != self._waiting_apps():

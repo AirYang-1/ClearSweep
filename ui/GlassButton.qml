@@ -3,7 +3,8 @@ import QtQuick.Controls
 
 Button {
     id: action
-    readonly property string displayLabel: appearance.localized(text, appearance.language)
+    property bool translateLabel: true
+    readonly property string displayLabel: translateLabel ? appearance.localized(text, appearance.language) : text
     Accessible.name: displayLabel
     property string iconName: ""
     property bool primary: false

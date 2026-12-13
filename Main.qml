@@ -738,17 +738,19 @@ ApplicationWindow {
                     Component.onCompleted:if(visible)visited=true
                     sourceComponent:ColumnLayout {
                         spacing:12
-                        TitleText {text:win.workspaceTitle}
+                        TitleText {text:win.uiText(win.workspaceTitle)}
                         GlassTabBar {
+                            id: residualNavigation
                             objectName:"residualTabs"
+                            readonly property bool compact: width < 690 * appearance.fontScale
                             Layout.fillWidth:true;spacing:6;visible:backend.page===1
-                            GlassButton {objectName:"relatedResidualTab";text:"按软件";iconName:"apps";selected:!backend.maintenanceView;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
-                            GlassButton {objectName:"maintenanceKeywordSearch";text:"关键词查找";iconName:"search";selected:backend.maintenanceView&&backend.maintenanceMode===5;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(5)}
-                            GlassButton {objectName:"maintenanceTab";text:"历史残留";iconName:"clock";selected:backend.maintenanceView&&backend.maintenanceMode===0;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(0)}
-                            GlassButton {objectName:"registryReferencesTab";text:"失效登记";iconName:"file";selected:backend.maintenanceView&&backend.maintenanceMode===6;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(6)}
+                            GlassButton {objectName:"relatedResidualTab";text:"按软件";iconName:residualNavigation.compact?"":"apps";selected:!backend.maintenanceView;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.showMaintenance(false)}
+                            GlassButton {objectName:"maintenanceKeywordSearch";text:residualNavigation.compact?"查找":"关键词查找";iconName:residualNavigation.compact?"":"search";selected:backend.maintenanceView&&backend.maintenanceMode===5;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(5)}
+                            GlassButton {objectName:"maintenanceTab";text:"历史残留";iconName:residualNavigation.compact?"":"clock";selected:backend.maintenanceView&&backend.maintenanceMode===0;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(0)}
+                            GlassButton {objectName:"registryReferencesTab";text:"失效登记";iconName:residualNavigation.compact?"":"file";selected:backend.maintenanceView&&backend.maintenanceMode===6;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(6)}
                             Item {Layout.fillWidth:true;Layout.minimumWidth:0}
                             GlassButton {
-                                objectName:"maintenanceChooseDirectory";text:"指定目录…";iconName:"folder";quiet:true
+                                objectName:"maintenanceChooseDirectory";text:"指定目录…";iconName:residualNavigation.compact?"":"folder";quiet:true
                                 visible:!backend.maintenanceView||backend.maintenanceMode===0
                                 enabled:!backend.busy;onClicked:backend.chooseResidualDirectory()
                             }
@@ -768,8 +770,9 @@ ApplicationWindow {
                             sourceComponent:MaintenancePage {}
                         }
                         Loader {
-                            active:backend.page===1&&!backend.maintenanceView
-                            visible:active
+                            // Preserve the current category and evidence while adjusting settings.
+                            active:!backend.maintenanceView && (backend.page===1 || (backend.page===3 && !!backend.cleanupName))
+                            visible:backend.page===1 && active
                             Layout.fillWidth:true;Layout.fillHeight:true
                             sourceComponent:ResidualPage {}
                         }

@@ -12,15 +12,18 @@ ColumnLayout {
     readonly property var shown: rows.filter(entry => !group || entry.row.kind === group)
     readonly property var chosen: shown.find(entry => entry.row.path === selectedPath) || shown[0] || ({})
     readonly property var item: chosen.row || ({})
+    readonly property string summary: appearance.localizedReview(backend.cleanupSummary, appearance.language)
+
+    function label(value) { return appearance.localized(value, appearance.language) }
 
     function rowTitle(row) {
         return row.kind === "注册表" ? row.path.split("\\").pop().replace(/ \[Registry(?:32|64)\]$/, "") : row.path
     }
 
     function rowSummary(row) {
-        if (row.kind !== "注册表") return row.kind + " · " + rowState(row) + " · " + row.size
+        if (row.kind !== "注册表") return [label(row.kind), label(rowState(row)), (row.size || "").replace(" ", "\u00a0")].join(" · ")
         const view = row.path.endsWith("[Registry32]") ? "32 位" : "64 位"
-        return [row.relatedRegistry ? "关联登记" : "所选登记", view, rowState(row)].join(" · ")
+        return [label(row.relatedRegistry ? "关联登记" : "所选登记"), label(view), label(rowState(row))].join(" · ")
     }
 
     function rowState(row) {
@@ -38,17 +41,22 @@ ColumnLayout {
     }
 
     GlassPanel {
-        Layout.fillWidth: true; implicitHeight: 68
+        Layout.fillWidth: true; implicitHeight: Math.max(68, header.implicitHeight + 26)
         RowLayout {
+            id: header
             anchors.fill: parent; anchors.margins: 13; spacing: 10
             ColumnLayout {
                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 4
                 DetailText {
-                    Layout.fillWidth: true; text: backend.cleanupName
+                    Layout.fillWidth: true; text: backend.cleanupName || page.label("尚未选择应用")
                     color: appearance.palette.text; font.pixelSize: Math.round(16 * appearance.fontScale)
                     font.weight: Font.DemiBold; elide: Text.ElideRight
                 }
-                DetailText { Layout.fillWidth: true; text: backend.cleanupSummary; elide: Text.ElideRight }
+                DetailText {
+                    objectName: "residualSummary"
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    text: page.summary; wrapMode: Text.Wrap
+                }
             }
             GlassButton {
                 objectName: "returnToBatchResiduals"
@@ -68,7 +76,7 @@ ColumnLayout {
             GlassButton {
                 required property var modelData
                 objectName: "residualGroup" + modelData.kind
-                text: modelData.name + " · " + page.rows.filter(entry => !modelData.kind || entry.row.kind === modelData.kind).length
+                text: page.label(modelData.name) + " · " + page.rows.filter(entry => !modelData.kind || entry.row.kind === modelData.kind).length
                 selected: page.group === modelData.kind
                 quiet: true
                 selectionRail: true
@@ -130,7 +138,7 @@ ColumnLayout {
                 DetailText {
                     anchors.centerIn: parent; width: parent.width - 20
                     visible: !list.count; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                    text: backend.busy ? "正在审阅关联路径…" : page.rows.length ? "此类别没有结果" : backend.cleanupSummary
+                    text: backend.busy ? page.label("正在审阅关联路径…") : page.rows.length ? page.label("此类别没有结果") : page.summary
                 }
             }
         }
@@ -138,28 +146,37 @@ ColumnLayout {
             Layout.preferredWidth: Math.min(360, page.width * .43); Layout.minimumWidth: 235; Layout.fillHeight: true
             ScrollView {
                 id: detailScroll
+                objectName: "residualDetailScroll"
+                property string activePath: page.item.path || ""
+                onActivePathChanged: contentItem.contentY = 0
                 anchors.fill: parent; anchors.margins: 13; clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 transform: MotionOffset { id: evidenceMotion; horizontal: false; distance: 6 }
                 ColumnLayout {
-                    width: detailScroll.availableWidth; spacing: 9
-                    DetailText { text: "证据详情"; color: appearance.palette.text; font.weight: Font.DemiBold }
-                    DetailText { visible: !page.item.path; Layout.fillWidth: true; text: "选择一项查看路径、依据和可用操作。"; wrapMode: Text.Wrap }
+                    width: detailScroll.availableWidth; spacing: page.width < 720 ? 5 : 9
+                    DetailText { text: page.label("证据详情"); color: appearance.palette.text; font.weight: Font.DemiBold }
+                    DetailText { visible: !page.item.path; Layout.fillWidth: true; text: page.label("选择一项查看路径、依据和可用操作。"); wrapMode: Text.Wrap }
                     DetailText {
                         visible: !!page.item.path; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                         text: page.item.path || ""; color: appearance.palette.text
                     }
-                    DetailText { visible: !!page.item.path; text: page.item.path ? page.rowSummary(page.item) : "" }
                     DetailText {
-                        visible: !!page.item.evidence; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
-                        text: page.item.evidence || ""
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
+                        visible: !!page.item.path; text: page.item.path ? page.rowSummary(page.item) : ""
                     }
                     DetailText {
-                        visible: !!page.item.risk; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
-                        text: page.item.risk || ""
+                        objectName: "residualEvidence"
+                        visible: !!page.item.evidence; Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: appearance.localizedReview(page.item.evidence || "", appearance.language)
+                    }
+                    DetailText {
+                        objectName: "residualRisk"
+                        visible: !!page.item.risk; Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: appearance.localizedReview(page.item.risk || "", appearance.language)
                     }
                     GlassButton {
                         visible: !!page.item.parent; text: "查看所在目录"; iconName: "folder"
+                        implicitHeight: 34
                         Layout.fillWidth: true; alignLeft: true; quiet: true
                         onClicked: {
                             page.selectedPath = page.item.parent
@@ -169,11 +186,13 @@ ColumnLayout {
                     }
                     GlassButton {
                         visible: !!page.item.path && page.item.kind !== "注册表"; text: "在资源管理器中定位"
+                        implicitHeight: 34
                         iconName: "external"; Layout.fillWidth: true; alignLeft: true; quiet: true
                         onClicked: backend.openResidualLocation(page.chosen.index)
                     }
                     GlassButton {
                         visible: !!page.item.path; text: "复制路径"
+                        implicitHeight: 34
                         iconName: "copy"; Layout.fillWidth: true; alignLeft: true; quiet: true
                         onClicked: backend.copyResidualPath(page.chosen.index)
                     }
@@ -239,14 +258,16 @@ ColumnLayout {
                     }
                 }
             }
-            Accessible.name: "关联登记备份进度"
+            Accessible.name: page.label("关联登记备份进度")
         }
-        DetailText { text: "已处理 " + backend.registryBackupProcessed + " / " + backend.registryBackupTotal }
+        DetailText { text: page.label("已处理 %1 / %2").arg(backend.registryBackupProcessed).arg(backend.registryBackupTotal) }
     }
     RowLayout {
         Layout.fillWidth: true
-        DetailText { text: "已选 " + backend.cleanCount + " 个目录 · " + backend.cleanSize }
-        Item { Layout.fillWidth: true }
+        DetailText {
+            Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
+            text: page.label("已选 %1 个目录").arg(backend.cleanCount) + " · " + backend.cleanSize.replace(" ", "\u00a0")
+        }
         GlassButton {
             objectName: "residualLockAction"; text: "文件占用"; iconName: "search"; quiet: true
             visible: page.group !== "注册表"; enabled: !backend.busy; onClicked: backend.openLocks("residual")

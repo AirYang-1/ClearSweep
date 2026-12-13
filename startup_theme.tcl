@@ -59,6 +59,10 @@ proc cs_apply_theme {path} {
             try {fconfigure $stream -encoding utf-8;set settings [cs_settings_dict [read $stream 65537]]} finally {close $stream}
         }
     }
+    set ::cs_language zh-CN
+    if {[dict exists $settings language] && [dict exists $::cs_captions [dict get $settings language]]} {
+        set ::cs_language [dict get $settings language]
+    }
     set selection smoke
     if {[dict exists $settings themeId]} {
         set candidate [dict get $settings themeId]
@@ -119,6 +123,7 @@ proc cs_apply_theme {path} {
     .root.canvas create image 30 31 -anchor nw -image csLogoImage -tag csLogo
     foreach tag {csMainTitle csStage} {.root.canvas itemconfigure $tag -fill $::cs_text}
     foreach tag {csSubtitle csDetails csWaiting} {.root.canvas itemconfigure $tag -fill $::cs_muted}
+    if {[info exists ::cs_stage_key]} {cs_refresh_captions}
     if {$::tcl_platform(platform) eq "windows"} {catch {wm iconphoto . -default csLogoImage}}
 }
 set csSettingsPath ""

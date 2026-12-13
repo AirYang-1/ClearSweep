@@ -805,6 +805,22 @@ class UninstallFlowTests(unittest.TestCase):
                 self.assertIsNone(self.backend._pending)
 
 
+    def test_localized_failure_keeps_original_name_and_native_error(self):
+        from ui_strings import translate
+        backend = self.backend
+        backend.ui_text = lambda text: translate(text, "en-US")
+        backend._uninstall_target["name"] = "文件 · 设置"
+        failures = []
+        backend.operationFailed.connect(lambda title, message: failures.append((title, message)))
+        with patch.object(backend, "_submit") as submit:
+            backend._completed("uninstall", dict(exitCode=1603), "")
+            self.assertEqual(failures[-1][0], "Uninstall incomplete")
+            self.assertTrue(failures[-1][1].startswith("文件 · 设置\n\nUninstaller error code · 1603"))
+            detail = r"C:\测试\文件.exe · Windows error 0x80270028"
+            backend._completed("recycle", None, detail)
+            self.assertEqual(failures[-1], ("Recycling incomplete", detail))
+            submit.assert_not_called()
+
     def test_restart_result_defers_residual_review(self):
         for code in (1641, 3010):
             with self.subTest(code=code), patch.object(self.backend, '_submit') as submit:
@@ -1006,6 +1022,26 @@ class UninstallQueueTests(unittest.TestCase):
         self.backend.accept()
         self.complete("inventory", {"apps": self.apps, "warnings": []})
         self.assertEqual(self.backend._jobs[0].payload["app"]["id"], "two")
+
+    def test_localized_resume_keeps_original_pending_app_and_command(self):
+        from ui_strings import translate
+        self.apps[1].update(name="设置 · 共享路径", command=r'"C:\设置\卸载中.exe" /test')
+        self.launch_first()
+        self.complete("uninstall", dict(exitCode=3010, recordPresent=True, canReview=False))
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        saved = self.queue._path.read_bytes()
+        prompts = []
+        self.backend.confirmation.connect(lambda title, message: prompts.append((title, message)))
+        for language, warning in (("en-US", "restart"), ("ja-JP", "再起動待ち")):
+            self.backend.ui_text = lambda value: translate(value, language)
+            self.queue.requestStart()
+            self.assertIn(warning, prompts[-1][1])
+            self.assertIn(self.apps[1]["name"], prompts[-1][1])
+            self.assertTrue(prompts[-1][1].endswith(self.apps[1]["command"]))
+            self.assertEqual(self.backend._pending[1]["items"], [self.queue._snapshot(self.apps[1])])
+            self.backend.cancel()
+            self.assertEqual(self.queue._path.read_bytes(), saved)
+            self.assertEqual(self.backend._jobs, [])
 
     def test_manual_pause_keeps_remaining_items_waiting(self):
         self.launch_first()
