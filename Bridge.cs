@@ -223,7 +223,8 @@ namespace ClearSweep
                 } else if(action=="export-exclusions") {
                     data=ScanExclusions.Export(S(input,"filename"));
                 } else if(action=="preview-exclusions" || action=="import-exclusions") {
-                    data=ScanExclusions.Import(S(input,"filename"),action=="import-exclusions",S(input,"revision"));
+                    data=ScanExclusions.Import(S(input,"filename"),action=="import-exclusions",S(input,"revision"),
+                        input.ContainsKey("profile") ? S(input,"profile") : null);
                 } else if(action=="rescue") {
                     var path = Rescue.Inspect(S(input,"path"));
                     var apps = Inventory.Scan(warnings,true,false);

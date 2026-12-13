@@ -11,6 +11,7 @@
 !/VerifyInventory.ps1
 !/qt_app.py
 !/operations.py
+!/configuration.py
 !/uninstall_queue.py
 !/batch_residual.py
 !/store_apps.py
@@ -52,6 +53,8 @@
 !/startup_activity.tcl
 !/startup_theme.tcl
 !/test_qt.py
+!/test_configuration.py
+!/verify_configuration_ui.py
 !/test_appearance.py
 !/test_compatibility.py
 !/test_startup_feedback.py

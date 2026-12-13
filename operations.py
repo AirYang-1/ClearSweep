@@ -1,4 +1,5 @@
 """Local operation records and export formatting for the history page."""
+from contextlib import contextmanager
 from datetime import datetime
 from html import escape
 import json
@@ -145,18 +146,22 @@ class InventoryView:
     def load(self):
         self.state = self._read()
 
-    def _update(self, edit):
+    @contextmanager
+    def locked_state(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(self.path) + ".lock")
         if not lock.tryLock(250):
             raise OSError("另一实例正在更新软件视图设置")
         try:
-            state = self._read()
+            yield self._read()
+        finally:
+            lock.unlock()
+
+    def _update(self, edit):
+        with self.locked_state() as state:
             edit(state)
             write_atomic(self.path, json.dumps(state, ensure_ascii=False).encode("utf-8"))
             self.state = state
-        finally:
-            lock.unlock()
 
     def show_column(self, key, shown):
         if key not in self.columns:
@@ -196,12 +201,17 @@ class InventoryView:
                 return name
         return ""
 
-    def assign_group(self, app, name):
-        name = self.group_name(name)
+    @classmethod
+    def checked_group(cls, name):
+        name = cls.group_name(name)
         if len(name) > 40 or (name and not name.isprintable()):
             raise ValueError("分组名称最多 40 个字符")
         if name == "未分组":
             raise ValueError("请选择其他分组名称。未分组用于显示尚未分配的项目。")
+        return name
+
+    def assign_group(self, app, name):
+        name = self.checked_group(name)
         def assign(state):
             groups = state["groups"]
             identity = app["id"].casefold()

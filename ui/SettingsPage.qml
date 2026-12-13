@@ -14,7 +14,7 @@ Item {
         { key: "general", title: "常规", icon: "settings", summary: "界面语言、列表密度和快捷键" },
         { key: "appearance", title: "外观", icon: "sparkles", summary: "主题、玻璃效果、动效和壁纸" },
         { key: "scan", title: "扫描规则", icon: "search", summary: "保护需要保留的文件、目录和注册表登记" },
-        { key: "data", title: "数据与备份", icon: "folder", summary: "本机数据位置与恢复入口" },
+        { key: "data", title: "数据与备份", icon: "folder", summary: "迁移配置、查看本机数据与恢复备份" },
         { key: "integration", title: "系统集成", icon: "chip", summary: "ClearSweep 与 Windows 的集成" },
         { key: "about", title: "更新与关于", icon: "info", summary: "版本、下载校验和启动诊断" }
     ]
@@ -286,10 +286,86 @@ Item {
         id: dataPage
         SettingsScroll {
             id: data
+            readonly property bool selectedScope: columns.checked || groups.checked || exclusions.checked
+            readonly property bool ready: selectedScope && !backend.busy && !backend.uninstallQueue.running
+            function choose(exporting) {
+                backend.chooseConfiguration(exporting, columns.checked, groups.checked, exclusions.checked)
+            }
+
+            component ScopeOption: GlassCheckBox {
+                id: option
+                checked: true
+                enabled: !backend.busy
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                implicitHeight: Math.round(37 * appearance.fontScale)
+                leftPadding: 6
+                contentItem: Text {
+                    text: appearance.localized(option.text, appearance.language)
+                    leftPadding: option.indicator.width + 9
+                    verticalAlignment: Text.AlignVCenter
+                    color: appearance.palette.text
+                    font.pixelSize: Math.round(13 * appearance.fontScale)
+                }
+                background: Rectangle {
+                    radius: 7
+                    color: Qt.alpha(appearance.palette.overlay, option.hovered || option.visualFocus ? .085 : 0)
+                    Behavior on color {
+                        enabled: appearance.motionScale > 0
+                        ColorAnimation { duration: Math.round(135 * appearance.motionScale) }
+                    }
+                }
+            }
+
             ColumnLayout {
                 width: data.availableWidth
                 spacing: 10
-                SectionHeading { text: appearance.localized("数据位置与恢复", appearance.language) }
+                SectionHeading { text: appearance.localized("配置导入导出", appearance.language) }
+                SettingsBlock {
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: width >= 426 * appearance.fontScale ? 3 : width >= 300 * appearance.fontScale ? 2 : 1
+                        columnSpacing: 8
+                        rowSpacing: 0
+                        ScopeOption { id: columns; objectName: "configLayout"; text: "列与分组显示" }
+                        ScopeOption { id: groups; objectName: "configAssignments"; text: "分组与收藏" }
+                        ScopeOption { id: exclusions; objectName: "configExclusions"; text: "扫描排除规则" }
+                    }
+                    Caption {
+                        Layout.fillWidth: true; Layout.topMargin: 4; Layout.bottomMargin: 12
+                        Layout.leftMargin: 6
+                        text: appearance.localized(!data.selectedScope ? "请至少选择一项配置。"
+                            : "仅迁移勾选项，导入前可核对变更。" +
+                              (exclusions.checked ? "规则含完整路径，请妥善保管文件。" : ""), appearance.language)
+                    }
+                    Divider {}
+                    GridLayout {
+                        Layout.fillWidth: true; Layout.topMargin: 9; Layout.bottomMargin: 1
+                        columns: width >= 500 * appearance.fontScale ? 2 : 1
+                        rowSpacing: 8
+                        Caption {
+                            objectName: "configStatus"
+                            Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 6
+                            color: backend.configStatus ? appearance.palette.text : appearance.palette.muted
+                            text: appearance.localized(backend.configStatus || "JSON 文件 · 兼容旧版扫描规则", appearance.language)
+                        }
+                        RowLayout {
+                            Layout.alignment: Qt.AlignRight
+                            spacing: 8
+                            GlassButton {
+                                objectName: "configImport"; text: "预览导入…"
+                                iconName: "file"; implicitHeight: 34; enabled: data.ready
+                                onClicked: data.choose(false)
+                            }
+                            GlassButton {
+                                objectName: "configExport"; text: "导出配置…"
+                                iconName: "download"; implicitHeight: 34; enabled: data.ready; primary: true
+                                onClicked: data.choose(true)
+                            }
+                        }
+                    }
+                }
+                SectionHeading { text: appearance.localized("数据位置与恢复", appearance.language); Layout.topMargin: 8 }
                 SettingsBlock {
                     SettingRow {
                         title: "用户数据目录"; detail: backend.settingsDataDirectory
@@ -306,25 +382,6 @@ Item {
                         title: "恢复中心"
                         detail: appearance.localized("按操作查看回收记录、独立文件备份和禁用的启动项", appearance.language)
                         GlassButton { objectName: "settingsRecoveryAction"; text: "打开恢复中心"; iconName: "restore"; implicitHeight: 34; onClicked: page.recoveryRequested() }
-                    }
-                }
-                SectionHeading { text: appearance.localized("配置", appearance.language); Layout.topMargin: 8 }
-                SettingsBlock {
-                    SettingRow {
-                        title: "配置导入导出"
-                        detail: appearance.localized(backend.exclusionTransferStatus || "迁移路径和注册表排除项，预览后合并。", appearance.language)
-                        GlassButton {
-                            objectName: "settingsRulesImport"
-                            text: appearance.localized("导入规则…", appearance.language)
-                            iconName: "file"; implicitHeight: 34; enabled: !backend.busy
-                            onClicked: backend.chooseExclusionImport()
-                        }
-                        GlassButton {
-                            objectName: "settingsRulesExport"
-                            text: appearance.localized("导出规则…", appearance.language)
-                            iconName: "download"; implicitHeight: 34; enabled: !backend.busy
-                            onClicked: backend.chooseExclusionExport()
-                        }
                     }
                 }
             }

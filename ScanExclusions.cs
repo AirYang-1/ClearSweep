@@ -241,37 +241,44 @@ namespace ClearSweep
             return document.TryGetValue(name, out value) ? value : null;
         }
 
-        static ScanExclusions ReadTransfer(string filename, out int count)
+        static string ReadTransfer(string filename)
         {
             using (var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var reader = new StreamReader(stream, new UTF8Encoding(false, true))) {
                 if (stream.Length > Json.MaxJsonLength) throw new IOException("配置文件过大。");
-                Dictionary<string,object> document;
-                try { document = Json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string,object>; }
-                catch (ArgumentException error) { throw new IOException("配置文件的 JSON 格式无效。", error); }
-                catch (InvalidOperationException error) { throw new IOException("配置文件的 JSON 格式无效。", error); }
-                if (document == null || document.Count != 3 || !Equals(Field(document,"format"), TransferFormat) ||
-                    !Equals(Field(document,"version"), 1))
-                    throw new IOException("配置文件类型或版本不受支持。请选择 ClearSweep 导出的扫描规则配置。");
-                var scope = Field(document,"scanExclusions") as Dictionary<string,object>;
-                var pathRules = scope == null ? null : Field(scope,"paths") as object[];
-                var keyRules = scope == null ? null : Field(scope,"keys") as object[];
-                if (scope == null || scope.Count != 2 || pathRules == null || keyRules == null ||
-                    pathRules.Any(rule=>!(rule is string)) || keyRules.Any(rule=>!(rule is string)))
-                    throw new IOException("配置须包含路径和注册表排除项列表，每条使用完整路径。");
-                count = pathRules.Length + keyRules.Length;
-                if (count > MaximumRules) throw new IOException("配置最多包含 " + MaximumRules + " 条排除规则。");
-                return new ScanExclusions(pathRules.Cast<string>(), keyRules.Cast<string>());
+                return reader.ReadToEnd();
             }
         }
 
-        public static object Import(string filename, bool apply, string expectedRevision = null)
+        static ScanExclusions ParseTransfer(string profile, out int count)
         {
-            string source = TransferPath(filename);
+            if (Encoding.UTF8.GetByteCount(profile) > Json.MaxJsonLength) throw new IOException("配置文件过大。");
+            Dictionary<string,object> document;
+            try { document = Json.DeserializeObject(profile) as Dictionary<string,object>; }
+            catch (ArgumentException error) { throw new IOException("配置文件的 JSON 格式无效。", error); }
+            catch (InvalidOperationException error) { throw new IOException("配置文件的 JSON 格式无效。", error); }
+            if (document == null || document.Count != 3 || !Equals(Field(document,"format"), TransferFormat) ||
+                !Equals(Field(document,"version"), 1))
+                throw new IOException("配置文件类型或版本不受支持。请选择 ClearSweep 导出的扫描规则配置。");
+            var scope = Field(document,"scanExclusions") as Dictionary<string,object>;
+            var pathRules = scope == null ? null : Field(scope,"paths") as object[];
+            var keyRules = scope == null ? null : Field(scope,"keys") as object[];
+            if (scope == null || scope.Count != 2 || pathRules == null || keyRules == null ||
+                pathRules.Any(rule=>!(rule is string)) || keyRules.Any(rule=>!(rule is string)))
+                throw new IOException("配置须包含路径和注册表排除项列表，每条使用完整路径。");
+            count = pathRules.Length + keyRules.Length;
+            if (count > MaximumRules) throw new IOException("配置最多包含 " + MaximumRules + " 条排除规则。");
+            return new ScanExclusions(pathRules.Cast<string>(), keyRules.Cast<string>());
+        }
+
+        public static object Import(string filename, bool apply, string expectedRevision = null, string profile = null)
+        {
+            // A combined profile supplies only its selected rules, using the same v1 validation.
+            string source = profile == null ? TransferPath(filename) : null;
             return Locked<object>(() => {
                 var active = Load();
                 int count;
-                var incoming = ReadTransfer(source, out count);
+                var incoming = ParseTransfer(profile ?? ReadTransfer(source), out count);
                 var newPaths = incoming.paths.Except(active.paths,Names).OrderBy(x=>x,Names).ToArray();
                 var newKeys = incoming.keys.Except(active.keys,Names).OrderBy(x=>x,Names).ToArray();
                 int added = newPaths.Length + newKeys.Length;

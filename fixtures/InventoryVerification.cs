@@ -208,10 +208,14 @@ internal static class InventoryVerification
             string before = File.ReadAllText(destination);
             var preview = result(ScanExclusions.Import(exported, false));
             string revision = (string)preview["revision"];
+            Check((string)result(ScanExclusions.Import(null, false, null, profile))["revision"] == revision,
+                  "combined profile binds the same scan rules to the preview");
             Check((int)preview["skipped"] == 1 && File.ReadAllText(destination) == before,
                   "preview skips the registered alias without changing local rules");
 
             ScanExclusions.Change("registry", @"HKCU\Software\ConcurrentRule", true);
+            try { ScanExclusions.Import(null, true, revision, profile); throw new Exception("Accepted a stale combined preview"); }
+            catch (IOException error) { Check(error.Message.Contains("已变化"), "combined import also checks the local revision"); }
             try { ScanExclusions.Import(exported, true, revision); throw new Exception("Accepted a stale preview"); }
             catch (IOException error) { Check(error.Message.Contains("已变化"), "apply rejects a changed local rule set"); }
             revision = (string)result(ScanExclusions.Import(exported, false))["revision"];
@@ -219,7 +223,10 @@ internal static class InventoryVerification
             try { ScanExclusions.Import(exported, true, revision); throw new Exception("Accepted a changed profile"); }
             catch (IOException error) { Check(error.Message.Contains("已变化"), "apply rejects a profile changed after preview"); }
             File.WriteAllText(exported, profile);
-            var applied = result(ScanExclusions.Import(exported, true, revision));
+            var applied = result(ScanExclusions.Import(null, true, revision, profile));
+            Check((int)result(ScanExclusions.Import(exported, true,
+                    (string)result(ScanExclusions.Import(exported, false))["revision"]))["added"] == 0,
+                  "legacy scan rules can still be applied after a combined import");
             var rules = ScanExclusions.Load();
             Check((int)applied["added"] == 1 && rules.BlocksPath(pathRule) && rules.BlocksKey(existingKey),
                   "apply merges rules and leaves existing protections in place");

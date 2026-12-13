@@ -32,6 +32,7 @@ IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
 from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
+from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
@@ -249,6 +250,8 @@ def registry_location(app):
 
 
 def native(action: str, **payload):
+    if action in CONFIG_PROGRESS:
+        return transfer_config(action, **payload)
     if action == 'store': return store_inventory()
     if action == 'uninstall-store': return uninstall_store(**payload)
     if action == "inventory":
@@ -388,6 +391,7 @@ class Backend(QObject):
         self._exclusion_rules = None
         self._exclusion_status = ""
         self._exclusion_transfer_status = ""
+        self._config_status = ""
         self._jobs = []
         self._scan_job = None
         self._registry_backup_count = 0
@@ -1063,6 +1067,30 @@ class Backend(QObject):
     def exclusionTransferStatus(self):
         return self._exclusion_transfer_status
 
+    @Property(str, notify=changed)
+    def configStatus(self):
+        return self._config_status
+
+    @Slot(bool, bool, bool, bool)
+    def chooseConfiguration(self, exporting, layout, assignments, rules):
+        scopes = [key for key, enabled in (("layout", layout), ("assignments", assignments),
+                                           ("scanExclusions", rules)) if enabled]
+        if not scopes or self._busy or self._pending or self._uninstall_queue.running or self._picker.active:
+            return
+        rules_only = scopes == ["scanExclusions"]
+        title = ("导出扫描规则" if exporting else "选择扫描规则配置") if rules_only else (
+            "导出所选配置" if exporting else "选择要导入的配置")
+        default_name = "ClearSweep-ScanRules.json" if rules_only else "ClearSweep-Config.json"
+        self._picker.request("save" if exporting else "open", title,
+                             lambda filename: self._submit("export-config" if exporting else "preview-config",
+                                                           filename=filename, scopes=scopes),
+                             extension=".json", filename=default_name if exporting else "")
+
+    def _set_config_status(self, text, scopes):
+        self._config_status = self._status = text
+        if scopes == ["scanExclusions"]:
+            self._exclusion_transfer_status = text
+
     @Slot()
     def reloadExclusions(self):
         self._submit("exclusions")
@@ -1088,32 +1116,11 @@ class Backend(QObject):
 
     @Slot()
     def chooseExclusionImport(self):
-        if not self._busy and not self._uninstall_queue.running:
-            self._picker.request("open", "选择扫描规则配置",
-                                 lambda filename: self._submit("preview-exclusions", filename=filename),
-                                 extension=".json")
+        self.chooseConfiguration(False, False, False, True)
 
     @Slot()
     def chooseExclusionExport(self):
-        if not self._busy and not self._uninstall_queue.running:
-            self._picker.request("save", "导出扫描规则",
-                                 lambda filename: self._submit("export-exclusions", filename=filename),
-                                 extension=".json", filename="ClearSweep-ScanRules.json")
-
-    def _preview_exclusion_import(self, preview, filename):
-        paths, keys, skipped = preview["paths"], preview["keys"], preview["skipped"]
-        if not paths and not keys:
-            self._exclusion_transfer_status = f"没有需要新增的规则，跳过 {skipped} 条重复项。"
-            return
-        summary = f"新增 {len(paths)} 条路径规则、{len(keys)} 条注册表规则。跳过 {skipped} 条重复项。"
-        self._exclusion_transfer_status = "等待确认导入"
-        details = [summary, "确认后，这些规则将与本机规则合并。"]
-        if paths:
-            details.append("文件与目录\n" + "\n".join(paths))
-        if keys:
-            details.append("注册表\n" + "\n".join(keys))
-        self._confirm("import-exclusions", "预览扫描规则导入", "\n\n".join(details),
-                      filename=filename, revision=preview["revision"])
+        self.chooseConfiguration(True, False, False, True)
 
     def _refresh_exclusion_results(self):
         self._residuals = []
@@ -1214,6 +1221,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action == "import-config":
+            return "合并规则" if self._pending[1]["scopes"] == ["scanExclusions"] else "应用所列变更"
         if action in ("lock-close", "lock-end"):
             return "请求关闭" if action == "lock-close" else "结束进程"
         if action in MSI_OPERATIONS:
@@ -1222,7 +1231,7 @@ class Backend(QObject):
             return "永久清空" if action == "recycle-bin-empty" else "清除当前内容"
         if action in ("installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle"):
             return "移入回收站"
-        return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则', 'import-exclusions':'合并规则'}.get(action, '确认执行')
+        return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
         return bool(self._pending and self._pending[0] == 'recycle')
@@ -1546,11 +1555,14 @@ class Backend(QObject):
             self._exclusion_status = self._status
             if action == "change-exclusion":
                 self._exclusion_transfer_status = ""
-        transfer_progress = {"preview-exclusions": "正在核对配置和本机规则…",
-                             "import-exclusions": "正在合并扫描规则…",
-                             "export-exclusions": "正在导出扫描规则…"}
-        if action in transfer_progress:
-            self._exclusion_transfer_status = self._status = transfer_progress[action]
+        if action in CONFIG_PROGRESS:
+            self._set_config_status(CONFIG_PROGRESS[action], payload["scopes"])
+            payload["view_path"] = self._inventory_view.path
+            payload["apps"] = []
+            if "assignments" in payload["scopes"]:
+                fields = ("id", "name", "publisher", "view", "version")
+                payload["apps"] = [{key: app.get(key, "") for key in fields}
+                                   for app in self._all if self._listing_category(app) == "apps"]
         if action == "backup-registry-group":
             self._registry_backup_count = 0
             self._status = f"正在备份关联登记 · 0/{len(payload['registrations'])}"
@@ -1663,9 +1675,9 @@ class Backend(QObject):
                     title = "下载文件回收未完成"
             if action in ("exclusions", "change-exclusion"):
                 self._exclusion_status = "排除规则操作未完成，请查看错误详情。"
-            if action in ("preview-exclusions", "import-exclusions", "export-exclusions"):
-                self._exclusion_transfer_status = "配置操作未完成，请查看错误详情。"
-                title = "扫描规则配置操作未完成"
+            if action in CONFIG_PROGRESS:
+                title = "配置导出未完成" if action == "export-config" else "配置导入未完成"
+                self._set_config_status(title, finished.payload["scopes"])
             if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers", "keyword-search"):
                 self._maintenance_rows = []
                 self._maintenance_message = "操作未完成，可重新扫描"
@@ -1683,7 +1695,23 @@ class Backend(QObject):
             reason = scan.get("reason", "已取消")
             interruption = f"{reason} · 停在「{scan['stage']}」" if scan["stage"] else reason
             interruption += f" · 保留 {len(rows)} 项部分结果，仅供查看" if rows else " · 暂无已核验结果"
-        if action in ("exclusions", "change-exclusion"):
+        if action in CONFIG_PROGRESS:
+            if "rules" in data:
+                self._exclusion_rules = data["rules"]
+                self._exclusion_status = ""
+                self._exclusion_transfer_status = ""
+                self._refresh_exclusion_results()
+            if "view" in data:
+                self._inventory_view.state = data["view"]
+                self._filter()
+            self._set_config_status(data["status"], finished.payload["scopes"])
+            if data.get("warning"):
+                self._last_error = data["warning"]
+                self.operationFailed.emit(self._status, self._last_error)
+            if action == "preview-config" and data.get("revision"):
+                self._confirm("import-config", "核对配置变更", data["message"], filename=finished.payload["filename"],
+                              scopes=finished.payload["scopes"], revision=data["revision"])
+        elif action in ("exclusions", "change-exclusion"):
             rules = data if action == "exclusions" else data["rules"]
             if (rules != self._exclusion_rules and (self._exclusion_rules is not None or rules["paths"] or rules["keys"])
                     or data.get("changed")):
@@ -1700,15 +1728,6 @@ class Backend(QObject):
             else:
                 self._exclusion_status = ""
             self._status = self._context_status()
-        elif action == "preview-exclusions" and finished:
-            self._preview_exclusion_import(data, finished.payload["filename"])
-            self._status = self._exclusion_transfer_status
-        elif action == "import-exclusions":
-            self._exclusion_rules = data["rules"]
-            self._refresh_exclusion_results()
-            self._exclusion_transfer_status = self._status = f"已合并 {data['added']} 条规则，请重新扫描。"
-        elif action == "export-exclusions":
-            self._exclusion_transfer_status = self._status = f"已导出 {data['count']} 条扫描规则。"
         elif action == "inventory":
             self._all = data["apps"]
             for a in self._all:
@@ -2033,8 +2052,8 @@ class Backend(QObject):
 
     @Slot()
     def cancel(self):
-        if self._pending and self._pending[0] == "import-exclusions":
-            self._exclusion_transfer_status = self._status = "已取消导入"
+        if self._pending and self._pending[0] == "import-config":
+            self._set_config_status("已取消导入，未更改配置。", self._pending[1]["scopes"])
         if self._pending and self._pending[0] == "clipboard-clear":
             self._clipboard_status = self._status = "已取消清除剪贴板。"
         self._pending = None

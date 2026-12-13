@@ -39,6 +39,8 @@ py -3.14 -m venv .venv-qt
 
 商店应用变更用 `python -m unittest test_qt.StoreUninstallTests` 和 `python verify_store_ui.py <截图目录>` 验证账户、包身份、确认框与结果状态。PowerShell 测试替换 Appx 命令，真实环境可另做只读清单核验。
 
+配置迁移变更用 `python -m unittest test_configuration test_qt.InventoryViewTests` 和 `.\VerifyInventory.ps1 -ScanRulesOnly` 核对视图、文件与规则版本。运行 `python verify_configuration_ui.py <截图目录>`，在临时配置下检查搜索、范围选择、导入预览、取消和实际视图刷新。
+
 MSI 变更可运行 `python -m unittest test_qt.MsiFlowTests` 与 `python verify_msi_ui.py <截图目录>`，覆盖入口、权限、确认、取消和历史。真实 Windows 可核对产品、组件和新旧登记，实际维护仅针对已准备的测试产品执行。
 
 文件占用与重试变更可运行 `python verify_lock_ui.py <截图目录>`。真实 Windows 验收运行 `BuildFixtures.ps1` 后执行 `python verify_file_locks.py <测试目录>`。该脚本创建专属登记和占用窗口，核对文件未变化、占用释放、待重启拦截及登记变化后的复核。
