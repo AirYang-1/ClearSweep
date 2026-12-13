@@ -14,6 +14,7 @@ ApplicationWindow {
     property bool appDetailsOpen:true
     readonly property int currentWorkspace:backend.page===6?0:backend.page
     readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具"][backend.page]
+    function uiText(value) { return appearance.localized(value, appearance.language) }
     function openRecords(recovery, currentApp) {
         recoveryRequested = recovery
         if (currentApp) backend.showSelectedAppHistory()
@@ -59,7 +60,7 @@ ApplicationWindow {
     component SlimBar:ScrollBar {width:7;background:Rectangle {color:"transparent"} contentItem:Rectangle {implicitWidth:4;radius:2;color:parent.pressed?Qt.alpha(win.accent,.8):parent.hovered?"#7B7385":"#46414E"}}
     component MetaRow:RowLayout {
         property string label:"";property string value:"";spacing:10
-        SmallText {text:parent.label;Layout.preferredWidth:72}
+        SmallText {text:win.uiText(parent.label);Layout.preferredWidth:Math.max(72,implicitWidth)}
         Text {text:parent.value;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText;horizontalAlignment:Text.AlignRight;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0}
     }
     Rectangle {
@@ -195,7 +196,7 @@ ApplicationWindow {
                             Layout.alignment:Qt.AlignVCenter
                             readonly property color linkInk:!enabled?win.muted:backend.updates.version
                                 ||hovered||visualFocus?win.accent:win.ink
-                            text:backend.updates.checking?"检查中…":backend.updates.version?"下载更新":"检查更新"
+                            text:win.uiText(backend.updates.checking?"检查中…":backend.updates.version?"下载更新":"检查更新")
                             font.pixelSize:Math.round(13 * appearance.fontScale)
                             font.weight:Font.Medium
                             implicitWidth:linkContent.implicitWidth
@@ -250,7 +251,7 @@ ApplicationWindow {
             id:workspace;x:win.sideWidth+25;y:14;width:parent.width-x-24;height:parent.height-y-36
             RowLayout {
                 id:commandbar;x:0;y:0;width:parent.width-118;height:51;spacing:10
-                SmallText {text:appearance.localized("工作空间  /  "+win.workspaceTitle, appearance.language);Layout.fillWidth:true;elide:Text.ElideRight}
+                SmallText {text:win.uiText("工作空间")+"  /  "+win.uiText(win.workspaceTitle);Layout.fillWidth:true;elide:Text.ElideRight}
                 RowLayout {
                     id:commandActions
                     spacing:7
@@ -277,7 +278,7 @@ ApplicationWindow {
                         LineIcon {objectName:index===1?"maximizeGlyph":"captionGlyph";property string text:index===1&&win.visibility===Window.Maximized?"\uE923":"\uE922";anchors.centerIn:parent;width:14;height:14;name:index===1&&win.visibility===Window.Maximized?"restore":modelData;ink:win.ink}
                         HoverHandler {id:captionHover}
                         TapHandler {onTapped:index===0?win.showMinimized():index===1?(win.visibility===Window.Maximized?win.showNormal():win.showMaximized()):win.close()}
-                        DarkTip {visible:captionHover.hovered;text:index===0?"最小化":index===1?"最大化 / 还原":"关闭"}
+                        DarkTip {visible:captionHover.hovered;text:win.uiText(index===0?"最小化":index===1?"最大化 / 还原":"关闭")}
                     }
                 }
             }
@@ -311,7 +312,7 @@ ApplicationWindow {
                         }
                         GlassButton {
                             objectName:"uninstallQueueTab"
-                            text:backend.uninstallQueue.pendingCount ? "卸载队列 · " + backend.uninstallQueue.pendingCount : "卸载队列"
+                            text:win.uiText("卸载队列") + (backend.uninstallQueue.pendingCount ? " · " + backend.uninstallQueue.pendingCount : "")
                             iconName:"clock";selected:backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
                             onClicked:backend.openUninstallQueue()
                         }
@@ -336,7 +337,7 @@ ApplicationWindow {
                         TextField {
                             id:searchBox;objectName:"appSearch"
                             Layout.fillWidth:true;Layout.minimumWidth:112;implicitHeight:37
-                            placeholderText:backend.crossCategoryApps?"跨分类搜索名称、发布者或路径":"搜索软件名称、发布者或路径"
+                            placeholderText:win.uiText(backend.crossCategoryApps?"跨分类搜索名称、发布者或路径":"搜索软件名称、发布者或路径")
                             Accessible.name:placeholderText
                             color:win.ink;placeholderTextColor:win.muted;leftPadding:34;rightPadding:text?33:10;selectByMouse:true
                             background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.082);border.color:searchBox.activeFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.196)}
@@ -347,10 +348,10 @@ ApplicationWindow {
                         ComboBox {
                             id:appCategory;objectName:"appCategory"
                             implicitWidth:Math.round(130*appearance.fontScale);implicitHeight:37;enabled:!backend.busy
-                            model:backend.categoryItems;textRole:"label";Accessible.name:"软件分类"
+                            model:backend.categoryItems;textRole:"label";Accessible.name:win.uiText("软件分类")
                             currentIndex:backend.categoryItems.findIndex(row=>row.category===backend.category)
                             background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.071);border.color:appCategory.visualFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.153)}
-                            contentItem:SmallText {text:appCategory.displayText;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
+                            contentItem:SmallText {text:win.uiText(appCategory.displayText);elide:Text.ElideRight;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
                             indicator:LineIcon {name:"chevron";width:12;height:12;x:appCategory.width-19;anchors.verticalCenter:parent.verticalCenter;ink:win.muted;rotation:appCategory.popup.visible?180:0;Behavior on rotation {NumberAnimation {duration:win.motion}}}
                             delegate:GlassMenuItem {
                                 required property var modelData;required property int index
@@ -369,9 +370,9 @@ ApplicationWindow {
                             readonly property bool storeView:backend.category===4
                             currentIndex:storeView?(backend.sortMode===2?1:0):backend.sortMode
                             model:storeView?["名称 A—Z","按发布者"]:["名称 A—Z","体积由大到小","按发布者","日期由新到旧"]
-                            Accessible.name:"软件排序"
+                            Accessible.name:win.uiText("软件排序")
                             background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.071);border.color:sorter.visualFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.153)}
-                            contentItem:SmallText {text:sorter.displayText;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
+                            contentItem:SmallText {text:win.uiText(sorter.displayText);elide:Text.ElideRight;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
                             indicator:LineIcon {name:"chevron";width:12;height:12;x:sorter.width-20;anchors.verticalCenter:parent.verticalCenter;ink:win.muted;rotation:sorter.popup.visible?180:0;Behavior on rotation {NumberAnimation {duration:win.motion}}}
                             delegate:GlassMenuItem {
                                 required property string modelData
@@ -446,7 +447,7 @@ ApplicationWindow {
                                     objectName:"appGroupHeading"
                                     visible:appRow.groupHeight>0
                                     x:26;width:parent.width-43;height:appRow.groupHeight
-                                    text:appRow.modelData.viewGroupTitle||"";textFormat:Text.PlainText;elide:Text.ElideRight
+                                    text:appRow.modelData.viewGroupTitle==="未分组"?win.uiText("未分组"):appRow.modelData.viewGroupTitle||"";textFormat:Text.PlainText;elide:Text.ElideRight
                                     verticalAlignment:Text.AlignVCenter
                                     color:win.muted;font.weight:Font.DemiBold;font.pixelSize:Math.round(12*appearance.fontScale)
                                 }
@@ -468,7 +469,7 @@ ApplicationWindow {
                                             &&!appRow.modelData.readOnly&&!!appRow.modelData.command
                                             &&!!appRow.modelData.registryRevision&&!backend.uninstallQueue.queued[appRow.modelData.id]
                                         checked:!!backend.uninstallQueue.marked[appRow.modelData.id]
-                                        Accessible.name:appearance.localized("加入卸载队列 · "+appRow.modelData.name, appearance.language)
+                                        Accessible.name:win.uiText("加入卸载队列")+" · "+appRow.modelData.name
                                         onClicked:backend.uninstallQueue.toggleApp(appRow.modelData.id)
                                     }
                                     Image {
@@ -484,7 +485,7 @@ ApplicationWindow {
                                         SmallText {
                                             objectName:"appPublisherCell"
                                             visible:!!text
-                                            text:[backend.crossCategoryApps?appRow.modelData.listCategory:"",
+                                            text:[backend.crossCategoryApps?win.uiText(appRow.modelData.listCategory):"",
                                                 appList.showPublisher?appRow.modelData.listSubtitle||appRow.modelData.publisher:appRow.modelData.listDisambiguation||""].filter(Boolean).join(" · ")
                                             elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:Math.round(12 * appearance.fontScale)
                                         }
@@ -499,7 +500,8 @@ ApplicationWindow {
                                     Text {objectName:"appSizeCell";visible:appList.showSize;text:sorter.storeView?appRow.modelData.version:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
                                     SmallText {
                                         objectName:"appDateCell";visible:appList.showDate
-                                        text:sorter.storeView?appearance.localized(appRow.modelData.readOnly?"系统中管理":"可卸载", appearance.language):appRow.modelData.dateDisplay||appRow.modelData.date
+                                        text:sorter.storeView?win.uiText(appRow.modelData.readOnly?"系统中管理":"可卸载")
+                                             :win.uiText(appRow.modelData.dateDisplay||appRow.modelData.date||"未提供")
                                         Layout.preferredWidth:107;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight
                                     }
                                     RowLayout {
@@ -514,9 +516,9 @@ ApplicationWindow {
                                                 enabled:!backend.busy&&!backend.uninstallQueue.running
                                                 selected:appRow.modelData.listFavorite===true
                                                 iconName:selected?"star-filled":"star";quiet:true
-                                                Accessible.name:(selected?"取消收藏 · ":"收藏 · ")+appRow.modelData.name
+                                                Accessible.name:win.uiText(selected?"取消收藏":"收藏")+" · "+appRow.modelData.name
                                                 onClicked:backend.setAppFavorite(appRow.modelData.id,!selected)
-                                                DarkTip {visible:rowFavorite.hovered;text:rowFavorite.selected?"取消收藏":"收藏软件"}
+                                                DarkTip {visible:rowFavorite.hovered;text:win.uiText(rowFavorite.selected?"取消收藏":"收藏")}
                                             }
                                         }
                                         Item {
@@ -526,9 +528,9 @@ ApplicationWindow {
                                                 visible:appRow.modelData.listCanUninstall===true
                                                 enabled:!backend.busy&&!backend.uninstallQueue.running
                                                 iconName:"trash";quiet:true
-                                                Accessible.name:"卸载 · "+appRow.modelData.name
+                                                Accessible.name:win.uiText("卸载")+" · "+appRow.modelData.name
                                                 onClicked:backend.uninstallFromList(appRow.modelData.id)
-                                                DarkTip {visible:rowUninstall.hovered;text:"卸载此软件…"}
+                                                DarkTip {visible:rowUninstall.hovered;text:win.uiText("卸载此软件…")}
                                             }
                                         }
                                     }
@@ -536,7 +538,19 @@ ApplicationWindow {
                                 Rectangle {x:27;anchors.bottom:parent.bottom;width:parent.width-45;height:1;color:appRow.picked?"transparent":Qt.alpha(appearance.palette.overlay, 0.043)}
                                 HoverHandler {id:rowHover;cursorShape:Qt.PointingHandCursor}
                                 TapHandler {enabled:!backend.uninstallQueue.selecting;onTapped:backend.select(appRow.modelData.id)}
-                                DarkTip {visible:rowHover.hovered&&!rowFavorite.hovered&&!rowUninstall.hovered;text:appRow.modelData.listTooltip||appRow.modelData.name}
+                                DarkTip {
+                                    visible:rowHover.hovered&&!rowFavorite.hovered&&!rowUninstall.hovered
+                                    text:{
+                                        const app = appRow.modelData
+                                        if (!visible || appearance.language === "zh-CN") return app.listTooltip || app.name
+                                        const date = app.date === "未提供" ? win.uiText("未提供") : app.date
+                                        const source = app.dateSource ? " · " + win.uiText(app.dateSource) : ""
+                                        return [app.name, win.uiText(app.listCategory || ""), app.publisher,
+                                                win.uiText("版本") + " · " + (app.version || "—"),
+                                                win.uiText("日期") + " · " + date + source,
+                                                app.location, app.source, app.view].filter(Boolean).join("\n")
+                                    }
+                                }
                                 }
                             }
                             SmallText {visible:appList.count===0&&!backend.busy;anchors.centerIn:parent;text:appearance.localized("没有找到匹配的软件", appearance.language)}
@@ -546,12 +560,12 @@ ApplicationWindow {
                             Layout.fillWidth:true;spacing:12
                             SmallText {
                                 text:backend.uninstallQueue.selecting
-                                     ? appearance.localized("已选 "+backend.uninstallQueue.markedCount+" 项", appearance.language)
-                                     : appearance.localized("显示 ", appearance.language)+backend.visibleCount+" / "+backend.categoryCount+" 项"
+                                     ? win.uiText("已选 %1 项").arg(backend.uninstallQueue.markedCount)
+                                     : win.uiText("显示 %1 / %2 项").arg(backend.visibleCount).arg(backend.categoryCount)
                             }
                             SmallText {
                                 visible:!backend.uninstallQueue.selecting
-                                text:backend.dateHint;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0
+                                text:win.uiText(backend.dateHint);elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0
                                 horizontalAlignment:Text.AlignRight;font.pixelSize:Math.round(11 * appearance.fontScale)
                             }
                             Item {visible:backend.uninstallQueue.selecting;Layout.fillWidth:true}
@@ -597,8 +611,8 @@ ApplicationWindow {
                                     Layout.fillWidth:true;Layout.minimumWidth:0;spacing:6
                                     transform:MotionOffset {id:identityMove;distance:7;duration:210;fadeFrom:.42}
                                     opacity:identityMove.opacityFactor
-                                    Text {id:identity;objectName:"detailIdentityName";text:backend.selected.name||"选择一个软件";color:win.ink;font.pixelSize:inspector.compact?18:23;font.weight:Font.DemiBold;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;DarkTip {visible:identityHover.hovered&&identity.truncated;text:identity.text} HoverHandler {id:identityHover}}
-                                    SmallText {text:(backend.selected.version||"—")+" · "+(backend.selected.publisher||"软件详情");elide:Text.ElideRight;Layout.fillWidth:true}
+                                    Text {id:identity;objectName:"detailIdentityName";text:backend.selected.name||win.uiText("选择一个软件");color:win.ink;font.pixelSize:inspector.compact?18:23;font.weight:Font.DemiBold;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;DarkTip {visible:identityHover.hovered&&identity.truncated;text:identity.text} HoverHandler {id:identityHover}}
+                                    SmallText {text:(backend.selected.version||"—")+" · "+(backend.selected.publisher||win.uiText("软件详情"));elide:Text.ElideRight;Layout.fillWidth:true}
                                 }
                             }
                             ScrollView {
@@ -610,11 +624,11 @@ ApplicationWindow {
                                     MetaRow {label:"版本";value:backend.selected.version||"—";Layout.fillWidth:true}
                                     MetaRow {visible:!inspector.storeApp;label:"估算大小";value:backend.selected.size||"—";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.measurement;label:"实测逻辑大小";value:backend.selected.measurement||"";Layout.fillWidth:true}
-                                    MetaRow {visible:!inspector.storeApp;label:"安装器申报日期";value:backend.selected.reportedDate||"未提供";Layout.fillWidth:true}
+                                    MetaRow {visible:!inspector.storeApp;label:"安装器申报日期";value:backend.selected.reportedDate||win.uiText("未提供");Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.registryUpdated;label:"登记更新时间";value:backend.selected.registryUpdated||"";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.firstSeen;label:backend.selected.firstCatalog?"首次入库":"首次发现";value:backend.selected.firstSeen||"";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.versionChanged;label:"观察到版本变化";value:backend.selected.versionChanged||"";Layout.fillWidth:true}
-                                    MetaRow {label:"登记来源";value:backend.selected.sharedUserRecord?"用户共享登记":backend.selected.view==="Registry32"?"32 位注册表":backend.selected.view==="Registry64"?"64 位注册表":inspector.storeApp?backend.selected.source||"Appx":"—";Layout.fillWidth:true}
+                                    MetaRow {label:"登记来源";value:backend.selected.sharedUserRecord?win.uiText("用户共享登记"):backend.selected.view==="Registry32"?win.uiText("32 位注册表"):backend.selected.view==="Registry64"?win.uiText("64 位注册表"):inspector.storeApp?backend.selected.source||"Appx":"—";Layout.fillWidth:true}
                                     SmallText {
                                         objectName:"storeAppScope"
                                         visible:inspector.storeApp
@@ -625,7 +639,7 @@ ApplicationWindow {
                                     SmallText {text:appearance.localized("安装位置", appearance.language)}
                                     Rectangle {
                                         Layout.fillWidth:true;implicitHeight:locationText.implicitHeight+22;radius:12;color:Qt.alpha(appearance.palette.overlay, 0.047);border.color:Qt.alpha(appearance.palette.overlay, 0.098)
-                                        Text {id:locationText;x:11;y:11;width:parent.width-22;text:backend.selected.location||"软件未提供安装位置";color:win.muted;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText;wrapMode:Text.WrapAnywhere;maximumLineCount:4;elide:Text.ElideMiddle}
+                                        Text {id:locationText;x:11;y:11;width:parent.width-22;text:backend.selected.location||win.uiText("软件未提供安装位置");color:win.muted;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText;wrapMode:Text.WrapAnywhere;maximumLineCount:4;elide:Text.ElideMiddle}
                                         HoverHandler {id:locationHover}
                                         DarkTip {visible:locationHover.hovered&&!!backend.selected.location;text:backend.selected.location||""}
                                     }
@@ -643,7 +657,7 @@ ApplicationWindow {
                                         Layout.fillWidth:true;implicitHeight:inspector.dense?50:62;implicitWidth:65;iconName:modelData.icon;text:modelData.label;stacked:true
                                         enabled:!backend.busy&&(modelData.action===0?!!backend.selected.location:modelData.action===1?!!backend.selected.id&&backend.selected.category!=="store":!!backend.selected.command)
                                         onClicked:modelData.action===0?backend.openFolder():modelData.action===1?backend.scan():backend.copyCommand()
-                                        DarkTip {visible:parent.hovered;text:parent.modelData.label}
+                                        DarkTip {visible:parent.hovered;text:win.uiText(parent.modelData.label)}
                                     }
                                 }
                             }
@@ -800,16 +814,16 @@ ApplicationWindow {
                                             color:!startupRow.picked&&startupHover.hovered?Qt.alpha(appearance.palette.overlay,.047):"transparent"
                                         }
                                         SelectionRow {anchors.fill:parent;visible:startupRow.picked;cornerRadius:12}
-                                        RowLayout {anchors.fill:parent;anchors.margins:10;anchors.leftMargin:18;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:startupRow.modelData.scope;Layout.preferredWidth:100} SmallText {text:startupRow.modelData.state;color:startupRow.modelData.disabled?appearance.palette.warning:appearance.palette.success;Layout.preferredWidth:86}}
+                                        RowLayout {anchors.fill:parent;anchors.margins:10;anchors.leftMargin:18;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:win.uiText(startupRow.modelData.scope);elide:Text.ElideRight;Layout.preferredWidth:100} SmallText {text:win.uiText(startupRow.modelData.state);elide:Text.ElideRight;color:startupRow.modelData.disabled?appearance.palette.warning:appearance.palette.success;Layout.preferredWidth:86}}
                                         HoverHandler {id:startupHover;cursorShape:Qt.PointingHandCursor}
                                         TapHandler {onTapped:backend.selectStartup(startupRow.modelData.sourceIndex)}
                                         DarkTip {visible:startupHover.hovered;text:startupRow.modelData.command}
                                     }
-                                    SmallText {visible:startupList.count===0&&!backend.busy;anchors.centerIn:parent;text:backend.startupBackups?"暂无已禁用备份":"没有发现启动入口"}
+                                    SmallText {visible:startupList.count===0&&!backend.busy;anchors.centerIn:parent;text:win.uiText(backend.startupBackups?"暂无已禁用备份":"没有发现启动入口")}
                                 }
                             }
                         }
-                        RowLayout {Layout.fillWidth:true;SmallText {text:startupList.count+(backend.startupBackups?" 份备份":" 个启动入口")} Item {Layout.fillWidth:true} SmallText {visible:!!backend.startupSelected.name&&!backend.startupSelected.manage;text:appearance.localized("系统范围入口只读", appearance.language)} GlassButton {text:backend.startupSelected.disabled?"恢复启动入口…":"备份并禁用…";primary:true;enabled:!!backend.startupSelected.manage&&!backend.busy;onClicked:backend.changeStartup()}}
+                        RowLayout {Layout.fillWidth:true;SmallText {text:win.uiText(backend.startupBackups?"备份共 %1 份":"启动入口共 %1 个").arg(startupList.count)} Item {Layout.fillWidth:true} SmallText {visible:!!backend.startupSelected.name&&!backend.startupSelected.manage;text:appearance.localized("系统范围入口只读", appearance.language)} GlassButton {text:backend.startupSelected.disabled?"恢复启动入口…":"备份并禁用…";primary:true;enabled:!!backend.startupSelected.manage&&!backend.busy;onClicked:backend.changeStartup()}}
                     }
                 }
                 Loader {
@@ -832,7 +846,7 @@ ApplicationWindow {
                     active:backend.page===4
                     sourceComponent:ColumnLayout {
                         spacing:12
-                        TitleText {text:"空间管理"}
+                        TitleText {text:win.uiText("空间管理")}
                         GlassTabBar {
                             objectName:"spaceTabs"
                             Layout.fillWidth:true
@@ -909,8 +923,8 @@ ApplicationWindow {
             SmallText {
                 id:operationStatus
                 objectName:"operationStatus";Layout.fillWidth:true;Layout.minimumWidth:0
-                text:backend.status;elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
-                color:backend.scanActive?win.ink:"#938A9F"
+                text:appearance.localizedStatus(backend.status, appearance.language);elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
+                color:backend.scanActive?win.ink:win.muted
                 HoverHandler {id:operationStatusHover}
                 DarkTip {visible:operationStatusHover.hovered&&operationStatus.truncated;text:operationStatus.text}
             }

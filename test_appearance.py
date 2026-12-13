@@ -29,6 +29,57 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(len(self.settings.themes),9)
         self.assertFalse(self.file.exists())
 
+    def test_language_persists_but_stays_out_of_theme_files(self):
+        exported = self.root / "theme.json"
+        for language in ("en-US", "ja-JP", "zh-TW", "zh-CN"):
+            self.assertTrue(self.settings.setOption("language", language))
+            self.settings.reset()
+            self.settings.save()
+            self.assertEqual(Appearance(self.file).language, language)
+            self.assertTrue(self.settings.exportFile(str(exported)))
+            data = json.loads(exported.read_text(encoding="utf-8"))
+            self.assertNotIn("language", data["appearance"])
+            data["appearance"]["language"] = "en-US"
+            exported.write_text(json.dumps(data), encoding="utf-8")
+            self.assertTrue(self.settings.importFile(str(exported)))
+            self.assertEqual(self.settings.language, language)
+        for bad in ("fr-FR", "", None, 3, False):
+            self.assertFalse(self.settings.setOption("language", bad))
+        self.file.write_text('{"language":"unknown"}', encoding="utf-8")
+        self.assertEqual(Appearance(self.file).language, "zh-CN")
+
+    def test_language_catalog_preserves_placeholders_and_covers_finder_and_settings(self):
+        import re
+        from string import Formatter
+        from ui_strings import LABELS
+        def fields(value):
+            return sorted(name for _, name, _, _ in Formatter().parse(value) if name is not None)
+        for key, pair in LABELS.items():
+            for translation in pair:
+                self.assertTrue(translation.strip(), key)
+                self.assertEqual(fields(key), fields(translation), key)
+                self.assertEqual(sorted(re.findall(r"%\d", key)), sorted(re.findall(r"%\d", translation)), key)
+        ui = Path(__file__).parent / "ui"
+        for name in ("FeatureSearch", "SettingsPage"):
+            source = (ui / (name + ".qml")).read_text(encoding="utf-8")
+            for value in re.findall(r'\b(?:title|summary|area|action):\s*"([^"]+)"', source):
+                for part in value.split(" · "):
+                    if re.search(r"[\u4e00-\u9fff]", part):
+                        self.assertTrue(part in LABELS, part)
+        for theme in THEMES:
+            self.assertTrue(theme["name"] in LABELS, theme["name"])
+            self.assertTrue(theme["description"] in LABELS, theme["description"])
+
+    def test_language_status_and_untranslated_values(self):
+        s = self.settings
+        for language in ("en-US", "ja-JP"):
+            s.setOption("language", language)
+            for value in (r"C:\设置\常规.exe", "设置.exe", "简体中文", "繁體中文", "English", "日本語"):
+                self.assertEqual(s.ui_text(value), value)
+        self.assertEqual(s.ui_text("选择壁纸 · 自定义 · 烟黑紫"), "壁紙を選択 · カスタム · スモーク紫")
+        self.assertEqual(s.localizedStatus("应用程序 · 显示 2 / 33 项 · 桌面记录共 67 条", "en-US"),
+                         "Desktop apps · Showing 2 of 33 · Desktop records · 67")
+
     def image(self, name):
         path = self.root / name
         image = QImage(32, 24, QImage.Format_RGB32)

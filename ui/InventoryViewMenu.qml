@@ -199,6 +199,7 @@ GlassButton {
                     required property string modelData
                     required property int index
                     width: groupChoices.width - 10
+                    translateLabel: false
                     text: modelData
                     highlighted: groupChoices.highlightedIndex === index
                 }

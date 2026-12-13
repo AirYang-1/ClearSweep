@@ -13,45 +13,59 @@ GlassDialog {
     padding: 18
 
     readonly property var routes: [
-        {title:"关键词查找", area:"残留审阅", terms:"注册表 文件 路径 键名 专项扫描", mode:5},
-        {title:"操作历史", area:"操作与恢复", terms:"卸载查询 卸载历史 记录 报告", page:5},
-        {title:"恢复中心", area:"操作与恢复", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
-        {title:"右键菜单", area:"系统工具 · 桌面集成", terms:"外壳 菜单 资源管理器", mode:1},
-        {title:"驱动包", area:"系统工具", terms:"驱动设备 驱动备份", mode:3},
-        {title:"软件清单", area:"软件管理", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},
-        {title:"卸载队列", area:"软件管理", terms:"多选 批量 串行 软件卸载", queue:true},
-        {title:"卸载救援", area:"软件管理", terms:"定位软件 安装路径 EXE 快捷方式", page:6},
-        {title:"MSI 诊断", area:"软件管理 · 卸载救援", terms:"组件 Windows Installer 修复 修改 产品代码", msi:true},
-        {title:"占用与重试", area:"操作与恢复", terms:"文件占用 进程 关闭 重启 卸载失败", locks:true},
-        {title:"按软件审阅", area:"残留审阅", terms:"指定目录 卸载残留 关联登记", page:1, related:true},
-        {title:"历史残留", area:"残留审阅", terms:"旧残留 历史目录", mode:0},
-        {title:"失效登记", area:"残留审阅", terms:"App Paths 孤立登记 失效引用", mode:6},
-        {title:"磁盘占用", area:"空间管理", terms:"分析 目录大小 空间 快照历史 体积增长 保存快照", page:4, section:0},
-        {title:"应用缓存", area:"空间管理", terms:"缓存 清理规则 浏览器 配置档 社交 AI 日志 旧运行时", page:4, section:1},
-        {title:"临时文件", area:"空间管理", terms:"清理规则 垃圾 安装包 着色器 缩略图", page:4, section:2},
-        {title:"遗留安装包", area:"空间管理", terms:"下载 文件 安装程序 MSI EXE MSIX APPX", page:4, section:5},
-        {title:"下载文件", area:"空间管理", terms:"下载目录 修改时间 压缩包 文档 音视频 图片", page:4, section:8},
-        {title:"文件整理", area:"空间管理", terms:"失效快捷方式 .lnk 空文件夹 空目录 缺失目标", page:4, section:6},
-        {title:"重复文件", area:"空间管理 · 文件整理", terms:"查重 同内容 硬链接 副本 SHA-256", page:4, section:7},
-        {title:"回收站与剪贴板", area:"空间管理", terms:"回收站占用 逐盘 清空 剪贴板 清除 释放", page:4, section:4},
-        {title:"AI 模型", area:"空间管理", terms:"模型容量 本地模型", page:4, section:3},
-        {title:"启动项", area:"启动管理", terms:"开机 自启动 Run Startup", page:2},
-        {title:"已禁用备份", area:"启动管理", terms:"恢复启动项 自启备份", page:2, backups:true},
-        {title:"此电脑图标", area:"系统工具 · 桌面集成", terms:"失效图标 资源管理器", mode:2},
-        {title:"Windows 工具", area:"系统工具", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},
-        {title:"常规设置", area:"设置", terms:"语言 列表密度 快捷键", settings:"general"},
-        {title:"外观", area:"设置", terms:"主题 光效 透明度 动效 字体", settings:"appearance"},
-        {title:"主题壁纸", area:"设置 · 外观", terms:"共用壁纸 独立壁纸 仅此主题 背景图片 填充 完整显示 强度 墙纸", settings:"appearance", wallpaper:true},
-        {title:"扫描规则", area:"设置", terms:"排除项 路径保护 忽略 登记 导入规则 导出规则 配置", settings:"scan"},
-        {title:"数据与备份", area:"设置", terms:"备份目录 用户数据 配置导入导出 导入配置 导出配置 预览导入 配置迁移 列与分组显示 分组与收藏 扫描排除规则 JSON", settings:"data"},
-        {title:"更新与关于", area:"设置", terms:"检查更新 下载版本 EXE 校验 启动诊断", settings:"about"}
+        {title:"关键词查找", area:"残留审阅", aliases:"registry path file 検索 レジストリ", terms:"注册表 文件 路径 键名 专项扫描", mode:5},
+        {title:"操作历史", area:"操作与恢复", aliases:"uninstall log history report 履歴 レポート", terms:"卸载查询 卸载历史 记录 报告", page:5},
+        {title:"恢复中心", area:"操作与恢复", aliases:"recover backup restore バックアップ 復元", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
+        {title:"右键菜单", area:"系统工具 · 桌面集成", aliases:"shell explorer right click メニュー", terms:"外壳 菜单 资源管理器", mode:1},
+        {title:"驱动包", area:"系统工具", aliases:"driver backup ドライバ", terms:"驱动设备 驱动备份", mode:3},
+        {title:"软件清单", area:"软件管理", aliases:"installed apps list favorites group columns export ソフト 一覧 お気に入り", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},
+        {title:"卸载队列", area:"软件管理", aliases:"uninstall batch remove queue アンインストール 一括", terms:"多选 批量 串行 软件卸载", queue:true},
+        {title:"卸载救援", area:"软件管理", aliases:"uninstall rescue path locate shortcut exe アンインストール 救済", terms:"定位软件 安装路径 EXE 快捷方式", page:6},
+        {title:"MSI 诊断", area:"软件管理 · 卸载救援", aliases:"repair modify 修復 変更", terms:"组件 Windows Installer 修复 修改 产品代码", msi:true},
+        {title:"占用与重试", area:"操作与恢复", aliases:"process locks retry プロセス", terms:"文件占用 进程 关闭 重启 卸载失败", locks:true},
+        {title:"按软件审阅", area:"残留审阅", aliases:"leftover scan 残留 スキャン", terms:"指定目录 卸载残留 关联登记", page:1, related:true},
+        {title:"历史残留", area:"残留审阅", aliases:"old remnants 履歴 残留", terms:"旧残留 历史目录", mode:0},
+        {title:"失效登记", area:"残留审阅", aliases:"registry reference レジストリ", terms:"App Paths 孤立登记 失效引用", mode:6},
+        {title:"磁盘占用", area:"空间管理", aliases:"storage snapshot size ディスク 容量", terms:"分析 目录大小 空间 快照历史 体积增长 保存快照", page:4, section:0},
+        {title:"应用缓存", area:"空间管理", aliases:"cache browser ai logs ブラウザ キャッシュ", terms:"缓存 清理规则 浏览器 配置档 社交 AI 日志 旧运行时", page:4, section:1},
+        {title:"临时文件", area:"空间管理", aliases:"temp cleanup junk 一時 ごみ", terms:"清理规则 垃圾 安装包 着色器 缩略图", page:4, section:2},
+        {title:"遗留安装包", area:"空间管理", aliases:"installers packages インストーラー", terms:"下载 文件 安装程序 MSI EXE MSIX APPX", page:4, section:5},
+        {title:"下载文件", area:"空间管理", aliases:"downloads ダウンロード", terms:"下载目录 修改时间 压缩包 文档 音视频 图片", page:4, section:8},
+        {title:"文件整理", area:"空间管理", aliases:"shortcuts empty folders 空 フォルダー", terms:"失效快捷方式 .lnk 空文件夹 空目录 缺失目标", page:4, section:6},
+        {title:"重复文件", area:"空间管理 · 文件整理", aliases:"duplicates 重複", terms:"查重 同内容 硬链接 副本 SHA-256", page:4, section:7},
+        {title:"回收站与剪贴板", area:"空间管理", aliases:"recycle bin clipboard クリップボード", terms:"回收站占用 逐盘 清空 剪贴板 清除 释放", page:4, section:4},
+        {title:"AI 模型", area:"空间管理", aliases:"local models モデル", terms:"模型容量 本地模型", page:4, section:3},
+        {title:"启动项", area:"启动管理", aliases:"startup autorun 自動起動", terms:"开机 自启动 Run Startup", page:2},
+        {title:"已禁用备份", area:"启动管理", aliases:"disabled startup restore 無効", terms:"恢复启动项 自启备份", page:2, backups:true},
+        {title:"此电脑图标", area:"系统工具 · 桌面集成", aliases:"explorer icons アイコン", terms:"失效图标 资源管理器", mode:2},
+        {title:"Windows 工具", area:"系统工具", aliases:"windows tools indexing storage インデックス", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},
+        {title:"常规设置", area:"设置", aliases:"language languages english japanese chinese shortcuts lang 日本語 英語 中国語 言語 言语 英文 日文 日语 語言 语言", terms:"语言 列表密度 快捷键", settings:"general"},
+        {title:"外观", area:"设置", aliases:"themes colors glow motion animation font opacity テーマ 光 色 フォント", terms:"主题 光效 透明度 动效 字体", settings:"appearance"},
+        {title:"主题壁纸", area:"设置 · 外观", aliases:"wallpaper background image 壁紙 背景", terms:"共用壁纸 独立壁纸 仅此主题 背景图片 填充 完整显示 强度 墙纸", settings:"appearance", wallpaper:true},
+        {title:"扫描规则", area:"设置", aliases:"exclusions ignore rules 除外 ルール", terms:"排除项 路径保护 忽略 登记 导入规则 导出规则 配置", settings:"scan"},
+        {title:"数据与备份", area:"设置", aliases:"preferences backup settings import export configuration migration 設定 移行 バックアップ", terms:"备份目录 用户数据 配置导入导出 导入配置 导出配置 预览导入 配置迁移 列与分组显示 分组与收藏 扫描排除规则 JSON", settings:"data"},
+        {title:"系统集成", area:"设置", terms:"系统集成 权限 管理员", aliases:"integration explorer permissions admin 権限", settings:"integration"},
+        {title:"更新与关于", area:"设置", aliases:"updates about verify version startup diagnostics exe 更新 バージョン", terms:"检查更新 下载版本 EXE 校验 启动诊断", settings:"about"}
     ]
+
+    function areaLabel(area, language) {
+        return area.split(" · ").map(part => appearance.localized(part, language)).join(" · ")
+    }
+
+    // Index the original and translated names once. Users can switch back even
+    // when the active interface language is unfamiliar.
+    readonly property var searchIndex: routes.map(route => {
+        const source = [route.title, route.area, route.terms].join(" ")
+        return [source, appearance.localized(source, "zh-TW"), route.aliases,
+                appearance.localized(route.title, "en-US"), areaLabel(route.area, "en-US"),
+                appearance.localized(route.title, "ja-JP"), areaLabel(route.area, "ja-JP")].join(" ").toLowerCase()
+    })
 
     readonly property var results: {
         const terms = searchField.text.trim().toLowerCase().split(/\s+/).filter(Boolean)
         if (!terms.length) return routes.slice(0,5)
-        return routes.filter(route => {
-            const label = [route.title,route.area,route.terms].join(" ").toLowerCase()
+        return routes.filter((route, index) => {
+            const label = searchIndex[index]
             return terms.every(term => label.includes(term))
         })
     }
@@ -75,7 +89,7 @@ GlassDialog {
     contentItem: ColumnLayout {
         spacing: 10
         Text {
-            text: "找功能"
+            text: appearance.localized("找功能", appearance.language)
             color: appearance.palette.text
             font.pixelSize: Math.round(18 * appearance.fontScale)
             font.weight: Font.DemiBold
@@ -85,7 +99,7 @@ GlassDialog {
             objectName: "featureSearchField"
             Layout.fillWidth: true
             implicitHeight: 40
-            placeholderText: "输入功能名称，例如卸载查询、右键菜单或备份"
+            placeholderText: appearance.localized("输入功能名称，例如卸载查询、右键菜单或备份", appearance.language)
             color: appearance.palette.text
             placeholderTextColor: appearance.palette.muted
             selectByMouse: true
@@ -116,7 +130,7 @@ GlassDialog {
                 width: ListView.view.width
                 height: labelLayout.implicitHeight + 14
                 highlighted: ListView.isCurrentItem
-                Accessible.name: modelData.title + " · " + modelData.area
+                Accessible.name: resultTitle.text + " · " + resultArea.text
                 leftPadding: 18
                 background: Item {
                     Rectangle {
@@ -131,12 +145,14 @@ GlassDialog {
                     id: labelLayout
                     spacing: 2
                     Text {
-                        text: resultButton.modelData.title
+                        id: resultTitle
+                        text: appearance.localized(resultButton.modelData.title, appearance.language)
                         color: appearance.palette.text
                         font.pixelSize: Math.round(14 * appearance.fontScale)
                     }
                     Text {
-                        text: resultButton.modelData.area
+                        id: resultArea
+                        text: finder.areaLabel(resultButton.modelData.area, appearance.language)
                         color: appearance.palette.muted
                         font.pixelSize: Math.round(11 * appearance.fontScale)
                     }
@@ -146,13 +162,13 @@ GlassDialog {
             Text {
                 anchors.centerIn: parent
                 visible: resultList.count === 0
-                text: "没有找到匹配的功能"
+                text: appearance.localized("没有找到匹配的功能", appearance.language)
                 color: appearance.palette.muted
                 font.pixelSize: Math.round(13 * appearance.fontScale)
             }
         }
         Text {
-            text: "↑ ↓ 选择  ·  Enter 前往  ·  Esc 关闭"
+            text: appearance.localized("↑ ↓ 选择  ·  Enter 前往  ·  Esc 关闭", appearance.language)
             color: appearance.palette.muted
             font.pixelSize: Math.round(11 * appearance.fontScale)
         }

@@ -3,6 +3,8 @@ import QtQuick.Controls
 
 Button {
     id: action
+    readonly property string displayLabel: appearance.localized(text, appearance.language)
+    Accessible.name: displayLabel
     property string iconName: ""
     property bool primary: false
     property bool quiet: false
@@ -125,7 +127,7 @@ Button {
                     y: action.alignLeft ? 0 : -1.5 * action.iconTravel
                 }
             }
-            Text {visible:action.text!=="";text:appearance.localized(action.text,appearance.language);color:appearance.palette.text;font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale);font.weight:action.primary?Font.DemiBold:Font.Normal;anchors.verticalCenter:parent.verticalCenter}
+            Text {visible:action.text!=="";text:action.displayLabel;color:appearance.palette.text;font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale);font.weight:action.primary?Font.DemiBold:Font.Normal;anchors.verticalCenter:parent.verticalCenter}
         }
         Column {
             visible:action.stacked;objectName:"actionLabelGroup";anchors.centerIn:parent;spacing:6
@@ -137,7 +139,7 @@ Button {
                 scale: 1 + .12 * action.iconTravel
                 transform: Translate { y: -2.5 * action.iconTravel }
             }
-            Text {text:appearance.localized(action.text,appearance.language);color:appearance.palette.text;font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(11 * appearance.fontScale);anchors.horizontalCenter:parent.horizontalCenter}
+            Text {text:action.displayLabel;color:appearance.palette.text;font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(11 * appearance.fontScale);anchors.horizontalCenter:parent.horizontalCenter}
         }
     }
     ControlContour { id: faceContour; style: action.cornerStyle; corner: action.cornerRadius }

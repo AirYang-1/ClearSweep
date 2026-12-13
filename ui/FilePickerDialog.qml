@@ -57,7 +57,7 @@ GlassDialog {
         RowLayout {
             Layout.fillWidth: true
             Text {
-                text: dialog.picker.title
+                text: appearance.localized(dialog.picker.title, appearance.language)
                 color: appearance.palette.text
                 font.pixelSize: Math.round(20 * appearance.fontScale)
                 font.weight: Font.DemiBold
@@ -185,7 +185,7 @@ GlassDialog {
                 Text {
                     anchors.centerIn: parent
                     visible: directory.count === 0
-                    text: directory.status === FolderListModel.Loading ? "正在读取目录…" : "没有可显示的项目"
+                    text: appearance.localized(directory.status === FolderListModel.Loading ? "正在读取目录…" : "没有可显示的项目", appearance.language)
                     color: appearance.palette.muted
                 }
             }

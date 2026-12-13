@@ -336,6 +336,8 @@ class Backend(QObject):
     def __init__(self):
         super().__init__()
         self._updates = Updates(self)
+        # Translate the prompt template before inserting external names, paths or commands.
+        self.ui_text = str
         self._picker = FilePicker(self)
         self._space = SpaceAnalysis(self, picker=self._picker)
         self._all, self._filtered, self._startup, self._residuals, self._store = [], [], [], [], []
@@ -1110,8 +1112,8 @@ class Backend(QObject):
     @Slot(str, str)
     def removeExclusion(self, kind, value):
         if not self._busy and any(row == {"kind": kind, "value": value} for row in self.exclusionRows):
-            self._confirm("change-exclusion", "移除这条排除规则？",
-                          value + "\n\n重新扫描时将按剩余规则核对此项。", operation="remove",
+            self._confirm("change-exclusion", self.ui_text("移除这条排除规则？"),
+                          value + "\n\n" + self.ui_text("重新扫描时将按剩余规则核对此项。"), operation="remove",
                           kind=kind, value=value)
 
     @Slot()
@@ -1992,9 +1994,11 @@ class Backend(QObject):
             name = self._uninstall_target.get('name', '此软件')
             folders = sum(x['kind'] == '文件夹' for x in self._residuals)
             keys = sum(x['kind'] == '注册表' and x['canClean'] for x in self._residuals)
-            result = self._residual_interruption or f'发现 {folders} 个关联目录、{keys} 条孤立卸载记录。'
-            self._confirm('show-cleanup', f'查看“{name}”的关联残留？',
-                          f'卸载程序已结束，清单已刷新。\n\n{result}\n\n打开残留审阅后可核对结果。', app=dict(self._uninstall_target))
+            result = self._residual_interruption or self.ui_text(
+                "发现 {folders} 个关联目录、{keys} 条孤立卸载记录。").format(folders=folders, keys=keys)
+            self._confirm('show-cleanup', self.ui_text("查看“{name}”的关联残留？").format(name=name),
+                          "\n\n".join((self.ui_text("卸载程序已结束，清单已刷新。"), result,
+                                       self.ui_text("打开残留审阅后可核对结果。"))), app=dict(self._uninstall_target))
         if action in ("disable", "restore"): self._submit("startup")
         elif action == "recycle":
             if self._target.get("historyId"):
@@ -2092,9 +2096,10 @@ class Backend(QObject):
     def _choose_uninstall(self, a):
         if a.get('category') == 'store':
             if a.get('storeAccount') and a.get('readOnly') is False:
-                self._confirm('uninstall-store', f"卸载 {a['name']}？",
-                              "Windows 将为当前登录账户移除此应用，该账户的应用数据可能一并删除。\n\n"
-                              f"软件包：{a['id']}\n版本：{a['version']}", app=dict(a))
+                notice = self.ui_text("Windows 将为当前登录账户移除此应用，该账户的应用数据可能一并删除。")
+                details = self.ui_text("软件包：{package}\n版本：{version}").format(package=a["id"], version=a["version"])
+                self._confirm('uninstall-store', self.ui_text("卸载 {name}？").format(name=a["name"]),
+                              notice + "\n\n" + details, app=dict(a))
             else:
                 self.openStoreSettings()
             return
@@ -2111,8 +2116,9 @@ class Backend(QObject):
     def _confirm_uninstall(self, a, **context):
         if a.get('readOnly'): return
         if a and a.get("command"):
-            self._confirm("uninstall", f"卸载 {a['name']}？",
-                          "将启动此软件自带的卸载程序。后续选项由你确认。\n\n" + a["command"], app=dict(a), **context)
+            self._confirm("uninstall", self.ui_text("卸载 {name}？").format(name=a["name"]),
+                          self.ui_text("将启动此软件自带的卸载程序。后续选项由你确认。") + "\n\n" + a["command"],
+                          app=dict(a), **context)
 
     @Slot()
     def copyCommand(self):
@@ -2549,8 +2555,8 @@ class Backend(QObject):
         return self._hideable_listing(self._target)
 
     def _confirm_hide_listing(self, app):
-        self._confirm("hide-listing", "隐藏这条软件清单记录？",
-                      app["name"] + "\n\n更改仅保存在 ClearSweep。可从「隐藏项目」恢复清单显示。", app=dict(app))
+        self._confirm("hide-listing", self.ui_text("隐藏这条软件清单记录？"),
+                      app["name"] + "\n\n" + self.ui_text("更改仅保存在 ClearSweep。可从「隐藏项目」恢复清单显示。"), app=dict(app))
 
     @Slot()
     def hideSelectedListing(self):
@@ -2600,8 +2606,8 @@ class Backend(QObject):
         item = self.startupSelected
         if item and item["manage"]:
             restore = item["disabled"]
-            self._confirm("restore" if restore else "disable", "恢复启动入口？" if restore else "备份并禁用启动入口？",
-                          item["name"] + "\n\n" + item["command"] + "\n\n同名恢复冲突时将停止并保留备份。",
+            self._confirm("restore" if restore else "disable", self.ui_text("恢复启动入口？" if restore else "备份并禁用启动入口？"),
+                          item["name"] + "\n\n" + item["command"] + "\n\n" + self.ui_text("同名恢复冲突时将停止并保留备份。"),
                           item=item)
 
     @Slot()
@@ -2891,6 +2897,7 @@ def main():
     backend = Backend()
     settings_path=sys.argv[sys.argv.index('--appearance-file')+1] if '--appearance-file' in sys.argv else None
     appearance=Appearance(settings_path, picker=backend.picker)
+    backend.ui_text = appearance.ui_text
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("appearance", appearance)
     startup = Startup(backend)

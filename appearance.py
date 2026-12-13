@@ -13,6 +13,7 @@ from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegi
 
 
 from app_meta import THEMES
+from ui_strings import LANGUAGES, status_text, translate
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
 CUSTOM_THEME = "custom"
@@ -191,7 +192,7 @@ class Appearance(QObject):
         if key == 'wallpaperMode':
             return value if type(value) is int and value in (0,1,2) else None
         if key == 'language':
-            return value if value in ("zh-CN","zh-TW") else None
+            return value if value in LANGUAGES else None
         if key in ('animationsEnabled', 'glowEnabled', 'backdropEnabled', 'compactRows', 'maximized'):
             return value if isinstance(value, bool) else None
         if key == 'windowGeometry':
@@ -338,9 +339,19 @@ class Appearance(QObject):
     @Property(str, notify=changed)
     def language(self): return self._values['language']
 
+    def ui_text(self, source):
+        return self.localized(source, self.language)
+
     @Slot(str,str,result=str)
     def localized(self, text, language):
-        return traditional(text) if language == "zh-TW" else text
+        if text in ("简体中文", "繁體中文", "English", "日本語"):
+            return text
+        return traditional(text) if language == "zh-TW" else translate(text, language)
+
+    @Slot(str, str, result=str)
+    def localizedStatus(self, message, language):
+        return status_text(message, language)
+
     @Property(str, notify=changed)
     def saveMessage(self): return self._message
     @Property(bool, notify=changed)

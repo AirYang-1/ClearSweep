@@ -235,19 +235,55 @@ Item {
                 spacing: 10
                 SectionHeading { text: appearance.localized("界面与列表", appearance.language) }
                 SettingsBlock {
-                    SettingRow {
-                        title: "界面语言"
-                        detail: appearance.localized("适用于 ClearSweep 的主要界面和菜单", appearance.language)
-                        GlassButton {
-                            objectName: "languageSimplified"
-                            text: "简体中文"; implicitHeight: 34; selected: appearance.language === "zh-CN"
-                            onClicked: appearance.setOption("language", "zh-CN")
+                    SectionHeading {
+                        Layout.topMargin: 6
+                        text: appearance.localized("界面语言", appearance.language)
+                    }
+                    GridLayout {
+                        id: languageGrid
+                        Layout.fillWidth: true
+                        Layout.topMargin: 9
+                        columns: width < 460 * appearance.fontScale ? 2 : 4
+                        columnSpacing: 7
+                        rowSpacing: 7
+                        Repeater {
+                            id: languages
+                            model: [
+                                { id: "zh-CN", label: "简体中文", name: "Simplified" },
+                                { id: "zh-TW", label: "繁體中文", name: "Traditional" },
+                                { id: "en-US", label: "English", name: "English" },
+                                { id: "ja-JP", label: "日本語", name: "Japanese" }
+                            ]
+                            delegate: GlassButton {
+                                required property int index
+                                required property var modelData
+                                objectName: "language" + modelData.name
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                Layout.minimumWidth: 0
+                                implicitHeight: 36
+                                text: modelData.label
+                                selected: appearance.language === modelData.id
+                                iconName: selected ? "check" : ""
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checked: selected
+                                onClicked: appearance.setOption("language", modelData.id)
+                                function focusLanguage(delta) {
+                                    languages.itemAt((index + delta + languages.count) % languages.count).forceActiveFocus(Qt.TabFocusReason)
+                                }
+                                Keys.onLeftPressed: focusLanguage(-1)
+                                Keys.onRightPressed: focusLanguage(1)
+                                Keys.onUpPressed: focusLanguage(languageGrid.columns === 2 ? -2 : -1)
+                                Keys.onDownPressed: focusLanguage(languageGrid.columns === 2 ? 2 : 1)
+                            }
                         }
-                        GlassButton {
-                            objectName: "languageTraditional"
-                            text: "繁體中文"; implicitHeight: 34; selected: appearance.language === "zh-TW"
-                            onClicked: appearance.setOption("language", "zh-TW")
-                        }
+                    }
+                    Caption {
+                        objectName: "languageNotice"
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        Layout.bottomMargin: 12
+                        text: appearance.localized("英日文为预览版，部分页面和操作提示仍显示中文。", appearance.language)
                     }
                     Divider {}
                     SettingsToggleRow {
@@ -330,7 +366,7 @@ Item {
                 SettingsBlock {
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: width >= 426 * appearance.fontScale ? 3 : width >= 300 * appearance.fontScale ? 2 : 1
+                        columns: width >= 520 * appearance.fontScale ? 3 : width >= 344 * appearance.fontScale ? 2 : 1
                         columnSpacing: 8
                         rowSpacing: 0
                         ScopeOption { id: columns; objectName: "configLayout"; text: "列与分组显示" }
@@ -340,9 +376,9 @@ Item {
                     Caption {
                         Layout.fillWidth: true; Layout.topMargin: 4; Layout.bottomMargin: 12
                         Layout.leftMargin: 6
-                        text: appearance.localized(!data.selectedScope ? "请至少选择一项配置。"
-                            : "仅迁移勾选项，导入前可核对变更。" +
-                              (exclusions.checked ? "规则含完整路径，请妥善保管文件。" : ""), appearance.language)
+                        text: !data.selectedScope ? appearance.localized("请至少选择一项配置。", appearance.language)
+                            : appearance.localized("仅迁移勾选项，导入前可核对变更。", appearance.language)
+                              + (exclusions.checked ? " " + appearance.localized("规则含完整路径，请妥善保管文件。", appearance.language) : "")
                     }
                     Divider {}
                     GridLayout {
@@ -434,7 +470,8 @@ Item {
                             : backend.updates.status || (backend.updates.version ? "打开官方发布页下载更新" : "启动时自动检查正式版"), appearance.language)
                         GlassButton {
                             objectName: "settingsUpdateAction"
-                            text: appearance.localized(backend.updates.checking ? "检查中…" : backend.updates.version ? "下载更新" : "检查更新", appearance.language)
+                            text: appearance.localized(backend.updates.checking ? "检查中…" : backend.updates.version ? "下载更新"
+                                : appearance.language === "en-US" ? "检查新版本" : "检查更新", appearance.language)
                             iconName: backend.updates.version ? "download" : "refresh"
                             implicitHeight: 34
                             enabled: !backend.updates.checking

@@ -47,6 +47,10 @@ MSI 变更可运行 `python -m unittest test_qt.MsiFlowTests` 与 `python verify
 
 文件占用与重试变更可运行 `python verify_lock_ui.py <截图目录>`。真实 Windows 验收运行 `BuildFixtures.ps1` 后执行 `python verify_file_locks.py <测试目录>`。该脚本创建专属登记和占用窗口，核对文件未变化、占用释放、待重启拦截及登记变化后的复核。
 
+界面语言变更用 `python -m unittest -k language test_appearance` 检查译文、占位符、偏好保存与主题隔离。用 `python -m unittest test_qt.UninstallFlowTests.test_localized_prompts_preserve_raw_target_and_cancel` 检查操作提示。把 `QT_SCALE_FACTOR` 分别设为 `1` 与 `1.5`，运行 `python verify_languages.py <截图目录>`，用独立目录核对设置、跨语言搜索、清单、启动项和模拟卸载取消。脚本使用临时数据并禁用后台操作。
+
+`ui_strings.py` 按界面原文保存英文、日文译文。格式化前先翻译模板，再填入原始名称、路径和命令。新增功能搜索入口时同步补充各语言的关键词和标题。用 `verify_package.py` 确认译文随单文件 EXE 构建。
+
 ### 启动计时
 
 先执行普通构建生成运行资源。再用 `CLEARSWEEP_DEV_BENCHMARK=1` 构建以当前权限启动的计时包。在同一台电脑上用 `benchmark_startup.py` 各运行三次对比变更前后，用中位数比较进入 Python、首帧和清单可用时间。

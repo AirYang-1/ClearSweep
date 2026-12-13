@@ -740,6 +740,30 @@ foreach ($scenario in @('wrong-account', 'stale-package', 'protected', 'backgrou
 
 
 class UninstallFlowTests(unittest.TestCase):
+    def test_localized_prompts_preserve_raw_target_and_cancel(self):
+        from ui_strings import translate
+        backend = self.backend
+        prompts = []
+        backend.confirmation.connect(lambda title, message: prompts.append((title, message)))
+        app = dict(self.target, name="设置 {name} · %1", command=r'"C:\设置\启动项.exe" /remove')
+        with patch.object(backend, "_submit") as submit:
+            for language in ("en-US", "ja-JP"):
+                backend.ui_text = lambda text: translate(text, language)
+                backend._choose_uninstall(app)
+                self.assertIn(app["name"], prompts[-1][0])
+                self.assertIn(app["command"], prompts[-1][1])
+                self.assertEqual(backend._pending[1]["app"], app)
+                backend.cancel()
+                package = dict(app, category="store", storeAccount="account", readOnly=False, version="1.0")
+                backend._choose_uninstall(package)
+                self.assertIn(package["id"], prompts[-1][1])
+                self.assertIn("deleted" if language == "en-US" else "削除", prompts[-1][1])
+                backend.cancel()
+                backend._confirm_hide_listing(app)
+                self.assertTrue(prompts[-1][1].startswith(app["name"] + "\n\n"))
+                backend.cancel()
+            submit.assert_not_called()
+
     def setUp(self):
         self.backend=Backend()
         self.target=dict(entry('removed','apps','Original software'),icon='')

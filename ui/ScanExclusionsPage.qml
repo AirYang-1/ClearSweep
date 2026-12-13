@@ -63,7 +63,7 @@ ColumnLayout {
                     implicitHeight: 36
                     enabled: !backend.busy
                     selectByMouse: true
-                    placeholderText: page.registryMode ? "粘贴 HKCU 或 HKLM 开头的完整登记路径" : "输入完整的本机文件或目录路径"
+                    placeholderText: appearance.localized(page.registryMode ? "粘贴 HKCU 或 HKLM 开头的完整登记路径" : "输入完整的本机文件或目录路径", appearance.language)
                     color: appearance.palette.text
                     background: Rectangle { radius: 8; color: appearance.palette.background; border.color: input.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.200) }
                     onAccepted: page.addRule()
@@ -76,8 +76,8 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true
-                text: page.registryMode ? "登记排除适用于该键及子键，覆盖 32 位和 64 位视图。"
-                                        : "目录排除适用于子项。选择实际路径可以保护要保留的文件。"
+                text: appearance.localized(page.registryMode ? "登记排除适用于该键及子键，覆盖 32 位和 64 位视图。"
+                                        : "目录排除适用于子项。选择实际路径可以保护要保留的文件。", appearance.language)
                 color: appearance.palette.muted
                 wrapMode: Text.Wrap
                 font.pixelSize: Math.round(12 * appearance.fontScale)
@@ -89,14 +89,14 @@ ColumnLayout {
         Layout.fillWidth: true
         Text {
             Layout.fillWidth: true
-            text: "排除项 · " + backend.exclusionRows.length
+            text: appearance.localized("排除项", appearance.language) + " · " + backend.exclusionRows.length
             color: appearance.palette.text
             font.pixelSize: Math.round(14 * appearance.fontScale)
             font.weight: Font.DemiBold
         }
         Text {
             Layout.maximumWidth: 340
-            text: backend.exclusionStatus
+            text: appearance.localized(backend.exclusionStatus, appearance.language)
             elide: Text.ElideRight
             color: appearance.palette.muted
         }
@@ -160,7 +160,7 @@ ColumnLayout {
                             elide: Text.ElideMiddle
                         }
                         Text {
-                            text: row.modelData.kind === "path" ? "文件与目录" : "注册表"
+                            text: appearance.localized(row.modelData.kind === "path" ? "文件与目录" : "注册表", appearance.language)
                             color: appearance.palette.muted
                             font.pixelSize: Math.round(11 * appearance.fontScale)
                         }
@@ -177,7 +177,7 @@ ColumnLayout {
             Text {
                 anchors.centerIn: parent
                 visible: rules.count === 0
-                text: backend.busy ? "正在读取排除项…" : "暂无排除项"
+                text: appearance.localized(backend.busy ? "正在读取排除项…" : "暂无排除项", appearance.language)
                 color: appearance.palette.muted
             }
         }

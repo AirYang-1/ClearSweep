@@ -16,6 +16,8 @@
 !/batch_residual.py
 !/store_apps.py
 !/appearance.py
+!/ui_strings.py
+!/verify_languages.py
 !/app_meta.py
 !/bridge_client.py
 !/file_dialogs.py

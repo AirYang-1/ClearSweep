@@ -3,6 +3,8 @@ import QtQuick.Controls
 
 ItemDelegate {
     id: entry
+    property bool translateLabel: true
+    Accessible.name: contentItem.text
     hoverEnabled: true
     implicitHeight: 35
     leftPadding: 9
@@ -21,7 +23,8 @@ ItemDelegate {
         }
     }
     contentItem: Text {
-        text: appearance.localized(entry.text, appearance.language)
+        text: entry.translateLabel ? appearance.localized(entry.text, appearance.language) : entry.text
+        textFormat: Text.PlainText
         color: appearance.palette.text
         font.pixelSize: Math.round(12 * appearance.fontScale)
         verticalAlignment: Text.AlignVCenter
