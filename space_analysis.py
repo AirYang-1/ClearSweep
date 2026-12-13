@@ -152,10 +152,11 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
         entries=snapshot, omitted=sorted(omitted), complete=not limited, exclusions=sorted(scope), details=details)
     return dict(directories=rows(directories), files=rows(files), entries=entries,
                 skipped=skipped, excluded=excluded, total=total, reason=reason or ("已取消" if stop.is_set() else ""),
-                snapshot=coverage)
+                snapshot=coverage, limitDetail=limit_detail)
 
 
-def compare_snapshot(root, before, after):
+def snapshot_comparison(root, before, after):
+    """Return the largest deltas and counts before the display limit is applied."""
     if before.get("exclusions", []) != after.get("exclusions", []):
         raise ValueError("两次扫描的路径排除规则不同。请选择同一口径的快照，或保存本次扫描。")
     previous, current = before["entries"], after["entries"]
@@ -164,8 +165,16 @@ def compare_snapshot(root, before, after):
     covered -= set(before["omitted"]) | set(after["omitted"])
     changes = [(current.get(name, 0) - previous.get(name, 0), name) for name in covered]
     ranked = sorted((row for row in changes if row[0]), key=lambda row: (-abs(row[0]), row[1].casefold()))
-    return [dict(name=name, path=str(Path(root) / name), size=("+" if change > 0 else "−") + size_text(abs(change)))
+    rows = [dict(name=name, path=str(Path(root) / name),
+                 before=size_text(previous[name]) if name in previous else "—",
+                 after=size_text(current[name]) if name in current else "—",
+                 size=("+" if change > 0 else "−") + size_text(abs(change)))
             for change, name in ranked[:100]]
+    return rows, len(ranked), len(covered)
+
+
+def compare_snapshot(root, before, after):
+    return snapshot_comparison(root, before, after)[0]
 
 
 def partial_snapshot(snapshot):
@@ -246,6 +255,8 @@ class SpaceAnalysis(QObject):
         super().__init__(parent)
         self._path = ""
         self._status = "选择磁盘或目录，查看文件占用"
+        self._scan_summary = ""
+        self._operation_error = False
         self._directories, self._files = [], []
         self._stop = Event()
         self._cancelled = False
@@ -253,11 +264,15 @@ class SpaceAnalysis(QObject):
         self._job = None
         self._picker = picker
         self._snapshot = None
-        self._changes = []
         self._snapshot_history = []
         self._history_warning = ""
-        self._comparison_coverage = ""
+        self._clear_comparison()
         self._saved_current_snapshot = False
+
+    def _clear_comparison(self):
+        self._changes = []
+        self._comparison_coverage = ""
+        self._comparison_info = {}
 
     @Property(str, notify=changed)
     def path(self):
@@ -266,6 +281,11 @@ class SpaceAnalysis(QObject):
     @Property(str, notify=changed)
     def status(self):
         return self._status
+
+    @Property(bool, notify=changed)
+    def statusWarning(self):
+        return not self.busy and bool(self._path) and (
+            self._operation_error or self._snapshot is None or partial_snapshot(self._snapshot))
 
     @Property(bool, notify=changed)
     def busy(self):
@@ -310,6 +330,10 @@ class SpaceAnalysis(QObject):
     @Property(str, notify=changed)
     def comparisonCoverage(self):
         return self._comparison_coverage
+
+    @Property("QVariantMap", notify=changed)
+    def comparisonInfo(self):
+        return self._comparison_info
 
     @Property("QVariantList", notify=changed)
     def changes(self):
@@ -380,11 +404,13 @@ class SpaceAnalysis(QObject):
             if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data) or not output.commit():
                 raise OSError(output.errorString())
             self._saved_current_snapshot = True
+            self._operation_error = False
             self._load_snapshot_history()
             self._status = f"已保存本次快照 · 本目录有 {len(self._snapshot_history)} 条记录"
             if partial_snapshot(self._snapshot):
                 self._status += " · 部分范围"
         except OSError as error:
+            self._operation_error = True
             self._status = f"保存快照失败：{error}"
         self.changed.emit()
 
@@ -392,22 +418,23 @@ class SpaceAnalysis(QObject):
     def compareSnapshot(self, identity):
         if not self.canSnapshot:
             return False
-        self._changes = []
-        self._comparison_coverage = ""
+        self._clear_comparison()
         try:
             if not any(row["id"] == identity for row in self._snapshot_history):
                 raise ValueError("请选择本目录的一条历史快照。")
             legacy = self._snapshot_file()
             path = legacy if identity == "legacy" else legacy.with_suffix("") / identity
             created, previous = read_saved_snapshot(path, None if identity == "legacy" else self._snapshot_scope())
-            self._changes = compare_snapshot(self._path, previous, self._snapshot)
-            self._status = f"{created:%Y-%m-%d %H:%M:%S} 与本次扫描 · {len(self._changes)} 项变化"
+            self._changes, count, covered = snapshot_comparison(self._path, previous, self._snapshot)
+            self._comparison_info = dict(created=created.strftime("%Y-%m-%d %H:%M:%S"),
+                                         count=count, covered=covered,
+                                         partial=partial_snapshot(previous) or partial_snapshot(self._snapshot))
+            self._status = self._scan_summary
+            self._operation_error = False
             self._comparison_coverage = (
                 f"逻辑大小 · 历史：{snapshot_coverage(previous)}\n"
                 f"本次：{snapshot_coverage(self._snapshot)}"
             )
-            if partial_snapshot(previous) or partial_snapshot(self._snapshot):
-                self._status += " · 部分对比"
             self.changed.emit()
             return True
         except FileNotFoundError:
@@ -415,6 +442,7 @@ class SpaceAnalysis(QObject):
             self._status = "这条快照已找不到，请选择本目录的其他快照。"
         except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RecursionError) as error:
             self._status = f"无法对比快照：{error}"
+        self._operation_error = True
         self.changed.emit()
         return False
 
@@ -433,8 +461,9 @@ class SpaceAnalysis(QObject):
         self._directories, self._files = [], []
         self._snapshot = None
         self._saved_current_snapshot = False
-        self._changes = []
-        self._comparison_coverage = ""
+        self._clear_comparison()
+        self._scan_summary = ""
+        self._operation_error = False
         self._status = "正在读取目录…"
         self._cancelled = False
         self._rules_changed = False
@@ -465,8 +494,8 @@ class SpaceAnalysis(QObject):
             self._stop.set()
         self._directories, self._files = [], []
         self._snapshot = None
-        self._changes = []
-        self._comparison_coverage = ""
+        self._clear_comparison()
+        self._scan_summary = ""
         self._status = "排除规则已更新，请重新扫描。"
         self.changed.emit()
 
@@ -477,6 +506,7 @@ class SpaceAnalysis(QObject):
             if not folder.is_dir():
                 folder = folder.parent
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                self._operation_error = True
                 self._status = "无法在资源管理器打开位置"
                 self.changed.emit()
 
@@ -496,15 +526,19 @@ class SpaceAnalysis(QObject):
             self._status = f"扫描失败：{error}"
         else:
             self._directories, self._files = result["directories"], result["files"]
-            self._snapshot = result.get("snapshot")
-            self._cancelled = result["reason"] == "已取消"
+            # The cancel click can arrive after the worker queued its result.
+            self._cancelled = self._stop.is_set() or result["reason"] == "已取消"
+            self._snapshot = None if self._cancelled else result.get("snapshot")
+            reason = "已取消" if self._cancelled else result.get("limitDetail") or result["reason"]
             parts = [f"已检查 {result['entries']:,} 项", f"文件大小合计 {size_text(result['total'])}"]
             if result["skipped"]:
                 parts.append(f"跳过 {result['skipped']:,} 项")
             if result["excluded"]:
                 parts.append(f"按规则排除 {result['excluded']:,} 项")
-            if result["reason"] or result["skipped"]:
-                parts.append((result["reason"] + " · " if result["reason"] else "") + "部分结果")
-            self._status = " · ".join(parts)
+            if reason or result["skipped"]:
+                parts.append((reason + " · " if reason else "") + "部分结果")
+            if not reason and self._snapshot and not self._snapshot.get("complete", True):
+                parts.append("已达快照记录上限")
+            self._status = self._scan_summary = " · ".join(parts)
         self._load_snapshot_history()
         self.changed.emit()

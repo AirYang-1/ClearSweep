@@ -9,7 +9,30 @@ ColumnLayout {
     property bool showingHistory: false
     property bool showingChanges: false
     readonly property bool listingHistory: showingHistory && !showingChanges
-    spacing: 14
+    readonly property bool compact: width < 710 * appearance.fontScale
+    readonly property var comparison: analysis.comparisonInfo
+    readonly property bool noOverlap: showingChanges && comparison.partial === true && comparison.covered === 0
+    spacing: 10
+
+    function label(key) { return appearance.localized(key, appearance.language) }
+    function report(text) { return appearance.localizedSpace(text, appearance.language) }
+
+    function comparisonTitle() {
+        if (!comparison.created) return ""
+        const total = comparison.count
+        const shown = analysis.changes.length
+        const count = total > shown ? label("%1 项变化，显示前 %2 项").arg(total).arg(shown)
+                                    : label("%1 项变化").arg(total)
+        return comparison.created + " · " + (noOverlap ? label("没有可对比的项目") : count)
+    }
+
+    function sizeChange(row) {
+        if (!row.before || !row.after) return ""
+        if (row.before === "—") return label("仅本次记录 · %1").arg(row.after)
+        if (row.after === "—") return label("仅历史记录 · %1").arg(row.before)
+        return label("历史 %1 → 本次 %2").arg(row.before).arg(row.after)
+    }
+
     function showComparison(identity) {
         if (analysis.compareSnapshot(identity)) {
             showingChanges = true
@@ -21,23 +44,38 @@ ColumnLayout {
         function onChanged(){if(!page.analysis.canSnapshot)page.showingChanges=false}
     }
 
+    component Note: Text {
+        font.pixelSize: Math.round(12 * appearance.fontScale)
+        textFormat: Text.PlainText
+        color: appearance.palette.muted
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+    }
     RowLayout {
         Layout.fillWidth: true
         Text {
-            text: appearance.localized("空间分析", appearance.language)
+            objectName: "spacePath"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: page.analysis.path || page.label("空间分析")
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
             color: appearance.palette.text
-            font.pixelSize: Math.round(22 * appearance.fontScale)
+            font.pixelSize: Math.round(15 * appearance.fontScale)
             font.weight: Font.DemiBold
+            HoverHandler { id: pathHover }
+            DarkTip { visible: pathHover.hovered && parent.truncated; text: parent.text }
         }
-        Item { Layout.fillWidth: true }
         GlassButton {
-            text: appearance.localized("上一级", appearance.language)
+            objectName: "spaceUpAction"
+            text: "上一级"
+            quiet: true
             enabled: page.analysis.canGoUp && !page.analysis.busy
             onClicked: page.analysis.up()
         }
         GlassButton {
             objectName: "rescanSpaceAction"
-            text: appearance.localized("重新扫描", appearance.language)
+            text: "重新扫描"
             iconName: "refresh"
             quiet: true
             enabled: !!page.analysis.path && !page.analysis.busy
@@ -53,22 +91,14 @@ ColumnLayout {
         }
     }
 
-    Text {
-        Layout.fillWidth: true
-        visible: !!page.analysis.path
-        text: page.analysis.path
-        elide: Text.ElideMiddle
-        textFormat: Text.PlainText
-        color: appearance.palette.text
-        font.pixelSize: Math.round(14 * appearance.fontScale)
-    }
-    Text {
-        Layout.fillWidth: true
-        visible: !!page.analysis.path || page.analysis.status.startsWith("打开文件窗口")
-        text: page.analysis.status
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
-        color: appearance.palette.muted
+    Note {
+        objectName: "spaceScanStatus"
+        visible: !!page.analysis.path && !!text
+        text: page.report(page.analysis.status)
+        color: page.analysis.statusWarning ? appearance.palette.warning : appearance.palette.muted
+        maximumLineCount: 2; elide: Text.ElideRight
+        HoverHandler { id: statusHover }
+        DarkTip { visible: statusHover.hovered && parent.truncated; text: parent.text }
     }
 
     GlassTabBar {
@@ -76,20 +106,22 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 8
         GlassButton {
-            text: appearance.localized("大目录", appearance.language)
+            objectName: "spaceDirectoriesTab"
+            text: "大目录"
             selected: !page.showingFiles && !page.showingHistory
             quiet: true; selectionRail: true
             onClicked: {page.showingFiles = false; page.showingHistory = false; page.showingChanges = false}
         }
         GlassButton {
-            text: appearance.localized("大文件", appearance.language)
+            objectName: "spaceFilesTab"
+            text: "大文件"
             selected: page.showingFiles && !page.showingHistory
             quiet: true; selectionRail: true
             onClicked: {page.showingFiles = true; page.showingHistory = false; page.showingChanges = false}
         }
         GlassButton {
             objectName: "snapshotHistoryAction"
-            text: appearance.localized("快照历史", appearance.language)
+            text: "快照历史"
             selected: page.showingHistory
             quiet: true; selectionRail: true
             enabled: !!page.analysis.path
@@ -103,31 +135,40 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
         GlassButton {
             objectName:"saveSnapshotAction"
-            text:appearance.localized("保存快照", appearance.language)
+            text:page.analysis.canSnapshot && !page.analysis.canSaveSnapshot ? "快照已保存" : "保存快照"
             quiet:true
             enabled:page.analysis.canSaveSnapshot && !backend.busy
             onClicked:backend.saveSpaceSnapshot()
-            DarkTip {visible:parent.hovered;text:appearance.localized("新增一条本目录快照", appearance.language)}
+            DarkTip {visible:parent.hovered;text:page.label("新增一条本目录快照")}
         }
     }
 
     RowLayout {
         Layout.fillWidth: true
         visible: page.showingHistory
-        Text {
-            objectName: "spaceSnapshotDetail"
+        ColumnLayout {
             Layout.fillWidth: true
-            text: appearance.localized(page.showingChanges ? page.analysis.comparisonCoverage
-                : page.analysis.historyWarning || "选择历史快照，与本次扫描对比。", appearance.language)
-            color: appearance.palette.muted
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
+            spacing: 3
+            Note {
+                objectName: "spaceComparisonTitle"
+                visible: page.showingChanges
+                text: page.comparisonTitle()
+                color: appearance.palette.text; font.weight: Font.DemiBold
+            }
+            Note {
+                objectName: "spaceSnapshotDetail"
+                text: page.showingChanges ? page.report(page.analysis.comparisonCoverage)
+                    : page.analysis.historyWarning ? page.report(page.analysis.historyWarning)
+                    : page.label(page.analysis.canSnapshot ? "选择历史快照，与本次扫描对比。" : "完成扫描后可对比快照。")
+                color: (page.showingChanges ? page.comparison.partial : !!page.analysis.historyWarning)
+                       ? appearance.palette.warning : appearance.palette.muted
+            }
         }
         GlassButton {
             id: backFromComparison
             objectName: "backToSnapshotHistory"
             visible: page.showingChanges
-            text: appearance.localized("返回历史", appearance.language)
+            text: "返回历史"
             quiet: true
             onClicked: page.showingChanges = false
         }
@@ -151,16 +192,30 @@ ColumnLayout {
                 id: row
                 required property var modelData
                 width: ListView.view.width - 8
-                height: 67
+                height: Math.max(66, rowContent.implicitHeight + 18)
                 radius: 10
-                color: Qt.alpha(appearance.palette.overlay, 0.047)
-                RowLayout {
+                color: Qt.alpha(appearance.palette.overlay, hover.hovered ? 0.085 : 0.04)
+                Behavior on color {
+                    enabled: appearance.motionScale > 0
+                    ColorAnimation { duration: Math.round(115 * appearance.motionScale) }
+                }
+                GridLayout {
+                    id: rowContent
                     anchors.fill: parent
-                    anchors.margins: 10
-                    spacing: 10
+                    anchors.margins: 9
+                    readonly property bool stackActions: page.showingFiles && page.compact
+                    columns: stackActions ? 2 : 3
+                    columnSpacing: 10
+                    rowSpacing: 4
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.columnSpan: page.listingHistory ? 2 : 1
+                        spacing: 3
+                        HoverHandler { id: nameHover }
+                        DarkTip { visible: nameHover.hovered && !page.listingHistory; text: row.modelData.path || "" }
                         Text {
+                            objectName: "spaceItemName"
                             Layout.fillWidth: true
                             text: page.listingHistory ? (row.modelData.created || "") : (row.modelData.name || "")
                             elide: Text.ElideRight
@@ -168,76 +223,94 @@ ColumnLayout {
                             color: appearance.palette.text
                             font.pixelSize: Math.round(14 * appearance.fontScale)
                         }
-                        Text {
-                            Layout.fillWidth: true
-                            text: page.listingHistory ? appearance.localized(row.modelData.coverage || "", appearance.language)
-                                : (row.modelData.path || "")
-                            elide: Text.ElideMiddle
-                            textFormat: Text.PlainText
-                            color: appearance.palette.muted
+                        Note {
+                            objectName: "spaceItemDetail"
+                            text: page.listingHistory ? page.report(row.modelData.coverage || "")
+                                : page.showingChanges ? page.sizeChange(row.modelData)
+                                : row.modelData.path || ""
+                            wrapMode: page.showingHistory ? Text.Wrap : Text.NoWrap
+                            elide: page.showingHistory ? Text.ElideNone : Text.ElideMiddle
                             font.pixelSize: Math.round(11 * appearance.fontScale)
                         }
                     }
                     Text {
+                        objectName: "spaceItemSize"
                         visible: !page.listingHistory
-                        Layout.preferredWidth: 88
                         text: row.modelData.size || ""
                         horizontalAlignment: Text.AlignRight
-                        color: appearance.palette.text
+                        font.pixelSize: Math.round(13 * appearance.fontScale)
+                        font.weight: Font.DemiBold
+                        color: !page.showingChanges ? appearance.palette.text
+                               : text.startsWith("+") ? appearance.palette.warning : appearance.palette.success
                     }
-                    GlassButton {
-                        visible: !page.showingFiles && !page.showingHistory
-                        text: appearance.localized("查看下一级", appearance.language)
-                        enabled: !page.analysis.busy
-                        onClicked: page.analysis.scan(row.modelData.path)
-                    }
-                    GlassButton {
-                        visible:page.showingFiles && !page.showingChanges
-                        iconName:"info";implicitWidth:29;quiet:true
-                        onClicked:backend.explainResult("磁盘大文件","文件大小 "+row.modelData.size+"。用途和能否移除取决于文件归属。")
-                        DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
-                    }
-                    GlassButton {
-                        visible:page.showingFiles && !page.showingChanges && !row.modelData.protectedData
-                        text:appearance.localized("移入回收站…", appearance.language)
-                        quiet:true
-                        enabled:!!row.modelData.modified && !page.analysis.busy && !page.analysis.cancelled && !backend.busy
-                        onClicked:backend.recycleSpaceFile(row.modelData.path)
-                    }
-                    Text {
-                        objectName: "protectedSpaceData"
-                        visible: page.showingFiles && !page.showingChanges && !!row.modelData.protectedData
-                        text: appearance.localized("社交数据 · 只读", appearance.language)
-                        color: appearance.palette.warning
-                        font.pixelSize: Math.round(12 * appearance.fontScale)
-                    }
-                    GlassButton {
-                        objectName: "compareSnapshotAction"
-                        visible: page.listingHistory
-                        text: appearance.localized("对比本次", appearance.language)
-                        iconName: "history"
-                        quiet: true
-                        enabled: page.analysis.canSnapshot
-                        onClicked: page.showComparison(row.modelData.id)
-                    }
-                    GlassButton {
-                        visible: !page.listingHistory
-                        text: appearance.localized("打开位置", appearance.language)
-                        iconName: "folder"
-                        quiet: true
-                        onClicked: page.analysis.reveal(row.modelData.path)
+                    RowLayout {
+                        Layout.columnSpan: rowContent.stackActions ? 2 : 1
+                        Layout.alignment: Qt.AlignRight
+                        GlassButton {
+                            objectName: "spaceDrillDown"
+                            visible: !page.showingFiles && !page.showingHistory
+                            text: "查看下一级"
+                            enabled: !page.analysis.busy
+                            onClicked: page.analysis.scan(row.modelData.path)
+                        }
+                        GlassButton {
+                            visible:page.showingFiles && !page.showingChanges
+                            objectName:"spaceExplainAction"
+                            iconName:"info";implicitWidth:36;quiet:true
+                            Accessible.name:page.label("解释此项")
+                            onClicked:backend.explainResult(page.label("磁盘大文件"),page.label("文件大小 %1。用途和能否移除取决于文件归属。").arg(row.modelData.size))
+                            DarkTip {visible:parent.hovered;text:page.label("解释此项")}
+                        }
+                        GlassButton {
+                            visible:page.showingFiles && !page.showingChanges && !row.modelData.protectedData
+                            objectName:"spaceRecycleAction"
+                            text:"移入回收站…"
+                            Layout.preferredWidth: Math.round(150 * appearance.fontScale)
+                            quiet:true
+                            enabled:!!row.modelData.modified && !page.analysis.busy && !page.analysis.cancelled && !backend.busy
+                            onClicked:backend.recycleSpaceFile(row.modelData.path)
+                        }
+                        Text {
+                            objectName: "protectedSpaceData"
+                            visible: page.showingFiles && !page.showingChanges && !!row.modelData.protectedData
+                            text: page.label("社交数据 · 只读")
+                            Layout.preferredWidth: Math.round(150 * appearance.fontScale)
+                            horizontalAlignment: Text.AlignHCenter
+                            color: appearance.palette.warning
+                            font.pixelSize: Math.round(12 * appearance.fontScale)
+                        }
+                        GlassButton {
+                            objectName: "compareSnapshotAction"
+                            visible: page.listingHistory
+                            text: "对比本次"
+                            iconName: "history"
+                            quiet: true
+                            enabled: page.analysis.canSnapshot
+                            onClicked: page.showComparison(row.modelData.id)
+                        }
+                        GlassButton {
+                            visible: !page.listingHistory
+                            text: "打开位置"
+                            iconName: "folder"
+                            quiet: true
+                            onClicked: page.analysis.reveal(row.modelData.path)
+                        }
                     }
                 }
                 HoverHandler { id: hover }
-                DarkTip { visible: hover.hovered && !page.listingHistory; text: row.modelData.path || "" }
             }
             Text {
                 anchors.centerIn: parent
+                objectName: "spaceEmptyState"
                 visible: !entries.count
-                text: page.analysis.busy ? "正在统计文件大小…" :
+                width: parent.width - 20; horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: page.label(page.analysis.busy ? "正在统计文件大小…" :
                     page.listingHistory ? "本目录暂无已保存的快照" :
+                    page.noOverlap ? "两次扫描没有共同读完的项目，请重新扫描。" :
                     page.showingChanges ? "暂无可列出的变化" :
-                    page.analysis.path ? "当前视图暂无结果" : "选择目录后开始扫描"
+                    !page.showingFiles && page.analysis.files.length ? "没有子目录，可切换到「大文件」。" :
+                    page.analysis.path ? "当前视图暂无结果" : "选择目录后开始扫描")
                 color: appearance.palette.muted
             }
         }

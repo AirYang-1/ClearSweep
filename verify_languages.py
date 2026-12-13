@@ -97,6 +97,143 @@ def verify(root, temp, output, mode=""):
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
 
+    def disk_flow():
+        from threading import Event
+        from space_analysis import scan_space
+
+        space = backend.space
+        tr = prefs.ui_text
+
+        def finished():
+            for _ in range(200):
+                if not space.busy:
+                    break
+                QTest.qWait(20)
+            QTest.qWait(100)
+            assert not space.busy and space.canSnapshot, space.status
+
+        for language, theme in (("en-US", "smoke"), ("ja-JP", "sand")):
+            prefs.selectTheme(theme)
+            prefs.setOption("language", language)
+            prefs.setOption("fontScale", 1.15)
+            window.resize(840, 700)
+            target = temp / (language + " 设置 %1 {size}")
+            sub = target / "文件 · 设置"
+            sub.mkdir(parents=True)
+            file = sub / ("设置 · " + "long name " * 6 + "%1.bin")
+            file.write_bytes(b"x" * 2048)
+            social = sub / "xwechat_files"
+            social.mkdir()
+            chat = social / "chat.db"
+            chat.write_bytes(b"test")
+            backend.navigate(4)
+            QTest.qWait(150)
+            assert find("diskUsageTab").property("selected")
+            click("spaceDirectoriesTab")
+            click("spaceScanAction")
+            backend.picker.browse(str(target))
+            QTest.qWait(125)
+            click("pickerAccept")
+            finished()
+            assert find("spacePath").property("text") == str(target)
+            assert find("spaceItemName").property("text") == sub.name
+            assert tr("已检查 {count} 项").format(count=4) in find("spaceScanStatus").property("text")
+            capture(language + "-disk")
+            click("spaceDrillDown")
+            finished()
+            assert space.path == str(sub)
+            click("spaceFilesTab")
+            assert find("protectedSpaceData").property("text") == tr("社交数据 · 只读")
+            backend.recycleSpaceFile(str(chat))
+            assert not backend._pending
+            assert find("spaceItemDetail").property("text") == str(file)
+            capture(language + "-disk-files")
+            click("spaceRecycleAction")
+            assert backend._pending[0] == "space-recycle" and backend._pending[1]["path"] == str(file)
+            assert prompts[-1] == (tr("将此文件移入回收站？"), "2.0 KiB\n\n" + str(file))
+            assert find("confirmAccept").property("displayLabel") == tr("移入回收站")
+            click("confirmCancel")
+            assert not backend._pending and not requests
+            window.resize(1120, 700)
+            capture(language + "-disk-wide")
+            click("spaceUpAction")
+            finished()
+            click("saveSnapshotAction")
+            assert len(space.snapshotHistory) == 1 and not space.canSaveSnapshot
+            saved = space._snapshot_file().with_suffix("") / space.snapshotHistory[0]["id"]
+            original = saved.read_bytes()
+            file.write_bytes(b"y" * 8192)
+            for i in range(104):
+                (target / f"新增 {i}.txt").write_bytes(b"x")
+            click("rescanSpaceAction")
+            finished()
+            window.resize(840, 700)
+            click("snapshotHistoryAction")
+            assert find("spaceItemDetail").property("text") == tr("完整范围")
+            capture(language + "-snapshots")
+            click("compareSnapshotAction")
+            assert space.comparisonInfo["count"] == 105 and find("spaceResults").property("count") == 100
+            assert find("spaceItemDetail").property("text") == tr("历史 %1 → 本次 %2").replace("%1", "2.0 KiB").replace("%2", "8.0 KiB")
+            assert find("spaceItemSize").property("text") == "+6.0 KiB"
+            assert any(item.objectName() == "spaceItemDetail" and
+                       item.property("text") == tr("仅本次记录 · %1").replace("%1", "1.0 B")
+                       for item in visual_items(find("spaceResults")))
+            title = find("spaceComparisonTitle").property("text")
+            assert "105" in title and "100" in title
+            assert tr("完整范围") in find("spaceSnapshotDetail").property("text")
+            capture(language + "-comparison")
+            click("saveSnapshotAction")
+            assert len(space.snapshotHistory) == 2 and find("spaceComparisonTitle").property("text") == title
+            for lang in ("zh-CN", "zh-TW", language):
+                prefs.setOption("language", lang)
+                QTest.qWait(90)
+                assert find("spaceItemName").property("text") == sub.name
+                assert tr("逻辑大小 · 历史：") in find("spaceSnapshotDetail").property("text")
+            click("backToSnapshotHistory")
+            assert find("spaceResults").property("count") == 2
+            with patch("space_analysis.QThreadPool.globalInstance") as pool:
+                click("rescanSpaceAction")
+                job = pool.return_value.start.call_args.args[0]
+                job.signals.progress.emit(1234)
+                assert "1,234" in find("spaceScanStatus").property("text")
+                click("spaceScanAction")
+                assert space.stopping and not find("spaceScanAction").isEnabled()
+                job.signals.done.emit(scan_space(target, Event(), lambda _: None), "")
+                QTest.qWait(100)
+            assert space.cancelled and not find("compareSnapshotAction").isEnabled()
+            assert not find("saveSnapshotAction").isEnabled()
+            click("spaceFilesTab")
+            assert not find("spaceRecycleAction").isEnabled()
+            capture(language + "-disk-cancelled")
+            assert saved.read_bytes() == original and file.read_bytes() == b"y" * 8192
+            assert chat.read_bytes() == b"test" and not requests
+
+            # Two partial samples of the same folder with no comparable entries.
+            limited = temp / ("partial-" + language)
+            limited.mkdir()
+            (limited / "one.bin").write_bytes(b"before")
+            (limited / "two.bin").write_bytes(b"before")
+            with patch("space_analysis.QThreadPool.globalInstance") as pool:
+                for index in range(2):
+                    space.scan(str(limited))
+                    sample = scan_space(limited, Event(), lambda _: None, max_entries=1)
+                    pool.return_value.start.call_args.args[0].signals.done.emit(sample, "")
+                    QTest.qWait(90)
+                    assert tr("已达检查项数上限") in find("spaceScanStatus").property("text")
+                    if not index:
+                        click("saveSnapshotAction")
+                        for filename in ("three.bin", "four.bin"):
+                            (limited / filename).write_bytes(b"after")
+                        for filename in ("one.bin", "two.bin"):
+                            (limited / filename).rename(temp / (language + "-" + filename))
+            click("snapshotHistoryAction")
+            click("compareSnapshotAction")
+            assert space.comparisonInfo["partial"] and not space.comparisonInfo["covered"]
+            assert find("spaceEmptyState").property("text") == tr("两次扫描没有共同读完的项目，请重新扫描。")
+            capture(language + "-disk-no-overlap")
+            backend.navigate(0)
+            QTest.qWait(120)
+
     def history_flow():
         from html import escape
         journal = backend._journal
@@ -584,6 +721,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--disk":
+            disk_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
+            return
         if mode == "--history":
             history_flow()
             assert not overflows, overflows
@@ -688,4 +831,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tools", "--rescue", "--history")), ""))
+               if arg in ("--review", "--tools", "--rescue", "--history", "--disk")), ""))

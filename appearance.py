@@ -13,7 +13,7 @@ from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegi
 
 
 from app_meta import THEMES
-from ui_strings import LANGUAGES, maintenance_text, review_text, status_text, translate
+from ui_strings import LANGUAGES, maintenance_text, review_text, space_text, status_text, translate
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
 CUSTOM_THEME = "custom"
@@ -363,6 +363,12 @@ class Appearance(QObject):
     def historyKeywords(self, action, state):
         return "\n".join(self.localized(action, lang) + " " + self.localized(state, lang)
                          for lang in LANGUAGES).lower()
+
+    @Slot(str, str, result=str)
+    def localizedSpace(self, message, language):
+        if language == "zh-CN":
+            return message
+        return space_text(message, lambda key: self.localized(key, language))
 
     @Slot(str, str, result=str)
     def localizedMaintenance(self, message, language):

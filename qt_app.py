@@ -738,7 +738,7 @@ class Backend(QObject):
     def recycleSpaceFile(self, path):
         row = next((item for item in self._space.files if item["path"] == path), None)
         if row and row.get("modified") and not row.get("protectedData") and not self._space.busy and not self._space.cancelled:
-            self._confirm("space-recycle","将此文件移入回收站？",
+            self._confirm("space-recycle", self.ui_text("将此文件移入回收站？"),
                           f"{row['size']}\n\n{path}",path=path,bytes=row["bytes"],modified=row["modified"])
 
     @Property(QObject, constant=True)
@@ -1240,7 +1240,7 @@ class Backend(QObject):
             return {"msi-repair": "开始修复", "msi-modify": "打开修改向导", "msi-uninstall": "启动 MSI 卸载"}[action]
         if action in ("recycle-bin-empty", "clipboard-clear"):
             return "永久清空" if action == "recycle-bin-empty" else "清除当前内容"
-        if action in ("installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle"):
+        if action in ("installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle", "space-recycle"):
             return "移入回收站"
         if action in ("shell-change", "remove-reference"):
             return "备份并移除"
@@ -1690,7 +1690,9 @@ class Backend(QObject):
                 self._maintenance_rows = []
                 self._maintenance_notice = ""
                 self._maintenance_message = "操作未完成，可重新扫描"
-            known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue"))
+            if action == "space-recycle":
+                title = "移入回收站未完成"
+            known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle"))
             display_error = self.ui_text(error) if known_error else error
             if action == "restore-files":
                 display_error = review_text(error, self.ui_text)

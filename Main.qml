@@ -849,16 +849,26 @@ ApplicationWindow {
                     active:backend.page===4
                     sourceComponent:ColumnLayout {
                         spacing:12
-                        TitleText {text:win.uiText("空间管理")}
-                        GlassTabBar {
-                            objectName:"spaceTabs"
+                        RowLayout {
                             Layout.fillWidth:true
-                            GlassButton {text:appearance.localized("磁盘占用", appearance.language);iconName:"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
-                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
-                            GlassButton {objectName:"fileOrganizerTab";text:appearance.localized("文件整理", appearance.language);iconName:"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6||backend.spaceSection===7;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
-                            GlassButton {text:appearance.localized("AI 模型", appearance.language);iconName:"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
+                            TitleText {text:win.uiText("空间管理");Layout.fillWidth:true}
+                            GlassButton {
+                                objectName:"windowsStorageAction"
+                                visible:backend.spaceSection===0
+                                text:"Windows 存储设置";iconName:"external";quiet:true;implicitHeight:34
+                                enabled:!backend.busy;onClicked:backend.openSystemTool(1)
+                            }
+                        }
+                        GlassTabBar {
+                            id:storageTabs
+                            objectName:"spaceTabs"
+                            readonly property bool compact: width < 705 * appearance.fontScale
+                            Layout.fillWidth:true
+                            GlassButton {objectName:"diskUsageTab";text:"磁盘占用";iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
+                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:storageTabs.compact?"":"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {objectName:"fileOrganizerTab";text:"文件整理";iconName:storageTabs.compact?"":"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6||backend.spaceSection===7;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
+                            GlassButton {text:"AI 模型";iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
-                            GlassButton {visible:backend.spaceSection===0;text:"Windows 存储设置";iconName:"external";quiet:true;enabled:!backend.busy;onClicked:backend.openSystemTool(1)}
                         }
                         GlassTabBar {
                             objectName:"cacheTabs"

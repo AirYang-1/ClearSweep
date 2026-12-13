@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 from PySide6.QtNetwork import QNetworkReply
 
-from space_analysis import SpaceAnalysis, compare_snapshot, scan_space
+from space_analysis import SpaceAnalysis, compare_snapshot, scan_space, snapshot_comparison
 from bridge_client import invoke
 from qt_app import ask_local_model, driver_inventory
 from updates import MAX_MANIFEST, MAX_RESPONSE, Updates, newest_release, verify_download
@@ -476,6 +476,40 @@ class SpaceTests(unittest.TestCase):
         after=dict(entries={"known":8,"other":20},omitted=[],complete=False)
         result=compare_snapshot(Path("C:/Example"),before,after)
         self.assertEqual([(row["name"],row["size"]) for row in result],[("known","+3.0 B")])
+        self.assertEqual((result[0]["before"], result[0]["after"]), ("5.0 B", "8.0 B"))
+
+    def test_snapshot_counts_before_truncation_and_distinguishes_unobserved_from_zero(self):
+        before = dict(entries={"removed": 200, "zero": 0, "fixed": 20}, omitted=["skipped"])
+        after = dict(entries={str(i): i for i in range(1, 111)}, omitted=[])
+        after["entries"].update(zero=300, fixed=20, skipped=800)
+        rows, total, covered = snapshot_comparison("C:/Example", before, after)
+        self.assertEqual((len(rows), total, covered), (100, 112, 113))
+        self.assertEqual([(r["before"], r["after"], r["size"]) for r in rows[:3]],
+                         [("0.0 B", "300.0 B", "+300.0 B"), ("200.0 B", "—", "−200.0 B"),
+                          ("—", "110.0 B", "+110.0 B")])
+        limited = dict(entries={"other": 5}, omitted=[], complete=False)
+        self.assertEqual(snapshot_comparison("C:/Example", before, limited), ([], 0, 0))
+        limited["entries"]["zero"] = 0
+        self.assertEqual(snapshot_comparison("C:/Example", before, limited), ([], 0, 1))
+
+    def test_late_cancel_leaves_results_read_only_and_prevents_snapshot(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder) / "设置 %1.txt"
+            path.write_bytes(b"1234")
+            space = SpaceAnalysis(picker=None)
+            with patch("space_analysis.QThreadPool.globalInstance") as pool, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+                space.scan(folder)
+                job = pool.return_value.start.call_args.args[0]
+                ready = scan_space(folder, job.stop, lambda _: None)
+                space.cancel()
+                job.signals.done.emit(ready, "")
+                self.assertTrue(space.cancelled)
+                self.assertFalse(space.canSnapshot)
+                self.assertEqual(space.files[0]["path"], str(path))
+                self.assertIn("已取消", space.status)
+                space.saveSnapshot()
+                self.assertFalse(space.snapshotHistory)
+                self.assertEqual(path.read_bytes(), b"1234")
 
     def test_snapshot_shows_deltas_without_guessing_unread_directories(self):
         before=dict(entries={"photo":3,"unread":10,"removed":8},omitted=["not scanned"])
@@ -539,6 +573,8 @@ class SpaceTests(unittest.TestCase):
                 (root / "third").write_bytes(b"new")
                 space._snapshot = scan_space(root, Event(), lambda _: None)["snapshot"]
                 self.assertTrue(space.compareSnapshot(saved["id"]))
+                self.assertEqual(space.comparisonInfo["count"], 1)
+                self.assertTrue(space.comparisonInfo["partial"])
                 self.assertEqual([row["name"] for row in space.changes], [visited])
                 self.assertIn("已达检查项数上限", space.comparisonCoverage)
                 path = space._snapshot_file().with_suffix("") / saved["id"]
@@ -547,6 +583,7 @@ class SpaceTests(unittest.TestCase):
                 path.write_text(json.dumps(record), encoding="utf-8")
                 self.assertFalse(space.compareSnapshot(saved["id"]))
                 self.assertEqual(space.changes, [])
+                self.assertEqual(space.comparisonInfo, {})
 
     def test_large_file_changed_since_scan_is_not_recycled(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:

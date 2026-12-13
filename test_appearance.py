@@ -113,11 +113,30 @@ class AppearanceTests(unittest.TestCase):
         self.assertFalse((TERMINAL | {RUNNING, WAITING}) - LABELS.keys())
         self.assertFalse(set(TRACKED.values()) - LABELS.keys())
         for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage", "MaintenancePage",
-                     "RescuePage", "MsiPage", "LockReviewPage", "HistoryPage"):
+                     "RescuePage", "MsiPage", "LockReviewPage", "HistoryPage", "SpaceAnalysisPage"):
             source = (Path(__file__).parent / "ui" / (page + ".qml")).read_text(encoding="utf-8")
             strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"', source)
             self.assertEqual(set(strings) - LABELS.keys(), set(), page)
 
+    def test_language_space_preserves_raw_errors_amounts_and_snapshot_coverage(self):
+        prefs = self.settings
+        path = r"C:\测试 · 设置\数据 {size} %1"
+        for lang in ("zh-TW", "en-US", "ja-JP"):
+            def translated(key):
+                return prefs.localized(key, lang)
+            for prefix in ("扫描失败：", "无法读取快照历史：", "保存快照失败：", "无法对比快照："):
+                self.assertEqual(prefs.localizedSpace(prefix + path, lang), translated(prefix) + path)
+            self.assertEqual(prefs.localizedStatus("已移入回收站：" + path, lang), translated("已移入回收站：") + path)
+            summary = "已检查 5,123 项 · 文件大小合计 3.5 GiB · 按规则排除 4 项 · 已取消 · 部分结果"
+            result = prefs.localizedSpace(summary, lang)
+            self.assertIn(translated("已检查 {count} 项").format(count="5,123"), result)
+            self.assertIn(translated("文件大小合计 {size}").format(size="3.5 GiB"), result)
+            self.assertIn(translated("按规则排除 {count} 项").format(count=4), result)
+            self.assertTrue(result.endswith(translated("部分结果")))
+            coverage = prefs.localizedSpace("逻辑大小 · 历史：部分范围 · 跳过 2 项\n本次：完整范围 · 排除 3 项", lang)
+            self.assertIn(translated("跳过 {count} 项").format(count=2), coverage)
+            self.assertIn("\n" + translated("本次：") + translated("完整范围"), coverage)
+            self.assertTrue(coverage.endswith(translated("排除 {count} 项").format(count=3)))
     def test_language_history_preserves_paths_filenames_and_unrecognized_diagnostics(self):
         settings = self.settings
         path = r"C:\设置 · 失败\测试「%1」{name}.html"

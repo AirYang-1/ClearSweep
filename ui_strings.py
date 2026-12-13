@@ -566,6 +566,82 @@ LABELS = {
     "已移入回收站。": ("Moved to the Recycle Bin.", "ごみ箱に移動しました。"),
     "已保存独立备份并移入回收站。": ("Backup saved. Moved to the Recycle Bin.", "独立したバックアップを保存し、ごみ箱に移動しました。"),
 
+    # Disk usage and local snapshots
+    "%1 项变化，显示前 %2 项": ("%1 changes, showing the top %2", "%1 件の変化のうち上位 %2 件を表示"),
+    "%1 项变化": ("Changes · %1", "変化 %1 件"),
+    "没有可对比的项目": ("No comparable items", "比較できる項目なし"),
+    "空间分析": ("Disk analysis", "ディスク分析"),
+    "重新扫描": ("Rescan", "再スキャン"),
+    "选择盘或目录": ("Choose drive or folder", "ドライブ・フォルダー選択"),
+    "大目录": ("Folders", "大きいフォルダー"),
+    "大文件": ("Files", "大きいファイル"),
+    "快照历史": ("Snapshots", "スナップショット"),
+    "快照已保存": ("Saved", "保存済み"),
+    "保存快照": ("Save snapshot", "履歴に保存"),
+    "新增一条本目录快照": ("Save the current scan for this folder", "このフォルダーのスキャン結果を保存"),
+    "选择历史快照，与本次扫描对比。": ("Choose a snapshot to compare with the current scan.", "今回のスキャンと比較する履歴を選んでください。"),
+    "完成扫描后可对比快照。": ("Complete a scan to compare snapshots.", "スキャンを完了すると比較できます。"),
+    "返回历史": ("Back to snapshots", "履歴へ戻る"),
+    "历史 %1 → 本次 %2": ("Previous %1 → Now %2", "以前 %1 → 今回 %2"),
+    "仅本次记录 · %1": ("Current scan only · %1", "今回のみ記録 · %1"),
+    "仅历史记录 · %1": ("Previous snapshot only · %1", "以前のみ記録 · %1"),
+    "查看下一级": ("Explore", "中を見る"),
+    "解释此项": ("Explain item", "項目を説明"),
+    "磁盘大文件": ("Large file", "大きいファイル"),
+    "文件大小 %1。用途和能否移除取决于文件归属。": ("Size %1. Check what uses this file before removing it.", "サイズ %1。削除前に使用元を確認してください。"),
+    "社交数据 · 只读": ("Chat data · Read only", "チャットデータ・表示のみ"),
+    "对比本次": ("Compare", "今回と比較"),
+    "打开位置": ("Open location", "場所を開く"),
+    "正在统计文件大小…": ("Measuring file sizes…", "ファイルサイズを集計中…"),
+    "本目录暂无已保存的快照": ("No snapshots saved for this folder", "このフォルダーには履歴がありません"),
+    "两次扫描没有共同读完的项目，请重新扫描。": ("No items were fully measured in both scans. Scan again.", "両方のスキャンで測定できた項目がありません。再スキャンしてください。"),
+    "暂无可列出的变化": ("No size changes in the compared items", "比較した項目のサイズに変化はありません"),
+    "没有子目录，可切换到「大文件」。": ("No subfolders. Open Files to see individual files.", "サブフォルダーはありません。「大きいファイル」を開いてください。"),
+    "当前视图暂无结果": ("No results in this view", "ここに表示する結果はありません"),
+    "选择目录后开始扫描": ("Choose a drive or folder to start scanning", "ドライブかフォルダーを選んでスキャンを開始"),
+    "请选择本机磁盘上的目录。": ("Choose a folder on a local drive.", "ローカルドライブのフォルダーを選んでください。"),
+    "请选择普通目录。空间分析会跳过符号链接和重解析点。": ("Choose a regular folder. The scan skips symbolic links and reparse points.", "通常のフォルダーを選んでください。シンボリックリンクと再解析ポイントはスキップします。"),
+    "所选目录命中路径排除规则。": ("This folder matches an exclusion rule.", "選択したフォルダーは除外対象です。"),
+    "已达扫描上限": ("Scan limit reached", "スキャン上限に到達"),
+    "已达检查项数上限": ("Item limit reached", "項目数の上限に到達"),
+    "已达快照记录上限": ("Snapshot entry limit reached", "履歴の項目数上限に到達"),
+    "两次扫描的路径排除规则不同。请选择同一口径的快照，或保存本次扫描。": ("Exclusions differ. Choose a snapshot with matching rules or save this scan.", "除外ルールが異なります。同じ条件の履歴を選ぶか、今回の結果を保存してください。"),
+    "部分范围": ("Partial coverage", "一部のみ"),
+    "完整范围": ("Full coverage", "全範囲"),
+    "快照文件过大。": ("Snapshot file too large.", "履歴ファイルが大きすぎます。"),
+    "快照版本或目录不匹配。": ("Snapshot version or folder mismatch.", "バージョンまたはフォルダーが一致しません。"),
+    "快照统计数据无效。": ("Invalid snapshot data.", "スナップショットのデータが無効です。"),
+    "选择磁盘或目录，查看文件占用": ("Choose a drive or folder to view disk usage", "ドライブまたはフォルダーを選んで使用量を表示"),
+    "无法读取快照历史：": ("Could not read snapshot history: ", "履歴を読み込めません："),
+    "旧版基线": ("Legacy baseline", "旧版の基準"),
+    "旧版基线无法读取。": ("Could not read the legacy baseline.", "旧版の基準を読み込めません。"),
+    "快照数据超过保存上限。": ("The snapshot exceeds the size limit.", "スナップショットの保存上限を超えました。"),
+    "已保存本次快照": ("Snapshot saved", "スナップショットを保存しました"),
+    "本目录有 {count} 条记录": ("Snapshots for this folder · {count}", "このフォルダーの履歴 {count} 件"),
+    "保存快照失败：": ("Could not save snapshot: ", "保存できません："),
+    "请选择本目录的一条历史快照。": ("Choose a snapshot for this folder.", "このフォルダーの履歴を選んでください。"),
+    "逻辑大小 · 历史：": ("Logical size · Previous: ", "論理サイズ · 以前："),
+    "本次：": ("Current: ", "今回："),
+    "这条快照已找不到，请选择本目录的其他快照。": ("Snapshot no longer available. Choose another snapshot for this folder.", "履歴が見つかりません。このフォルダーの別の履歴を選んでください。"),
+    "无法对比快照：": ("Could not compare snapshots: ", "比較できません："),
+    "选择要分析的磁盘或目录": ("Choose a drive or folder to analyze", "分析するドライブかフォルダーを選択"),
+    "无法在资源管理器打开位置": ("Could not open this location in File Explorer", "エクスプローラーで開けません"),
+    "统计目录内容": ("Scanning folder", "フォルダーをスキャン中"),
+    "扫描失败：": ("Scan failed: ", "スキャン失敗："),
+    "已检查 {count} 项": ("Items checked · {count}", "{count} 件確認済み"),
+    "文件大小合计 {size}": ("Total file size · {size}", "合計サイズ {size}"),
+    "跳过 {count} 项": ("Skipped {count}", "スキップ {count} 件"),
+    "按规则排除 {count} 项": ("Excluded by rules · {count}", "ルールで除外 {count} 件"),
+    "部分结果": ("Partial results", "一部の結果のみ"),
+    "将此文件移入回收站？": ("Move this file to the Recycle Bin?", "このファイルをごみ箱に移動しますか？"),
+    "已移入回收站：": ("Moved to the Recycle Bin: ", "ごみ箱に移動しました："),
+    "仅支持本机普通文件。": ("Only regular files on local drives are supported.", "ローカルの通常ファイルのみ対応しています。"),
+    "保护范围内的文件不能回收。": ("Files in protected locations cannot be recycled.", "保護対象のファイルはごみ箱に移動できません。"),
+    "微信或 QQ 数据目录只可查看占用。已核验的渲染缓存可在应用缓存中审阅。": ("WeChat and QQ data is read-only here. Review verified rendering caches under App cache.", "WeChat と QQ のデータは表示専用です。確認済みの描画キャッシュはアプリキャッシュで確認できます。"),
+    "应用程序、脚本和应用数据不能从磁盘占用页回收。": ("Apps, scripts and app data cannot be recycled from Disk usage.", "アプリ、スクリプト、アプリデータはこの画面からごみ箱に移動できません。"),
+    "目标文件已变化或受到保护，请重新扫描。": ("The file changed or is protected. Scan again.", "ファイルが変更されたか、保護されています。再スキャンしてください。"),
+    "应用清单读取不完整，无法排除文件属于已安装软件。": ("The app list is incomplete. This file may belong to an installed app.", "アプリ一覧が不完全なため、インストール済みアプリのファイルかどうかを確認できません。"),
+    "此文件位于已安装软件的目录中，请先核对所属软件。": ("This file is in an installed app's folder. Check which app owns it first.", "インストール済みアプリのフォルダー内にあります。使用元を確認してください。"),
     # Activity, recovery checks and reports. Stored journal fields stay unchanged.
     "登记备份失败": ("Registry backup failed", "レジストリのバックアップ失敗"),
     "正在核验…": ("Checking…", "確認中…"),
@@ -1207,6 +1283,7 @@ _REVIEW_COUNTS = {
         "检查 {count} 项", "排除 {count} 项", "跳过 {count} 项（链接或无法遍历）",
         "卸载救援 · 找到 {count} 条关联登记", "Windows 报告 {count} 个占用进程。",
         "有 {count} 条记录无法读取，已保留原文件。",
+        "本目录有 {count} 条记录", "已检查 {count} 项", "跳过 {count} 项", "按规则排除 {count} 项",
         "可处理 {count} 项", "{count} 项可查看诊断", "已略过 {count} 条正常图标登记",
     )
 }
@@ -1234,6 +1311,27 @@ _INSTALLER_CODES = {
                 "Windows Installer 无法读取产品范围（{code}）。",
                 "Windows Installer 返回 {code}，请在重启后核对结果。")
 }
+
+
+def space_text(text, tr):
+    """Localize scan summaries and coverage without modifying paths or OS messages."""
+    if not text or text in LABELS:
+        return tr(text)
+    for label in ("扫描失败：", "保存快照失败：", "无法读取快照历史：", "无法对比快照："):
+        if text.startswith(label):
+            reason = text[len(label):]
+            return tr(label) + (tr(reason) if reason in LABELS else reason)
+    if text.startswith("逻辑大小 · 历史："):
+        previous, marker, current = text.partition("\n本次：")
+        if marker:
+            key = "逻辑大小 · 历史："
+            return (tr(key) + space_text(previous[len(key):], tr) + "\n" +
+                    tr("本次：") + space_text(current, tr))
+    parts = []
+    for part in text.split(" · "):
+        size = re.fullmatch(r"文件大小合计 (\d+\.\d+ (?:[KMGT]i)?B)", part)
+        parts.append(tr("文件大小合计 {size}").format(size=size[1]) if size else _review_part(part, tr) or part)
+    return " · ".join(parts)
 
 
 def review_text(text, tr):
@@ -1266,7 +1364,7 @@ def review_text(text, tr):
     match = re.fullmatch(r"文件「(.+)」已存在。确认替换？", text, re.DOTALL)
     if match:
         return tr("文件「{name}」已存在。确认替换？").format(name=match[1])
-    for label in ("已备份：", "无法完整核验目录：", "未能保存诊断：", "所选文件已不存在：",
+    for label in ("已备份：", "已移入回收站：", "无法完整核验目录：", "未能保存诊断：", "所选文件已不存在：",
                   "无法读取操作历史：", "本次结果未写入历史，请核对实际状态：",
                   "需要可访问且没有链接的目录：", "独立备份需要本机固定磁盘：",
                   "无法使用受保护或无效的原始路径：", "请在启动管理中处理该路径：",
