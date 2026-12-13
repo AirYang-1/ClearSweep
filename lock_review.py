@@ -98,7 +98,10 @@ class LockReview(QObject):
         label = "结束进程？" if force else "请求正常关闭？"
         detail = ("将立即结束此应用，未保存的内容可能丢失。" if force else
                   "应用将收到正常关闭请求，可能弹出保存提示。")
-        self._backend._confirm(action, label, f"{detail}\n\n{row['name']} · PID {row['pid']}\n{row['image']}\n占用文件：{path}",
+        tr = self._backend.ui_text
+        message = "\n".join([tr(detail), "", f"{row['name']} · PID {row['pid']}", row["image"],
+                             tr("占用文件：{path}").format(path=path)])
+        self._backend._confirm(action, tr(label), message,
                                path=path, caller=os.getpid(), pid=row["pid"], start=row["start"], image=row["image"],
                                item=self._journal_target(), paths=[path], related=self._record.get("group", ""))
 
@@ -115,14 +118,14 @@ class LockReview(QObject):
         account = self._record.get("retryAccount")
         after = self._record.get("retryCompleted") if self._record["state"] == "待重启" else ""
         self._review_input = None
+        self._path = path.strip().strip('"')
+        self._result = {}
+        self._feedback = ""
         if not app or not isinstance(account, str) or not account or not isinstance(after, str) or (self._record["state"] == "待重启" and not after):
             self._retry = dict(state="blocked", message="此历史记录缺少可核验的原登记或账户。可从已安装清单重新定位软件。", path="")
             self.changed.emit()
             return
         self._retry = {}
-        self._result = {}
-        self._feedback = ""
-        self._path = path.strip().strip('"')
         self._review_input = dict(app=app, retryAccount=account, retryAfter=after, retryPath=self._path)
         self._backend._submit("retry-review", **self._review_input, msi=self._record["action"] == "msi-uninstall")
         self.changed.emit()
@@ -135,7 +138,9 @@ class LockReview(QObject):
         app = self._review_input["app"]
         path = self._retry["path"]
         desc = "将通过 Windows Installer 卸载此产品。" if action == "msi-uninstall" else "将启动已重新核对的原卸载器。"
-        self._backend._confirm(action, f"重试卸载 {app['name']}？", f"{desc}\n\n本次核对文件：{path}",
+        tr = self._backend.ui_text
+        self._backend._confirm(action, tr("重试卸载 {name}？").format(name=app["name"]),
+                               tr(desc) + "\n\n" + tr("本次核对文件：{path}").format(path=path),
                                **dict(self._review_input, retryPath=path), fromRetry=True,
                                token=self._retry["msiToken"], related=self._record["group"])
 

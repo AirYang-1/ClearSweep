@@ -20,7 +20,7 @@ from uninstall_queue import REVIEW, WAITING
 from verify_layout import visual_items
 
 
-def verify(root, temp, output, review_only=False, tools_only=False):
+def verify(root, temp, output, mode=""):
     prefs = Appearance(temp / "appearance.json")
     prefs.setOption("animationsEnabled", False)
     backend = Backend()
@@ -77,7 +77,7 @@ def verify(root, temp, output, review_only=False, tools_only=False):
             if not item.isVisible() or item.objectName() != "actionLabelGroup":
                 continue
             button = item.parentItem().parentItem()
-            if review_only or tools_only:
+            if mode:
                 x = button.mapToScene(QPointF()).x()
                 if x < -1 or x + button.width() > window.width() + 1:
                     overflows.append((name, button.objectName(), x, button.width(), window.width()))
@@ -96,6 +96,127 @@ def verify(root, temp, output, review_only=False, tools_only=False):
         assert expected in texts, (query, expected, texts)
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
+
+    def rescue_flow():
+        name = "设置 · 检查 %1 {code}"
+        path = r"C:\测试\设置 · %1\检查.exe"
+        product = "{187662FB-1669-49E6-A00D-66659BF0B486}"
+        target = dict(fixture, name=name, msiProduct=product, location=r"C:\测试",
+                      registryRevision="42", command='"' + path + '" /remove', source=r"HKCU\Software\设置")
+        backend._all = [target]
+        backend._filter()
+        signature = "签名通过本地信任校验"
+        evidence = ["路径位于登记的安装目录内", "路径与登记的显示图标文件一致"]
+        shortcut = r"C:\测试\设置.lnk"
+        match = dict(app=target, evidence=evidence, canUninstall=True, canReview=True)
+        warning = "本机缓存未核实，Windows Installer 可能要求提供原安装源。"
+        diagnosis = dict(product=product, installedName=name + " MSI", scope="整台电脑", state="已安装",
+                         source=r"D:\设置 · %1", cache="本机缓存缺失", token="test-token", message=warning,
+                         features=[dict(name="设置", parent="", state="本机已安装"),
+                                   dict(name=name, parent="设置", state="状态未确认（1605）")],
+                         featureStatus="", canModify=True, canRepair=True, canUninstall=True)
+        record = backend._journal.start("uninstall", {}, target, "")
+        record = backend._journal.complete(record, dict(exitCode=1618, canReview=False, recordPresent=True,
+                                             account="S-1-5-21-1-2-3-456"), "")
+        tr = prefs.ui_text
+        for language, theme, width in (("en-US", "smoke", 1120), ("ja-JP", "sand", 840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("fontScale", 1.15)
+            prefs.setOption("language", language)
+            window.resize(width, 700)
+            backend.navigate(0)
+            QTest.qWait(160)
+            click("rescueAction")
+            find("rescuePathField").setProperty("text", shortcut)
+            QTest.keyClick(window, Qt.Key_F5)
+            QTest.qWait(90)
+            assert requests.pop() == "rescue" and backend.rescuePath == shortcut
+            backend._completed("rescue", dict(input=shortcut, target=path, kind="快捷方式", signature=signature,
+                                             complete=True, items=[match]), "")
+            QTest.qWait(100)
+            click("rescueMatchRow")
+            assert find("rescuePathStatus").property("text").endswith(path)
+            assert tr(signature) in find("rescueSignature").property("text")
+            assert find("rescueEvidence").property("text") == "\n".join(map(tr, evidence))
+            assert tr("卸载救援 · 找到 {count} 条关联登记").format(count=1) == find("operationStatus").property("text")
+            capture(language + "-rescue")
+            window.resize(840, 700)
+            capture(language + "-rescue-compact")
+            website = find("rescueWebsiteAction")
+            assert website.mapToScene(QPointF(0, website.height())).y() < window.height() - 30
+            click("rescueUninstallAction")
+            assert prompts[-1][0] == tr("卸载 {name}？").format(name=name) and target["command"] in prompts[-1][1]
+            click("confirmCancel")
+            click("rescueMsiAction")
+            assert requests.pop() == "msi-inspect" and backend.msiTarget["id"] == target["id"]
+            backend._completed("msi-inspect", diagnosis, "")
+            capture(language + "-msi")
+            assert find("msiTargetName").property("text") == name
+            assert find("msiFact2").property("text") == tr("本机缓存缺失")
+            assert find("msiAvailability").property("text") == tr(warning)
+            assert find("msiFeatureList").property("count") == 2
+            assert find("msiFact0").property("lineCount") == 1
+            for button, action, title in (("msiRepair", "msi-repair", "修复 {name}？"),
+                                          ("msiModify", "msi-modify", "修改 {name}？"),
+                                          ("msiUninstall", "msi-uninstall", "卸载 {name}？")):
+                click(button)
+                assert backend._pending == (action, dict(app=target, token="test-token"))
+                assert prompts[-1][0] == tr(title).format(name=name)
+                assert all(value in prompts[-1][1] for value in (name + " MSI", product, tr("整台电脑"), tr("本机缓存缺失")))
+                if button == "msiModify":
+                    capture(language + "-msi-prompt")
+                click("confirmCancel")
+                assert not backend._pending and not requests
+            restriction = "安装登记未开放修改与修复。"
+            backend._completed("msi-inspect", dict(diagnosis, message=warning + " " + restriction,
+                                                   canRepair=False, canModify=False), "")
+            QTest.qWait(100)
+            assert not find("msiModify").isEnabled() and not find("msiRepair").isEnabled()
+            assert tr(restriction) in find("msiAvailability").property("text")
+            click("msiBack")
+            window.resize(width, 700)
+            backend._lock_error = record
+            backend.openLocks("failure")
+            QTest.qWait(100)
+            click("checkUninstallRetry")
+            assert requests.pop() == "retry-review"
+            ready = "登记与历史快照匹配，Windows 未报告此文件的占用。可再次确认卸载。"
+            backend._completed("retry-review", dict(state="ready", message=ready, path=path, msiToken=""), "")
+            capture(language + "-retry")
+            assert find("retryStatus").property("text") == tr(ready)
+            click("confirmedUninstallRetry")
+            assert prompts[-1][0] == tr("重试卸载 {name}？").format(name=name) and path in prompts[-1][1]
+            assert backend._pending[1]["related"] == record["group"]
+            click("confirmCancel")
+            click("saveLockReport")
+            assert find("fileLockFeedback").property("text") == tr("诊断已加入操作报告。")
+            file = path + ".db"
+            find("lockPathInput").setProperty("text", file)
+            assert not find("saveLockReport").isEnabled()
+            click("refreshAction")
+            assert requests.pop() == "file-locks" and backend.lockReview.path == file
+            rows = [dict(name=name, pid=1223, image=path, kind="桌面应用", start="41", canClose=True),
+                    dict(name="设置", pid=1224, image="", kind="Windows 服务", start="42", canClose=False)]
+            locks = dict(path=file, rows=rows, message="Windows 报告 2 个占用进程。")
+            backend._completed("file-locks", locks, "")
+            QTest.qWait(120)
+            assert find("fileLockFeedback").property("text") == tr("Windows 报告 {count} 个占用进程。").format(count=2)
+            assert not any(item.isVisible() and item.objectName() in ("requestLockClose-1", "requestLockEnd-0")
+                           for item in visual_items(window.contentItem()))
+            click("requestLockClose-0")
+            assert prompts[-1][0] == tr("请求正常关闭？")
+            payload = backend._pending[1]
+            click("confirmCancel")
+            backend.lockReview.completed("lock-close", dict(exited=False, message="已请求正常关闭。应用可能还在等待保存或退出。"), "", payload)
+            assert requests.pop() == "file-locks"
+            backend._completed("file-locks", locks, "")
+            capture(language + "-locks")
+            click("requestLockEnd-0")
+            assert prompts[-1][0] == tr("结束进程？")
+            assert all(value in prompts[-1][1] for value in (name, path, file, "1223", tr("将立即结束此应用，未保存的内容可能丢失。")))
+            capture(language + "-end-prompt")
+            click("confirmCancel")
+            assert not backend._pending and not requests
 
     def tools_flow():
         dialog = window.findChild(QObject, "informationDialog")
@@ -345,13 +466,19 @@ def verify(root, temp, output, review_only=False, tools_only=False):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
-        if tools_only:
+        if mode == "--rescue":
+            rescue_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: localized rescue, MSI, retry, report and lock confirmations with simulated operations")
+            return
+        if mode == "--tools":
             tools_flow()
             assert not overflows, overflows
             assert not warnings, warnings
             print("PASS: file and registry search, history, App Paths, shell, drivers, Windows tools, no writes or QML warnings")
             return
-        if review_only:
+        if mode == "--review":
             review_flow()
             assert not overflows, overflows
             assert not warnings, warnings
@@ -436,4 +563,4 @@ if __name__ == "__main__":
         font.setPixelSize(13)
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
-        verify(root, Path(directory), output, "--review" in sys.argv, "--tools" in sys.argv)
+        verify(root, Path(directory), output, next((arg for arg in sys.argv[2:] if arg in ("--review", "--tools", "--rescue")), ""))

@@ -8,6 +8,8 @@ ColumnLayout {
     spacing: 10
     readonly property var target: backend.msiTarget
     readonly property var result: backend.msiResult
+    function label(text) { return appearance.localized(text || "", appearance.language) }
+    function status(text) { return appearance.localizedReview(text || "", appearance.language) }
 
     component Caption: Text {
         color: appearance.palette.muted
@@ -23,7 +25,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
-        Heading {text: "MSI 诊断"; font.pixelSize: Math.round(18 * appearance.fontScale); Layout.fillWidth: true}
+        Heading {text: page.label("MSI 诊断"); font.pixelSize: Math.round(18 * appearance.fontScale); Layout.fillWidth: true}
         GlassButton {
             objectName: "msiBack"; text: "返回"; quiet: true; implicitHeight: 34
             enabled: !backend.busy; onClicked: backend.closeMsi()
@@ -46,7 +48,7 @@ ColumnLayout {
                     id: query
                     objectName: "msiSearch"
                     Layout.fillWidth: true; implicitHeight: 34
-                    placeholderText: "搜索软件或产品代码"
+                    placeholderText: page.label("搜索软件或产品代码")
                     color: appearance.palette.text; placeholderTextColor: appearance.palette.muted
                     Accessible.name: placeholderText
                     leftPadding: 9; selectByMouse: true
@@ -99,7 +101,7 @@ ColumnLayout {
                     Caption {
                         anchors.centerIn: parent; width: parent.width - 16
                         visible: products.count === 0; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                        text: query.text ? "没有匹配的 MSI 产品" : "暂无 MSI 登记"
+                        text: page.label(query.text ? "没有匹配的 MSI 产品" : "暂无 MSI 登记")
                     }
                 }
             }
@@ -113,40 +115,57 @@ ColumnLayout {
                     objectName: "msiTargetName"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
                     font.pixelSize: Math.round(18 * appearance.fontScale); elide: Text.ElideRight
-                    text: page.target.name || "选择要诊断的 MSI 软件"
+                    text: page.target.name || page.label("选择要诊断的 MSI 软件")
+                    HoverHandler { id: nameHover }
+                    DarkTip { visible: nameHover.hovered && parent.truncated; text: parent.text }
                 }
                 Caption {
                     Layout.fillWidth: true; elide: Text.ElideMiddle; visible: !!page.target.id
                     text: [page.target.version, page.target.msiProduct].filter(Boolean).join(" · ")
+                    HoverHandler { id: codeHover }
+                    DarkTip { visible: codeHover.hovered && parent.truncated; text: parent.text }
                 }
                 Caption {
                     Layout.fillWidth: true; elide: Text.ElideRight
                     visible: !!page.result.installedName && page.result.installedName !== page.target.name
-                    text: "Installer 产品名称 · " + (page.result.installedName || "")
+                    text: page.label("Installer 产品名称") + " · " + (page.result.installedName || "")
+                    HoverHandler { id: installerHover }
+                    DarkTip { visible: installerHover.hovered && parent.truncated; text: parent.text }
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 6; visible: !!page.result.product
+                    Layout.maximumHeight: implicitHeight
                     Repeater {
                         model: [{label:"安装状态",value:page.result.state}, {label:"安装范围",value:page.result.scope},
                                 {label:"安装包缓存",value:page.result.cache}]
                         delegate: GlassPanel {
                             id: fact
                             required property var modelData
-                            Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1
-                            implicitHeight: 57; radius: 8
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            Layout.preferredWidth: fact.index === 1 ? 86 : 107
+                            required property int index
+                            Layout.fillHeight: true
+                            implicitHeight: Math.max(57, factContent.implicitHeight + 16); radius: 8
                             ColumnLayout {
+                                id: factContent
                                 anchors.fill: parent; anchors.margins: 8; spacing: 3
-                                Caption { text: fact.modelData.label; Layout.fillWidth: true; elide: Text.ElideRight }
-                                Heading { text: fact.modelData.value || ""; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Caption { text: page.label(fact.modelData.label); Layout.fillWidth: true; elide: Text.ElideRight }
+                                Heading {
+                                    objectName: "msiFact" + fact.index
+                                    font.pixelSize: Math.round((page.width < 720 ? 13 : 14) * appearance.fontScale)
+                                    text: page.label(fact.modelData.value)
+                                    Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                                }
+                                Item { Layout.fillHeight: true }
                             }
                             HoverHandler {id: factHover}
-                            DarkTip {visible: factHover.hovered && !!fact.modelData.value; text: fact.modelData.value || ""}
+                            DarkTip {visible: factHover.hovered && !!fact.modelData.value; text: page.label(fact.modelData.label) + " · " + page.label(fact.modelData.value)}
                         }
                     }
                 }
                 Caption {
                     Layout.fillWidth: true; elide: Text.ElideMiddle; visible: !!page.result.source
-                    text: "登记的安装源 · " + (page.result.source || "")
+                    text: page.label("登记的安装源") + " · " + (page.result.source || "")
                     HoverHandler {id: sourceHover}
                     DarkTip {visible: sourceHover.hovered && parent.truncated; text: page.result.source || ""}
                 }
@@ -154,16 +173,16 @@ ColumnLayout {
                     objectName: "msiAvailability"
                     Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
                     visible: !!page.result.message
-                    text: page.result.message || ""
+                    text: page.status(page.result.message)
                 }
                 Heading {
                     Layout.fillWidth: true; visible: !!page.result.product
-                    text: "功能组件 · " + (page.result.features || []).length
+                    text: page.label("功能组件") + " · " + (page.result.features || []).length
                 }
                 Caption {
                     Layout.fillWidth: true; wrapMode: Text.Wrap
                     visible: (page.result.features || []).length > 0 && !!page.result.featureStatus
-                    text: page.result.featureStatus || ""
+                    text: page.status(page.result.featureStatus)
                 }
                 ListView {
                     id: features
@@ -180,16 +199,21 @@ ColumnLayout {
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
                                 Caption { Layout.fillWidth: true; elide: Text.ElideRight; color: appearance.palette.text; text: componentRow.modelData.name }
-                                Caption { Layout.fillWidth: true; elide: Text.ElideRight; visible: !!componentRow.modelData.parent; text: "上级 · " + componentRow.modelData.parent }
+                                Caption { Layout.fillWidth: true; elide: Text.ElideRight; visible: !!componentRow.modelData.parent; text: page.label("上级") + " · " + componentRow.modelData.parent }
                             }
-                            Caption { Layout.maximumWidth: Math.floor(features.width * .34); elide: Text.ElideRight; text: componentRow.modelData.state }
+                            Caption { Layout.maximumWidth: Math.floor(features.width * .45); elide: Text.ElideRight; text: page.status(componentRow.modelData.state) }
+                        }
+                        HoverHandler { id: featureHover }
+                        DarkTip {
+                            visible: featureHover.hovered
+                            text: [componentRow.modelData.name, componentRow.modelData.parent, page.status(componentRow.modelData.state)].filter(Boolean).join("\n")
                         }
                     }
                     Caption {
                         width: parent.width - 12; anchors.centerIn: parent; visible: features.count === 0
                         horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                        text: backend.busy ? "正在等待 Windows Installer…" : page.result.featureStatus ||
-                            (page.target.id ? "点击「重新核对」读取最新登记。" : "从左侧选软件后，会显示安装状态和可读取的功能组件。")
+                        text: backend.busy ? page.label("正在等待 Windows Installer…") : page.status(page.result.featureStatus) ||
+                            page.label(page.target.id ? "点击「重新核对」读取最新登记。" : "从左侧选软件后，会显示安装状态和可读取的功能组件。")
                     }
                 }
                 RowLayout {
@@ -204,7 +228,7 @@ ColumnLayout {
                     }
                     Item { Layout.fillWidth: true }
                     GlassButton {
-                        objectName: "msiUninstall"; text: "使用 MSI 卸载…"; iconName: "trash"; primary: true; implicitHeight: 36
+                        objectName: "msiUninstall"; text: "使用 MSI 卸载…"; iconName: page.width < 740 ? "" : "trash"; primary: true; implicitHeight: 36
                         enabled: !backend.busy && !!page.result.canUninstall; onClicked: backend.runMsi("msi-uninstall")
                     }
                 }

@@ -962,11 +962,11 @@ ApplicationWindow {
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
         modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80)
-        height:backend.confirmMsiOperation?Math.max(319,Math.round(277*appearance.fontScale))
+        height:backend.confirmMsiOperation?Math.min(win.height - 80, Math.max(319, implicitHeaderHeight + confirmBody.implicitHeight + implicitFooterHeight + 2 * padding))
               :backend.confirmStoreUninstall?Math.max(285,Math.round(255*appearance.fontScale)):430
         padding:25;closePolicy:Popup.CloseOnEscape
         header:Text {text:confirmDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:25;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
-        contentItem:ScrollView {clip:true;TextArea {text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
+        contentItem:ScrollView {clip:true;contentWidth:availableWidth;TextArea {id:confirmBody;text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
         footer:Row {
             spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22
             GlassButton {objectName:"confirmAccept";text:backend.confirmAcceptText;primary:!backend.confirmCanBackup;onClicked:confirmDialog.accept()}

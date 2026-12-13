@@ -34,7 +34,7 @@ from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance
-from ui_strings import maintenance_text, review_text
+from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
 from uninstall_queue import UninstallQueue
@@ -322,6 +322,7 @@ class Backend(QObject):
     maintenanceOwnerSearch = Signal(str)
     keywordDirectoryChosen = Signal(str)
     keywordRefreshRequested = Signal()
+    pathRefreshRequested = Signal()
     explanation = Signal(str)
     assistantReply = Signal(str)
     cachesChanged = Signal()
@@ -1436,11 +1437,9 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
-        if self.lockPage:
-            if self._lock_review.retryResult:
-                self._lock_review.reviewRetry(self._lock_review.path)
-            elif self._lock_review.path:
-                self._lock_review.query(self._lock_review.path)
+        if self.lockPage or (self._page == 6 and not self.msiPage):
+            if not self._busy and not self._pending:
+                self.pathRefreshRequested.emit()
             return
         if self.msiPage:
             self.refreshMsi()
@@ -1452,9 +1451,6 @@ class Backend(QObject):
             if not self._uninstall_queue.running:
                 self._uninstall_queue.open()
                 self._submit("inventory")
-            return
-        if self._page == 6:
-            self.locateRescuePath(self._rescue_path)
             return
         if self._page == 5:
             self._navigate(5)
@@ -1693,7 +1689,9 @@ class Backend(QObject):
                 self._maintenance_rows = []
                 self._maintenance_notice = ""
                 self._maintenance_message = "操作未完成，可重新扫描"
-            self.operationFailed.emit(self.ui_text(title), error)
+            known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue"))
+            display_error = self.ui_text(error) if known_error else error
+            self.operationFailed.emit(self.ui_text(title), display_error)
             self.changed.emit()
             return
         interruption = ""
@@ -1963,12 +1961,13 @@ class Backend(QObject):
                 return
             if action in MSI_OPERATIONS:
                 state, self._status = msi_outcome(action, data)
+                message = review_text(self._status, self.ui_text)
                 if state == '失败':
                     self._last_error = self._status
                     self._lock_error = record if record and action == 'msi-uninstall' else {}
-                    self.operationFailed.emit(TRACKED[action] + '未完成', self._last_error)
+                    self.operationFailed.emit(self.ui_text(TRACKED[action] + '未完成'), message)
                 else:
-                    self.information.emit(TRACKED[action] + ' · ' + state, self._status)
+                    self.information.emit(self.ui_text(TRACKED[action]) + ' · ' + self.ui_text(state), message)
                 self.changed.emit()
                 if code == 0:
                     self._submit('inventory')
@@ -2293,19 +2292,23 @@ class Backend(QObject):
     @Slot(str)
     def runMsi(self, action):
         labels = {
-            'msi-repair': ('canRepair', '修复', 'Windows Installer 将修复缺失或较旧的文件，并重新应用安装信息。'),
-            'msi-modify': ('canModify', '修改', 'Windows Installer 将打开维护向导。可用选项由该软件的安装包决定。'),
-            'msi-uninstall': ('canUninstall', '卸载', 'Windows Installer 将按此产品代码运行卸载。'),
+            'msi-repair': ('canRepair', '修复 {name}？', 'Windows Installer 将修复缺失或较旧的文件，并重新应用安装信息。'),
+            'msi-modify': ('canModify', '修改 {name}？', 'Windows Installer 将打开维护向导。可用选项由该软件的安装包决定。'),
+            'msi-uninstall': ('canUninstall', '卸载 {name}？', 'Windows Installer 将按此产品代码运行卸载。'),
         }
         if not self.msiPage or action not in labels or not self._msi_target:
             return
-        permission, verb, description = labels[action]
+        permission, title, description = labels[action]
         result = self._msi_result
         if not result.get(permission) or not result.get('token'):
             return
-        self._confirm(action, f"{verb} {self._msi_target['name']}？",
-                      f"{description}\n\nMSI 产品：{result.get('installedName') or self._msi_target['name']}\n"
-                      f"产品代码：{result['product']}\n安装范围：{result['scope']}\n缓存状态：{result['cache']}",
+        tr = self.ui_text
+        details = [tr(description), "",
+                   tr("MSI 产品：{name}").format(name=result.get("installedName") or self._msi_target["name"]),
+                   tr("产品代码：{code}").format(code=result["product"]),
+                   tr("安装范围：{scope}").format(scope=tr(result["scope"])),
+                   tr("缓存状态：{cache}").format(cache=tr(result["cache"]))]
+        self._confirm(action, tr(title).format(name=self._msi_target["name"]), "\n".join(details),
                       app=dict(self._msi_target), token=result['token'])
 
     def _set_cleanup_target(self, target):

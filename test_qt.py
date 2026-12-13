@@ -601,6 +601,46 @@ class MsiFlowTests(unittest.TestCase):
             self.assertEqual(submit.call_args.args, ("cleanup",))
             self.assertEqual(submit.call_args.kwargs["app"]["previousPaths"], outcome["previousPaths"])
 
+    def test_msi_localized_result_preserves_raw_error_and_status(self):
+        from ui_strings import translate
+        backend = self.backend
+        errors, messages = [], []
+        backend.operationFailed.connect(lambda title, detail: errors.append((title, detail)))
+        backend.information.connect(lambda title, detail: messages.append((title, detail)))
+        for language in ("en-US", "ja-JP"):
+            backend.ui_text = lambda text: translate(text, language)
+            failure = dict(exitCode=1612)
+            backend._completed("msi-repair", failure, "")
+            self.assertEqual(errors[-1][0], backend.ui_text("MSI 修复未完成"))
+            self.assertIn(backend.ui_text("无法获取安装源"), errors[-1][1])
+            self.assertIn("1612", errors[-1][1])
+            self.assertEqual(backend._last_error, msi_outcome("msi-repair", failure)[1])
+            backend._completed("msi-uninstall", dict(exitCode=3010), "")
+            self.assertIn(backend.ui_text("待重启"), messages[-1][0])
+            self.assertIn("3010", messages[-1][1])
+            self.assertNotEqual(messages[-1][1], backend.status)
+            raw = r"C:\设置\{name} · %1 · error"
+            backend._completed("rescue", None, raw)
+            self.assertEqual(errors[-1], (backend.ui_text("无法定位软件"), raw))
+
+    def test_retry_on_unverifiable_record_clears_previous_file_and_blocks_actions(self):
+        backend = self.backend
+        backend._lock_error = dict(action="uninstall", app="设置", state="失败")
+        backend.openLocks("failure")
+        review = backend.lockReview
+        with patch.object(backend, "_submit") as submit:
+            review.completed("file-locks", dict(path="one.exe", message="previous",
+                rows=[dict(pid=24, start="7", image="one.exe", name="设置", canClose=True)]), "", {})
+            self.assertTrue(review.rows)
+            review.reviewRetry("two.exe")
+            self.assertEqual(review.path, "two.exe")
+            self.assertFalse(review.rows)
+            self.assertEqual(review.retryResult["state"], "blocked")
+            review.release(0, False)
+            review.retry()
+            submit.assert_not_called()
+            self.assertIsNone(backend._pending)
+
     def test_status_and_journal_for_msi_repair_cancel_and_uninstall_restart(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             journal = OperationJournal(Path(folder))

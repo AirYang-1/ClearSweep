@@ -110,7 +110,8 @@ class AppearanceTests(unittest.TestCase):
         from ui_strings import LABELS
         from uninstall_queue import TERMINAL, RUNNING, WAITING
         self.assertFalse((TERMINAL | {RUNNING, WAITING}) - LABELS.keys())
-        for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage", "MaintenancePage"):
+        for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage", "MaintenancePage",
+                     "RescuePage", "MsiPage", "LockReviewPage"):
             source = (Path(__file__).parent / "ui" / (page + ".qml")).read_text(encoding="utf-8")
             strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"', source)
             self.assertEqual(set(strings) - LABELS.keys(), set(), page)
@@ -136,6 +137,31 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(settings.localizedStatus("已备份驱动包 OEM13.inf", "en-US"), "Driver backed up · OEM13.inf")
         self.assertEqual(settings.localizedStatus("可处理 2 项 · 3 项可查看诊断 · 已略过 18 条正常图标登记", "en-US"),
                          "Actions available · 2 · Diagnostics · 3 · Valid icon entries skipped · 18")
+
+    def test_language_rescue_msi_and_retry_keep_codes_and_paths(self):
+        from operations import msi_outcome
+        path = r"C:\设置 · 卸载 %1\检查 {code}.dll"
+        first = "本机缓存未核实，Windows Installer 可能要求提供原安装源。"
+        second = "安装登记未开放修改与修复。"
+        for language in ("zh-CN", "zh-TW", "en-US", "ja-JP"):
+            self.settings.setOption("language", language)
+            tr = self.settings.ui_text
+            show = lambda s: self.settings.localizedReview(s, language)
+            self.assertEqual(show(first + " " + second), tr(first) + " " + tr(second))
+            self.assertEqual(show("所选文件已不存在：" + path), tr("所选文件已不存在：") + path)
+            self.assertEqual(show("Windows 报告 3 个占用进程。"), tr("Windows 报告 {count} 个占用进程。").format(count=3))
+            self.assertEqual(show("卸载救援 · 找到 2 条关联登记"), tr("卸载救援 · 找到 {count} 条关联登记").format(count=2))
+            self.assertEqual(show("MSI 诊断 · 已安装"), tr("MSI 诊断") + " · " + tr("已安装"))
+            for template in ("功能组件读取不完整（{code}）。", "状态未确认（{code}）", "Windows Installer 无法读取产品范围（{code}）。"):
+                self.assertEqual(show(template.format(code=1605)), tr(template).format(code=1605))
+            for code in (1602, 1605, 1612, 1618, 1625, 1641, 3010, 9999):
+                _, message = msi_outcome("msi-repair", dict(exitCode=code))
+                rendered = show(message)
+                if language in ("en-US", "ja-JP"):
+                    self.assertNotEqual(rendered, message)
+                if code != 1602:
+                    self.assertIn(str(code), rendered)
+            self.assertEqual(show("Windows Installer 返回 83（" + path + "）。"), "Windows Installer 返回 83（" + path + "）。")
 
     def image(self, name):
         path = self.root / name
