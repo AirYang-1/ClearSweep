@@ -3,9 +3,10 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
-from PySide6.QtCore import QPointF, Qt, QUrl
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QObject, QPointF, Qt, QUrl
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
@@ -14,12 +15,12 @@ from PySide6.QtWidgets import QApplication
 from appearance import Appearance
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from operations import OperationJournal
-from qt_app import Backend
+from qt_app import Backend, Job
 from uninstall_queue import REVIEW, WAITING
 from verify_layout import visual_items
 
 
-def verify(root, temp, output, review_only=False):
+def verify(root, temp, output, review_only=False, tools_only=False):
     prefs = Appearance(temp / "appearance.json")
     prefs.setOption("animationsEnabled", False)
     backend = Backend()
@@ -76,7 +77,7 @@ def verify(root, temp, output, review_only=False):
             if not item.isVisible() or item.objectName() != "actionLabelGroup":
                 continue
             button = item.parentItem().parentItem()
-            if review_only:
+            if review_only or tools_only:
                 x = button.mapToScene(QPointF()).x()
                 if x < -1 or x + button.width() > window.width() + 1:
                     overflows.append((name, button.objectName(), x, button.width(), window.width()))
@@ -95,6 +96,167 @@ def verify(root, temp, output, review_only=False):
         assert expected in texts, (query, expected, texts)
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
+
+    def tools_flow():
+        dialog = window.findChild(QObject, "informationDialog")
+        query = "设置 · 文件。测试 %1"
+        location = str(temp / "设置.exe")
+        key = r"HKCU\Software\设置"
+        ref = dict(kind="App Paths", id="ref", name="设置.exe", scope="当前用户 / 64 位",
+                   path=key, target=location, canReview=False, canRemove=True, revision="original",
+                   reason="登记指向的 EXE 不存在")
+        protected = dict(ref, id="owner", name="工具 · " + "Network Tools " * 11,
+                         scope="系统 / 32 位", canRemove=False, ownerName=query, ownerId=fixture["id"],
+                         reason=f"登记指向的 EXE 不存在。路径仍在「{query}」的登记目录内。此登记为系统范围，改动会影响所有用户")
+        for language, theme, width in (("en-US", "smoke", 1120), ("ja-JP", "sand", 840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("fontScale", 1.15)
+            prefs.setOption("language", language)
+            window.resize(width, 700)
+            click("navPage1")
+            click("maintenanceKeywordSearch")
+            click("keywordFiles")
+            backend.keywordDirectoryChosen.emit(str(temp))
+            find("keywordQuery").setProperty("text", query)
+            click("navPage3")
+            click("languageTraditional")
+            click("navPage1")
+            assert find("keywordQuery").property("text") == query and find("keywordScope").property("text") == str(temp)
+            click("navPage3")
+            click("languageEnglish" if language == "en-US" else "languageJapanese")
+            click("navPage1")
+            click("keywordStart")
+            assert requests.pop() == "keyword-search" and backend.keywordRequest["scope"] == str(temp)
+            hit = dict(kind="文件", name="设置.exe", path=location, directory=str(temp), scope="名称命中",
+                       reason=f"在指定目录中匹配「{query}」。进入审阅后会重新核对目录归属。")
+            backend._completed("keyword-search", dict(items=[hit], count=1305, excluded=8, skipped=1), "")
+            capture(language + "-files")
+            assert find("reviewKeywordResult").property("displayLabel") == prefs.ui_text("审阅目录")
+            assert query in find("operationStatus").property("text")
+            click("maintenanceDetails")
+            assert query in dialog.property("message") and location in dialog.property("message")
+            assert prefs.ui_text("位置") in dialog.property("message")
+            click("informationClose")
+            results = find("maintenanceResults")
+            find("keywordQuery").setProperty("text", "")
+            QTest.keyClick(window, Qt.Key_F5)
+            QTest.qWait(80)
+            assert not requests and results.property("count") == 0
+            find("keywordQuery").setProperty("text", query + " 2")
+            assert find("maintenanceEmpty").property("text") == prefs.ui_text("查找条件已更改，请重新查找。")
+            click("refreshAction")
+            assert requests.pop() == "keyword-search" and backend.keywordRequest["query"] == query + " 2"
+            backend._completed("keyword-search", dict(items=[], count=5), "")
+            assert find("maintenanceEmpty").property("text") == prefs.ui_text("当前没有命中结果")
+            find("keywordQuery").setProperty("text", query)
+            click("keywordStart")
+            assert requests.pop() == "keyword-search"
+            backend._completed("keyword-search", dict(items=[hit]), "")
+            backend.keywordDirectoryChosen.emit(str(temp / "changed"))
+            assert results.property("count") == 0
+            backend.keywordDirectoryChosen.emit(str(temp))
+            assert results.property("count") == 1
+            click("keywordRegistry")
+            assert results.property("count") == 0
+            click("keywordRegistry32")
+            QTest.keyClick(window, Qt.Key_F5)
+            QTest.qWait(100)
+            assert requests.pop() == "keyword-search" and backend.keywordRequest["view"] == "Registry32"
+            assert backend.keywordRequest["kind"] == "registry" and backend.keywordRequest["scope"] == r"HKCU\Software"
+            value = dict(kind="注册表数值", name="设置", path=key, scope="32 位 · 数值名称命中",
+                         reason=f"数值名称匹配「{query}」。", view="Registry32", key="设置", hive="CurrentUser")
+            limit = "已达 250 条结果上限，请缩小搜索范围"
+            backend._completed("keyword-search", dict(items=[dict(value) for _ in range(250)], count=300, limit=limit), "")
+            capture(language + "-registry-search")
+            assert find("maintenanceNotice").property("text") == prefs.ui_text(limit)
+            assert prefs.ui_text(limit) not in find("operationStatus").property("text")
+            assert "searchReview" not in backend.maintenanceRows[0]
+            click("keywordRegistry64")
+            assert results.property("count") == 0
+            click("keywordRegistry32")
+            assert results.property("count") == 250
+            click("maintenanceDetails")
+            assert dialog.property("message").endswith(prefs.ui_text("数值名称") + "\n设置")
+            click("informationClose")
+            job = Job("keyword-search", dict(backend.keywordRequest))
+            backend._jobs.append(job)
+            backend._scan_job = job
+            backend._busy = True
+            backend._scan_progress("查找注册表键和数值名称", 123)
+            QTest.qWait(100)
+            assert prefs.ui_text("查找注册表键和数值名称") in find("operationStatus").property("text")
+            click("cancelNativeScan")
+            assert job.stop.is_set()
+            backend._completed("keyword-search", dict(items=[value], count=123,
+                scan=dict(cancelled=True, stage="查找注册表键和数值名称")), "")
+            capture(language + "-stopped")
+            assert prefs.ui_text("已取消") in find("maintenanceNotice").property("text")
+            assert not any(item.objectName() == "reviewKeywordResult" and item.isVisible()
+                           for item in visual_items(window.contentItem()))
+            click("maintenanceTab")
+            click("maintenanceScan")
+            assert requests.pop() == "maintenance"
+            history = dict(ref, kind="历史安装目录", canReview=True, canRemove=False, target="",
+                           scope="原登记与卸载程序均已不存在", reason="")
+            backend._completed("maintenance", dict(items=[history]), "")
+            capture(language + "-history")
+            assert find("reviewHistory").property("displayLabel") == prefs.ui_text("审阅目录")
+            click("registryReferencesTab")
+            backend._completed("maintenance", dict(items=[ref, protected]), "")
+            capture(language + "-app-paths")
+            click("removeAppPath")
+            assert backend._pending == ("remove-reference", dict(name=ref["name"], revision="original"))
+            assert find("confirmAccept").property("displayLabel") == prefs.ui_text("备份并移除")
+            assert key in prompts[-1][1] and prompts[-1][1].endswith(location)
+            click("confirmCancel")
+            click("maintenanceDiagnostics")
+            assert find("maintenanceRowScope").property("text").endswith(query)
+            click("maintenanceDetails")
+            capture(language + "-diagnostic")
+            assert dialog.property("title") == protected["name"]
+            assert query in dialog.property("message") and key in dialog.property("message")
+            assert prefs.ui_text("此登记为系统范围，改动会影响所有用户") in dialog.property("message")
+            with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+                click("copyMaintenanceDetails")
+                clipboard.return_value.setText.assert_called_once_with(dialog.property("message"))
+            click("informationClose")
+            click("navPage7")
+            click("windowsToolsTab")
+            capture(language + "-windows")
+            assert find("systemToolTitle2").property("text") == prefs.ui_text("搜索索引")
+            with patch("qt_app.os.startfile") as settings, patch("qt_app.subprocess.Popen") as control:
+                for i in range(3):
+                    click("systemToolOpen" + str(i))
+                assert [call.args[0] for call in settings.call_args_list] == [
+                    "ms-settings:optionalfeatures", "ms-settings:storagesense"]
+                assert control.call_args.args[0][-1] == "Microsoft.IndexingOptions"
+            for tab, mode in (("shellToolsTab", "verbs"), ("computerIconsTab", "icons")):
+                click(tab)
+                click("maintenanceScan")
+                assert requests.pop() == "shell-review"
+                menu = dict(ref, kind="右键菜单" if mode == "verbs" else "此电脑图标",
+                            scope="当前用户 · 目标 EXE 不存在" if mode == "verbs" else "当前用户 · 目标标识未注册",
+                            reason="静态菜单指向的 EXE 已不存在" if mode == "verbs" else "图标指向的 Windows 标识已不存在")
+                backend._completed("shell-review", dict(items=[menu], ignored=5), "")
+                capture(language + "-" + mode)
+                click("removeAppPath")
+                assert backend._pending == ("shell-change", dict(mode=mode, path=key, revision="original"))
+                assert key in prompts[-1][1] and location in prompts[-1][1]
+                click("confirmCancel")
+            backend._completed("shell-review", dict(items=[dict(menu, canRemove=False)]), "")
+            capture(language + "-only-diagnostics")
+            assert find("maintenanceDiagnostics").property("selected") and len(backend.maintenanceRows) == 1
+            click("driverToolsTab")
+            driver = dict(ref, kind="第三方驱动包", name="oem3.inf · 设置", id="oem3.inf",
+                          canRemove=False, canExport=True, scope="未在当前设备清单中关联", reason="")
+            backend._completed("drivers", dict(items=[driver]), "")
+            capture(language + "-drivers")
+            assert prefs.ui_text(driver["scope"]) in find("maintenanceRowScope").property("text")
+            click("removeAppPath")
+            assert backend.picker.active and backend.picker.title == "选择驱动包备份目录"
+            backend.picker.cancel()
+            QTest.qWait(180)
+            assert not backend._pending and not requests
 
     def review_flow():
         queue = backend.uninstallQueue
@@ -183,6 +345,12 @@ def verify(root, temp, output, review_only=False):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if tools_only:
+            tools_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: file and registry search, history, App Paths, shell, drivers, Windows tools, no writes or QML warnings")
+            return
         if review_only:
             review_flow()
             assert not overflows, overflows
@@ -262,8 +430,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=root / "fixtures") as directory:
         os.environ["LOCALAPPDATA"] = directory
         app = QApplication(sys.argv)
+        if app.platformName() == "offscreen":
+            QFontDatabase.addApplicationFont(r"C:\Windows\Fonts\msyh.ttc")
         font = QFont("Microsoft YaHei UI")
         font.setPixelSize(13)
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
-        verify(root, Path(directory), output, "--review" in sys.argv)
+        verify(root, Path(directory), output, "--review" in sys.argv, "--tools" in sys.argv)

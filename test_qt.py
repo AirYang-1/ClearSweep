@@ -1078,6 +1078,68 @@ class UninstallQueueTests(unittest.TestCase):
             reopened.uninstallQueue._lock.unlock()
 
 
+class MaintenanceFlowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.backend = Backend()
+
+    def test_only_diagnostics_and_cancelled_scans_do_not_offer_removal(self):
+        backend = self.backend
+        backend.openMaintenance(6)
+        entry = dict(name="设置.exe", kind="App Paths", path=r"HKLM\Software\设置",
+                     scope="系统 / 64 位", target=r"C:\设置.exe", revision="r", canReview=False, canRemove=False)
+        for cancelled in (False, True):
+            result = dict(items=[dict(entry, canRemove=cancelled)],
+                          scan=dict(cancelled=cancelled, stage="检查 App Paths 登记"))
+            backend._completed("maintenance", result, "")
+            self.assertTrue(backend.maintenanceDiagnostics)
+            self.assertEqual(backend.maintenanceRows, [entry])
+            self.assertEqual(backend.maintenanceActionCount, 0)
+            backend.reviewMaintenanceRow(0)
+            self.assertIsNone(backend._pending)
+
+    def test_removing_last_action_selects_remaining_diagnostics(self):
+        from qt_app import Job
+        backend = self.backend
+        backend.openMaintenance(1)
+        rows = [dict(path="user", canRemove=True), dict(path="protected", canRemove=False)]
+        backend._completed("shell-review", dict(items=rows), "")
+        self.assertEqual(backend.maintenanceRows, [rows[0]])
+        backend._jobs.append(Job("shell-change", {"path": "user"}))
+        backend._completed("shell-change", "已备份：fixture.reg", "")
+        self.assertTrue(backend.maintenanceDiagnostics)
+        self.assertEqual(backend.maintenanceRows, [rows[1]])
+
+    def test_keyword_limit_empty_and_rescan_keep_original_scope(self):
+        backend = self.backend
+        backend.openMaintenance(5)
+        location = r"C:\文件 · 设置"
+        query = "设置 · %1"
+        match = dict(kind="目录", directory=location, name=query, path=location)
+        with patch.object(backend, "_submit") as submit:
+            for outcome in ("已达搜索时间上限", "cancel", "empty", "ok"):
+                backend.startKeywordSearch("file", location, query, "Registry64")
+                self.assertFalse(backend.maintenanceNotice)
+                submit.assert_called_with("keyword-search", scope=location, query=query, view="Registry64", kind="file")
+                data = dict(items=[] if outcome == "empty" else [dict(match)])
+                if outcome == "cancel":
+                    data["scan"] = dict(cancelled=True, stage="查找文件和目录名称")
+                elif outcome == "已达搜索时间上限":
+                    data["limit"] = outcome
+                backend._completed("keyword-search", data, "")
+                self.assertEqual(bool(backend.maintenanceNotice), outcome != "ok")
+                self.assertIn(query, backend.status)
+                submit.reset_mock()
+                backend.reviewMaintenanceRow(0)
+                if outcome == "ok":
+                    submit.assert_called_once_with("cleanup", manualPath=location)
+                else:
+                    submit.assert_not_called()
+
+
 class OperationErrorTests(unittest.TestCase):
     def test_recycle_failure_exposes_path_without_retry_or_pending_action(self):
         backend=Backend();messages=[]

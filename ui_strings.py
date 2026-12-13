@@ -566,6 +566,123 @@ LABELS = {
     "已移入回收站。": ("Moved to the Recycle Bin.", "ごみ箱に移動しました。"),
     "已保存独立备份并移入回收站。": ("Backup saved. Moved to the Recycle Bin.", "独立したバックアップを保存し、ごみ箱に移動しました。"),
 
+    # Targeted scans and Windows tools
+    "核对卸载后留下的历史安装目录": ("Check former installation folders for leftovers.", "アンインストール後に残ったインストール先を確認します。"),
+    "查看设备关联并备份选定驱动包": ("Check device links and back up individual driver packages.", "デバイスとの関連を調べ、選択したドライバーを保存します。"),
+    "按名称或路径查找文件、目录和注册表登记": ("Find files, folders and registry entries by name or path.", "名前やパスでファイル、フォルダー、レジストリ項目を検索します。"),
+    "核对目标文件已丢失的 App Paths 登记": ("Review App Paths entries with missing targets.", "リンク先が見つからない App Paths 登録を確認します。"),
+    "开始扫描": ("Scan", "スキャン"),
+    "输入 HKCU 或 HKLM 下的完整键路径": ("Full key path under HKCU or HKLM", "HKCU または HKLM 配下のキーのフルパス"),
+    "选择或输入要查找的目录": ("Choose or enter a folder to search", "検索するフォルダーを選択または入力"),
+    "查找范围": ("Search scope", "検索範囲"),
+    "输入键名、数值名或键路径": ("Key name, value name or key path", "キー名、値の名前、キーのパス"),
+    "输入文件名、目录名或路径": ("File name, folder name or path", "ファイル名、フォルダー名、パス"),
+    "查找关键词": ("Search term", "検索キーワード"),
+    "选择要查找的目录": ("Choose a folder to search", "検索するフォルダーを選択"),
+    "可处理": ("Actions available", "操作可能"),
+    "关联": ("Linked to", "関連アプリ"),
+    "详情": ("Details", "詳細"),
+    "审阅目录": ("Review folder", "フォルダーを確認"),
+    "审阅软件": ("Review app", "アプリを確認"),
+    "备份驱动…": ("Back up driver…", "ドライバーを保存…"),
+    "备份并移除…": ("Back up & remove…", "保存して削除…"),
+    "当前没有命中结果": ("No matches", "一致する項目はありません"),
+    "输入范围和关键词后开始查找": ("Choose a scope and enter a search term.", "範囲とキーワードを指定して検索してください。"),
+    "查找条件已更改，请重新查找。": ("Search criteria changed. Run the search again.", "検索条件が変わりました。もう一度検索してください。"),
+    "点击「开始扫描」查找候选": ("Select Scan to look for candidates.", "「スキャン」で候補を検索します。"),
+    "查找键和数值的名称。": ("Searches registry key and value names only.", "キー名と値の名前だけを検索します。"),
+    "搜索子目录和文件名称，可用路径缩小匹配范围。": ("Searches file and folder names. Enter a path to narrow the results.", "ファイル名とサブフォルダー名を検索します。パスで絞り込めます。"),
+    "在诊断详情中可以核对原因和复制登记信息。": ("Open Details to check the reason and copy registration information.", "「詳細」で理由を確認し、登録情報をコピーできます。"),
+    "历史记录只用于定位目录，审阅时会重新核对归属。": ("History locates folders. Ownership is checked again during review.", "履歴からフォルダーを特定し、確認時に所有元を再検証します。"),
+    "驱动包可备份。「未关联」也可能供当前断开的设备使用。": ("You can back up drivers here. A disconnected device may still need an unlinked driver.", "ドライバーを保存できます。未関連でも、接続していない機器で必要な場合があります。"),
+    "可选功能": ("Optional features", "オプション機能"),
+    "打开 Windows 设置，检查可选组件": ("Review optional components in Windows Settings.", "Windows の設定でオプション機能を確認します。"),
+    "存储设置": ("Storage settings", "ストレージ設定"),
+    "查看更新缓存等由 Windows 管理的临时文件": ("Review temporary files and update caches managed by Windows.", "Windows が管理する一時ファイルや更新キャッシュを確認します。"),
+    "搜索索引": ("Search index", "検索インデックス"),
+    "在「索引选项 → 高级」中查看或重建索引": ("View or rebuild the index under Indexing Options → Advanced.", "「インデックスのオプション → 詳細設定」で確認や再構築ができます。"),
+    "无法打开 Windows 维护入口": ("Could not open the Windows tool", "Windows のツールを開けません"),
+    "选择驱动包备份目录": ("Choose a driver backup folder", "ドライバーの保存先を選択"),
+    "第三方驱动包": ("Third-party driver", "サードパーティ製ドライバー"),
+    "已关联设备": ("Linked to a device", "デバイスに関連付け済み"),
+    "未在当前设备清单中关联": ("No link in the current device list", "現在のデバイス一覧に関連付けなし"),
+    "注册表键": ("Registry key", "レジストリキー"),
+    "注册表数值": ("Registry value", "レジストリ値"),
+    "位置": ("Location", "場所"),
+    "目标": ("Target", "リンク先"),
+    "数值名称": ("Value name", "値の名前"),
+    "名称命中": ("Name match", "名前が一致"),
+    "路径命中": ("Path match", "パスが一致"),
+    "键路径命中": ("Key path match", "キーのパスが一致"),
+    "键名称命中": ("Key name match", "キー名が一致"),
+    "数值名称命中": ("Value name match", "値の名前が一致"),
+    "在指定目录中匹配「{query}」。进入审阅后会重新核对目录归属。": ("Matched “{query}” in the selected folder. Review will verify folder ownership again.", "指定フォルダーで「{query}」に一致しました。確認時に所有元を再検証します。"),
+    "注册表键匹配「{query}」。": ("Registry key matches “{query}”.", "レジストリキーが「{query}」に一致しました。"),
+    "数值名称匹配「{query}」。": ("Value name matches “{query}”.", "値の名前が「{query}」に一致しました。"),
+    "历史安装目录": ("Former installation folder", "以前のインストール先"),
+    "原登记与卸载程序均已不存在": ("Original entry and uninstaller are both missing", "元の登録とアンインストーラーが両方とも存在しません"),
+    "登记指向的 EXE 不存在": ("The registered EXE is missing.", "登録先の EXE が見つかりません。"),
+    "路径仍在「{name}」的登记目录内": ("The path is still inside the registered folder for “{name}”.", "パスは「{name}」の登録フォルダー内にあります。"),
+    "此登记为系统范围，改动会影响所有用户": ("Changes to this system entry would affect all users.", "システム全体の登録で、変更は全ユーザーに影響します。"),
+    "登记还包含额外字段或子项": ("The entry has additional fields or subkeys.", "追加のフィールドまたはサブキーがあります。"),
+    "系统": ("System", "システム"),
+    "目标标识未注册": ("Unregistered target ID", "リンク先の ID は未登録"),
+    "目标标识已注册": ("Registered target ID", "リンク先の ID は登録済み"),
+    "已禁用": ("Disabled", "無効"),
+    "目标 EXE 不存在": ("Target EXE missing", "リンク先の EXE が見つかりません"),
+    "该图标的 Windows 标识仍有效": ("The Windows ID for this icon is still valid.", "このアイコンの Windows ID は有効です。"),
+    "系统范围的图标登记": ("System-wide icon registration", "全ユーザーのアイコン登録"),
+    "登记带有子项，需核对所属软件": ("This entry has subkeys. Check which app owns it.", "サブキーがあります。関連アプリを確認してください。"),
+    "图标指向的 Windows 标识已不存在": ("The icon’s Windows ID is missing.", "アイコンが参照する Windows ID がありません。"),
+    "菜单项已经禁用": ("This menu item is already disabled.", "このメニュー項目は無効です。"),
+    "此菜单项由系统范围的登记提供": ("This menu item is registered for all users.", "全ユーザーに登録されたメニュー項目です。"),
+    "菜单项还有附加命令或子项": ("This menu item has extra commands or subkeys.", "この項目には追加のコマンドまたはサブキーがあります。"),
+    "静态菜单指向的 EXE 已不存在": ("The EXE for this static menu item is missing.", "この静的メニュー項目の EXE がありません。"),
+    "备份并移除这条失效登记？": ("Back up and remove this broken entry?", "この無効な登録を保存して削除しますか？"),
+    "程序会先导出 .reg 备份。移除后，可用该文件恢复登记。": ("ClearSweep will export a .reg backup first. You can restore this entry from that file.", "先に .reg ファイルを保存します。削除後はそのファイルから登録を復元できます。"),
+    "备份并移除这条 App Paths 登记？": ("Back up and remove this App Paths entry?", "この App Paths 登録を保存して削除しますか？"),
+    "程序会先导出 .reg 备份，再移除这一条失效的程序路径登记。": ("ClearSweep will export a .reg backup before removing only this broken entry.", "先に .reg ファイルを保存し、この無効なアプリパス登録だけを削除します。"),
+    "目标文件已不存在：": ("Missing target file", "見つからないリンク先"),
+    "找不到可打开的目录": ("No folder to open", "開けるフォルダーがありません"),
+    "目标可能已被移动。可复制诊断信息核对原始位置。": ("The target may have moved. Copy the details to check its original location.", "移動された可能性があります。診断情報をコピーして元の場所を確認してください。"),
+    "未找到关联软件": ("Linked app not found", "関連アプリが見つかりません"),
+    "软件清单可能已变化。刷新后可按软件名称重新搜索。": ("The app list may have changed. Refresh and search by name.", "アプリ一覧が変わった可能性があります。更新後に名前で再検索してください。"),
+    "上次查找「{query}」· {count} 条命中": ("Last search “{query}” · Matches {count}", "前回の検索「{query}」· 一致 {count} 件"),
+    "检查 {count} 项": ("Checked {count}", "確認 {count} 件"),
+    "排除 {count} 项": ("Excluded {count}", "除外 {count} 件"),
+    "跳过 {count} 项（链接或无法遍历）": ("Skipped {count} links or inaccessible items", "リンクまたはアクセス不可で {count} 件をスキップ"),
+    "可处理 {count} 项": ("Actions available · {count}", "操作可能 {count} 件"),
+    "没有可处理的项目": ("No actions available", "操作可能な項目はありません"),
+    "{count} 项可查看诊断": ("Diagnostics · {count}", "診断可能 {count} 件"),
+    "已略过 {count} 条正常图标登记": ("Valid icon entries skipped · {count}", "正常なアイコン登録 {count} 件をスキップ"),
+    "部分记录未能读取": ("Some entries could not be read", "一部の登録を読み込めませんでした"),
+    "已备份并移除 1 条登记": ("One entry backed up and removed", "登録を 1 件保存して削除しました"),
+    "已备份驱动包 {inf}": ("Driver backed up · {inf}", "ドライバーを保存しました · {inf}"),
+    "已达检查项目上限": ("Inspection limit reached", "確認件数の上限に達しました"),
+    "已达搜索时间上限": ("Search time limit reached", "検索時間の上限に達しました"),
+    "已达 250 条结果上限，请缩小搜索范围": ("250-result limit reached. Narrow the search.", "結果が上限の 250 件に達しました。範囲を絞ってください。"),
+    "排除规则已更新，请重新扫描。": ("Exclusions changed. Scan again.", "除外ルールが変わりました。再スキャンしてください。"),
+    "操作未完成，可重新扫描": ("Action incomplete. Scan again.", "操作は未完了です。再スキャンできます。"),
+    "清理完成，可重新扫描": ("Cleanup complete. Scan again to refresh.", "処理が完了しました。再スキャンできます。"),
+    "已取消，系统读取未能及时返回": ("Canceled while waiting for Windows", "Windows の応答待ちにキャンセルしました"),
+    "已达扫描时间上限，系统读取未能及时返回": ("Timed out waiting for Windows", "Windows の応答待ちがタイムアウトしました"),
+    "正在核对历史安装记录和 App Paths…": ("Checking installation history and App Paths…", "インストール履歴と App Paths を確認中…"),
+    "正在核对关键词查找范围…": ("Checking the search scope…", "検索範囲を確認中…"),
+    "正在核对指定目录和历史安装记录…": ("Checking the folder and installation history…", "指定フォルダーと履歴を確認中…"),
+    "正在读取第三方驱动和设备关联…": ("Reading driver and device links…", "ドライバーとデバイスの関連を取得中…"),
+    "正在核对失效的 App Paths 登记…": ("Checking broken App Paths entries…", "無効な App Paths 登録を確認中…"),
+    "正在核对历史安装目录…": ("Checking former installation folders…", "以前のインストール先を確認中…"),
+    "等待 Windows 返回驱动包和设备关联": ("Waiting for Windows driver and device information", "Windows のドライバーとデバイスの情報を待機中"),
+    "读取软件登记": ("Reading app entries", "アプリ登録を読み込み中"),
+    "核对历史安装目录": ("Checking former installation folders", "以前のインストール先を確認中"),
+    "检查 App Paths 登记": ("Checking App Paths entries", "App Paths 登録を確認中"),
+    "检查此电脑图标登记": ("Checking This PC icons", "PC のアイコン登録を確認中"),
+    "检查右键菜单登记": ("Checking context menus", "右クリックメニューの登録を確認中"),
+    "核对目录范围": ("Checking folder scope", "フォルダー範囲を確認中"),
+    "查找文件和目录名称": ("Searching file and folder names", "ファイル名とフォルダー名を検索中"),
+    "核对注册表范围和视图": ("Checking registry scope and view", "レジストリ範囲とビューを確認中"),
+    "查找注册表键和数值名称": ("Searching registry key and value names", "キー名と値の名前を検索中"),
+
     # Tool finder, section tabs and startup
     "常规设置": ("General settings", "一般設定"),
     "按软件": ("By app", "アプリ別"),
@@ -729,6 +846,35 @@ def translate(text, language):
     return text
 
 
+def maintenance_text(text, tr):
+    """Render engine scope and evidence without translating identifiers inside them."""
+    if not text or text in LABELS:
+        return tr(text)
+    for template in ("在指定目录中匹配「{query}」。进入审阅后会重新核对目录归属。",
+                     "注册表键匹配「{query}」。", "数值名称匹配「{query}」。"):
+        left, right = template.split("{query}")
+        if text.startswith(left) and text.endswith(right):
+            return tr(template).format(query=text[len(left):-len(right)])
+    for sep in (" / ", " · "):
+        left, _, right = text.partition(sep)
+        if left in LABELS and right in LABELS:
+            return tr(left) + sep + tr(right)
+    # App Paths can join several reasons. An owner name may itself contain
+    # the same punctuation, so extract it before inspecting individual facts.
+    owner = re.fullmatch(r"登记指向的 EXE 不存在。路径仍在「(.+)」的登记目录内(?:。(.*))?", text, re.DOTALL)
+    if owner:
+        facts = [tr("登记指向的 EXE 不存在"), tr("路径仍在「{name}」的登记目录内").format(name=owner[1])]
+        tail = owner[2]
+    else:
+        facts, tail = [], text
+    if tail:
+        for part in tail.split("。"):
+            if part not in LABELS:
+                return text
+            facts.append(tr(part))
+    return (" " if facts[0].endswith((".", "。")) else "。").join(facts)
+
+
 # Match complete messages from the queue journal and Windows engine. Do not
 # split names, command lines or exception text on punctuation used by the UI.
 _REVIEW_COUNTS = {
@@ -738,6 +884,8 @@ _REVIEW_COUNTS = {
         "{count} 个可审阅目录", "{count} 项诊断", "{count} 条登记可分组备份",
         "{count} 条孤立登记", "{count} 个关联项", "本阶段已检查 {count} 次",
         "保留 {count} 项部分结果，仅供查看", "已停止，剩余 {count} 条未处理。",
+        "检查 {count} 项", "排除 {count} 项", "跳过 {count} 项（链接或无法遍历）",
+        "可处理 {count} 项", "{count} 项可查看诊断", "已略过 {count} 条正常图标登记",
     )
 }
 
@@ -762,6 +910,15 @@ def review_text(text, tr):
     """Localize known review messages, leaving interpolated user data verbatim."""
     if not text or text in LABELS:
         return tr(text)
+    match = re.fullmatch(r"上次查找「(.+)」· (\d+) 条命中(?: · (.+))?", text, re.DOTALL)
+    if match:
+        result = tr("上次查找「{query}」· {count} 条命中").format(query=match[1], count=match[2])
+        if match[3]:
+            result += " · " + " · ".join(_review_part(part, tr) or part for part in match[3].split(" · "))
+        return result
+    match = re.fullmatch(r"已备份驱动包 (oem\d+\.inf)", text, re.IGNORECASE)
+    if match:
+        return tr("已备份驱动包 {inf}").format(inf=match[1])
     for label in ("已备份：", "无法完整核验目录："):
         if text.startswith(label):
             return tr(label) + text[len(label):]

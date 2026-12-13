@@ -12,6 +12,27 @@ ColumnLayout {
     property string registryView: backend.keywordRequest.view || "Registry64"
     readonly property string searchScope: registrySearch ? registryScope : fileScope
     readonly property bool canSearch: !backend.busy && !!keywordInput.text.trim() && !!searchScope.trim()
+    readonly property bool searchChanged: keywordMode && !!backend.keywordRequest.kind
+        && (backend.keywordRequest.kind !== (registrySearch ? "registry" : "file")
+            || backend.keywordRequest.scope !== searchScope.trim()
+            || backend.keywordRequest.query !== keywordInput.text.trim()
+            || (registrySearch && backend.keywordRequest.view !== registryView))
+
+    function label(text) { return appearance.localized(text, appearance.language) }
+    function evidence(text) { return appearance.localizedMaintenance(text || "", appearance.language) }
+    function emptyMessage() {
+        if (backend.busy)
+            return appearance.localizedStatus(backend.status, appearance.language)
+        if (searchChanged)
+            return label(canSearch ? "查找条件已更改，请重新查找。" : "输入范围和关键词后开始查找")
+        if (!backend.maintenanceMessage)
+            return label(keywordMode ? "输入范围和关键词后开始查找" : "点击「开始扫描」查找候选")
+        if (keywordMode && backend.maintenanceNotice)
+            return appearance.localizedStatus(backend.maintenanceNotice, appearance.language)
+        if (backend.maintenanceDiagnosticCount && !backend.maintenanceDiagnostics)
+            return label("没有可处理的项目")
+        return appearance.localizedStatus(backend.maintenanceMessage, appearance.language)
+    }
 
     function runKeywordSearch() {
         if (keywordMode && canSearch)
@@ -21,6 +42,7 @@ ColumnLayout {
     Connections {
         target:backend
         function onKeywordDirectoryChosen(path) { page.fileScope=path }
+        function onKeywordRefreshRequested() { page.runKeywordSearch() }
     }
 
     component SearchField: TextField {
@@ -48,7 +70,7 @@ ColumnLayout {
         GlassButton {objectName:"computerIconsTab";visible:backend.maintenanceMode===1||backend.maintenanceMode===2;text:"此电脑图标";selected:backend.maintenanceMode===2;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(2)}
         Text {
             visible:backend.maintenanceMode!==1&&backend.maintenanceMode!==2
-            text:["核对卸载后留下的历史安装目录","","","查看设备关联并备份选定驱动包","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记"][backend.maintenanceMode]
+            text:page.label(["核对卸载后留下的历史安装目录","","","查看设备关联并备份选定驱动包","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记"][backend.maintenanceMode])
             color:appearance.palette.muted;font.pixelSize:Math.round(13 * appearance.fontScale);wrapMode:Text.Wrap
             Layout.fillWidth:true
         }
@@ -99,8 +121,8 @@ ColumnLayout {
                 SearchField {
                     objectName:"keywordScope"
                     text:page.searchScope
-                    placeholderText:page.registrySearch?"输入 HKCU 或 HKLM 下的完整键路径":"选择或输入要查找的目录"
-                    Accessible.name:"查找范围"
+                    placeholderText:page.label(page.registrySearch?"输入 HKCU 或 HKLM 下的完整键路径":"选择或输入要查找的目录")
+                    Accessible.name:page.label("查找范围")
                     onTextEdited:if (page.registrySearch) page.registryScope=text; else page.fileScope=text
                 }
                 GlassButton {
@@ -115,10 +137,10 @@ ColumnLayout {
                 SearchField {
                     id:keywordInput
                     objectName:"keywordQuery"
-                    text:backend.keywordRequest.query || ""
+                    Component.onCompleted: text=backend.keywordRequest.query || ""
                     maximumLength:160
-                    placeholderText:page.registrySearch?"输入键名、数值名或键路径":"输入文件名、目录名或路径"
-                    Accessible.name:"查找关键词"
+                    placeholderText:page.label(page.registrySearch?"输入键名、数值名或键路径":"输入文件名、目录名或路径")
+                    Accessible.name:page.label("查找关键词")
                 }
                 GlassButton {
                     objectName:"keywordStart"
@@ -129,20 +151,21 @@ ColumnLayout {
             }
         }
     }
-    RowLayout {
+    GlassTabBar {
+        objectName:"maintenanceFilters"
         visible:backend.maintenanceMode!==4&&!page.keywordMode&&backend.maintenanceDiagnosticCount>0
         Layout.fillWidth:true
         spacing:7
         GlassButton {
             objectName:"maintenanceActionable"
-            text:"可处理  "+backend.maintenanceActionCount
-            selected:!backend.maintenanceDiagnostics;quiet:!selected;implicitHeight:34
+            text:page.label("可处理")+" · "+backend.maintenanceActionCount
+            selected:!backend.maintenanceDiagnostics;quiet:true;selectionRail:true;implicitHeight:34
             onClicked:backend.showMaintenanceDiagnostics(false)
         }
         GlassButton {
             objectName:"maintenanceDiagnostics"
-            text:"诊断  "+backend.maintenanceDiagnosticCount
-            selected:backend.maintenanceDiagnostics;quiet:!selected;implicitHeight:34
+            text:page.label("诊断")+" · "+backend.maintenanceDiagnosticCount
+            selected:backend.maintenanceDiagnostics;quiet:true;selectionRail:true;implicitHeight:34
             onClicked:backend.showMaintenanceDiagnostics(true)
         }
         Item {Layout.fillWidth:true}
@@ -159,18 +182,19 @@ ColumnLayout {
             anchors.margins:9
             clip:true
             spacing:4
-            model:backend.maintenanceRows
+            model:page.searchChanged ? [] : backend.maintenanceRows
             ScrollBar.vertical:ScrollBar {}
             delegate:Rectangle {
                 id:entry
                 required property var modelData
                 required property int index
                 width:ListView.view.width
-                height:84
+                height:Math.max(84, rowContent.implicitHeight+24)
                 radius:12
                 color:rowHover.hovered?Qt.alpha(appearance.palette.overlay, 0.082):Qt.alpha(appearance.palette.overlay, 0.031)
 
                 RowLayout {
+                    id:rowContent
                     anchors.fill:parent
                     anchors.margins:12
                     spacing:13
@@ -195,8 +219,9 @@ ColumnLayout {
                             Layout.fillWidth:true
                         }
                         Text {
-                            text:entry.modelData.kind+" · "+entry.modelData.scope
-                                +(entry.modelData.ownerName?" · 关联 "+entry.modelData.ownerName:"")
+                            objectName:"maintenanceRowScope"
+                            text:page.label(entry.modelData.kind)+" · "+page.evidence(entry.modelData.scope)
+                                +(entry.modelData.ownerName?" · "+page.label("关联")+" "+entry.modelData.ownerName:"")
                             color:appearance.palette.muted;font.pixelSize:Math.round(11 * appearance.fontScale)
                             textFormat:Text.PlainText;elide:Text.ElideRight
                             Layout.fillWidth:true
@@ -219,7 +244,7 @@ ColumnLayout {
                 HoverHandler {id:rowHover}
                 DarkTip {
                     visible:rowHover.hovered
-                    text:entry.modelData.path+(entry.modelData.reason?"\n\n"+entry.modelData.reason:"")
+                    text:entry.modelData.path+(entry.modelData.reason?"\n\n"+page.evidence(entry.modelData.reason):"")
                 }
             }
             Text {
@@ -227,32 +252,43 @@ ColumnLayout {
                 width:parent.width-28
                 horizontalAlignment:Text.AlignHCenter
                 wrapMode:Text.Wrap
-                visible:results.count===0&&!backend.scanActive&&(page.keywordMode||!backend.maintenanceMessage||backend.maintenanceMessage!==backend.status)
+                objectName:"maintenanceEmpty"
+                visible:results.count===0 && !backend.scanActive
+                textFormat:Text.PlainText
                 color:appearance.palette.muted
                 font.pixelSize:Math.round(13 * appearance.fontScale)
-                text:page.keywordMode
-                    ? (backend.maintenanceMessage ? "当前没有命中结果" : "输入范围和关键词后开始查找")
-                    : backend.busy?backend.status:backend.maintenanceMessage||"点击「开始扫描」查找候选"
+                text:page.emptyMessage()
             }
         }
+    }
+    Text {
+        objectName:"maintenanceNotice"
+        visible:page.keywordMode && !!backend.maintenanceNotice && results.count>0
+        Layout.fillWidth:true
+        color:appearance.palette.warning
+        font.pixelSize:Math.round(12 * appearance.fontScale)
+        text:appearance.localizedStatus(backend.maintenanceNotice, appearance.language)
+        textFormat:Text.PlainText
+        wrapMode:Text.Wrap
     }
     Text {
         visible:backend.maintenanceMode!==4&&(!page.keywordMode||(!backend.maintenanceMessage&&!backend.busy))
         Layout.fillWidth:true
         color:appearance.palette.muted
         font.pixelSize:Math.round(12 * appearance.fontScale)
-        text:page.keywordMode
+        text:page.label(page.keywordMode
              ? (page.registrySearch?"查找键和数值的名称。":"搜索子目录和文件名称，可用路径缩小匹配范围。")
              :backend.maintenanceMode===0
-             ?"可扫描本机历史安装记录和 App Paths，也可指定要审阅的目录。"
+             ?"历史记录只用于定位目录，审阅时会重新核对归属。"
              :backend.maintenanceMode===3?"驱动包可备份。「未关联」也可能供当前断开的设备使用。"
-             :"在诊断详情中可以核对原因和复制登记信息。"
+             :"在诊断详情中可以核对原因和复制登记信息。")
         wrapMode:Text.Wrap
     }
     GlassPanel {
         visible:backend.maintenanceMode===4
-        Layout.fillWidth:true;Layout.alignment:Qt.AlignTop;implicitHeight:216
+        Layout.fillWidth:true;Layout.alignment:Qt.AlignTop;implicitHeight:Math.max(216, tools.implicitHeight+36)
         ColumnLayout {
+            id:tools
             anchors.fill:parent;anchors.margins:18;spacing:10
             Repeater {
                 model:[["可选功能","打开 Windows 设置，检查可选组件"],["存储设置","查看更新缓存等由 Windows 管理的临时文件"],
@@ -263,10 +299,10 @@ ColumnLayout {
                     Layout.fillWidth:true
                     ColumnLayout {
                         Layout.fillWidth:true
-                        Text {text:modelData[0];color:appearance.palette.text;font.pixelSize:Math.round(15 * appearance.fontScale)}
-                        Text {text:modelData[1];color:appearance.palette.muted;font.pixelSize:Math.round(12 * appearance.fontScale);wrapMode:Text.Wrap;Layout.fillWidth:true}
+                        Text {objectName:"systemToolTitle"+index;text:page.label(modelData[0]);color:appearance.palette.text;font.pixelSize:Math.round(15 * appearance.fontScale)}
+                        Text {text:page.label(modelData[1]);color:appearance.palette.muted;font.pixelSize:Math.round(12 * appearance.fontScale);wrapMode:Text.Wrap;Layout.fillWidth:true}
                     }
-                    GlassButton {text:appearance.localized("打开", appearance.language);onClicked:backend.openSystemTool(index)}
+                    GlassButton {objectName:"systemToolOpen"+index;text:page.label("打开");onClicked:backend.openSystemTool(index)}
                 }
             }
             Item {Layout.fillHeight:true}

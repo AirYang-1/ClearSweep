@@ -764,8 +764,8 @@ ApplicationWindow {
                             Item {Layout.fillWidth:true}
                         }
                         Loader {
-                            active:backend.page===7||(backend.page===1&&backend.maintenanceView)
-                            visible:active
+                            active:backend.page===7 || ((backend.page===1 || backend.page===3) && backend.maintenanceView)
+                            visible:active && backend.page!==3
                             Layout.fillWidth:true;Layout.fillHeight:true
                             sourceComponent:MaintenancePage {}
                         }
@@ -1003,7 +1003,9 @@ ApplicationWindow {
         property bool locateOwner:false
         property bool copied:false
         property bool backupSuccess:false
-        modal:true;focus:true;anchors.centerIn:parent;width:Math.min(diagnostic?600:440,win.width-40);padding:22
+        modal:true;focus:true;anchors.centerIn:parent
+        width:Math.min(diagnostic ? Math.max(600, informationActions.implicitWidth+22) : 440,win.width-40)
+        padding:22
         background:GlassOverlay {
             radius:18
             color:informationDialog.backupSuccess?Qt.tint(appearance.palette.panel,Qt.alpha(appearance.palette.success,.08)):appearance.palette.panel
@@ -1031,13 +1033,20 @@ ApplicationWindow {
                 Layout.fillWidth:true;Layout.leftMargin:informationDialog.backupSuccess?0:22
                 Layout.rightMargin:22;Layout.topMargin:22
                 text:informationDialog.title
+                Layout.minimumWidth:0
+                textFormat:Text.PlainText;wrapMode:Text.Wrap
+                maximumLineCount:2;elide:Text.ElideRight
+                HoverHandler {id:informationTitleHover}
+                DarkTip {visible:informationTitleHover.hovered && parent.truncated;text:informationDialog.title}
                 color:informationDialog.backupSuccess?appearance.palette.success:win.ink
                 font.pixelSize:Math.round(17*appearance.fontScale)
             }
         }
         contentItem:ScrollView {
             contentWidth:availableWidth
-            implicitHeight:informationDialog.diagnostic?200:informationText.implicitHeight
+            implicitHeight:informationDialog.diagnostic
+                ? Math.min(win.height - 260, Math.max(200, informationText.implicitHeight))
+                : informationText.implicitHeight
             TextArea {
                 id:informationText
                 text:informationDialog.message;color:win.muted;font.pixelSize:Math.round(13*appearance.fontScale)
@@ -1045,6 +1054,7 @@ ApplicationWindow {
             }
         }
         footer:Row {
+            id:informationActions
             spacing:8;layoutDirection:Qt.RightToLeft;rightPadding:22;bottomPadding:18
             GlassButton {objectName:"informationClose";text:appearance.localized("关闭", appearance.language);onClicked:informationDialog.close()}
             GlassButton {visible:informationDialog.backupSuccess;text:"查看操作记录";iconName:"clock";primary:true;onClicked:{informationDialog.close();win.openRecords(false,false)}}

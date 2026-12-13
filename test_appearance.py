@@ -110,10 +110,32 @@ class AppearanceTests(unittest.TestCase):
         from ui_strings import LABELS
         from uninstall_queue import TERMINAL, RUNNING, WAITING
         self.assertFalse((TERMINAL | {RUNNING, WAITING}) - LABELS.keys())
-        for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage"):
+        for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage", "MaintenancePage"):
             source = (Path(__file__).parent / "ui" / (page + ".qml")).read_text(encoding="utf-8")
             strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"', source)
-            self.assertFalse(set(strings) - LABELS.keys(), page)
+            self.assertEqual(set(strings) - LABELS.keys(), set(), page)
+
+    def test_language_maintenance_preserves_owner_keyword_and_diagnostics(self):
+        settings = self.settings
+        name = "设置 · 文件。测试「定位」 · %1 {count}"
+        match = f"数值名称匹配「{name}」。"
+        scope = "系统 / 32 位"
+        facts = f"登记指向的 EXE 不存在。路径仍在「{name}」的登记目录内。此登记为系统范围，改动会影响所有用户"
+        summary = f"上次查找「{name}」· 17 条命中 · 检查 1,234 项 · 排除 10 项 · 跳过 2 项（链接或无法遍历）"
+        for language in ("zh-CN", "zh-TW", "en-US", "ja-JP"):
+            settings.setOption("language", language)
+            tr = settings.ui_text
+            self.assertEqual(settings.localizedMaintenance(scope, language), tr("系统") + " / " + tr("32 位"))
+            self.assertIn(name, settings.localizedMaintenance(facts, language))
+            self.assertIn(tr("此登记为系统范围，改动会影响所有用户"), settings.localizedMaintenance(facts, language))
+            self.assertEqual(settings.localizedMaintenance(match, language), tr("数值名称匹配「{query}」。").format(query=name))
+            self.assertEqual(settings.localizedMaintenance("external · " + name, language), "external · " + name)
+            displayed = settings.localizedStatus(summary, language)
+            self.assertIn(name, displayed)
+            self.assertIn(tr("检查 {count} 项").format(count="1,234"), displayed)
+        self.assertEqual(settings.localizedStatus("已备份驱动包 OEM13.inf", "en-US"), "Driver backed up · OEM13.inf")
+        self.assertEqual(settings.localizedStatus("可处理 2 项 · 3 项可查看诊断 · 已略过 18 条正常图标登记", "en-US"),
+                         "Actions available · 2 · Diagnostics · 3 · Valid icon entries skipped · 18")
 
     def image(self, name):
         path = self.root / name

@@ -34,7 +34,7 @@ from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance
-from ui_strings import review_text
+from ui_strings import maintenance_text, review_text
 from app_meta import VERSION
 from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
 from uninstall_queue import UninstallQueue
@@ -321,6 +321,7 @@ class Backend(QObject):
     maintenanceDetailRequested = Signal(str, str, bool, bool)
     maintenanceOwnerSearch = Signal(str)
     keywordDirectoryChosen = Signal(str)
+    keywordRefreshRequested = Signal()
     explanation = Signal(str)
     assistantReply = Signal(str)
     cachesChanged = Signal()
@@ -411,6 +412,7 @@ class Backend(QObject):
         self._maintenance_mode = 0
         self._last_maintenance_mode = {1: 0, 7: 4}
         self._keyword_request = {}
+        self._maintenance_notice = ""
         self._maintenance_diagnostics = False
         self._maintenance_detail = {}
         self._maintenance_detail_text = ""
@@ -872,6 +874,9 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def maintenanceMessage(self): return self._maintenance_message
 
+    @Property(str, notify=changed)
+    def maintenanceNotice(self): return self._maintenance_notice
+
     @Property(int, notify=changed)
     def maintenanceMode(self): return self._maintenance_mode
 
@@ -1133,6 +1138,7 @@ class Backend(QObject):
         self._maintenance_rows = []
         self._maintenance_diagnostics = False
         self._maintenance_message = "排除规则已更新，请重新扫描。"
+        self._maintenance_notice = ""
         self._caches = []
         self._caches_scanned = False
         self._cache_interruption = ""
@@ -1234,6 +1240,8 @@ class Backend(QObject):
             return "永久清空" if action == "recycle-bin-empty" else "清除当前内容"
         if action in ("installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle"):
             return "移入回收站"
+        if action in ("shell-change", "remove-reference"):
+            return "备份并移除"
         return {'uninstall':'启动卸载', 'uninstall-store':'卸载此应用', 'start-uninstall-queue':'运行队列', 'show-cleanup':'查看残留', 'recycle':'移入回收站', 'cache-recycle':'移入回收站', 'remove-registry':'备份并移除', 'backup-registry-group':'导出备份', 'hide-listing':'隐藏清单条目', 'disable':'备份并禁用', 'restore':'恢复入口', 'restore-files':'恢复到原位置', 'change-exclusion':'移除排除规则'}.get(action, '确认执行')
     @Property(bool, notify=changed)
     def confirmCanBackup(self):
@@ -1683,6 +1691,7 @@ class Backend(QObject):
                 self._set_config_status(title, finished.payload["scopes"])
             if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers", "keyword-search"):
                 self._maintenance_rows = []
+                self._maintenance_notice = ""
                 self._maintenance_message = "操作未完成，可重新扫描"
             self.operationFailed.emit(self.ui_text(title), error)
             self.changed.emit()
@@ -1843,8 +1852,8 @@ class Backend(QObject):
                 details.append(f"排除 {data['excluded']:,} 项")
             if data.get("skipped"):
                 details.append(f"跳过 {data['skipped']:,} 项（链接或无法遍历）")
-            if interruption or data.get("limit"):
-                details.append(interruption or data["limit"])
+            self._maintenance_notice = interruption or data.get("limit") or (
+                "" if self._maintenance_rows else "当前没有命中结果")
             self._maintenance_message = " · ".join(details)
             self._status = self._maintenance_message
         elif action in ("maintenance", "shell-review", "drivers"):
@@ -1857,8 +1866,8 @@ class Backend(QObject):
                 self._maintenance_message += f" · 已略过 {data['ignored']} 条正常图标登记"
             if data.get("warnings"):
                 self._maintenance_message += " · 部分记录未能读取"
+            self._maintenance_diagnostics = bool(self._maintenance_rows) and not self.maintenanceActionCount
             if interruption:
-                self._maintenance_diagnostics = bool(self._maintenance_rows)
                 self._maintenance_message = interruption
             self._status = self._maintenance_message
         elif action in ("remove-reference", "shell-change"):
@@ -1869,6 +1878,7 @@ class Backend(QObject):
                 self._maintenance_rows = [r for r in self._maintenance_rows
                     if not (r["kind"] == "App Paths" and r["canRemove"]
                             and r["name"] == finished.payload["name"] and r["revision"] == finished.payload["revision"])]
+            self._maintenance_diagnostics = bool(self._maintenance_rows) and not self.maintenanceActionCount
             self._maintenance_message = "已备份并移除 1 条登记"
             self._status = str(data)
         elif action == "space-recycle":
@@ -2338,8 +2348,9 @@ class Backend(QObject):
     @Slot()
     def scanMaintenance(self):
         if self._maintenance_mode == 5:
-            if self._keyword_request:
-                self.startKeywordSearch(**self._keyword_request)
+            # The user may have edited the scope, registry view or query since the last scan.
+            if not self._busy and self._page == 1 and self._maintenance_view:
+                self.keywordRefreshRequested.emit()
             return
         if not self._busy:
             self._maintenance_rows = []
@@ -2365,6 +2376,7 @@ class Backend(QObject):
         if not scope or not 1 <= len(query) <= 160 or kind not in ("file", "registry"):
             return
         self._keyword_request = dict(kind=kind, scope=scope, query=query, view=view)
+        self._maintenance_notice = ""
         self._maintenance_rows = []
         self._maintenance_message = ""
         self._submit("keyword-search", **self._keyword_request)
@@ -2384,6 +2396,7 @@ class Backend(QObject):
         if not self._busy and 0 <= mode <= 6 and mode != self._maintenance_mode:
             self._last_maintenance_mode[7 if 1 <= mode <= 4 else 1] = mode
             self._maintenance_mode = mode
+            self._maintenance_notice = ""
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
             self._maintenance_message = ""
@@ -2399,7 +2412,7 @@ class Backend(QObject):
                 subprocess.Popen([str(control),"/name","Microsoft.IndexingOptions"],creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError as error:
             self._last_error=str(error)
-            self.operationFailed.emit("无法打开 Windows 维护入口",self._last_error)
+            self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"), self._last_error)
 
     @Slot(int)
     def reviewMaintenanceRow(self, index):
@@ -2424,15 +2437,15 @@ class Backend(QObject):
             self._set_cleanup_target({"name": row["name"], "historyId": row["id"], "location": row["path"]})
             self._submit("cleanup", **self._cleanup_payload())
         elif row["canRemove"] and self._maintenance_mode in (1,2):
-            self._confirm("shell-change", "备份并移除这条失效登记？",
-                          "程序会先导出 .reg 备份。移除后，可用该文件恢复登记。\n\n"
-                          + row["path"] + "\n\n" + row["target"],
+            self._confirm("shell-change", self.ui_text("备份并移除这条失效登记？"),
+                          self.ui_text("程序会先导出 .reg 备份。移除后，可用该文件恢复登记。")
+                          + "\n\n" + row["path"] + "\n\n" + row["target"],
                           mode="icons" if self._maintenance_mode==2 else "verbs",
                           path=row["path"],revision=row["revision"])
         elif row["canRemove"]:
-            self._confirm("remove-reference", "备份并移除这条 App Paths 登记？",
-                          "程序会先导出 .reg 备份，再移除这一条失效的程序路径登记。\n\n"
-                          + row["path"] + "\n\n目标文件已不存在：\n" + row["target"],
+            self._confirm("remove-reference", self.ui_text("备份并移除这条 App Paths 登记？"),
+                          self.ui_text("程序会先导出 .reg 备份，再移除这一条失效的程序路径登记。")
+                          + "\n\n" + row["path"] + "\n\n" + self.ui_text("目标文件已不存在：") + "\n" + row["target"],
                           name=row["name"], revision=row["revision"])
 
     def _maintenance_folder(self):
@@ -2454,13 +2467,15 @@ class Backend(QObject):
         if not 0 <= index < len(rows):
             return
         row = self._maintenance_detail = dict(rows[index])
-        facts = [f"{row['kind']} · {row['scope']}",
-                 row.get("reason") or row["scope"],
-                 f"位置\n{row['path']}"]
+        tr = self.ui_text
+        facts = [tr(row["kind"]) + " · " + maintenance_text(row["scope"], tr)]
+        if row.get("reason"):
+            facts.append(maintenance_text(row["reason"], tr))
+        facts.append(tr("位置") + "\n" + row["path"])
         if row.get("target"):
-            facts.append(f"目标\n{row['target']}")
+            facts.append(tr("目标") + "\n" + row["target"])
         if row["kind"] == "注册表数值":
-            facts.append(f"数值名称\n{row['name']}")
+            facts.append(tr("数值名称") + "\n" + row["name"])
         self._maintenance_detail_text = "\n\n".join(facts)
         self.maintenanceDetailRequested.emit(row["name"], self._maintenance_detail_text,
             self._maintenance_folder() is not None, bool(row.get("ownerId")))
@@ -2474,20 +2489,20 @@ class Backend(QObject):
     def explainMaintenanceDetails(self):
         row = self._maintenance_detail
         if row:
-            self.explainResult(row["kind"],row["scope"])
+            self.explainResult(self.ui_text(row["kind"]), maintenance_text(row["scope"], self.ui_text))
 
     @Slot()
     def openMaintenanceFolder(self):
         folder = self._maintenance_folder()
         if not folder or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
-            self.information.emit("找不到可打开的目录","目标可能已被移动。可复制诊断信息核对原始位置。")
+            self.information.emit(self.ui_text("找不到可打开的目录"), self.ui_text("目标可能已被移动。可复制诊断信息核对原始位置。"))
 
     @Slot()
     def locateMaintenanceOwner(self):
         identity = self._maintenance_detail.get("ownerId")
         owner = next((app for app in self._all if app["id"] == identity), None)
         if self._busy or not owner:
-            self.information.emit("未找到关联软件","软件清单可能已变化。刷新后可按软件名称重新搜索。")
+            self.information.emit(self.ui_text("未找到关联软件"), self.ui_text("软件清单可能已变化。刷新后可按软件名称重新搜索。"))
             return
         self.navigate(0)
         self.setCategory({"apps":0,"system":1,"hidden":2,"components":5}.get(owner.get("category"),0))

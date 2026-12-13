@@ -98,6 +98,22 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_keyword_search_preserves_real_unicode_evidence(self):
+        from ui_strings import maintenance_text, translate
+        query = "设置 · 软件 %1"
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder, query + ".txt")
+            path.write_bytes(b"fixture")
+            result = invoke("keyword-search", kind="file", scope=folder, query=query, view="", scan_stop=Event())
+            self.assertEqual([row["path"] for row in result["items"]], [str(path)])
+            row = result["items"][0]
+            self.assertEqual(row["name"], path.name)
+            for language in ("en-US", "ja-JP"):
+                rendered = maintenance_text(row["reason"], lambda text: translate(text, language))
+                self.assertNotEqual(rendered, row["reason"])
+                self.assertIn(query, rendered)
+            self.assertEqual(path.read_bytes(), b"fixture")
+
     def test_manual_directory_scan_reports_real_stages_and_read_only_findings(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             path = Path(folder, "preview.txt")

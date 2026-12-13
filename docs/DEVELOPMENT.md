@@ -51,7 +51,9 @@ MSI 变更可运行 `python -m unittest test_qt.MsiFlowTests` 与 `python verify
 
 队列和残留界面变更可单独运行 `python verify_languages.py <截图目录> --review`，分别使用 `QT_SCALE_FACTOR=1` 和 `1.5`。测试使用临时队列和模拟扫描结果，核对共享路径、证据、窄窗按钮边界、从设置切换语言再返回时的选中状态，以及取消确认后的队列文件。用 `python -m unittest test_qt.UninstallQueueTests test_qt.UninstallFlowTests` 检查暂停、继续和卸载结果。
 
-`ui_strings.py` 按界面原文保存英文、日文译文。格式化前先翻译模板，再填入原始名称、路径和命令。已有队列文件和 Windows 引擎返回的消息通过 `review_text` 在显示时匹配，保留原始状态用于判断。新增功能搜索入口时同步补充各语言的关键词和标题。
+专项扫描和系统工具界面变更用 `python verify_languages.py <截图目录> --tools`，分别设置 `QT_SCALE_FACTOR=1` 和 `1.5`，使用不同的截图目录。脚本在临时配置中核对查找草稿、刷新、扫描取消、诊断详情、确认框和驱动包目录选择，模拟 Windows 工具调用和登记操作。用 `python -m unittest test_qt.MaintenanceFlowTests test_compatibility.NativeCompatibilityTests.test_keyword_search_preserves_real_unicode_evidence` 检查结果分类和只读限制，并通过已构建的引擎搜索临时文件。
+
+`ui_strings.py` 按界面原文保存英文、日文译文。格式化前先翻译模板，再填入原始名称、路径和命令。已有队列文件和 Windows 引擎返回的消息通过 `review_text` 在显示时匹配，专项扫描的范围和依据用 `maintenance_text` 处理，保留原始状态用于判断。新增功能搜索入口时同步补充各语言的关键词和标题。
 
 启动卡片早于 Qt 加载。`startup_splash.py` 在构建时把四种语言的短句编码为 Tcl 转义文本。用 `python verify_startup_animation.py` 检查实际画布、文字边界、阶段通信和无效语言回退。用 `python verify_package.py` 确认启动脚本、界面及译文随单文件 EXE 构建。
 
