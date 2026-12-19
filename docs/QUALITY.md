@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**2026-12-20** · 核对 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。本次共 22 条审查项，含 18 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**2026-12-20** · 核对 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 2 项本机验证通过，16 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -19,16 +19,22 @@
 
 ## S1 · P1 操作保护（6 项）
 
-发布前优先处理。先统一目标与范围核验，再核对卸载和账户。A06 需要单独的真实账户测试。
+发布前优先处理。A02、A04、A05 仍待修复。A06 需要单独的真实账户测试。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
-| <a name="a01"></a>A01 · 残留目录保护 | 待修复 | 规则核对 | 各入口统一识别系统与个人目录，受保护范围不可提交。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F038](FEATURE_MATRIX.md#f038) [F065](FEATURE_MATRIX.md#f065) [F066](FEATURE_MATRIX.md#f066) [F100](FEATURE_MATRIX.md#f100) | — |
+| <a name="a01"></a>A01 · ~~残留目录保护~~ | 本机已验证 | 已知目录与重定向模拟 | 各入口统一识别系统与个人目录，受保护范围不可提交。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F038](FEATURE_MATRIX.md#f038) [F065](FEATURE_MATRIX.md#f065) [F066](FEATURE_MATRIX.md#f066) [F100](FEATURE_MATRIX.md#f100) | [691fb1a](https://github.com/AirYang-1/ClearSweep/commit/691fb1a1b55b6cfa646e06876183b67cc853eea1) · 未发布 |
 | <a name="a02"></a>A02 · 回收目标复核 | 待修复 | 隔离验证 | 审阅范围与最终处理对象一致。目标有变化时要求重新审阅。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F038](FEATURE_MATRIX.md#f038) [F052](FEATURE_MATRIX.md#f052) [F059](FEATURE_MATRIX.md#f059) [F100](FEATURE_MATRIX.md#f100) | — |
-| <a name="a03"></a>A03 · 历史目录归属 | 待修复 | 隔离验证 | 所有入口使用同一归属判断，存在歧义时只供查看。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F100](FEATURE_MATRIX.md#f100) | — |
+| <a name="a03"></a>A03 · ~~历史目录归属~~ | 本机已验证 | 临时历史与模拟清单 | 所有入口使用同一归属判断，存在歧义时只供查看。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F100](FEATURE_MATRIX.md#f100) | [691fb1a](https://github.com/AirYang-1/ClearSweep/commit/691fb1a1b55b6cfa646e06876183b67cc853eea1) · 未发布 |
 | <a name="a04"></a>A04 · 批量审阅的范围与计量 | 待修复 | 隔离验证 | 核对关联软件，按实际处理范围计数和统计体积，回执可追溯。 | [F005](FEATURE_MATRIX.md#f005) [F006](FEATURE_MATRIX.md#f006) [F038](FEATURE_MATRIX.md#f038) [F100](FEATURE_MATRIX.md#f100) | — |
 | <a name="a05"></a>A05 · 桌面软件卸载确认 | 待修复 | 模拟提交 | 单项、列表和队列遵循一致的身份核对要求，目标不明确时停止。 | [F002](FEATURE_MATRIX.md#f002) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) [F087](FEATURE_MATRIX.md#f087) | — |
 | <a name="a06"></a>A06 · 操作账户与权限范围 | 待实机核验 | 源码核对 | 在 Windows 10 和 11 上核对不同登录及提权场景。无法确认账户时不允许更改用户数据。 | [F007](FEATURE_MATRIX.md#f007) [F010](FEATURE_MATRIX.md#f010) [F039](FEATURE_MATRIX.md#f039) [F052](FEATURE_MATRIX.md#f052) [F072](FEATURE_MATRIX.md#f072) [F089](FEATURE_MATRIX.md#f089) [F101](FEATURE_MATRIX.md#f101) | — |
+
+**2026-12-20 · A01、A03 本机验证。** Windows 11 x64 通过 46 项目录与历史检查、26 项排除规则与模拟回调检查、18 个相关 Python 测试。单文件开发包已通过载荷、界面资源和权限清单校验。
+
+- A01 核对了已知文件夹、模拟重定向、父级保护、启动目录、独立备份的原路径校验及专用子目录。另核对下载文件、安装包、重复文件和空目录的审阅入口。
+- A03 使用临时历史和模拟清单覆盖唯一归属、历史冲突、路径别名、重复编号、重装、过期、清单不完整和旧勾选。冲突项在诊断列表保留原因，英日文提示保留原软件名。
+- 未更改系统已知文件夹设置，未执行真实卸载或回收。以上结果不涵盖 A02 的目录内容变化检测或 A04 的父子目录计量。
 
 <a name="s2"></a>
 

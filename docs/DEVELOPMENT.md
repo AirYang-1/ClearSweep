@@ -22,6 +22,8 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+修改残留目录保护或历史归属时，使用 `./VerifyInventory.ps1 -ResidualProtectionOnly` 验证临时历史、目录范围和过期勾选，使用 `./VerifyInventory.ps1 -ScanRulesOnly` 核对排除规则和模拟回收回调。修改原生引擎后先运行 `./BuildQt.ps1 -EngineOnly`，再运行受影响的 Python 测试。历史冲突的只读状态与语言切换见 `test_qt.MaintenanceFlowTests`。
+
 按需选用以下命令。单元测试可用 `模块.测试类.测试方法` 指定用例。改动涉及综合界面脚本覆盖的整套流程时，可以运行该脚本。
 
 ```powershell
