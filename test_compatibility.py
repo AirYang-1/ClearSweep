@@ -1,5 +1,6 @@
 """Failure recovery and owned uninstaller compatibility; never uninstall user apps."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -44,6 +45,13 @@ class BridgeFailureTests(unittest.TestCase):
         for action,data in [('inventory',None),('startup',dict(items=[None])),('cleanup',dict(items='bad')),('uninstall',dict(exitCode='0',canReview=True)),('cache-recycle',False)]:
             with self.subTest(action=action),patch('bridge_client.subprocess.run',return_value=self.result(json.dumps(dict(ok=True,data=data)))):
                 with self.assertRaises(RuntimeError):invoke(action)
+        for action in ("cleanup", "cache-scan"):
+            for stamp in (None, "FF", "Z"*64):
+                row = dict(kind="文件夹", path=r"C:\sample", canClean=True, stamp=stamp)
+                result = self.result(json.dumps(dict(ok=True, data=dict(items=[row]))))
+                with self.subTest(action=action, stamp=stamp), patch('bridge_client.subprocess.run', return_value=result):
+                    with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
+                        invoke(action)
 
     def test_scan_stream_forwards_counts_and_stops_without_losing_a_result(self):
         script = """
@@ -98,6 +106,34 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_review_stamp_survives_bridge_and_blocks_stale_backup(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            item = root / "测试.txt"
+            item.write_bytes(b"alpha")
+            app = self.app(root / "missing.exe", "")
+            def reviewed_stamp():
+                result = invoke("cleanup", app=app)
+                row = next(row for row in result["items"] if row["path"] == folder)
+                self.assertTrue(row["canClean"], row["risk"])
+                self.assertEqual(row["bytes"], 5)
+                return row["stamp"]
+            stamp = reviewed_stamp()
+            self.assertEqual(stamp, reviewed_stamp())
+            with self.assertRaisesRegex(RuntimeError, "审阅信息不完整"):
+                invoke("recycle", app=app, paths=[folder], receipts=True)
+            old = item.stat()
+            item.write_bytes(b"bravo")
+            os.utime(item, ns=(old.st_atime_ns, old.st_mtime_ns))
+            self.assertNotEqual(stamp, reviewed_stamp())
+            for batch in ("", uuid.uuid4().hex):
+                result = invoke("recycle", app=app, paths=[folder], receipts=True, stamps={folder: stamp}, fileBatch=batch)
+                self.assertIn("审阅后项目或扫描规则已变化", result["error"])
+                self.assertIn(folder, result["error"])
+                self.assertEqual(result["message"], "移入回收站未完成。")
+                self.assertEqual((result["items"], result["backups"]), ([], []))
+                self.assertEqual(item.read_bytes(), b"bravo")
+
     def test_keyword_search_preserves_real_unicode_evidence(self):
         from ui_strings import maintenance_text, translate
         query = "设置 · 软件 %1"

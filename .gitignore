@@ -25,6 +25,7 @@
 !/space_analysis.py
 !/Bridge.cs
 !/Services.cs
+!/ReviewSnapshot.cs
 !/ShellRecycle.cs
 !/DesktopCleanup.cs
 !/InstallerReview.cs

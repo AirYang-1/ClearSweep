@@ -396,7 +396,8 @@ class CacheRuleTests(unittest.TestCase):
                 self.assertGreater(rows[0]["bytes"], 0)
                 self.assertFalse(rows[0]["canClean"] or rows[0]["selected"])
                 with self.assertRaisesRegex(RuntimeError, "目录已变化"):
-                    invoke("cache-recycle", section="apps", rules=["ai"], paths=[str(previous)])
+                    invoke("cache-recycle", section="apps", rules=["ai"], paths=[str(previous)],
+                           stamps={str(previous): "A"*64})
                 (current / "Claude.exe").unlink()
                 self.assertEqual(find_fixture_rows(), [])
                 self.assertTrue((previous / "Claude.exe").is_file())
@@ -431,12 +432,26 @@ class CacheRuleTests(unittest.TestCase):
             self.assertIn("wxid_rule_fixture", cache_row["app"])
             self.assertFalse(any(Path(row["path"]) == chat for row in rows))
             self.assertFalse(invoke("cache-scan", section="apps", custom=str(root), rules=[])["items"])
-            with self.assertRaisesRegex(RuntimeError, "目录已变化"):
-                invoke("cache-recycle", section="apps", custom=str(root), rules=["editors"], paths=[str(cache)])
-            with self.assertRaisesRegex(RuntimeError, "目录已变化"):
-                invoke("cache-recycle", section="apps", custom=str(root), rules=["social"], paths=[str(root)])
-            with self.assertRaisesRegex(RuntimeError, "目录已变化"):
-                invoke("cache-recycle", section="apps", custom=str(root), rules=["social"], paths=[str(chat.parent)])
+            def recycle(path, rules):
+                invoke("cache-recycle", section="apps", custom=str(root) + "\\.", rules=rules, paths=[str(path)],
+                       stamps={str(path): cache_row["stamp"] or "A"*64})
+            for target, rules in ((cache, ["editors"]), (root, ["social"]), (chat.parent, ["social"])):
+                with self.assertRaisesRegex(RuntimeError, "目录已变化"):
+                    recycle(target, rules)
+            if cache_row["canClean"]:
+                self.assertEqual(len(cache_row["stamp"]), 64)
+                with self.assertRaisesRegex(RuntimeError, "审阅后项目或扫描规则已变化"):
+                    recycle(cache, ["social", "browser"])
+                entry = cache / "entry"
+                old = entry.stat()
+                entry.write_bytes(b"changed")
+                os.utime(entry, ns=(old.st_atime_ns, old.st_mtime_ns))
+                with self.assertRaisesRegex(RuntimeError, "审阅后项目或扫描规则已变化"):
+                    recycle(cache, ["social"])
+                self.assertEqual(entry.read_bytes(), b"changed")
+            else:
+                self.assertIn("应用仍在运行", cache_row["reason"])
+                self.assertFalse(cache_row["stamp"])
             [chat_row] = [row for row in scan_space(folder, Event(), lambda _: None)["files"] if Path(row["path"]) == chat]
             self.assertTrue(chat_row["protectedData"])
             with self.assertRaisesRegex(RuntimeError, "只可查看占用"):

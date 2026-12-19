@@ -20,6 +20,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--review-snapshot") {
+            try { VerifyReviewSnapshots(); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--residual-protection") {
             try { VerifyResidualProtection(); }
             catch(Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode=1; }
@@ -104,6 +109,7 @@ internal static class InventoryVerification
         Check(!dated.DateEstimated&&dated.DateSource=="安装器登记 InstallDate","reported date clears previous reference marker");
         VerifyShortcutBackup();
         VerifyResidualProtection();
+        VerifyReviewSnapshots();
         VerifyExclusions();
         VerifyRuleTransfer();
         VerifyRecycleCallback();
@@ -125,6 +131,117 @@ internal static class InventoryVerification
         return new Maintenance.Record { Id=app.Id, Hive=app.Hive, View=app.View, Key=app.Key,
             Name=name, Publisher="Fixture", Location=path, Seen=DateTime.UtcNow.Ticks,
             Command=Util.Quote(Path.Combine(path,"removed.exe")) };
+    }
+
+    static void VerifyReviewSnapshots()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Review."+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(root,"Product"), shared=Path.Combine(root,"Shared"), old=path+".previous";
+        string nested=Path.Combine(path,"测试"), file=Path.Combine(nested,"fixture.dat");
+        string extra=Path.Combine(nested,"extra"), renamed=file+".new";
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(shared);
+        Maintenance.TestHistoryFile=Path.Combine(root,"history.json");
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        try {
+            File.WriteAllText(file,"alpha");
+            var record=MissingRecord(path,Path.GetFileName(root));
+            var app=record.ToApp();
+            app.Historical=false;
+            app.Command=Util.Quote(Path.Combine(shared,"removed.exe"));
+            var installed=new AppEntry[0];
+            Func<Candidate[]> review=()=>Cleanup.Scan(app,installed).Where(c=>c.CanClean).ToArray();
+            var rows=review();
+            var item=rows.Single(c=>c.Path==path);
+            var other=rows.Single(c=>c.Path==shared);
+            item.Selected=other.Selected=true;
+            Action confirm=()=>Cleanup.ConfirmRecyclePaths(app,installed,rows);
+            Check(item.Stamp.Length==64&&item.Bytes==5&&other.Stamp!=item.Stamp,"separate scopes and logical sizes");
+            Check(Cleanup.ConfirmRecyclePaths(app,installed,rows).Length==2,"repeat scan accepts unchanged selections");
+            string expected=item.Stamp;
+            item.Stamp=null;
+            MustBlock(confirm,"missing original stamp fails closed");
+            item.Stamp=other.Stamp;
+            MustBlock(confirm,"another path's stamp cannot be reused");
+            item.Stamp=expected;
+            using(var writer=File.Open(file,FileMode.Open,FileAccess.Write,FileShare.ReadWrite)) {
+                Check(!review().Any(c=>c.Path==path),"an active writer keeps the directory read-only");
+                MustBlock(confirm,"an active writer blocks old selections");
+            }
+            var otherApp=MissingRecord(path,"Another fixture").ToApp();
+            otherApp.Historical=false;
+            MustBlock(()=>Cleanup.RequireReviewedFolder(otherApp,path,expected),"the same path cannot reuse another app's review");
+            Directory.CreateDirectory(extra);
+            MustBlock(confirm,"new empty directory stops the full set");
+            Check(Cleanup.ConfirmRecyclePaths(app,installed,new[]{other}).Single()==shared,
+                "an unaffected selection can be confirmed separately");
+            Directory.Delete(extra);
+            var fresh=review().Single(c=>c.Path==path);
+            fresh.Selected=true;
+            Action confirmOne=()=>Cleanup.ConfirmRecyclePaths(app,installed,new[]{fresh});
+            var time=File.GetLastWriteTimeUtc(file);
+            File.WriteAllText(file,"bravo");
+            File.SetLastWriteTimeUtc(file,time);
+            MustBlock(confirmOne,"same-size nested rewrite with restored modification time");
+            fresh=review().Single(c=>c.Path==path);
+            fresh.Selected=true;
+            File.Move(file,renamed);
+            MustBlock(confirmOne,"rename without a size change");
+            File.Move(renamed,file);
+            fresh=review().Single(c=>c.Path==path);
+            fresh.Selected=true;
+            Directory.Move(path,old);
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(file,"bravo");
+            File.SetLastWriteTimeUtc(file,time);
+            MustBlock(confirmOne,"same-name directory replacement with the same contents");
+            var latest=review().Single(c=>c.Path==path);
+            latest.Selected=true;
+            Cleanup.RequireReviewedFolder(app,path,latest.Stamp);
+            var sink=new RecycleSink {BeforeRecycle=()=>Cleanup.RequireReviewedFolder(app,path,latest.Stamp)};
+            Check(sink.PreDeleteItem(0x80,null)==0,"unchanged target accepted at the Shell callback");
+            File.Delete(file);
+            Check(sink.PreDeleteItem(0x80,null)<0 && sink.ValidationError is IOException,
+                "change after preflight cancels the Shell callback");
+            fresh=review().Single(c=>c.Path==path);
+            fresh.Selected=true;
+            ScanExclusions.Change("path",Path.Combine(root,"unrelated"),true);
+            MustBlock(confirmOne,"changed path rules require new confirmation");
+            Check(review().Any(c=>c.Path==path),"new review evaluates the updated rules");
+            ScanExclusions.Change("path",nested,true);
+            Check(!review().Any(c=>c.Path==path),"excluded child locks the parent");
+            long bytes;
+            var cancelled=new ScanControl((stage,count)=>{});
+            cancelled.Cancel();
+            try {
+                ReviewSnapshot.Capture(shared,true,"scope",ScanExclusions.Load(),cancelled,out bytes);
+                throw new Exception("cancelled capture was accepted");
+            } catch(OperationCanceledException) { Check(true,"cancelled scan produces no stamp"); }
+            string originalFile=Path.Combine(old,"测试","fixture.dat");
+            string stamp=ReviewSnapshot.Capture(originalFile,false,"models",ScanExclusions.Load(),null,out bytes);
+            Check(bytes==5&&stamp!=ReviewSnapshot.Capture(originalFile,false,"temp",ScanExclusions.Load(),null,out bytes),
+                "file stamp binds the review scope");
+            File.WriteAllText(originalFile,"gamma");
+            File.SetLastWriteTimeUtc(originalFile,time);
+            Check(stamp!=ReviewSnapshot.Capture(originalFile,false,"models",ScanExclusions.Load(),null,out bytes),
+                "single-file rewrite invalidates the original model stamp");
+        } finally {
+            File.Delete(ScanExclusions.TestFile);
+            ScanExclusions.TestFile=null;
+            Maintenance.TestHistoryFile=null;
+            foreach(string folder in new[]{path,old}) {
+                string child=Path.Combine(folder,"测试");
+                if(Directory.Exists(child)) {
+                    File.Delete(Path.Combine(child,"fixture.dat"));
+                    File.Delete(Path.Combine(child,"fixture.dat.new"));
+                    if(Directory.Exists(Path.Combine(child,"extra")))Directory.Delete(Path.Combine(child,"extra"));
+                    Directory.Delete(child);
+                }
+                if(Directory.Exists(folder))Directory.Delete(folder);
+            }
+            Directory.Delete(shared);
+            Directory.Delete(root);
+        }
     }
 
     static void VerifyResidualProtection()

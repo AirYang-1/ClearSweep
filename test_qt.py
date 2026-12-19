@@ -990,7 +990,8 @@ class UninstallQueueTests(unittest.TestCase):
         self.assertTrue(backend.batchResidualPage and backend.scanActive)
         self.assertEqual(job.payload["targets"][0]["group"], group)
         self.assertEqual(job.payload["targets"][0]["app"]["previousPaths"], [r"C:\Fixture"])
-        first = dict(kind="文件夹", path=r"C:\Fixture", evidence="A 的安装登记", risk="可审阅", bytes=12, canClean=True)
+        first = dict(kind="文件夹", path=r"C:\Fixture", evidence="A 的安装登记", risk="可审阅", bytes=12,
+                     stamp="A"*64, canClean=True)
         second = dict(first, path="c:/fixture/.", evidence="B 的卸载程序目录")
         with patch("qt_app.invoke", side_effect=[{"items": [first]}, {"items": [second]}]) as scan:
             job.run()
@@ -1015,6 +1016,10 @@ class UninstallQueueTests(unittest.TestCase):
         batch.openReview()
         self.complete("cleanup", {"items": [dict(first, bytes=13)]})
         self.assertEqual(backend.cleanCount, 1)
+        backend.openBatchResiduals()
+        batch.openReview()
+        self.complete("cleanup", {"items": [dict(first, bytes=13, stamp="B"*64)]})
+        self.assertEqual(backend.cleanCount, 0, "A new identity invalidates an otherwise identical selection")
         backend.openBatchResiduals()
         backend._refresh_exclusion_results()
         self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"])
@@ -1057,9 +1062,9 @@ class UninstallQueueTests(unittest.TestCase):
         batch = backend.batchResiduals
         backend.openBatchResiduals()
         batch.scan()
-        shared = dict(kind="文件夹", path=r"C:\Fixture", evidence="安装登记", bytes=9, canClean=True)
+        shared = dict(kind="文件夹", path=r"C:\Fixture", evidence="安装登记", bytes=9, stamp="A"*64, canClean=True)
         child = dict(kind="文件", path=r"C:\Fixture\data.txt", canClean=False)
-        locked = dict(shared, path=r"C:\Fixture-locked")
+        locked = dict(shared, path=r"C:\Fixture-locked", stamp="B"*64)
         rows = [shared, child, locked]
         self.complete(BATCH_RESIDUAL_ACTION, dict(cancelled=False, total=2, reports=[
             dict(target=target, data=dict(items=rows), error="") for target in self.queue.residual_targets()]))
@@ -1072,9 +1077,11 @@ class UninstallQueueTests(unittest.TestCase):
         backend.recycle()
         self.assertIn("共享路径", confirms[0])
         backend.accept()
+        self.assertEqual(backend._jobs[0].payload["stamps"], {shared["path"]: "A"*64, locked["path"]: "B"*64})
         self.complete("recycle", dict(items=[dict(path=shared["path"].lower(), recycledPath="receipt")],
                                       error="仍占用：" + locked["path"]))
         self.assertEqual([row["path"] for row in backend.residuals], [locked["path"]])
+        self.assertFalse(backend.residuals[0]["selected"] or batch.rows[0]["selected"])
         self.assertEqual([row["path"] for row in batch.shared], [locked["path"]])
         batch.select("two")
         self.assertEqual([row["path"] for row in batch.rows], [locked["path"]])
@@ -1238,6 +1245,39 @@ class MaintenanceFlowTests(unittest.TestCase):
 
 
 class OperationErrorTests(unittest.TestCase):
+    def test_confirmation_keeps_reviewed_stamps_for_backup_and_models(self):
+        backend = Backend()
+        backend._target = {"id": "removed", "name": "Fixture"}
+        path = r"C:\Fixture"
+        row = dict(kind="文件夹", path=path, bytes=3, stamp="A"*64, selected=True, canClean=True)
+        backend._residuals = [row]
+        backend.recycle()
+        row["stamp"] = "B"*64
+        with patch.object(backend, "_submit") as submit:
+            backend.acceptWithBackup()
+            self.assertEqual(submit.call_args.args, ("recycle",))
+            self.assertEqual(submit.call_args.kwargs["stamps"], {path: "A"*64})
+            self.assertTrue(submit.call_args.kwargs["backupFiles"])
+        backend._space_section = 3
+        model = path + r"\sample.safetensors"
+        backend._caches = [dict(row, path=model), dict(row, selected=False)]
+        backend.recycleCaches()
+        backend._caches[0]["stamp"] = "C"*64
+        with patch.object(backend, "_submit") as submit:
+            backend.accept()
+            self.assertEqual(submit.call_args.args, ("cache-recycle",))
+            self.assertEqual(submit.call_args.kwargs["section"], "models")
+            self.assertEqual(submit.call_args.kwargs["stamps"], {model: "B"*64})
+
+    def test_review_error_translates_without_modifying_path(self):
+        from ui_strings import review_text, translate
+        path = r"C:\测试 · 日本語\file"
+        prefix = "审阅后项目或扫描规则已变化，请重新扫描并确认："
+        for language in ("en-US", "ja-JP"):
+            rendered = review_text("独立备份未完成，尚未开始回收。\n" + prefix + path, lambda s: translate(s, language))
+            self.assertNotIn(prefix, rendered)
+            self.assertTrue(rendered.endswith(path))
+
     def test_recycle_failure_exposes_path_without_retry_or_pending_action(self):
         backend=Backend();messages=[]
         backend.operationFailed.connect(lambda title,message:messages.append((title,message)))

@@ -508,6 +508,15 @@ LABELS = {
     "受保护路径，或路径经过链接": ("Protected path or path through a link", "保護されたパスまたはリンク経由のパス"),
     "命中路径排除规则或包含已排除的子项": ("Excluded path or contains excluded items", "除外対象のパスまたは除外項目を含むパス"),
     "目录内包含链接": ("Folder contains links", "フォルダーにリンクがあります"),
+    "审阅后项目或扫描规则已变化，请重新扫描并确认：": ("Item or scan rules changed after review. Scan and confirm again: ", "確認後に項目またはスキャンルールが変わりました。再スキャンして確認してください："),
+    "目录已变化或应用仍在运行，请重新扫描：": ("The folder changed or the app is running. Scan again: ", "フォルダーが変わったか、アプリが実行中です。再スキャンしてください："),
+    "目录已变化或审阅信息不完整，请重新扫描。": ("Folder changed or review details are incomplete. Scan again.", "フォルダーが変わったか、確認情報が不完全です。再スキャンしてください。"),
+    "审阅数据不完整，请重新扫描。": ("Review data is incomplete. Scan again.", "確認データが不完全です。再スキャンしてください。"),
+    "独立备份未完成，尚未开始回收。": ("Backup incomplete. Recycling has not started.", "バックアップが完了していません。ごみ箱への移動は開始していません。"),
+    "无法核验文件标识或更改时间，请关闭占用程序后重新扫描。": ("Cannot verify file ID or change time. Close apps using the file and scan again.", "ファイル ID または変更日時を確認できません。使用中のアプリを閉じて再スキャンしてください。"),
+    "无法核验文件大小。": ("Cannot verify file size.", "ファイルサイズを確認できません。"),
+    "目录项目超过 25000 个，请通过资源管理器审阅。": ("Over 25,000 entries. Review in File Explorer.", "25,000 件を超えています。エクスプローラーで確認してください。"),
+    "系统项目、链接或类型不符，仅供查看": ("System item, link or unexpected type. View only.", "システム項目、リンク、または種類の不一致のため表示のみ"),
     "软件清单读取不完整": ("Incomplete app list", "一覧の取得が不完全です"),
     "系统或隐藏条目": ("System or hidden entry", "システムまたは非表示の項目"),
     "应用可能仍在使用，或卸载登记已变化": ("The app may still be in use or its uninstall entry changed.", "アプリが使用中の可能性があるか、アンインストール登録が変わりました。"),
@@ -1356,6 +1365,9 @@ def review_text(text, tr):
     """Localize known review messages, leaving interpolated user data verbatim."""
     if not text or text in LABELS:
         return tr(text)
+    if "\n" in text and ("审阅后项目或扫描规则已变化，请重新扫描并确认：" in text or
+                         "目录已变化或应用仍在运行，请重新扫描：" in text):
+        return "\n".join(review_text(line, tr) for line in text.split("\n"))
     if text.startswith("卸载救援 · 找到 "):
         return _review_part(text, tr) or text
     if text.startswith(("Windows Installer ", "功能组件读取不完整", "状态未确认")):
@@ -1383,6 +1395,7 @@ def review_text(text, tr):
     if match:
         return tr("文件「{name}」已存在。确认替换？").format(name=match[1])
     for label in ("已备份：", "已移入回收站：", "无法完整核验目录：", "未能保存诊断：", "所选文件已不存在：",
+                  "审阅后项目或扫描规则已变化，请重新扫描并确认：", "目录已变化或应用仍在运行，请重新扫描：",
                   "无法读取操作历史：", "本次结果未写入历史，请核对实际状态：",
                   "需要可访问且没有链接的目录：", "独立备份需要本机固定磁盘：",
                   "无法使用受保护或无效的原始路径：", "请在启动管理中处理该路径：",
@@ -1390,7 +1403,8 @@ def review_text(text, tr):
                   "原位置已有同名文件或目录，已停止恢复：", "原目录所在磁盘可用空间不足：",
                   "备份内容校验失败，无法恢复："):
         if text.startswith(label):
-            return tr(label) + text[len(label):]
+            detail = text[len(label):]
+            return tr(label) + (tr(detail) if label == "无法完整核验目录：" and detail in LABELS else detail)
     title, separator, value = text.partition(" · ")
     if separator and title in ("正在卸载", "批量扫描未完成"):
         return tr(title) + separator + value

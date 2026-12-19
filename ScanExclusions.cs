@@ -29,6 +29,7 @@ namespace ClearSweep
 
         readonly HashSet<string> paths;
         readonly HashSet<string> keys;
+        internal string PathRevision { get; private set; }
 
         ScanExclusions(IEnumerable<string> paths, IEnumerable<string> keys)
         {
@@ -36,6 +37,9 @@ namespace ClearSweep
             this.keys = new HashSet<string>(keys.Select(NormalizeKey), Names);
             if (this.paths.Count + this.keys.Count > MaximumRules)
                 throw new IOException("排除规则最多保存 " + MaximumRules + " 项。");
+            using (var hash=SHA256.Create())
+                PathRevision=Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(
+                    String.Join("\0",this.paths.OrderBy(p=>p,Names)).ToUpperInvariant())));
         }
 
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]

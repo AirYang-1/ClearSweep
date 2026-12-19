@@ -1,7 +1,7 @@
 """Small JSON client shared by background operations and native file dialogs."""
 from pathlib import Path
 from collections import deque
-import json,subprocess,sys
+import json,re,subprocess,sys
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
@@ -197,6 +197,13 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                 and isinstance(row.get("groupTitle"), str) and row["groupTitle"] and row["stamp"]
                 for row in data["items"]):
             raise RuntimeError("重复文件分组数据不完整，请重新扫描。")
+    elif action in ("cleanup", "cache-scan"):
+        for row in data["items"]:
+            if row.get("canClean") and (action == "cache-scan" or row.get("kind") == "文件夹"):
+                stamp = row.get("stamp")
+                if (not isinstance(row.get("path"), str) or not row["path"]
+                        or not isinstance(stamp, str) or not re.fullmatch(r"[0-9A-F]{64}", stamp)):
+                    raise RuntimeError("审阅数据不完整，请重新扫描。")
     if scan_stop is not None and action in NATIVE_SCANS:
         scan = result.get("scan")
         if (not isinstance(scan, dict) or type(scan.get("cancelled")) is not bool

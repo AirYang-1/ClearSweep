@@ -14,7 +14,7 @@ def _path_key(path):
 
 
 def _signature(row):
-    return (_path_key(row["path"]), row.get("evidence"), row.get("risk"), row.get("bytes"))
+    return (_path_key(row["path"]), row.get("evidence"), row.get("risk"), row.get("bytes"), row.get("stamp"))
 
 
 def _roots(paths):

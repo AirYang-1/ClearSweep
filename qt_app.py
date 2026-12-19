@@ -722,7 +722,8 @@ class Backend(QObject):
             scope = {"rules": self.cacheRuleSelection} if section in self._cache_rules else {}
             self._confirm("cache-recycle", "将选中项目移入回收站？",
                           f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n" + "\n".join(paths),
-                          paths=paths, section=section, custom=self._cache_roots.get(section,""), **scope)
+                          paths=paths, stamps={row["path"]: row.get("stamp", "") for row in selected},
+                          section=section, custom=self._cache_roots.get(section,""), **scope)
 
     @Slot(int)
     def inspectCacheSpace(self, index):
@@ -1609,7 +1610,15 @@ class Backend(QObject):
             self._batch_residuals.recycled(paths)
             if paths and error:
                 self._residuals = remaining_rows(self._residuals, paths)
-                self.residualsChanged.emit()
+        if action == "recycle" and error:
+            submitted = getattr(finished, "payload", {}).get("stamps", {})
+            for row in self._residuals:
+                if (row.get("selected") and row.get("kind") == "文件夹"
+                        and row["path"] in submitted and submitted[row["path"]] == row.get("stamp")):
+                    row["selected"] = False
+                    if self._batch_identity:
+                        self._batch_residuals.remember_selection(self._batch_identity, row, False)
+            self.residualsChanged.emit()
         record = getattr(finished, "record", None)
         queued = getattr(finished, "queued", False)
         history_error = ""
@@ -1694,7 +1703,7 @@ class Backend(QObject):
                 title = "移入回收站未完成"
             known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle"))
             display_error = self.ui_text(error) if known_error else error
-            if action == "restore-files":
+            if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
                 display_error = review_text(error, self.ui_text)
             self.operationFailed.emit(self.ui_text(title), display_error)
             self.changed.emit()
@@ -2548,7 +2557,8 @@ class Backend(QObject):
 
     @Slot()
     def recycle(self):
-        paths = [x["path"] for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] == "文件夹"]
+        selected = [x for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] == "文件夹"]
+        paths = [x["path"] for x in selected]
         if paths:
             shared = self._batch_residuals.shared_in(paths)
             tr = self.ui_text
@@ -2557,7 +2567,8 @@ class Backend(QObject):
                 notes.append(tr("所选目录涉及 {count} 条共享路径。回收后，这些路径也会从关联软件的结果中移除。").format(count=shared))
             notes.append(tr("选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。"))
             self._confirm("recycle", tr("将选中目录移入回收站？"), "\n\n".join(notes),
-                          paths=paths, **self._cleanup_payload())
+                          paths=paths, stamps={row["path"]: row.get("stamp", "") for row in selected},
+                          **self._cleanup_payload())
 
     @Slot()
     def backupRegistryGroup(self):

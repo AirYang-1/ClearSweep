@@ -22,6 +22,23 @@ namespace ClearSweep
         {
             return new FolderReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))};
         }
+        static Dictionary<string,string> ReviewedPaths(Dictionary<string,object> input)
+        {
+            object raw;
+            var paths=input.TryGetValue("paths",out raw)?raw as System.Collections.ArrayList:null;
+            var stamps=input.TryGetValue("stamps",out raw)?raw as Dictionary<string,object>:null;
+            var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            if(paths==null || paths.Count==0 || stamps==null || stamps.Count!=paths.Count)
+                throw new IOException("目录已变化或审阅信息不完整，请重新扫描。");
+            foreach(var value in paths) {
+                string path=value as string;
+                if(!Util.LocalPath(path)||result.ContainsKey(path)||!stamps.TryGetValue(path,out raw)
+                    || !(raw is string)||((string)raw).Length!=64||((string)raw).Any(c=>!Uri.IsHexDigit(c)))
+                    throw new IOException("目录已变化或审阅信息不完整，请重新扫描。");
+                result.Add(path,(string)raw);
+            }
+            return result;
+        }
         static IEnumerable<string> CacheRules(Dictionary<string,object> input)
         {
             if (!input.ContainsKey("rules")) return null;
@@ -266,7 +283,9 @@ namespace ClearSweep
                         :action=="download-recycle"?DownloadReview.Recycle(folder,Int32.Parse(S(input,"age")),targets,account)
                         :FileOrganizer.Recycle(folder,targets,account);
                 } else if(action=="cache-recycle") {
-                    data=CacheReview.Recycle(((System.Collections.ArrayList)input["paths"]).Cast<string>(),S(input,"section"),S(input,"custom"),CacheRules(input));
+                    string section=S(input,"section");
+                    CacheReview.RequireCacheSection(section);
+                    data=CacheReview.Recycle(ReviewedPaths(input),section,S(input,"custom"),CacheRules(input));
                 } else if(action=="space-recycle") {
                     data=CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")));
                 } else if(action=="inventory") {
@@ -356,6 +375,7 @@ namespace ClearSweep
                     data=new {items=rows.Select(c=>new{kind=c.Kind,path=c.Path,parent=c.Parent??"",evidence=c.Evidence,
                         risk=cancelled&&(c.CanClean||c.Parent!=null)?"扫描中断，可重新扫描核对处理条件":c.Risk,
                         bytes=c.Bytes,size=c.Measured?c.Size:"—",canClean=!cancelled&&c.CanClean,selected=false,
+                        stamp=!cancelled&&c.CanClean?c.Stamp??"":"",
                         relatedRegistry=c.RelatedRegistry,
                         registryBackup=cancelled||c.RegistryBackup==null?null:PackRegistration(c.RegistryBackup)}).ToArray(),
                         registryAnchor=cancelled||groupAnchor==null?null:PackRegistration(groupAnchor),inventoryComplete=complete,filePreviewPartial=partial,
@@ -402,12 +422,9 @@ namespace ClearSweep
                     var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
                     if(warnings.Count>0)throw new IOException("软件清单读取不完整，请关闭受限环境后重试。");
-                    var selected=((System.Collections.ArrayList)input["paths"]).Cast<string>().ToArray();
-                    var exclusions=ScanExclusions.Load();
-                    foreach(string path in selected)exclusions.RequirePath(path);
-                    var candidates=Cleanup.Scan(app,all,true,null,exclusions).Where(c=>c.CanClean&&c.Kind=="文件夹"&&selected.Contains(c.Path,StringComparer.OrdinalIgnoreCase)).ToArray();
-                    if(candidates.Length!=selected.Distinct(StringComparer.OrdinalIgnoreCase).Count())throw new IOException("路径状态已改变，请重新扫描。");
-                    foreach(var c in candidates)c.Selected=true;
+                    var selected=ReviewedPaths(input);
+                    var candidates=selected.Select(item=>new Candidate {Kind="文件夹",Path=item.Key,
+                        Stamp=item.Value,CanClean=true,Selected=true}).ToArray();
                     if (input.ContainsKey("receipts") && input["receipts"] is bool && (bool)input["receipts"]) {
                         var receipts = new List<object>();
                         var backups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -416,8 +433,10 @@ namespace ClearSweep
                         try {
                             if (batch.Length != 0) {
                                 try {
-                                    foreach (var path in Cleanup.ConfirmRecyclePaths(app, all, candidates))
+                                    foreach (var path in Cleanup.ConfirmRecyclePaths(app, all, candidates)) {
+                                        Cleanup.RequireReviewedFolder(app,path,selected[path]);
                                         backups.Add(path, FileBackups.Create(batch, path));
+                                    }
                                 } catch (Exception e) {
                                     throw new IOException("独立备份未完成，尚未开始回收。\n" + e.Message, e);
                                 }
@@ -433,7 +452,8 @@ namespace ClearSweep
                             error = e.Message;
                         }
                         data = new {items = receipts.ToArray(), backups = backups.Select(pair=>new {path=pair.Key, backupId=pair.Value}).ToArray(),
-                            message = batch.Length == 0 ? "已移入回收站。" : "已保存独立备份并移入回收站。", error};
+                            message = error.Length!=0 ? "移入回收站未完成。" :
+                                batch.Length == 0 ? "已移入回收站。" : "已保存独立备份并移入回收站。", error};
                     } else {
                         Cleanup.Recycle(app, all, candidates);
                         data = "已移入回收站。";

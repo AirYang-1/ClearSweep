@@ -195,7 +195,8 @@ try:
     backend.toggleResidual(folder,True);backend.recycle();backend.cancel();check(install.exists(),'cancel keeps selected residue')
     failed_batch = uuid.uuid4().hex
     with (install/'fixture-data.txt').open('r+b'):
-        failed = native('recycle', receipts=True, fileBatch=failed_batch, paths=[str(install)], **backend._cleanup_payload())
+        failed = native('recycle', receipts=True, fileBatch=failed_batch, paths=[str(install)],
+                        stamps={str(install):backend._residuals[folder]["stamp"]}, **backend._cleanup_payload())
     check('尚未开始回收' in failed['error'] and not failed['items'] and not failed['backups']
           and (install/'fixture-data.txt').read_text() == identity, 'unreadable backup source stops recycle and preserves originals')
     failed_folder = backup_root / failed_batch

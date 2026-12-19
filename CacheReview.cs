@@ -289,7 +289,12 @@ namespace ClearSweep
             return false;
         }
 
-        static Entry Inspect(Location location, bool measure, ScanControl scan=null, ScanExclusions exclusions=null)
+        static string ReviewScope(string section,string custom,HashSet<string> rules)
+        {
+            return "cache\0"+section+"\0"+custom+"\0"+String.Join(",",rules.OrderBy(r=>r,StringComparer.Ordinal));
+        }
+
+        static Entry Inspect(Location location,string scope,ScanExclusions exclusions,ScanControl scan=null)
         {
             var entry = new Entry { App=location.App, Path=location.Path, Size="—", Rule=location.Rule??"",
                 Source=location.Source??"", Risk=location.Risk??"",
@@ -301,12 +306,12 @@ namespace ClearSweep
                 }
                 entry.CanBrowse=true;
                 entry.BrowsePath=location.File?Path.GetDirectoryName(location.Path):location.Path;
-                if (exclusions!=null && exclusions.BlocksPath(entry.Path)) {
+                if (exclusions.BlocksPath(entry.Path)) {
                     entry.Reason="命中路径排除规则或包含已排除的子项";
                     return entry;
                 }
                 if (location.ReadOnly) {
-                    if (measure && location.Note!=null && (location.Risk!="personal" || location.SeparateRows!=null)) {
+                    if (location.Note!=null && (location.Risk!="personal" || location.SeparateRows!=null)) {
                         entry.Bytes=Cleanup.Measure(entry.Path,scan,location.SeparateRows);
                         entry.Size=Util.Size(entry.Bytes);
                     }
@@ -314,27 +319,29 @@ namespace ClearSweep
                     return entry;
                 }
                 var attrs=System.IO.File.GetAttributes(entry.Path);
+                bool directory=!location.File;
                 if ((attrs&(FileAttributes.ReparsePoint|FileAttributes.System))!=0 ||
-                    (location.File?(attrs&FileAttributes.Directory)!=0:Cleanup.HasLinks(entry.Path,scan))) {
-                    entry.Reason="目录内含链接，仅供查看";
+                    directory!=attrs.HasFlag(FileAttributes.Directory)) {
+                    entry.Reason="系统项目、链接或类型不符，仅供查看";
                     return entry;
                 }
-                if (measure) {
-                    entry.Bytes=location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path,scan);
-                    entry.Size=Util.Size(entry.Bytes);
-                }
-                if (location.Aged && System.IO.File.GetLastWriteTimeUtc(entry.Path)>DateTime.UtcNow.AddDays(-7)) {
+                if (location.Aged && System.IO.File.GetLastWriteTimeUtc(entry.Path)>DateTime.UtcNow.AddDays(-7))
                     entry.Reason="近 7 天修改，仅供查看";
-                    return entry;
-                }
-                if (location.Aged && IsProtectedFileExtension(entry.Path)) {
+                else if (location.Aged && IsProtectedFileExtension(entry.Path))
                     entry.Reason="程序、安装包或脚本，仅供查看";
-                    return entry;
+                else if (Running(location.Process))
+                    entry.Reason="应用仍在运行，请退出后重新扫描";
+                if (entry.Reason!=null) {
+                    entry.Bytes=location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path,scan);
+                } else {
+                    long bytes;
+                    entry.Stamp=ReviewSnapshot.Capture(entry.Path,directory,scope,exclusions,scan,out bytes);
+                    entry.Bytes=bytes;
+                    entry.CanClean=true;
+                    entry.Reason=location.Aged?"七天未修改的临时文件":
+                        location.App.StartsWith("ComfyUI",StringComparison.Ordinal)?"本地模型文件，回收后需要重新获取":"可重建的缓存";
                 }
-                bool running=Running(location.Process);
-                entry.CanClean=!running;
-                entry.Reason=running ? "应用仍在运行，请退出后重新扫描" : location.Aged?"七天未修改的临时文件":
-                    location.App.StartsWith("ComfyUI",StringComparison.Ordinal)?"本地模型文件，回收后需要重新获取":"可重建的缓存";
+                entry.Size=Util.Size(entry.Bytes);
             } catch(OperationCanceledException) { throw; }
             catch(Exception error) {
                 entry.CanClean=false;
@@ -349,6 +356,7 @@ namespace ClearSweep
             var rows=new List<Entry>();
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var selectedRules=ResolveRules(section,rules);
+            string scope=ReviewScope(section,custom,selectedRules);
             var locations=Catalog(section,custom,selectedRules,true);
             if(section!="system" && section!="models" && selectedRules.Contains("ai")) {
                 string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -360,39 +368,50 @@ namespace ClearSweep
             foreach (var location in locations) {
                 if(scan!=null&&!scan.Step())break;
                 if(!(location.File?File.Exists(location.Path):Directory.Exists(location.Path))||!seen.Add(location.Path))continue;
-                try { rows.Add(Inspect(location,true,scan,exclusions)); }
+                try { rows.Add(Inspect(location,scope,exclusions,scan)); }
                 catch(OperationCanceledException) { break; }
             }
             return rows.OrderByDescending(entry=>entry.CanClean).ThenByDescending(entry=>entry.Bytes).ToList();
         }
 
-        public static string Recycle(IEnumerable<string> requested, string section,string custom,IEnumerable<string> rules=null)
+        internal static void RequireCacheSection(string section)
         {
             if (section=="installers") throw new IOException("安装包必须按本次审阅的文件状态复核。");
             if (section=="organize") throw new IOException("文件整理项目必须按本次审阅的状态复核。");
             if (section=="duplicates") throw new IOException("重复文件必须按本次核验的副本清单复核。");
             if (section=="downloads") throw new IOException("下载文件必须按本次审阅的状态复核。");
-            var paths=requested.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (section!="apps" && section!="system" && section!="models") throw new IOException("扫描范围无效，请重新扫描。");
+        }
+
+        public static string Recycle(Dictionary<string,string> requested,string section,string custom,IEnumerable<string> rules=null)
+        {
+            RequireCacheSection(section);
+            var paths=requested.Keys;
             var exclusions = ScanExclusions.Load();
             foreach (string path in paths) exclusions.RequirePath(path);
-            var catalog=Catalog(section,custom,ResolveRules(section,rules)).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
+            var selectedRules=ResolveRules(section,rules);
+            string scope=ReviewScope(section,custom,selectedRules);
+            var catalog=Catalog(section,custom,selectedRules).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
                 .GroupBy(location=>location.Path,StringComparer.OrdinalIgnoreCase).Select(group=>group.First())
                 .ToDictionary(location=>location.Path,StringComparer.OrdinalIgnoreCase);
+            Action<Location,ScanExclusions> verify=(location,active)=>{
+                var row=Inspect(location,scope,active);
+                if(!row.CanClean) throw new IOException("目录已变化或应用仍在运行，请重新扫描："+location.Path);
+                ReviewSnapshot.Require(location.Path,requested[location.Path],row.Stamp);
+            };
             var locations=new List<Location>();
             foreach (string path in paths) {
                 Location location;
-                if (!catalog.TryGetValue(path,out location) || !Inspect(location,false).CanClean)
+                if (!catalog.TryGetValue(path,out location) || location.Path!=path)
                     throw new IOException("目录已变化或应用仍在运行，请重新扫描："+path);
+                verify(location,exclusions);
                 locations.Add(location);
             }
             int completed=0;
             foreach (var location in locations) {
                 try {
-                    if (!Inspect(location,false).CanClean) throw new IOException("项目状态已变化，请重新扫描。");
                     if(location.File)using(System.IO.File.Open(location.Path,FileMode.Open,FileAccess.Read,FileShare.None)) {}
-                    ShellRecycle.MoveChecked(location.Path, () => {
-                        if (!Inspect(location,false).CanClean) throw new IOException("项目状态已变化，请重新扫描。");
-                    });
+                    ShellRecycle.MoveChecked(location.Path, () => verify(location,ScanExclusions.Load()));
                     completed++;
                 } catch (Exception error) {
                     throw new IOException("已移入回收站 "+completed+" 个项目。\n未完成："+location.Path+"\n"+error.Message,error);

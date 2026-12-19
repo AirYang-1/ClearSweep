@@ -97,6 +97,7 @@ namespace ClearSweep
         public string Risk { get; set; }
         public long Bytes { get; set; }
         public bool Measured { get; set; }
+        internal string Stamp { get; set; }
         public string Size { get { return Kind == "注册表" ? "—" : Util.Size(Bytes); } }
         public bool CanClean { get; set; }
         internal AppEntry RegistryBackup { get; set; }
@@ -683,6 +684,18 @@ namespace ClearSweep
             return paths.ToArray();
         }
 
+        static string ReviewScope(AppEntry app)
+        {
+            return (app.Historical?"history\0":"residual\0")+app.Id;
+        }
+
+        internal static void RequireReviewedFolder(AppEntry app,string path,string expected)
+        {
+            long bytes;
+            string current=ReviewSnapshot.Capture(path,true,ReviewScope(app),ScanExclusions.Load(),null,out bytes);
+            ReviewSnapshot.Require(path,expected,current);
+        }
+
         public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true,ScanControl scan=null,ScanExclusions exclusions=null)
         {
             exclusions = exclusions ?? ScanExclusions.Load();
@@ -707,13 +720,12 @@ namespace ClearSweep
                 bool knownPath=group.Any(x=>x.Direct);
                 bool allowed=false, measured=false;
                 long bytes=0;
+                string stamp="";
                 string reason;
                 try {
                     if(!AllowedPath(path))reason="受保护路径，或路径经过链接";
                     else if(exclusions.BlocksPath(path))reason="命中路径排除规则或包含已排除的子项";
-                    else if(HasLinks(path,scan))reason="目录内包含链接";
                     else {
-                        bytes=Measure(path,scan); measured=true;
                         if(!inventoryComplete)reason="软件清单读取不完整";
                         else if(app.ReadOnly)reason="系统或隐藏条目";
                         else if(executableExists||!confirmedGone)reason="应用可能仍在使用，或卸载登记已变化";
@@ -724,12 +736,20 @@ namespace ClearSweep
                             // Ordinary and queued reviews must respect the same conflicts.
                             reason=app.Historical ? "" : history.Value.OwnershipConflict(path,app.Id);
                             if(scan!=null&&scan.Cancelled)break;
-                            if(reason.Length==0) {allowed=true;reason="可由你审阅后移入回收站";}
+                            if(reason.Length==0) {
+                                stamp=ReviewSnapshot.Capture(path,true,ReviewScope(app),exclusions,scan,out bytes);
+                                measured=allowed=true;
+                                reason="可由你审阅后移入回收站";
+                            }
+                        }
+                        if(!allowed) {
+                            if(HasLinks(path,scan))reason="目录内包含链接";
+                            else { bytes=Measure(path,scan); measured=true; }
                         }
                     }
                 } catch(OperationCanceledException) {break;}
                 catch(Exception e) {reason="无法完整核验目录："+e.Message;}
-                result.Add(new Candidate{Kind="文件夹",Path=path,Evidence=evidence,Risk=reason,Bytes=bytes,CanClean=allowed,Measured=measured});
+                result.Add(new Candidate{Kind="文件夹",Path=path,Evidence=evidence,Risk=reason,Bytes=measured?bytes:0,CanClean=allowed,Measured=measured,Stamp=stamp});
             }
             if(current!=null&&!app.Historical&&(scan==null||!scan.Cancelled)) {
                 bool excluded=exclusions.BlocksKey(current.NativeKey);
@@ -780,7 +800,9 @@ namespace ClearSweep
             if(app.Historical)app=Maintenance.ResolveDirectory(app.Location,app.Id,all.ToList());
             var fresh=Scan(app,all);
             foreach(var c in chosen) {
-                if(c.Kind!="文件夹"||!fresh.Any(x=>x.CanClean&&x.Kind=="文件夹"&&x.Path.Equals(c.Path,StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("路径状态已改变，请重新扫描："+c.Path);
+                var current=fresh.SingleOrDefault(x=>x.CanClean && x.Kind=="文件夹" &&
+                    String.Equals(x.Path,c.Path,StringComparison.Ordinal));
+                ReviewSnapshot.Require(c.Path,c.Stamp,current==null?null:current.Stamp);
             }
             // Process parents once when two candidates overlap.
             var paths=chosen.Select(c=>c.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -790,21 +812,24 @@ namespace ClearSweep
         public static void Recycle(AppEntry app,IEnumerable<AppEntry> all,IEnumerable<Candidate> chosen,
             Action<string,string> onRecycled = null, Action<string> beforeMove = null)
         {
+            chosen=chosen.Where(c=>c.Selected&&c.CanClean&&c.Kind=="文件夹").ToArray();
             var paths=ConfirmRecyclePaths(app,all,chosen);
             int completed=0;
             foreach(var path in paths) {
                 try {
+                    string expected=chosen.Single(c=>c.Path==path).Stamp;
                     if (beforeMove != null) beforeMove(path);
                     string recycled = ShellRecycle.MoveChecked(path, () => {
                         if (!app.Historical) {
                             string conflict=new Maintenance.HistoryIndex().OwnershipConflict(path,app.Id);
                             if(conflict.Length!=0)throw new IOException(conflict);
-                            return;
+                        } else {
+                            var warnings=new List<string>();
+                            var current=Inventory.Scan(warnings,true,false);
+                            if (warnings.Count!=0) throw new IOException("软件清单读取不完整，无法核对目录归属。");
+                            Maintenance.ResolveDirectory(path,app.Id,current);
                         }
-                        var warnings=new List<string>();
-                        var current=Inventory.Scan(warnings,true,false);
-                        if (warnings.Count!=0) throw new IOException("软件清单读取不完整，无法核对目录归属。");
-                        Maintenance.ResolveDirectory(path,app.Id,current);
+                        RequireReviewedFolder(app,path,expected);
                     });
                     completed++;
                     if (onRecycled != null) onRecycled(path, recycled);

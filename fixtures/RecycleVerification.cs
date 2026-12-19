@@ -17,13 +17,14 @@ class RecycleVerification
             Directory.CreateDirectory(Path.Combine(path,"中文子目录"));
             File.WriteAllText(Path.Combine(path,"中文子目录","验证.txt"),"ClearSweep temporary fixture",Encoding.UTF8);
             var fake=new AppEntry{Name="ClearSweep fixture",Location=path,Command="\""+Path.Combine(path,"missing.exe")+"\"",Hive=Microsoft.Win32.RegistryHive.CurrentUser,View=Microsoft.Win32.RegistryView.Registry64,Key="Software\\ClearSweepFixture\\Missing"};
-            var candidates=Cleanup.Scan(fake,new[]{fake});
+            var removed=new AppEntry[0];
+            var candidates=Cleanup.Scan(fake,removed);
             Check(candidates.Count==1&&candidates[0].CanClean,"fixture candidate is eligible");
-            Cleanup.Recycle(fake,new[]{fake},candidates);
+            Cleanup.Recycle(fake,removed,candidates);
             Check(Directory.Exists(path),"unselected directory remains");
             Check(new RecycleSink().PreDeleteItem(0,null)<0,"permanent-delete callback rejected");
             candidates[0].Selected=true;
-            Cleanup.Recycle(fake,new[]{fake},candidates);
+            Cleanup.Recycle(fake,removed,candidates);
             Check(!Directory.Exists(path),"selected directory is removed from original location");
             // Verify actual Recycle Bin destination and preserved bytes with a second own fixture.
             string direct=Path.Combine(root,"ClearSweep 回收凭据-"+Guid.NewGuid().ToString("N"));
