@@ -53,6 +53,19 @@ class BridgeFailureTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
                         invoke(action)
 
+    def test_recycle_receipts_must_match_confirmed_roots(self):
+        root = r"C:\Example"
+        item = dict(path=root, recycledPath="bin")
+        for items in ([], [item, item], [dict(item, path=root + r"\Child")], [dict(item, path=root + "Two")]):
+            result = self.result(json.dumps(dict(ok=True, data=dict(items=items, error="", message="ok"))))
+            with self.subTest(items=items), patch("bridge_client.subprocess.run", return_value=result):
+                with self.assertRaisesRegex(RuntimeError, "回收回执"):
+                    invoke("recycle", paths=[root], receipts=True)
+        data = dict(items=[item], backups=[dict(path=root+"Two", backupId="a"*32)], message="", error="partial")
+        with patch("bridge_client.subprocess.run", return_value=self.result(json.dumps(dict(ok=True, data=data)))):
+            with self.assertRaisesRegex(RuntimeError, "回收回执"):
+                invoke("recycle", paths=[root], receipts=True, fileBatch="b"*32)
+
     def test_scan_stream_forwards_counts_and_stops_without_losing_a_result(self):
         script = """
 import json, sys
@@ -106,6 +119,33 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_nested_recheck_cannot_expand_scope_or_ignore_a_stale_child(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            parent = Path(folder) / "App"
+            child = parent / "Child"
+            child.mkdir(parents=True)
+            sibling = Path(folder) / "AppTwo"
+            sibling.mkdir()
+            app = self.app(child / "missing.exe", "")
+            app["location"] = str(parent)
+            item = child / "entry"
+            item.write_bytes(b"alpha")
+            def stamps():
+                return {r["path"]: r["stamp"] for r in invoke("cleanup", app=app)["items"]
+                        if r["kind"] == "文件夹" and r["canClean"]}
+            before = stamps()
+            item.write_bytes(b"bravo")
+            after = stamps()
+            self.assertNotEqual(before[str(child)], after[str(child)])
+            request = dict(paths=[str(parent)], stamps={str(parent): after[str(parent)]}, app=app, receipts=True)
+            with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
+                invoke("recycle", **request, nestedStamps={str(sibling): before[str(child)]})
+            result = invoke("recycle", **request, nestedStamps={str(child): before[str(child)]})
+            self.assertIn(str(child), result["error"])
+            self.assertEqual(result["items"], [])
+            self.assertTrue(sibling.is_dir())
+            self.assertEqual(item.read_bytes(), b"bravo")
+
     def test_review_stamp_survives_bridge_and_blocks_stale_backup(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             root = Path(folder)

@@ -72,7 +72,10 @@ def verify(root, temp, output, mode=""):
 
     def capture(name):
         QTest.qWait(125)
-        assert window.grabWindow().save(str(output / f"{name}.png"))
+        image = window.grabWindow()
+        assert image.save(str(output / f"{name}.png"))
+        assert len({image.pixel(x, y) for x in range(30, image.width()-30, 16)
+                    for y in range(30, image.height()-30, 16)}) > 8, (name, "empty window content")
         for item in visual_items(window.contentItem()):
             if not item.isVisible() or item.objectName() != "actionLabelGroup":
                 continue
@@ -351,6 +354,42 @@ def verify(root, temp, output, mode=""):
                 backend.navigate(0)
                 QTest.qWait(140)
         assert not requests and {p: p.read_bytes() for p in journal.root.glob("*.json")} == snapshot
+
+        # A related app gets a scoped view of the original receipt and backup.
+        child = path + r"\User Data"
+        linked = dict(app, id="linked", name="Companion", location=child)
+        removal = journal.start("uninstall", {}, linked, "")
+        journal.complete(removal, dict(exitCode=0, canReview=True, recordPresent=False), "")
+        private = r"D:\Private"
+        scope = [dict(path=path, bytes=3145728, included=[child],
+                      links=[dict(group=removal["id"], app=linked["name"], appId=linked["id"],
+                                  path=child, relation="随父目录处理")]),
+                 dict(path=private, bytes=1048576, included=[], links=[])]
+        shared = journal.start("recycle", dict(paths=[path, private], reviewScope=scope, backupFiles=True), app, group)
+        journal.complete(shared, dict(items=[dict(path=path, recycledPath="shared-bin")],
+                                      backups=[dict(path=path, backupId="d"*32)]), "locked " + private)
+        with patch.object(backend, "_start_recovery_check"):
+            for language, width in (("zh-CN", 1280), ("ja-JP", 840)):
+                prefs.setOption("language", language)
+                window.resize(width, 720)
+                backend.navigate(5)
+                QTest.qWait(180)
+                backend.selectHistory(removal["id"])
+                QTest.qWait(120)
+                click("historyRelatedRecovery")
+                assert backend.selectedHistory["id"] == shared["id"]
+                assert backend.selectedHistory["state"] == "完成"
+                assert len(backend.history) == 1
+                hidden = find("historyReviewDetails").property("text")
+                assert tr("随父目录处理") in hidden and path not in hidden
+                click("historyPathsAction")
+                shown = find("historyReviewDetails").property("text")
+                assert shown.count(child) == 1 and private not in shown
+                capture(language + "-shared-receipt")
+                click("historyClearScope")
+                backend.navigate(0)
+                QTest.qWait(100)
+            assert not requests
 
     def rescue_flow():
         name = "设置 · 检查 %1 {code}"
@@ -670,7 +709,9 @@ def verify(root, temp, output, mode=""):
             click("confirmCancel")
             assert backend._pending is None and not queue.running
             click("queueBatchResiduals")
-            reports = [dict(target=target, data=dict(items=rows), error="") for target in queue.residual_targets()]
+            child = path + r"\Shared Data\Profile A"
+            reports = [dict(target=target, data=dict(items=rows if target["app"]["id"] == app["id"] else
+                            [dict(rows[0], path=child)]), error="") for target in queue.residual_targets()]
             backend._completed(BATCH_RESIDUAL_ACTION, dict(reports=reports, total=2, cancelled=False), "")
             capture(language + "-batch")
             assert "设置 · 文件" in find("batchResidualFocusTitle").property("text")
@@ -682,6 +723,7 @@ def verify(root, temp, output, mode=""):
             click("batchResidualSharedTab")
             capture(language + "-shared")
             assert find("batchResidualFocusTitle").property("text") == path
+            assert find("batchResidualRows").property("count") == 2
             click("batchOwner-fixture")
             click("batchResidualOpenReview")
             assert requests.pop() == "cleanup"
@@ -697,6 +739,7 @@ def verify(root, temp, output, mode=""):
             click("recycleResidualAction")
             assert prompts[-1][0] == prefs.ui_text("将选中目录移入回收站？")
             assert path in prompts[-1][1] and ("Shared paths" if language == "en-US" else "共有パス") in prompts[-1][1]
+            assert child in prompts[-1][1] and prefs.ui_text("随父目录处理") in prompts[-1][1]
             assert backend._pending[1]["paths"] == [path]
             capture(language + "-recycle")
             click("confirmCancel")

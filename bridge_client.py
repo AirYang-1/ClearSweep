@@ -1,7 +1,7 @@
 """Small JSON client shared by background operations and native file dialogs."""
 from pathlib import Path
 from collections import deque
-import json,re,subprocess,sys
+import json,ntpath,re,subprocess,sys
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
@@ -240,6 +240,12 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if payload.get('fileBatch') and (not isinstance(data.get('backups'), list) or not all(
             isinstance(item, dict) and all(isinstance(item.get(key), str) for key in ('path', 'backupId')) for item in data['backups'])):
             raise RuntimeError('引擎未返回完整的独立备份记录，请到恢复中心核对。')
+        requested = {ntpath.normcase(path) for path in payload["paths"]}
+        for kind in (("items", "backups") if payload.get("fileBatch") else ("items",)):
+            returned = {ntpath.normcase(item["path"]) for item in data[kind]}
+            if (len(returned) != len(data[kind]) or not returned <= requested
+                    or (not data["error"] and returned != requested)):
+                raise RuntimeError("回收回执与确认的目录不一致，请到回收站和恢复中心核对。")
     elif action in ('remove-registry', 'disable') and payload.get('receipt'):
         fields = ('message', 'backup', 'path', 'view', 'account', 'digest') if action == 'remove-registry' else ('message', 'record')
         if not isinstance(data, dict) or not all(isinstance(data.get(field), str) and data[field] for field in fields):

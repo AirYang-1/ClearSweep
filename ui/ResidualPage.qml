@@ -27,6 +27,7 @@ ColumnLayout {
     }
 
     function rowState(row) {
+        if (row.included) return "随父目录处理"
         if (row.parent) return rows.some(entry => entry.row.path === row.parent && entry.row.canClean)
                                ? "随目录处理" : "内容预览"
         if (row.canClean) return row.kind === "注册表" ? "需单独确认" : "可审阅回收"

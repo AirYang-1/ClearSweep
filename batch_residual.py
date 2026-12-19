@@ -26,9 +26,48 @@ def _under(path, roots):
     return any(key == root or key.startswith(root + "\\") for root in roots)
 
 
+def _outermost(key, folders):
+    """Walk Windows path components, never a raw string prefix or a common drive."""
+    result = key
+    while key:
+        parent = ntpath.dirname(key)
+        if parent == key:
+            break
+        if parent in folders:
+            result = parent
+        key = parent
+    return result
+
+
+def selected_roots(rows):
+    chosen = {}
+    for row in rows:
+        if row.get("selected") and row.get("canClean") and row.get("kind") == "文件夹":
+            key = _path_key(row["path"])
+            if key:
+                chosen.setdefault(key, row)
+    return [row for key, row in chosen.items() if _outermost(key, chosen) == key]
+
+
+def marked_rows(rows):
+    roots = _roots(row["path"] for row in selected_roots(rows))
+    if not roots:
+        return rows
+    return [dict(row, included=True) if row.get("kind") == "文件夹" and
+            _path_key(row["path"]) not in roots and _under(row["path"], roots) else row for row in rows]
+
+
 def remaining_rows(rows, recycled):
     roots = _roots(recycled)
-    return [row for row in rows if row.get("kind") not in FILE_KINDS or not _under(row["path"], roots)]
+    kept = []
+    for row in rows:
+        if row.get("kind") in FILE_KINDS and _under(row["path"], roots):
+            continue
+        if row.get("kind") == "文件夹" and any(root.startswith(_path_key(row["path"]) + "\\") for root in roots):
+            row = dict(row, selected=False, canClean=False, bytes=0, size="—", stamp="", needsRescan=True,
+                       risk="子目录已回收，请重新扫描")
+        kept.append(row)
+    return kept
 
 
 def scan_batch(targets, stop, invoke, progress):
@@ -67,7 +106,7 @@ class BatchResidualReview(QObject):
         return [
             dict(id=identity, name=group["target"]["app"]["name"],
                  version=group["target"]["app"]["version"], count=len(group["rows"]),
-                 selection=sum(row["selected"] for row in group["rows"]),
+                 selection=len(selected_roots(group["rows"])),
                  state=group["state"], detail=group["detail"])
             for identity, group in self._groups.items()
         ]
@@ -79,7 +118,7 @@ class BatchResidualReview(QObject):
     @Property("QVariantList", notify=changed)
     def rows(self):
         group = self._groups.get(self._active)
-        return group["rows"] if group else []
+        return marked_rows(group["rows"]) if group else []
 
     @Property("QVariantList", notify=changed)
     def shared(self):
@@ -143,18 +182,29 @@ class BatchResidualReview(QObject):
         self._rebuild_shared()
 
     def _rebuild_shared(self):
+        # Retain per-app evidence. Preview files belong to their containing
+        # folder and are not extra shared roots.
+        folders = {}
+        for group in self._groups.values():
+            for row in group["rows"]:
+                if row.get("kind") == "文件夹":
+                    folders.setdefault(_path_key(row["path"]), row["path"])
         by_path = {}
         for identity, group in self._groups.items():
             app = group["target"]["app"]
             for row in group["rows"]:
                 key = _path_key(row["path"])
-                if not key or row.get("kind") not in FILE_KINDS:
+                if not key or row.get("kind") not in FILE_KINDS or row.get("parent"):
                     continue
                 kind = row["kind"]
-                match = by_path.setdefault((kind, key), dict(key=f"{kind}:{key}", kind=kind, path=row["path"], owners={}))
-                match["owners"].setdefault(identity, dict(id=identity, name=app["name"], version=app["version"],
-                                                          evidence=row.get("evidence", ""), risk=row.get("risk", ""),
-                                                          canClean=row["canClean"]))
+                root = _outermost(key, folders) if kind == "文件夹" else key
+                match = by_path.setdefault((kind, root), dict(key=f"{kind}:{root}", kind=kind,
+                                                              path=folders.get(root, row["path"]), owners={}))
+                owner = match["owners"].setdefault(identity, dict(id=identity, name=app["name"], version=app["version"],
+                                                                  evidence=row.get("evidence", ""), entries=[],
+                                                                  risk=row.get("risk", ""), canClean=row["canClean"]))
+                owner["entries"].append(dict(path=row["path"], nested=key != root, kind=kind,
+                                             evidence=row.get("evidence", ""), risk=row.get("risk", "")))
         self._shared = [
             dict(match, owners=list(match["owners"].values()))
             for match in by_path.values() if len(match["owners"]) > 1
@@ -170,9 +220,10 @@ class BatchResidualReview(QObject):
 
     @Slot(int, bool)
     def toggle(self, index, checked):
-        if self._backend.busy or self._backend.uninstallQueue.running or not 0 <= index < len(self.rows):
+        rows = self._groups.get(self._active, {}).get("rows", [])
+        if self._backend.busy or self._backend.uninstallQueue.running or not 0 <= index < len(rows):
             return
-        row = self.rows[index]
+        row = rows[index]
         if row["kind"] == "文件夹" and row["canClean"]:
             row["selected"] = checked
             self.changed.emit()
@@ -213,11 +264,43 @@ class BatchResidualReview(QObject):
             return
         for group in self._groups.values():
             group["rows"] = remaining_rows(group["rows"], paths)
+            if any(row.get("needsRescan") for row in group["rows"]):
+                group.update(state="需重新扫描", detail="子目录已回收，请重新扫描")
         self._rebuild_shared()
 
+    def review_scope(self, roots, rows, identity):
+        """Freeze one receipt scope per root before showing the confirmation."""
+        scope = []
+        for row in roots:
+            key = _path_key(row["path"])
+            included = {item["path"] for item in rows if item.get("kind") == "文件夹"
+                        and _path_key(item["path"]) != key and _under(item["path"], (key,))}
+            links = []
+            for owner, group in self._groups.items():
+                if owner == identity:
+                    continue
+                target = group["target"]
+                for item in group["rows"]:
+                    if item.get("kind") != "文件夹":
+                        continue
+                    other = _path_key(item["path"])
+                    if other == key:
+                        relation = "同一目录"
+                    elif _under(other, (key,)):
+                        relation = "随父目录处理"
+                    elif other and _under(key, (other,)):
+                        relation = "仅处理其中的子目录"
+                    else:
+                        continue
+                    links.append(dict(appId=owner, app=target["app"]["name"], group=target.get("group", ""),
+                                      path=item["path"], relation=relation))
+            scope.append(dict(path=row["path"], bytes=row.get("bytes", 0),
+                              included=sorted(included, key=_path_key), links=links))
+        return scope
+
     def shared_in(self, paths):
-        roots = _roots(paths)
-        return sum(_under(row["path"], roots) for row in self._shared)
+        roots = [dict(path=path) for path in paths]
+        return sum(bool(item["links"]) for item in self.review_scope(roots, [], self._active))
 
     def rules_changed(self):
         if self._groups:

@@ -64,12 +64,15 @@ ApplicationWindow {
         Text {text:parent.value;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);textFormat:Text.PlainText;horizontalAlignment:Text.AlignRight;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0}
     }
     Rectangle {
-        id:shell;anchors.fill:parent;radius:win.visibility===Window.Maximized?0:22
+        id:shell;anchors.fill:parent
+        // Qt Quick's software renderer cannot draw the MultiEffect mask.
+        readonly property bool masked: win.visibility!==Window.Maximized && GraphicsInfo.api!==GraphicsInfo.Software
+        radius:masked?22:0
         color:Qt.alpha(appearance.palette.background,appearance.glassOpacity);border.width:0;clip:true
         antialiasing:true
         Item {
         id:shellContent;anchors.fill:parent
-        layer.enabled:win.visibility!==Window.Maximized
+        layer.enabled:shell.masked
         layer.effect:MultiEffect {maskEnabled:true;maskSource:windowMask;maskThresholdMin:.5;maskSpreadAtMin:.5;autoPaddingEnabled:false}
         Image {
             id:wallpaper
@@ -955,7 +958,7 @@ ApplicationWindow {
         }
     }
     Item {
-        id:windowMask;width:shell.width;height:shell.height;visible:false;layer.enabled:true
+        id:windowMask;width:shell.width;height:shell.height;visible:false;layer.enabled:shell.masked
         Rectangle {x:2;y:2;width:parent.width-4;height:parent.height-4;radius:Math.max(0,shell.radius-2);color:"white";antialiasing:true}
     }
     Repeater {

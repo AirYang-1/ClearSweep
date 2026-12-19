@@ -153,7 +153,7 @@ ColumnLayout {
                     Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
                     text: page.showShared
                           ? (page.pickedPath.path ? page.label(page.pickedPath.kind) + " · " + page.label("关联 %1 个软件").arg(page.pickedPath.owners.length)
-                                                 : page.label("同一路径关联多个软件时，可在这里核对各自的证据。"))
+                                                 : page.label("在这里核对多个软件共用的目录和子目录。"))
                           : (page.pickedApp.id ? page.label(page.pickedApp.state) + " · " +
                                 (page.pickedApp.state === "读取失败" ? page.pickedApp.detail : page.evidence(page.pickedApp.detail))
                                                : page.label("扫描队列中已卸载的软件，查看各自的残留候选。"))
@@ -176,7 +176,7 @@ ColumnLayout {
                             GlassCheckBox {
                                 objectName: "batchResidualCheck-" + evidenceCard.index
                                 visible: !page.showShared && evidenceCard.modelData.kind === "文件夹"
-                                enabled: evidenceCard.modelData.canClean && !backend.busy
+                                enabled: visible && !!evidenceCard.modelData.canClean && !backend.busy
                                 checked: !!evidenceCard.modelData.selected
                                 Accessible.name: evidenceCard.modelData.path || ""
                                 onClicked: page.review.toggle(evidenceCard.index, checked)
@@ -193,12 +193,23 @@ ColumnLayout {
                                 }
                                 Caption {
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
-                                    text: [page.label(evidenceCard.modelData.kind), evidenceCard.modelData.size,
+                                    visible: !page.showShared
+                                    text: [page.label(evidenceCard.modelData.included ? "随父目录处理" : evidenceCard.modelData.kind), evidenceCard.modelData.size,
                                            page.evidence(evidenceCard.modelData.evidence)].filter(Boolean).join(" · ")
+                                }
+                                Repeater {
+                                    model: page.showShared ? (evidenceCard.modelData.entries || []) : []
+                                    delegate: Caption {
+                                        required property var modelData
+                                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                                        wrapMode: Text.Wrap
+                                        text: [page.label(modelData.nested ? "子目录" : modelData.kind) + " · " + modelData.path,
+                                               page.evidence(modelData.evidence), page.evidence(modelData.risk)].filter(Boolean).join("\n")
+                                    }
                                 }
                                 Caption {
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
-                                    visible: !!evidenceCard.modelData.risk
+                                    visible: !page.showShared && !!evidenceCard.modelData.risk
                                     text: page.evidence(evidenceCard.modelData.risk)
                                 }
                             }

@@ -36,9 +36,11 @@ from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_conf
 from appearance import Appearance
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
 from app_meta import VERSION
-from operations import BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView, OperationJournal, TRACKED, html_table, msi_outcome, write_atomic
+from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
+                        OperationJournal, TRACKED, html_table, msi_outcome, records_for_groups, write_atomic)
 from uninstall_queue import UninstallQueue
-from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, remaining_rows, scan_batch
+from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
+                            remaining_rows, scan_batch, selected_roots)
 from updates import Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 from store_apps import store_inventory, uninstall_store
@@ -275,6 +277,42 @@ def size_label(mb: float) -> str:
     return f"{mb / 1024:.2f} GB" if mb >= 1024 else f"{mb:.1f} MB"
 
 
+def review_size(size):
+    if size < 1024:
+        return f"{size} B"
+    return f"{size / 1024:.1f} KB" if size < 1048576 else size_label(size / 1048576)
+
+
+def linked_folder_lines(root, show_paths, tr):
+    linked = {os.path.normcase(os.path.normpath(link["path"])) for link in root["links"]}
+    if show_paths:
+        for path in root["included"]:
+            if os.path.normcase(os.path.normpath(path)) not in linked:
+                yield "  " + tr("随父目录处理") + " · " + path
+    if root["links"]:
+        yield tr("共享路径")
+        for link in root["links"]:
+            yield "  " + link["app"] + " · " + tr(link["relation"]) + (" · " + link["path"] if show_paths else "")
+
+
+def review_details(record, show_paths, tr):
+    scope = record.get("reviewScope", [])
+    if not scope:
+        return ""
+    size = review_size(sum(root["bytes"] for root in scope))
+    lines = [tr("{count} 个目录 · 约 {size}").format(count=len(scope), size=size)]
+    if record.get("initiator"):
+        lines.append(tr("发起软件") + " · " + record["initiator"])
+    for index, root in enumerate(scope, 1):
+        done = any(item["kind"] == "回收站" and os.path.normcase(item["path"]) == os.path.normcase(root["path"])
+                   for item in record["items"])
+        state = "已回收" if done else "待核对" if record["state"] == "待核对" else "无回收回执"
+        name = root["path"] if show_paths else tr("目录") + " " + str(index)
+        lines.append(" · ".join((tr(state), review_size(root["bytes"]), name)))
+        lines.extend(linked_folder_lines(root, show_paths, tr))
+    return "\n".join(lines)
+
+
 class Signals(QObject):
     done = Signal(str, object, str)
     progress = Signal(str, int)
@@ -376,6 +414,7 @@ class Backend(QObject):
         self._history_warning = ""
         self._history_write_warning = ""
         self._history_app = {}
+        self._recovery_group = ""
         self._recovery_request = None
         self._recovery_job = None
         self._recovery_statuses = {}
@@ -841,7 +880,7 @@ class Backend(QObject):
     @Property("QVariantList", notify=startupsChanged)
     def startups(self): return self._startup
     @Property("QVariantList", notify=residualsChanged)
-    def residuals(self): return self._residuals
+    def residuals(self): return marked_rows(self._residuals)
 
     @Property(bool, notify=changed)
     def maintenanceView(self): return self._maintenance_view
@@ -953,6 +992,9 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=changed)
     def history(self):
+        if self._recovery_group:
+            return [row for row in records_for_groups(self._history, {self._recovery_group})
+                    if any(item["kind"] != "登记备份失败" for item in row["items"])]
         app = self._history_app
         if not app:
             return self._history
@@ -967,7 +1009,25 @@ class Backend(QObject):
                            and row["location"].casefold() == app.get("location", "").casefold())
             if matches:
                 groups.add(row["group"])
-        return [row for row in self._history if row["group"] in groups]
+            for root in row.get("reviewScope", []):
+                groups.update(link["group"] for link in root["links"]
+                              if link["group"] and link["appId"].casefold() == app["id"].casefold())
+        return records_for_groups(self._history, groups)
+
+    @Property(bool, notify=changed)
+    def hasRelatedRecovery(self):
+        group = self.selectedHistory.get("group")
+        return bool(group and any(item["kind"] != "登记备份失败"
+                    for row in records_for_groups(self._history, {group}) for item in row["items"]))
+
+    @Slot(str)
+    def setRecoveryGroup(self, group):
+        if group != self._recovery_group:
+            self._recovery_group = group
+            if not self._busy:
+                self._status = self._context_status()
+            self.refreshRecoveryStatuses()
+            self.changed.emit()
 
     @Property(str, notify=changed)
     def historyAppName(self):
@@ -990,6 +1050,10 @@ class Backend(QObject):
     @Property("QVariantMap", notify=changed)
     def selectedHistory(self):
         return next((row for row in self.history if row["id"] == self._selected_history), {})
+
+    @Slot(bool, str, result=str)
+    def historyReviewDetails(self, show_paths, language):
+        return review_details(self.selectedHistory, show_paths, self.ui_text)
 
     @Property(QObject, constant=True)
     def lockReview(self):
@@ -1217,9 +1281,9 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def verificationStatus(self): return self._verification_status
     @Property(int, notify=changed)
-    def cleanCount(self): return sum(bool(x.get("selected")) and x.get("kind") == "文件夹" for x in self._residuals)
+    def cleanCount(self): return len(selected_roots(self._residuals))
     @Property(str, notify=changed)
-    def cleanSize(self): return size_label(sum(x.get("bytes", 0) for x in self._residuals if x.get("selected")) / 1048576)
+    def cleanSize(self): return review_size(sum(x.get("bytes", 0) for x in selected_roots(self._residuals)))
     @Property(bool, notify=changed)
     def canRegistry(self): return any(x["kind"] == "注册表" and x["canClean"] for x in self._residuals)
 
@@ -1418,6 +1482,8 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        if page != 5 or locks:
+            self._recovery_group = ""
         self._page = page
         self._queue_view = queue_view
         self._msi_open = msi
@@ -1500,6 +1566,7 @@ class Backend(QObject):
                 self.changed.emit()
                 return False
             if action == "recycle":
+                payload.pop("reviewScope", None)
                 payload["receipts"] = True
                 if "fileBatch" in record:
                     payload["fileBatch"] = record["fileBatch"]
@@ -1612,6 +1679,7 @@ class Backend(QObject):
                 self._residuals = remaining_rows(self._residuals, paths)
         if action == "recycle" and error:
             submitted = getattr(finished, "payload", {}).get("stamps", {})
+            submitted = {**submitted, **getattr(finished, "payload", {}).get("nestedStamps", {})}
             for row in self._residuals:
                 if (row.get("selected") and row.get("kind") == "文件夹"
                         and row["path"] in submitted and submitted[row["path"]] == row.get("stamp")):
@@ -2557,17 +2625,22 @@ class Backend(QObject):
 
     @Slot()
     def recycle(self):
-        selected = [x for x in self._residuals if x.get("selected") and x["canClean"] and x["kind"] == "文件夹"]
+        selected = selected_roots(self._residuals)
         paths = [x["path"] for x in selected]
         if paths:
-            shared = self._batch_residuals.shared_in(paths)
+            scope = self._batch_residuals.review_scope(selected, self._residuals,
+                                                        self._batch_identity or self._target.get("id"))
+            included = {path for root in scope for path in root["included"]}
+            nested = {row["path"]: row.get("stamp", "") for row in self._residuals if row.get("selected")
+                      and row.get("canClean") and row["kind"] == "文件夹" and row["path"] in included}
             tr = self.ui_text
-            notes = [tr("{count} 个目录 · 约 {size}").format(count=len(paths), size=self.cleanSize), "\n".join(paths)]
-            if shared:
-                notes.append(tr("所选目录涉及 {count} 条共享路径。回收后，这些路径也会从关联软件的结果中移除。").format(count=shared))
+            notes = [tr("{count} 个目录 · 约 {size}").format(count=len(paths), size=self.cleanSize)]
+            for root in scope:
+                notes.append("\n".join([root["path"], *linked_folder_lines(root, True, tr)]))
             notes.append(tr("选择「先备份再回收」会额外保存文件副本，可在恢复中心逐个恢复目录。"))
             self._confirm("recycle", tr("将选中目录移入回收站？"), "\n\n".join(notes),
-                          paths=paths, stamps={row["path"]: row.get("stamp", "") for row in selected},
+                          paths=paths, reviewScope=scope, nestedStamps=nested,
+                          stamps={row["path"]: row.get("stamp", "") for row in selected},
                           **self._cleanup_payload())
 
     @Slot()
@@ -2801,18 +2874,23 @@ class Backend(QObject):
         selected = self.selectedHistory
         if self._busy or not selected:
             return
-        related = [row for row in self._history if row["group"] == selected["group"]]
+        related = records_for_groups(self._history, {selected["group"]})
         tr = self.ui_text
         rows = []
         for row in reversed(related):
             detail = tr("路径和诊断详情已隐藏")
             if show_paths:
                 message = row["message"] if language == "zh-CN" else review_text(row["message"], tr)
-                parts = [message, row["source"], row["location"], *row["requested"]]
+                parts = [message, row["source"], row["location"]]
+                if not row.get("reviewScope"):
+                    parts.extend(row["requested"])
                 for item in row["items"]:
                     fields = (tr(item["kind"]), item["path"], item.get("view"), item["backup"], item.get("error"))
                     parts.append(" · ".join(str(field) for field in fields if field))
                 detail = "\n".join(filter(None, parts))
+            scope = review_details(row, show_paths, tr)
+            if scope:
+                detail = scope + "\n" + detail
             rows.append((row["id"], row["time"], row["app"], tr(row["label"]), tr(row["state"]), detail))
         headings = ("操作编号", "时间", "目标", "操作", "结果", "详情")
         self._choose_html("卸载结果报告", "ClearSweep-report.html",

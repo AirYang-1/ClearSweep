@@ -7,11 +7,11 @@ ColumnLayout {
     objectName: "operationHistoryPage"
     property bool recovery: false
     property string recoveryGroup: ""
+    onRecoveryGroupChanged: backend.setRecoveryGroup(recoveryGroup)
     property bool showPaths: false
     readonly property string query: searchBox.text.trim().toLowerCase()
     readonly property var visibleRows: backend.history.filter(row =>
         (!recovery || row.items.some(item => item.kind !== "登记备份失败")) &&
-        (!recoveryGroup || row.group === recoveryGroup) &&
         (!query || page.matches(row)))
     readonly property var selected: backend.selectedHistory
     readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
@@ -27,6 +27,7 @@ ColumnLayout {
     function matches(row) {
         const name = row.app.toLowerCase()
         if (name.includes(query)) return true
+        if ((row.reviewScope || []).some(root => root.links.some(link => link.app.toLowerCase().includes(query)))) return true
         const keywords = appearance.historyKeywords(row.label, row.state)
         return keywords.includes(query) || (query.includes(" ") &&
             keywords.split("\n").some(pair => (name + " " + pair).includes(query)))
@@ -259,8 +260,15 @@ ColumnLayout {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                     }
                     LabelText {
-                        visible: page.showPaths && !!page.detail.id
-                        text: [page.detail.location, page.detail.source, ...(page.detail.requested || [])].filter(Boolean).join("\n")
+                        objectName: "historyReviewDetails"
+                        visible: !!text
+                        text: page.detail.reviewScope ? backend.historyReviewDetails(page.showPaths, appearance.language) : ""
+                        color: appearance.palette.text
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                    }
+                    LabelText {
+                        visible: page.showPaths && !!text
+                        text: [page.detail.location, page.detail.source, ...(page.detail.reviewScope ? [] : page.detail.requested || [])].filter(Boolean).join("\n")
                         Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                     }
                     GlassButton {
@@ -271,8 +279,7 @@ ColumnLayout {
                     }
                     GlassButton {
                         objectName:"historyRelatedRecovery"
-                        visible:!page.recovery&&!!page.detail.group&&backend.history.some(row =>
-                            row.group===page.detail.group&&row.items.some(item=>item.kind!=="登记备份失败"))
+                        visible:!page.recovery&&!!page.detail.group&&backend.hasRelatedRecovery
                         text:"查看关联备份";iconName:"restore";quiet:true;alignLeft:true;Layout.fillWidth:true
                         onClicked:page.switchView(true,page.detail.group)
                     }

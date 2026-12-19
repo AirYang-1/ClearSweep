@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from html import escape
 import json
+import ntpath
 import os
 from pathlib import Path
 import re
@@ -225,6 +226,48 @@ class InventoryView:
         self._update(assign)
 
 
+def _valid_review_scope(record):
+    scope = record.get("reviewScope")
+    if scope is None:
+        return "reviewScope" not in record
+    return (record["action"] == "recycle" and isinstance(scope, list)
+            and all(isinstance(root, dict) and type(root.get("bytes")) is int and root["bytes"] >= 0
+                    and isinstance(root.get("included"), list) and all(isinstance(p, str) for p in root["included"])
+                    and isinstance(root.get("links"), list)
+                    and all(isinstance(link, dict) and all(isinstance(link.get(k), str)
+                            for k in ("group", "app", "appId", "path", "relation")) for link in root["links"])
+                    for root in scope)
+            and [root.get("path") for root in scope] == record["requested"])
+
+
+def records_for_groups(records, groups):
+    """Keep one operation ID and show only the roots linked to the requested uninstall groups."""
+    result = []
+    for record in records:
+        if record["group"] in groups:
+            result.append(record)
+            continue
+        scope = []
+        for root in record.get("reviewScope", []):
+            links = [link for link in root["links"] if link["group"] and link["group"] in groups]
+            if links:
+                scope.append(dict(root, links=links, included=[]))
+        if not scope:
+            continue
+        owner = scope[0]["links"][0]
+        paths = [root["path"] for root in scope]
+        keys = {ntpath.normcase(path) for path in paths}
+        items = [item for item in record["items"] if ntpath.normcase(item["path"]) in keys]
+        completed = sum(item["kind"] == "回收站" for item in items)
+        state = ("待核对" if record["state"] == "待核对" else "完成" if completed == len(paths)
+                 else "部分完成" if items else "失败")
+        # Never copy a diagnostic, install path or backup from unrelated roots.
+        result.append(dict(record, group=owner["group"], app=owner["app"], appId=owner["appId"],
+                           initiator=record["app"], version="", location="", source="", state=state,
+                           requested=paths, reviewScope=scope, items=items, message="关联回收记录"))
+    return result
+
+
 class OperationJournal:
     def __init__(self, directory=None, backup_root=None):
         self.root = directory or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "Operations"
@@ -249,6 +292,10 @@ class OperationJournal:
         }
         if action == "recycle" and payload.get("backupFiles"):
             record["fileBatch"] = identity.rsplit("-", 1)[1]
+        if action == "recycle" and "reviewScope" in payload:
+            record["reviewScope"] = payload["reviewScope"]
+            if not _valid_review_scope(record):
+                raise OSError("审阅数据不完整，请重新扫描。")
         if action in RETRY_ACTIONS:
             candidate = dict({key: target.get(key, "") for key in RETRY_FIELDS},
                              category=target.get("category"), readOnly=target.get("readOnly"))
@@ -367,6 +414,7 @@ class OperationJournal:
                     and all(isinstance(item, dict) and all(isinstance(item.get(key), str)
                             for key in ("kind", "path", "backup")) for item in record["items"])
                     and all(isinstance(item, str) for item in record["requested"])
+                    and _valid_review_scope(record)
                 ):
                     raise ValueError("记录格式无效")
                 if record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):

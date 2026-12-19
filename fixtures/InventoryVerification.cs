@@ -158,6 +158,19 @@ internal static class InventoryVerification
             Action confirm=()=>Cleanup.ConfirmRecyclePaths(app,installed,rows);
             Check(item.Stamp.Length==64&&item.Bytes==5&&other.Stamp!=item.Stamp,"separate scopes and logical sizes");
             Check(Cleanup.ConfirmRecyclePaths(app,installed,rows).Length==2,"repeat scan accepts unchanged selections");
+            var nestedApp=record.ToApp();
+            nestedApp.Historical=false;
+            nestedApp.Command=Util.Quote(Path.Combine(nested,"removed.exe"));
+            var pair=Cleanup.Scan(nestedApp,installed).Where(c=>c.CanClean).ToArray();
+            foreach(var c in pair)c.Selected=true;
+            Check(pair.Length==2 && pair.All(c=>c.Bytes==5) &&
+                  Cleanup.ConfirmRecyclePaths(nestedApp,installed,pair.Reverse()).Single()==path,
+                  "nested selections collapse to the reviewed parent regardless of order");
+            pair.Single(c=>c.Path==path).Selected=false;
+            Check(Cleanup.ConfirmRecyclePaths(nestedApp,installed,pair).Single()==nested,
+                  "selecting only the child cannot broaden the scope");
+            Check(!Util.Under(@"C:\ExampleTwo",@"C:\Example")&&!Util.Under(@"D:\Example\Child",@"C:\Example") &&
+                  Util.Under(@"C:\EXAMPLE\Child",@"C:\Example"),"folder boundaries, casing and drive letters");
             string expected=item.Stamp;
             item.Stamp=null;
             MustBlock(confirm,"missing original stamp fails closed");

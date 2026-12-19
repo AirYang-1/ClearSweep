@@ -10,7 +10,7 @@ import csv
 import json
 import tempfile
 from PySide6.QtCore import QCoreApplication, QThreadPool
-from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
+from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, remaining_rows, selected_roots
 from qt_app import ALL_APPS_CATEGORY, FAVORITES_CATEGORY, Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, InventoryView, OperationJournal, html_table, msi_outcome
 import store_apps
@@ -1055,6 +1055,134 @@ class UninstallQueueTests(unittest.TestCase):
         batch.select("two")
         batch.toggle(0, True)
         self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"])
+
+    def open_nested_review(self, first, second):
+        group = self.finish_successful_queue()
+        backend = self.backend
+        backend.openBatchResiduals()
+        batch = backend.batchResiduals
+        batch.scan()
+        targets = self.queue.residual_targets()
+        self.complete(BATCH_RESIDUAL_ACTION, dict(cancelled=False, total=2, reports=[
+            dict(target=target, data=dict(items=rows), error="") for target, rows in zip(targets, [first, second])]))
+        batch.openReview()
+        self.complete("cleanup", dict(items=[dict(row) for row in first]))
+        return group, targets[1]["group"]
+
+    def test_scope_deduplicates_aliases_and_respects_sibling_and_drive_boundaries(self):
+        def row(path):
+            return dict(kind="文件夹", path=path, canClean=True, selected=True)
+        paths = [r"C:\App\child", r"C:\App2", r"D:\App\child", r"C:\App", "c:/app/.", r"C:\App\child\more"]
+        rows = [row(path) for path in paths] + [dict(row(r"C:\Other"), canClean=False)]
+        self.assertEqual([r["path"] for r in selected_roots(rows)], paths[1:4])
+        self.assertEqual([r["path"] for r in remaining_rows(rows, [r"c:\app"])], paths[1:3]+[r"C:\Other"])
+        self.backend._residuals = [dict(rows[0], bytes=17), dict(rows[3], bytes=17)]
+        self.assertEqual((self.backend.cleanCount, self.backend.cleanSize), (1, "17 B"))
+        self.backend._residuals[1]["bytes"] = 2048
+        self.assertEqual(self.backend.cleanSize, "2.0 KB")
+
+    def test_nested_receipts_are_scoped_to_each_group_and_export_hides_paths(self):
+        backend = self.backend
+        parent = dict(kind="文件夹", path=r"C:\Example", bytes=1048576, stamp="A"*64, canClean=True)
+        child = dict(parent, path=r"C:\Example\Child", stamp="B"*64)
+        sibling = dict(parent, path=r"C:\Example-private", stamp="C"*64)
+        other = dict(parent, path=r"D:\Example", stamp="D"*64)
+        primary, linked = self.open_nested_review([child, parent, sibling], [dict(child, canClean=False), other])
+        batch = backend.batchResiduals
+        self.assertEqual([row["path"] for row in batch.shared], [parent["path"]])
+        self.assertEqual(len(batch.shared[0]["owners"]), 2)
+        self.assertTrue(batch.shared[0]["owners"][1]["entries"][0]["nested"])
+        for index in (0, 1):
+            backend.toggleResidual(index, True)
+        self.assertEqual((backend.cleanCount, backend.cleanSize, batch.groups[0]["selection"]), (1, "1.0 MB", 1))
+        self.assertTrue(backend.residuals[0]["included"] and batch.rows[0]["included"])
+        backend.toggleResidual(1, False)
+        self.assertNotIn("included", backend.residuals[0])
+        self.assertTrue(backend.residuals[0]["selected"])
+        backend.toggleResidual(1, True)
+        backend.toggleResidual(2, True)
+        prompts = []
+        backend.confirmation.connect(lambda title, message: prompts.append(message))
+        backend.recycle()
+        self.assertIn("2 个目录 · 约 2.0 MB", prompts[0])
+        self.assertIn("Fixture two · 随父目录处理 · " + child["path"], prompts[0])
+        self.assertEqual(prompts[0].count(child["path"]), 1)
+        self.assertNotIn(other["path"], prompts[0])
+        backend.cancel()
+        self.assertEqual(len(backend._journal.list_entries()[0]), 2)
+        backend.recycle()
+        backend.acceptWithBackup()
+        job = backend._jobs[0]
+        self.assertEqual(job.payload["paths"], [parent["path"], sibling["path"]])
+        self.assertEqual(job.payload["stamps"], {r["path"]: r["stamp"] for r in (parent, sibling)})
+        self.assertEqual(job.payload["nestedStamps"], {child["path"]: child["stamp"]})
+        self.assertNotIn("reviewScope", job.payload)
+        backend._history_app = self.apps[1]
+        backend._load_history()
+        self.assertEqual(backend.history[0]["state"], "待核对")
+        self.complete("recycle", dict(items=[dict(path=parent["path"].lower(), recycledPath="bin-receipt")],
+                                       backups=[dict(path=parent["path"], backupId="a"*32),
+                                                dict(path=sibling["path"], backupId="b"*32)],
+                                       error="locked " + sibling["path"]))
+        backend._load_history()
+        self.assertEqual(len(backend._history), 3, "one physical receipt")
+        self.assertEqual((backend._history[0]["group"], backend._history[0]["state"]), (primary, "部分完成"))
+        row = backend.history[0]
+        self.assertEqual((row["id"], row["group"], row["state"]), (job.record["id"], linked, "完成"))
+        self.assertEqual(row["requested"], [parent["path"]])
+        self.assertEqual(len(row["items"]), 2)
+        self.assertEqual(row["reviewScope"][0]["links"][0]["path"], child["path"])
+        self.assertNotIn(sibling["path"], str(row.values()).replace("\\\\", "\\"))
+        self.assertEqual([r["path"] for r in batch.rows], [sibling["path"]])
+        batch.select("two")
+        self.assertEqual([r["path"] for r in batch.rows], [other["path"]])
+        backend.selectHistory(linked)
+        self.assertTrue(backend.hasRelatedRecovery)
+        with patch.object(backend, "_choose_html") as save:
+            backend.exportHistory(False)
+            detail = save.call_args.args[3][-1][-1]
+            self.assertIn("1 个目录 · 约 1.0 MB", detail)
+            self.assertNotIn("C:", detail)
+            self.assertNotIn("bin-receipt", detail)
+            backend.exportHistory(True)
+            full = save.call_args.args[3][-1][-1]
+            self.assertIn(child["path"], full)
+            self.assertIn("bin-receipt", full)
+            self.assertNotIn(sibling["path"], full)
+        backend.clearHistoryApp()
+        backend.setRecoveryGroup(linked)
+        backend.selectHistory(row["id"])
+        backend.openRecoveryItem(1)
+        self.assertEqual(backend._pending[1]["path"], parent["path"])
+        self.assertEqual(backend._pending[1]["backupId"], "a"*32)
+        backend.cancel()
+        backend.setRecoveryGroup("")
+        self.assertEqual(len(backend.history), 3)
+
+    def test_child_only_recycle_keeps_parent_and_clears_stale_selection(self):
+        parent = dict(kind="文件夹", path=r"C:\Example", bytes=1048576, stamp="A"*64, canClean=True)
+        child = dict(parent, path=r"C:\Example\Part", stamp="B"*64)
+        primary, linked = self.open_nested_review([child], [parent])
+        backend = self.backend
+        batch = backend.batchResiduals
+        batch.select("two")
+        batch.toggle(0, True)
+        backend.toggleResidual(0, True)
+        backend.recycle()
+        self.assertEqual(backend._pending[1]["paths"], [child["path"]])
+        self.assertEqual(backend._pending[1]["reviewScope"][0]["links"][0]["relation"], "仅处理其中的子目录")
+        backend.accept()
+        self.complete("recycle", dict(items=[dict(path=child["path"], recycledPath="bin")], error="", message="已移入回收站。"))
+        self.complete("cleanup", dict(items=[]))
+        self.assertEqual(batch.rows[0]["path"], parent["path"])
+        self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"] or batch.rows[0]["stamp"])
+        self.assertEqual(batch.rows[0]["size"], "—")
+        self.assertEqual(batch.groups[1]["state"], "需重新扫描")
+        backend._load_history()
+        backend.setRecoveryGroup(linked)
+        self.assertEqual(backend.history[0]["requested"], [child["path"]])
+        self.assertEqual(backend.history[0]["items"][0]["path"], child["path"])
+        self.assertNotEqual(primary, linked)
 
     def test_partial_recycle_removes_shared_receipts_and_keeps_history_group(self):
         group = self.finish_successful_queue()

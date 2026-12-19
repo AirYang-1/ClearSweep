@@ -22,7 +22,7 @@ namespace ClearSweep
         {
             return new FolderReview.Target {Path=S(item,"path"),Stamp=S(item,"stamp"),Bytes=Int64.Parse(S(item,"bytes"))};
         }
-        static Dictionary<string,string> ReviewedPaths(Dictionary<string,object> input)
+        static Dictionary<string,string> ReviewedPaths(Dictionary<string,object> input, bool includeNested=false)
         {
             object raw;
             var paths=input.TryGetValue("paths",out raw)?raw as System.Collections.ArrayList:null;
@@ -36,6 +36,21 @@ namespace ClearSweep
                     || !(raw is string)||((string)raw).Length!=64||((string)raw).Any(c=>!Uri.IsHexDigit(c)))
                     throw new IOException("目录已变化或审阅信息不完整，请重新扫描。");
                 result.Add(path,(string)raw);
+            }
+            // Recheck explicit child selections as well, but never allow a child
+            // receipt to extend the roots listed in the confirmation.
+            if(includeNested && input.TryGetValue("nestedStamps",out raw)) {
+                var nested=raw as Dictionary<string,object>;
+                if(nested==null)throw new IOException("审阅数据不完整，请重新扫描。");
+                var roots=result.Keys.ToArray();
+                foreach(var item in nested) {
+                    var stamp=item.Value as string;
+                    if(stamp==null || stamp.Length!=64 || stamp.Any(c=>!Uri.IsHexDigit(c))
+                        || result.ContainsKey(item.Key) || Util.Full(item.Key)!=item.Key
+                        || !roots.Any(root=>Util.Under(item.Key,root)))
+                        throw new IOException("审阅数据不完整，请重新扫描。");
+                    result.Add(item.Key,stamp);
+                }
             }
             return result;
         }
@@ -422,7 +437,7 @@ namespace ClearSweep
                     var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
                     if(warnings.Count>0)throw new IOException("软件清单读取不完整，请关闭受限环境后重试。");
-                    var selected=ReviewedPaths(input);
+                    var selected=ReviewedPaths(input,true);
                     var candidates=selected.Select(item=>new Candidate {Kind="文件夹",Path=item.Key,
                         Stamp=item.Value,CanClean=true,Selected=true}).ToArray();
                     if (input.ContainsKey("receipts") && input["receipts"] is bool && (bool)input["receipts"]) {
