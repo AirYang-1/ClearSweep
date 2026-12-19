@@ -22,6 +22,8 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+修改批量审阅范围或关联回执时，先构建引擎。运行 `.\VerifyInventory.ps1 -ReviewSnapshotOnly` 和 `python -m unittest test_qt.UninstallQueueTests test_qt.OperationJournalTests test_qt.OperationErrorTests test_compatibility.BridgeFailureTests.test_recycle_receipts_must_match_confirmed_roots test_compatibility.NativeCompatibilityTests.test_nested_recheck_cannot_expand_scope_or_ignore_a_stale_child`。用 `python verify_languages.py <截图目录> --review` 和 `python verify_languages.py <截图目录> --history` 检查共享路径、取消确认、关联备份、导出隐私及窄屏布局。离屏截图需有实际内容，脚本会检查空白画面。
+
 修改回收前的目标复核时，运行 `.\VerifyInventory.ps1 -ReviewSnapshotOnly`。它使用临时目录验证同名替换、同体积改写、增删子项、占用、规则变化和回收回调，不会移动文件到回收站。重新构建引擎后，运行 `python -m unittest test_compatibility.NativeCompatibilityTests.test_review_stamp_survives_bridge_and_blocks_stale_backup test_qt.OperationErrorTests test_update_and_space.CacheRuleTests.test_migrated_social_cache_is_scoped_and_account_data_is_protected`，核对提交、备份拦截及缓存规则。批量交接和部分失败回执见 `test_qt.UninstallQueueTests`。
 
 修改残留目录保护或历史归属时，使用 `./VerifyInventory.ps1 -ResidualProtectionOnly` 验证临时历史、目录范围和过期勾选，使用 `./VerifyInventory.ps1 -ScanRulesOnly` 核对排除规则和模拟回收回调。修改原生引擎后先运行 `./BuildQt.ps1 -EngineOnly`，再运行受影响的 Python 测试。历史冲突的只读状态与语言切换见 `test_qt.MaintenanceFlowTests`。

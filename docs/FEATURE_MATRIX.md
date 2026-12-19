@@ -2,7 +2,7 @@
 
 [使用说明](USER_GUIDE.md) · [开发路线图](ROADMAP.md) · [质量记录](QUALITY.md) · [正式下载](https://github.com/AirYang-1/ClearSweep/releases/latest)
 
-**2026-12-20** · 下载版基线 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) · 首次核对 [89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4) · 主分支修复记录更新至 [01cf9be](https://github.com/AirYang-1/ClearSweep/commit/01cf9be7a11e92a4d5519c473294eda97560e6c3)
+**2026-12-20** · 下载版基线 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) · 首次核对 [89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4) · 主分支修复记录更新至 [89f4432](https://github.com/AirYang-1/ClearSweep/commit/89f4432d7066e4c61c17c4e85b6407894da49e5a)
 
 按功能名、入口或 `F` 编号查找。106 项已选需求沿用原对照表编号，10 项参考能力单列。每个编号只统计一次。跨阶段需求按最先交付的阶段列出，具体边界见对应行。已发布功能仍可能有待修复项，点击 `A` 编号可查看进度。
 
@@ -31,9 +31,9 @@
 | <a name="f003"></a>F003<br>1B | **卸载历史和结果报告**<br>操作与恢复 → 操作历史 | 已发布 | 记录卸载结果并导出 HTML。完整的跨页报告仍待补齐。 | [A09](QUALITY.md#a09) [A10](QUALITY.md#a10) [A12](QUALITY.md#a12) |
 | <a name="f004"></a>F004<br>1B | **备份与恢复中心**<br>操作与恢复 → 恢复中心 | 部分完成 | 可查看回收记录、定位备份和逐项恢复。旧记录查询及专项操作索引待补。 | [A09](QUALITY.md#a09) [A10](QUALITY.md#a10) [A11](QUALITY.md#a11) [A21](QUALITY.md#a21) |
 | <a name="f017"></a>F017<br>1B | **导出软件清单和报告格式**<br>软件管理 → 导出、操作历史 → 导出报告 | 已发布 | 软件清单可导出 CSV 或 HTML，操作报告可隐藏路径。日期和来源字段待完善。 | [A09](QUALITY.md#a09) [A14](QUALITY.md#a14) |
-| <a name="f038"></a>F038<br>1B | **回收站、文件备份和选择性还原**<br>操作与恢复 → 恢复中心 → 按操作查看 | 已发布 | 回收站由 Windows 恢复。选择独立备份后可逐目录还原，遇同名项目停止。主分支在备份和回收前均核对原审阅记录。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A04](QUALITY.md#a04) [A09](QUALITY.md#a09) [A10](QUALITY.md#a10) [A11](QUALITY.md#a11) |
+| <a name="f038"></a>F038<br>1B | **回收站、文件备份和选择性还原**<br>操作与恢复 → 恢复中心 → 按操作查看 | 已发布 | 回收站由 Windows 恢复。选择独立备份后可逐目录还原，遇同名项目停止。主分支在备份和回收前均核对原审阅记录，关联软件共用原始回收凭据。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A04](QUALITY.md#a04) [A09](QUALITY.md#a09) [A10](QUALITY.md#a10) [A11](QUALITY.md#a11) |
 | <a name="f002"></a>F002<br>1C | **卸载救援与按路径定位**<br>软件管理 → 卸载救援 | 已发布 | 选择 EXE、文件夹或快捷方式核对登记和签名。有多个候选时由用户选择。 | [A05](QUALITY.md#a05) |
-| <a name="f005"></a>F005<br>1C | **加深残留审阅并按类别展示**<br>残留审阅 → 按软件 → 证据详情 | 已发布 | 按类型查看路径、证据和风险。预览首层最多 100 项，回收以勾选的目录为单位。主分支保护个人目录及上级，回收前复核目录及子项标识和变化。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A03](QUALITY.md#a03) [A04](QUALITY.md#a04) [A07](QUALITY.md#a07) [A08](QUALITY.md#a08) |
+| <a name="f005"></a>F005<br>1C | **加深残留审阅并按类别展示**<br>残留审阅 → 按软件 → 证据详情 | 已发布 | 按类型查看路径、证据和风险。预览首层最多 100 项，回收以勾选的目录为单位。主分支保护个人目录及上级，回收前复核目录及子项标识和变化。父子目录只计一次。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A03](QUALITY.md#a03) [A04](QUALITY.md#a04) [A07](QUALITY.md#a07) [A08](QUALITY.md#a08) |
 | <a name="f023"></a>F023<br>1C | **撤下坏登记与仅移除清单条目**<br>残留审阅 → 卸载登记 | 已发布 | 本地隐藏可以恢复。移除孤立卸载登记需要单独确认和备份。 | — |
 | <a name="f026"></a>F026<br>1C | **旧残留专项扫描**<br>残留审阅 → 历史残留、指定目录 | 已发布 | 仅以近 90 天本机有效历史提供线索，另可手选目录查看证据。主分支统一核对历史归属，冲突时只供查看。目标变化后要求重新审阅。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A03](QUALITY.md#a03) [A07](QUALITY.md#a07) |
 | <a name="f019"></a>F019<br>1D | **轻量、便携与平台覆盖**<br>设置 → 更新与关于 → 启动诊断 | 部分完成 | 已提供单文件 EXE 与启动计时。现有性能记录限 Windows 11 x64，其他环境分别验证。 | [A17](QUALITY.md#a17) |
@@ -50,7 +50,7 @@
 | <a name="f067"></a>F067<br>2A | **同一软件的关联登记分组备份**<br>残留审阅 → 卸载登记 → 备份关联登记 | 已发布 | 分别导出同一应用下已确认的关联登记，保留结果，可停止后续备份。 | — |
 | <a name="f075"></a>F075<br>2A | **AI 助手读取当前扫描项并解释**<br>扫描结果 → 说明、AI 解释 | 部分完成 | 已有本机模型问答。需补齐所选项证据、风险和提交内容预览。 | — |
 | <a name="f113"></a>F113<br>2A | **正式设置页和分类导航**<br>左下角「设置」或 Ctrl+, | 已发布 | 六类设置已启用。系统集成中的规划项暂无可用开关。 | — |
-| <a name="f006"></a>F006<br>2B | **串行卸载队列**<br>软件管理 → 多选卸载 → 卸载队列 | 已发布 | 仅限普通桌面软件，逐项核验、运行和刷新。暂停后需重新确认。 | [A04](QUALITY.md#a04) [A05](QUALITY.md#a05) [A12](QUALITY.md#a12) [A20](QUALITY.md#a20) |
+| <a name="f006"></a>F006<br>2B | **串行卸载队列**<br>软件管理 → 多选卸载 → 卸载队列 | 已发布 | 仅限普通桌面软件，逐项核验、运行和刷新。暂停后需重新确认。主分支可从队列各软件的卸载历史核对相关回收结果。 | [A04](QUALITY.md#a04) [A05](QUALITY.md#a05) [A12](QUALITY.md#a12) [A20](QUALITY.md#a20) |
 | <a name="f007"></a>F007<br>2B | **当前用户普通商店应用卸载**<br>软件管理 → 已安装 → 商店应用 | 已发布 | 仅卸载当前账户中允许移除的普通应用。独立确认，结果写入操作历史。 | [A06](QUALITY.md#a06) [A20](QUALITY.md#a20) |
 | <a name="f024"></a>F024<br>2B | **MSI 修复、修改与强制走卸载**<br>软件管理 → 卸载救援 → MSI 诊断 | 已发布 | 通过 Windows Installer 查看状态并执行修复、修改或卸载。无通用强制移除。 | [A08](QUALITY.md#a08) |
 | <a name="f025"></a>F025<br>2B | **关闭占用、重启后续处理**<br>操作与恢复 → 占用与重试 | 已发布 | 可复核占用和重启状态，重试前重新确认原操作。 | [A05](QUALITY.md#a05) [A12](QUALITY.md#a12) |
@@ -59,7 +59,7 @@
 | <a name="f040"></a>F040<br>2B | **进程查看与结束**<br>操作与恢复 → 占用与重试 | 已发布 | 仅处理与目标文件相关的占用进程。先请求关闭，结束前逐个确认。 | — |
 | <a name="f069"></a>F069<br>2B | **已安装程序的功能组件查看**<br>软件详情 → MSI 诊断 → 功能组件 | 已发布 | 仅显示 Windows Installer 可核实的产品功能组件。更改由安装器执行。 | [A08](QUALITY.md#a08) |
 | <a name="f088"></a>F088<br>2B | **按文件查询占用程序与诊断报告**<br>操作与恢复 → 占用与重试 → 加入操作报告 | 已发布 | 按文件核对 Windows 报告的持有进程，可把结果写入相关操作报告。 | — |
-| <a name="f100"></a>F100<br>2B | **批量残留审阅按软件分组**<br>软件管理 → 卸载队列 → 批量审阅残留 | 部分完成 | 已支持按软件审阅和相同路径汇总。主分支对历史归属冲突的目录只提供查看，目录变化后取消旧勾选。重叠范围计量和关联记录待补。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A03](QUALITY.md#a03) [A04](QUALITY.md#a04) [A07](QUALITY.md#a07) [A10](QUALITY.md#a10) |
+| <a name="f100"></a>F100<br>2B | **批量残留审阅按软件分组**<br>软件管理 → 卸载队列 → 批量审阅残留 | 部分完成 | 支持按软件审阅和相同路径汇总。主分支已验证父子目录合并计量、关联软件提示与按组查看回执。历史归属冲突时只可查看。其他清理入口的统一历史仍待 A10。 | [A01](QUALITY.md#a01) [A02](QUALITY.md#a02) [A03](QUALITY.md#a03) [A04](QUALITY.md#a04) [A07](QUALITY.md#a07) [A10](QUALITY.md#a10) |
 | <a name="f010"></a>F010<br>2C | **启动项扩展与归属**<br>拟设入口 · 启动管理 → 来源与归属 | 待开发 | 补充 RunOnce、登录任务及服务的来源、所属软件和作用账户。 | [A06](QUALITY.md#a06) [A21](QUALITY.md#a21) |
 | <a name="f039"></a>F039<br>2C | **普通 Run 和启动文件夹管理**<br>启动管理 → 启动项、已禁用备份 | 已发布 | 管理当前用户的 Run 值与启动文件夹快捷方式，保留禁用备份。公共范围只读。 | [A06](QUALITY.md#a06) [A11](QUALITY.md#a11) |
 | <a name="f042"></a>F042<br>2C | **右键菜单、Send To 与 Shell 扩展**<br>系统工具 → 桌面集成 | 部分完成 | 现有部分失效静态菜单及图标登记诊断。Send To 和完整扩展归属待补。 | [A10](QUALITY.md#a10) [A21](QUALITY.md#a21) |
