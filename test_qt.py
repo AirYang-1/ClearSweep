@@ -1163,6 +1163,26 @@ class MaintenanceFlowTests(unittest.TestCase):
     def setUp(self):
         self.backend = Backend()
 
+    def test_conflicting_history_is_diagnostic_and_keeps_product_names(self):
+        from ui_strings import maintenance_text, review_text, translate
+        names = "设置 · 100% {X}、Beta。Preview"
+        reason = "多个历史安装记录指向同一目录，无法确认唯一归属。关联软件：" + names
+        backend = self.backend
+        backend.openMaintenance(0)
+        entry = dict(name="Beta", kind="历史安装目录", id="old", path=r"C:\Example", target="",
+                     scope="原登记与卸载程序均已不存在", canReview=False, canRemove=False, reason=reason)
+        backend._completed("maintenance", dict(items=[entry]), "")
+        self.assertTrue(backend.maintenanceDiagnostics)
+        self.assertEqual(backend.maintenanceActionCount, 0)
+        with patch.object(backend, "_submit") as submit:
+            backend.reviewMaintenanceRow(0)
+            submit.assert_not_called()
+        for language in ("en-US", "ja-JP"):
+            for render in (maintenance_text, review_text):
+                result = render(reason, lambda text: translate(text, language))
+                self.assertNotIn("无法确认唯一归属", result)
+                self.assertIn(names, result)
+
     def test_only_diagnostics_and_cancelled_scans_do_not_offer_removal(self):
         backend = self.backend
         backend.openMaintenance(6)

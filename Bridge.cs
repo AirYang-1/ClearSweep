@@ -302,7 +302,7 @@ namespace ClearSweep
                     if(section!="references"&&complete&&!cancelled)try {
                         if(scan!=null)scan.Begin("核对历史安装目录");
                         foreach(var record in Maintenance.MissingApps(apps,scan))history.Add(record);
-                    } catch(Exception e) { warnings.Add("历史清单："+e.Message); }
+                    } catch(Exception e) { history.Clear(); warnings.Add("历史清单："+e.Message); }
                     if(section!="history"&&(scan==null||!scan.Cancelled)) {
                         if(scan!=null)scan.Begin("检查 App Paths 登记");
                         references=Maintenance.ScanReferences(apps,warnings,scan,exclusions).ToArray();
@@ -311,8 +311,8 @@ namespace ClearSweep
                     items.AddRange(history.Select(r=>new {record=r,excluded=exclusions.BlocksPath(r.Location)})
                         .Select(row=>(object)new {kind="历史安装目录",
                             id=row.record.Id,name=row.record.Name,path=row.record.Location,target="",scope="原登记与卸载程序均已不存在",
-                            canReview=!cancelled&&!row.excluded,canRemove=false,revision="",
-                            reason=row.excluded?"命中路径排除规则或包含已排除的子项":""}));
+                            canReview=!cancelled&&!row.excluded&&String.IsNullOrEmpty(row.record.ReviewBlock),canRemove=false,revision="",
+                            reason=row.excluded?"命中路径排除规则或包含已排除的子项":row.record.ReviewBlock}));
                     items.AddRange(references.Select(r=>(object)new {kind="App Paths",
                         id=r.Path+" ["+r.Scope+"]",name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,
                         canReview=false,canRemove=!cancelled&&complete&&r.CanRemove,revision=r.Revision,

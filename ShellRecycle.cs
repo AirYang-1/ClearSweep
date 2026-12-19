@@ -72,7 +72,11 @@ namespace ClearSweep
                 Check(operation.SetOperationFlags(flags));
                 var iid=typeof(IShellItem).GUID;
                 Check(SHCreateItemFromParsingName(Path.GetFullPath(path),IntPtr.Zero,ref iid,out item));
-                var sink=new RecycleSink {BeforeRecycle=verify};
+                var sink=new RecycleSink {BeforeRecycle=() => {
+                    if (verify!=null) verify();
+                    if (!CleanupPaths.Current().Allows(path,false))
+                        throw new IOException("目录保护范围已变化，请重新扫描。");
+                }};
                 Check(operation.DeleteItem(item,sink));
                 int hr=operation.PerformOperations();
                 if(sink.ValidationError!=null)throw new IOException(sink.ValidationError.Message,sink.ValidationError);

@@ -353,6 +353,84 @@ namespace ClearSweep
         }
     }
 
+    // The engine handles one request per process. Resolve Windows folders once per
+    // scan, and resolve them again at the Shell boundary before a move.
+    internal sealed class CleanupPaths
+    {
+        readonly HashSet<string> roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> trees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> SystemTrees = new HashSet<string>(new[]{
+            "$Recycle.Bin", "System Volume Information", "Windows", "Windows.old",
+            "Recovery", "WindowsApps", "WpSystem"
+        }, StringComparer.OrdinalIgnoreCase);
+
+        [DllImport("shell32.dll", ExactSpelling=true)]
+        static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr result);
+
+        static string Downloads()
+        {
+            Guid id = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+            IntPtr value;
+            int hr = SHGetKnownFolderPath(ref id, 0x4000 /* KF_FLAG_DONT_VERIFY */, IntPtr.Zero, out value);
+            try {
+                if (hr < 0 || value == IntPtr.Zero) throw new IOException("无法核对 Windows 下载目录。");
+                return Marshal.PtrToStringUni(value);
+            } finally { Marshal.FreeCoTaskMem(value); }
+        }
+
+        static string Known(Environment.SpecialFolder folder)
+        {
+            return Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+        }
+
+        static void Add(HashSet<string> set, string path)
+        {
+            if (Util.LocalPath(path)) set.Add(ScanExclusions.NormalizePath(path));
+        }
+
+        internal CleanupPaths(string downloads)
+        {
+            foreach (var folder in new[]{Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.ApplicationData,
+                Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.CommonApplicationData,
+                Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86})
+                Add(roots, Known(folder));
+            Add(roots, AppDomain.CurrentDomain.BaseDirectory);
+            foreach (var folder in new[]{Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.MyDocuments,
+                Environment.SpecialFolder.MyPictures, Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyVideos,
+                Environment.SpecialFolder.CommonDesktopDirectory, Environment.SpecialFolder.CommonDocuments,
+                Environment.SpecialFolder.CommonPictures, Environment.SpecialFolder.CommonMusic, Environment.SpecialFolder.CommonVideos})
+                Add(libraries, Known(folder));
+            Add(libraries, downloads);
+            Add(libraries, Path.Combine(Known(Environment.SpecialFolder.UserProfile), "Downloads"));
+            foreach (var folder in new[]{Environment.SpecialFolder.Windows, Environment.SpecialFolder.CommonProgramFiles,
+                Environment.SpecialFolder.CommonProgramFilesX86, Environment.SpecialFolder.Startup, Environment.SpecialFolder.CommonStartup})
+                Add(trees, Known(folder));
+            Add(trees, Util.DataRoot);
+        }
+
+        internal static CleanupPaths Current() { return new CleanupPaths(Downloads()); }
+
+        internal bool Allows(string input, bool browseLibrary)
+        {
+            if (!Util.LocalPath(input) || input.IndexOf(':',2)>=0) return false;
+            string path = ScanExclusions.NormalizePath(input);
+            int start = Path.GetPathRoot(path).Length;
+            if (path.Length <= start || SystemTrees.Contains(path.Substring(start).Split('\\')[0])) return false;
+            if (roots.Any(root=>Util.Under(root,path)) ||
+                trees.Any(root=>Util.Under(path,root)||Util.Under(root,path))) return false;
+            // File review may enumerate an explicitly selected library. It must
+            // never offer the library itself (or its parents) as a cleanup item.
+            if (!(browseLibrary && libraries.Contains(path)) &&
+                libraries.Any(root=>Util.Under(root,path))) return false;
+            for (string p=path; p!=null; p=Path.GetDirectoryName(p)) {
+                var attrs=Util.AttributesOrMissing(p);
+                if (attrs.HasValue && (attrs.Value & FileAttributes.ReparsePoint)!=0) return false;
+            }
+            return true;
+        }
+    }
+
     internal static class Cleanup
     {
         public static bool IsOrphan(AppEntry app)
@@ -495,24 +573,9 @@ namespace ClearSweep
             return (String.IsNullOrWhiteSpace(version)?"—":version)==app.Version
                 &&(String.IsNullOrWhiteSpace(publisher)?"未知发布者":publisher)==app.Publisher;
         }
-        public static bool AllowedPath(string path)
-        {
-            if(!Util.LocalPath(path))return false; path=Util.Full(path);
-            var protectedRoots=new[]{System.IO.Path.GetPathRoot(path),Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)};
-            foreach(var root in protectedRoots)if(path.Equals(root.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))return false;
-            string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if(Util.Under(path,Util.Full(windows)))return false;
-            if(Util.Under(Util.Full(AppDomain.CurrentDomain.BaseDirectory),path)||Util.Under(path,Util.Full(Util.DataRoot)))return false;
-            string common=Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
-            if(Util.Under(path,Util.Full(common)))return false;
-            string common86=Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86);
-            if(Util.Under(path,Util.Full(common86)))return false;
-            // Deny reparse points in the entire ancestor chain.
-            for(string p=path;!String.IsNullOrEmpty(p);p=System.IO.Path.GetDirectoryName(p)) {
-                if(Directory.Exists(p)&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)return false;
-            }
-            return true;
-        }
+        static readonly Lazy<CleanupPaths> Paths = new Lazy<CleanupPaths>(CleanupPaths.Current);
+        public static bool AllowedPath(string path) { return Paths.Value.Allows(path,false); }
+        internal static bool CanBrowseFolder(string path) { return Paths.Value.Allows(path,true); }
         public static bool HasLinks(string path, ScanControl scan=null)
         {
             var queue=new Stack<string>(); queue.Push(path); int visited=0;
@@ -624,6 +687,7 @@ namespace ClearSweep
         {
             exclusions = exclusions ?? ScanExclusions.Load();
             var result=new List<Candidate>();
+            var history=new Lazy<Maintenance.HistoryIndex>(()=>new Maintenance.HistoryIndex(scan));
             var previous=new HashSet<string>(app.PreviousPaths??new string[0],StringComparer.OrdinalIgnoreCase);
             string exe,args;Util.SplitCommand(app.Command,out exe,out args);
             bool executableExists=Util.LocalPath(exe)&&File.Exists(exe);
@@ -655,7 +719,13 @@ namespace ClearSweep
                         else if(executableExists||!confirmedGone)reason="应用可能仍在使用，或卸载登记已变化";
                         else if(Shared(path,app,all))reason="与其他已安装软件的安装或卸载路径重叠";
                         else if(!knownPath)reason="仅按目录名称发现，归属待确认";
-                        else {allowed=true;reason="可由你审阅后移入回收站";}
+                        else {
+                            // Manual/history targets already required a unique owner.
+                            // Ordinary and queued reviews must respect the same conflicts.
+                            reason=app.Historical ? "" : history.Value.OwnershipConflict(path,app.Id);
+                            if(scan!=null&&scan.Cancelled)break;
+                            if(reason.Length==0) {allowed=true;reason="可由你审阅后移入回收站";}
+                        }
                     }
                 } catch(OperationCanceledException) {break;}
                 catch(Exception e) {reason="无法完整核验目录："+e.Message;}
@@ -707,6 +777,7 @@ namespace ClearSweep
         {
             chosen=chosen.Where(c=>c.Selected&&c.CanClean&&c.Kind=="文件夹").ToArray();
             if(!chosen.Any())return new string[0];
+            if(app.Historical)app=Maintenance.ResolveDirectory(app.Location,app.Id,all.ToList());
             var fresh=Scan(app,all);
             foreach(var c in chosen) {
                 if(c.Kind!="文件夹"||!fresh.Any(x=>x.CanClean&&x.Kind=="文件夹"&&x.Path.Equals(c.Path,StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("路径状态已改变，请重新扫描："+c.Path);
@@ -724,7 +795,17 @@ namespace ClearSweep
             foreach(var path in paths) {
                 try {
                     if (beforeMove != null) beforeMove(path);
-                    string recycled = ShellRecycle.Move(path);
+                    string recycled = ShellRecycle.MoveChecked(path, () => {
+                        if (!app.Historical) {
+                            string conflict=new Maintenance.HistoryIndex().OwnershipConflict(path,app.Id);
+                            if(conflict.Length!=0)throw new IOException(conflict);
+                            return;
+                        }
+                        var warnings=new List<string>();
+                        var current=Inventory.Scan(warnings,true,false);
+                        if (warnings.Count!=0) throw new IOException("软件清单读取不完整，无法核对目录归属。");
+                        Maintenance.ResolveDirectory(path,app.Id,current);
+                    });
                     completed++;
                     if (onRecycled != null) onRecycled(path, recycled);
                 }

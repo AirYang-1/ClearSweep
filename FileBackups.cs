@@ -67,17 +67,11 @@ namespace ClearSweep
             return result;
         }
 
-        static string ValidateOriginal(string path)
+        internal static string ValidateOriginal(string path)
         {
             string full = Util.Full(path);
             if (String.IsNullOrEmpty(full) || full.IndexOf(':', 2) >= 0 || !Cleanup.AllowedPath(full))
                 throw new IOException("无法使用受保护或无效的原始路径：" + path);
-            // A file backup must never restore an automatic launch entry.
-            foreach (var location in new[] { Environment.SpecialFolder.Startup, Environment.SpecialFolder.CommonStartup }) {
-                string startup = Util.Full(Environment.GetFolderPath(location));
-                if (Util.Under(full, startup) || Util.Under(startup, full))
-                    throw new IOException("请在启动管理中处理该路径：" + path);
-            }
             return full;
         }
 

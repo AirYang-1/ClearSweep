@@ -24,7 +24,7 @@ namespace ClearSweep
         {
             string path = ScanExclusions.NormalizePath(Rescue.RequireDirectory(input));
             var drive = new DriveInfo(Path.GetPathRoot(path));
-            if (drive.DriveType != DriveType.Fixed || !drive.IsReady || !Cleanup.AllowedPath(path) || IsProtected(path))
+            if (drive.DriveType != DriveType.Fixed || !drive.IsReady || !Cleanup.CanBrowseFolder(path) || IsProtected(path))
                 throw new IOException("请选择本机固定磁盘上的文件目录。");
             return path;
         }

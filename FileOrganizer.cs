@@ -100,7 +100,7 @@ namespace ClearSweep
             while (pending.Count>0 && !limited && (scan==null || !scan.Cancelled)) {
                 string parent=pending.Pop();
                 try {
-                    if (!Cleanup.AllowedPath(parent) || FolderReview.IsProtected(parent) ||
+                    if (!(parent==directory ? Cleanup.CanBrowseFolder(parent) : Cleanup.AllowedPath(parent)) || FolderReview.IsProtected(parent) ||
                         !FolderReview.Ordinary(File.GetAttributes(parent))) continue;
                     foreach (string path in Directory.EnumerateFileSystemEntries(parent)) {
                         if (scan!=null && !scan.Step()) break;

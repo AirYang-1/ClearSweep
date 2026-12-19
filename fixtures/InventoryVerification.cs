@@ -20,6 +20,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--residual-protection") {
+            try { VerifyResidualProtection(); }
+            catch(Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--desktop-cleanup") {
             VerifyDesktopCleanup();
             return;
@@ -98,10 +103,155 @@ internal static class InventoryVerification
         Inventory.SetDate(dated,"",DateTime.Today);Inventory.SetDate(dated,"2024-02-03",null);
         Check(!dated.DateEstimated&&dated.DateSource=="安装器登记 InstallDate","reported date clears previous reference marker");
         VerifyShortcutBackup();
+        VerifyResidualProtection();
         VerifyExclusions();
         VerifyRuleTransfer();
         VerifyRecycleCallback();
         VerifyDesktopCleanup();
+    }
+
+    static void MustBlock(Action check,string label)
+    {
+        try { check(); }
+        catch(IOException) { Check(true,label); return; }
+        catch(InvalidOperationException) { Check(true,label); return; }
+        throw new Exception("Unexpected permission: "+label);
+    }
+
+    static Maintenance.Record MissingRecord(string path,string name)
+    {
+        var app=Record(RegistryHive.CurrentUser, RegistryView.Registry64,
+            Inventory.UninstallKey+@"\ClearSweepFixture-"+Guid.NewGuid().ToString("N"));
+        return new Maintenance.Record { Id=app.Id, Hive=app.Hive, View=app.View, Key=app.Key,
+            Name=name, Publisher="Fixture", Location=path, Seen=DateTime.UtcNow.Ticks,
+            Command=Util.Quote(Path.Combine(path,"removed.exe")) };
+    }
+
+    static void VerifyResidualProtection()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.History."+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(root,"Product");
+        Directory.CreateDirectory(path);
+        Maintenance.TestHistoryFile=Path.Combine(root,"InstallHistory.json");
+        ScanExclusions.TestFile=Path.Combine(root,"ScanExclusions.json");
+        try {
+            var installed=new List<AppEntry>();
+            var first=MissingRecord(path,"Alpha");
+            var second=MissingRecord(path,"Beta");
+            var json=new JavaScriptSerializer();
+            Action<Maintenance.Record[]> save=records=>File.WriteAllText(Maintenance.TestHistoryFile,json.Serialize(records));
+            // Use the fixture program's own protected directory, never a personal library.
+            string reserved=Util.Full(AppDomain.CurrentDomain.BaseDirectory);
+            var fake=MissingRecord(reserved,Path.GetFileName(root)).ToApp();
+            fake.Historical=false;
+            var denied=Cleanup.Scan(fake,installed).Single(c=>c.Path==reserved);
+            Check(!denied.CanClean&&!denied.Measured&&!Cleanup.CapturePaths(fake).Contains(reserved),
+                "ordinary cleanup does not measure or capture a protected root");
+            Maintenance.Record history;
+            bool partial;
+            var manualDenied=Maintenance.ReviewDirectory(reserved,installed,true,out history,out partial).Single();
+            Check(!manualDenied.CanClean&&!manualDenied.Measured&&history==null,"manual review shows protected path only");
+            MustBlock(()=>FileBackups.ValidateOriginal(reserved),"backup and restore refuse protected roots");
+            MustBlock(()=>Cleanup.ConfirmRecyclePaths(fake,installed,new[]{
+                new Candidate{Selected=true,CanClean=true,Kind="文件夹",Path=reserved}}),
+                "revalidation refuses protected root even if marked eligible");
+            save(new[]{first});
+            var app=Maintenance.Resolve(first.Id,installed);
+            var single=Cleanup.Scan(app,installed).Single();
+            single.Selected=true;
+            var ordinary=first.ToApp();
+            ordinary.Historical=false;
+            ordinary.Name=Path.GetFileName(root);
+            Check(Cleanup.Scan(ordinary,installed).Single(c=>c.Path==path).CanClean,
+                "ordinary review accepts matching ownership");
+            Func<bool,Candidate> manual=complete=>Maintenance.ReviewDirectory(path,installed,complete,
+                out history,out partial).First();
+            Check(single.CanClean&&Maintenance.ResolveDirectory(path,first.Id,installed).Id==app.Id
+                &&Cleanup.ConfirmRecyclePaths(app,installed,new[]{single}).Single()==path,
+                "one owner accepted by id, path and final validation");
+            Check(manual(true).CanClean&&!manual(false).CanClean&&
+                !Cleanup.Scan(app,installed,false).Single().CanClean,"incomplete inventory blocks review");
+            Check(Maintenance.MissingApps(installed).Single().ReviewBlock=="","unique history row is actionable");
+            var cancelled=new ScanControl((stage,count)=>{});
+            cancelled.Cancel();
+            Check(Maintenance.Resolve(first.Id,installed,cancelled)==null&&
+                !Maintenance.MissingApps(installed,cancelled).Any(),"cancelled history is not actionable");
+            second.Location=path.ToUpperInvariant()+@"\.";
+            save(new[]{first,second});
+            var conflicts=Maintenance.MissingApps(installed).ToArray();
+            Check(conflicts.Length==2&&conflicts.All(r=>r.ReviewBlock.Contains("Alpha")&&r.ReviewBlock.Contains("Beta")),
+                "case and dot aliases show both owners on both read-only rows");
+            var blocked=manual(true);
+            Check(!blocked.CanClean&&blocked.Risk==conflicts[0].ReviewBlock,"manual and list show the same conflict");
+            var ordinaryRow=Cleanup.Scan(ordinary,installed).Single(c=>c.Path==path);
+            Check(!ordinaryRow.CanClean&&ordinaryRow.Risk==blocked.Risk,"same conflict in ordinary and batch scans");
+            MustBlock(()=>Cleanup.ConfirmRecyclePaths(ordinary,installed,new[]{single}),"ordinary stale selection rejected");
+            MustBlock(()=>Maintenance.ResolveDirectory(path,first.Id,installed),"ambiguous path rejected");
+            MustBlock(()=>Maintenance.Resolve(first.Id,installed),"ambiguous history id rejected");
+            MustBlock(()=>Cleanup.ConfirmRecyclePaths(app,installed,new[]{single}),"stale historical selection rejected");
+            save(new[]{second});
+            Check(!Cleanup.Scan(ordinary,installed).Single(c=>c.Path==path).CanClean,"another product owns this path");
+            MustBlock(()=>Maintenance.ResolveDirectory(path,first.Id,installed),"different historical owner rejected");
+            second.Seen=DateTime.UtcNow.AddDays(-91).Ticks;
+            save(new[]{first,second});
+            Check(manual(true).CanClean&&Maintenance.Resolve(first.Id,installed).Id==first.Id,
+                "expired second owner does not mask the single recent owner");
+            var reinstalled=first.ToApp();
+            reinstalled.Key+="Reinstalled";
+            reinstalled.Location=Path.Combine(root,"Elsewhere");
+            reinstalled.Command="";
+            installed.Add(reinstalled);
+            Check(!manual(true).CanClean&&!Maintenance.MissingApps(installed).Any(),"same product reinstalled under a different key");
+            MustBlock(()=>Maintenance.Resolve(first.Id,installed),"reinstallation rejects stale id");
+            MustBlock(()=>Cleanup.ConfirmRecyclePaths(app,installed,new[]{single}),"reinstallation rejects stale confirmation");
+            reinstalled.Name="Other";
+            reinstalled.Location=Path.Combine(path,"Shared");
+            Check(!manual(true).CanClean&&Maintenance.MissingApps(installed).Single().ReviewBlock.Contains("Other"),
+                "installed child blocks historical parent");
+            MustBlock(()=>Maintenance.Resolve(first.Id,installed),"installed child rejects stale id");
+            installed.Clear();
+            first.Seen=second.Seen;
+            save(new[]{first});
+            Check(!manual(true).CanClean&&!Maintenance.MissingApps(installed).Any(),"expired history remains read-only");
+            MustBlock(()=>Maintenance.Resolve(first.Id,installed),"expired id rejected");
+            MustBlock(()=>Cleanup.ConfirmRecyclePaths(app,installed,new[]{single}),"expired confirmation rejected");
+            first.Seen=DateTime.UtcNow.Ticks;
+            save(new[]{first,first});
+            MustBlock(()=>Maintenance.Resolve(first.Id,installed),"duplicate history id rejected");
+            Check(!manual(true).CanClean,"duplicate record cannot make a path actionable");
+            save(new[]{first});
+            File.WriteAllText(ScanExclusions.TestFile,"{malformed");
+            MustBlock(()=>Cleanup.ConfirmRecyclePaths(app,installed,new[]{single}),"unreadable exclusion rules stop submission");
+            var redirected=new CleanupPaths(path);
+            Check(!redirected.Allows(root,false)&&!redirected.Allows(path,false)
+                &&!redirected.Allows(path.ToUpperInvariant()+@"\.",false),"redirected download root and ancestors protected");
+            Check(redirected.Allows(path,true)&&redirected.Allows(Path.Combine(path,"ProductA"),false)
+                &&redirected.Allows(path+"Backup",false),"explicit browse, dedicated child and same-prefix sibling preserved");
+        } finally {
+            File.Delete(Maintenance.TestHistoryFile);
+            File.Delete(ScanExclusions.TestFile);
+            Maintenance.TestHistoryFile=null;
+            ScanExclusions.TestFile=null;
+            Directory.Delete(path);
+            Directory.Delete(root);
+        }
+        foreach(var folder in new[]{Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.MyDocuments,
+                Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyPictures, Environment.SpecialFolder.MyVideos,
+                Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolder.Startup, Environment.SpecialFolder.CommonStartup}) {
+            string location=Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+            if(!Util.LocalPath(location))continue;
+            Check(!Cleanup.AllowedPath(location),"protected root "+folder);
+            if(folder==Environment.SpecialFolder.Startup||folder==Environment.SpecialFolder.CommonStartup)
+            {
+                Check(!Cleanup.AllowedPath(Path.Combine(location,"sample.lnk"))&&!Cleanup.CanBrowseFolder(location)
+                    &&!Cleanup.AllowedPath(Path.GetDirectoryName(location)),"startup subtree and ancestor protected "+folder);
+                MustBlock(()=>FileBackups.ValidateOriginal(Path.Combine(location,"sample.lnk")),"startup restore blocked "+folder);
+            }
+        }
+        string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Check(!Cleanup.AllowedPath(Path.Combine(profile,"Downloads"))&&!Cleanup.AllowedPath(Path.GetPathRoot(profile))
+            &&!Cleanup.AllowedPath(Path.Combine(Path.GetPathRoot(profile),@"$Recycle.Bin\test")),"downloads, volume and recycle storage protected");
     }
 
     static void VerifyShortcutBackup()

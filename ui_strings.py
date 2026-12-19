@@ -536,6 +536,11 @@ LABELS = {
     "此目录与已安装软件「{name}」的路径重叠。": ("This folder overlaps the installed app “{name}”.", "インストール済みの「{name}」のパスと重複します。"),
     "过去 90 天的本机历史清单没有该目录的精确记录，归属待确认。": ("No exact match in the last 90 days of local history. Ownership is unconfirmed.", "過去 90 日間の履歴に完全一致する記録がなく、所有元は未確認です。"),
     "多个历史安装记录指向同一目录，无法确认唯一归属。": ("Multiple installations used this folder. Ownership is ambiguous.", "複数のインストール履歴があり、所有元を特定できません。"),
+    "关联软件：{names}": ("Related apps: {names}", "関連アプリ：{names}"),
+    "历史安装记录编号重复，无法确认唯一归属。": ("Duplicate history IDs. Ownership is ambiguous.", "履歴 ID が重複しているため、所有元を特定できません。"),
+    "历史记录显示该目录属于其他软件，归属待确认。": ("History links this folder to a different app. Verify ownership.", "履歴では別のアプリのフォルダーです。所有元を確認してください。"),
+    "目录保护范围已变化，请重新扫描。": ("Protected folders changed. Scan again.", "保護対象が変更されました。再スキャンしてください。"),
+    "无法核对 Windows 下载目录。": ("Could not verify the Windows Downloads folder.", "Windows のダウンロードフォルダーを確認できません。"),
     "历史记录仍有关联登记或卸载程序，或无法确认两者均已不存在。": ("A historical entry or uninstaller remains, or their absence could not be verified.", "履歴に関連する登録かアンインストーラーが残っているか、両方の消失を確認できません。"),
     "无法完整核验本机历史安装记录。": ("Could not fully verify the local installation history.", "ローカルのインストール履歴を完全に検証できません。"),
     "无法完整统计目录：": ("Could not measure the whole folder. ", "フォルダーを完全に集計できません。"),
@@ -1242,10 +1247,23 @@ def translate(text, language):
     return text
 
 
+def _ownership_text(text, tr):
+    conflict = "多个历史安装记录指向同一目录，无法确认唯一归属。"
+    prefix = conflict + "关联软件："
+    if text.startswith(prefix):
+        return tr(conflict) + " " + tr("关联软件：{names}").format(names=text[len(prefix):])
+    match = re.fullmatch(r"此目录与已安装软件「(.+)」的路径重叠。", text, re.DOTALL)
+    if match:
+        return tr("此目录与已安装软件「{name}」的路径重叠。").format(name=match[1])
+
+
 def maintenance_text(text, tr):
     """Render engine scope and evidence without translating identifiers inside them."""
     if not text or text in LABELS:
         return tr(text)
+    ownership = _ownership_text(text, tr)
+    if ownership:
+        return ownership
     for template in ("在指定目录中匹配「{query}」。进入审阅后会重新核对目录归属。",
                      "注册表键匹配「{query}」。", "数值名称匹配「{query}」。"):
         left, right = template.split("{query}")
@@ -1388,12 +1406,12 @@ def review_text(text, tr):
     if match and match[2] in ("", "请重启 Windows 后核对清单。", "可打开此软件的残留审阅。", "尚未确认软件移除，请核对登记。",
                               "卸载登记仍存在。", "卸载登记已不存在。"):
         return tr("原卸载器退出代码 {code}。").format(code=match[1]) + (" " + tr(match[2]) if match[2] else "")
-    match = re.fullmatch(r"此目录与已安装软件「(.+)」的路径重叠。", text, re.DOTALL)
-    if match:
-        return tr("此目录与已安装软件「{name}」的路径重叠。").format(name=match[1])
     reason, marker, error = text.partition(" 无法完整统计目录：")
     if marker:
         return review_text(reason, tr) + " " + tr("无法完整统计目录：") + error
+    ownership = _ownership_text(text, tr)
+    if ownership:
+        return ownership
     match = re.fullmatch(r"备份成功 (\d+) 条，失败 (\d+) 条。(?: (已停止，剩余 \d+ 条未处理。))?", text)
     if match:
         result = tr("备份成功 {done} 条，失败 {failed} 条。").format(done=match[1], failed=match[2])
