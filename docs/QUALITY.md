@@ -19,7 +19,7 @@
 
 ## S1 · P1 操作保护（6 项）
 
-发布前优先处理。A01 至 A05 本机已验证，A06 需要单独的真实账户测试。
+发布前优先处理。A01 至 A05 本机已验证。A06 的本机同账户与隔离验证已通过，仍需真实跨账户测试。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
@@ -28,7 +28,7 @@
 | <a name="a03"></a>A03 · ~~历史目录归属~~ | 本机已验证 | 临时历史与模拟清单 | 所有入口使用同一归属判断，存在歧义时只供查看。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F100](FEATURE_MATRIX.md#f100) | [691fb1a](https://github.com/AirYang-1/ClearSweep/commit/691fb1a1b55b6cfa646e06876183b67cc853eea1) · 未发布 |
 | <a name="a04"></a>A04 · ~~批量审阅的范围与计量~~ | 本机已验证 | Qt 界面、临时目录与 Windows 回收站 | 核对关联软件，按实际处理范围计数和统计体积，回执可追溯。 | [F005](FEATURE_MATRIX.md#f005) [F006](FEATURE_MATRIX.md#f006) [F038](FEATURE_MATRIX.md#f038) [F100](FEATURE_MATRIX.md#f100) | [89f4432](https://github.com/AirYang-1/ClearSweep/commit/89f4432d7066e4c61c17c4e85b6407894da49e5a) · 未发布 |
 | <a name="a05"></a>A05 · ~~桌面软件卸载确认~~ | 本机已验证 | Qt 确认、Windows 临时登记与测试卸载器 | 单项、列表和队列遵循一致的身份核对要求，目标不明确时停止。 | [F002](FEATURE_MATRIX.md#f002) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) [F087](FEATURE_MATRIX.md#f087) | [b59b0a4](https://github.com/AirYang-1/ClearSweep/commit/b59b0a41382bf45cfbaf140c5de9fefcaf67e845) · 未发布 |
-| <a name="a06"></a>A06 · 操作账户与权限范围 | 待实机核验 | 源码核对 | 在 Windows 10 和 11 上核对不同登录及提权场景。无法确认账户时不允许更改用户数据。 | [F007](FEATURE_MATRIX.md#f007) [F010](FEATURE_MATRIX.md#f010) [F039](FEATURE_MATRIX.md#f039) [F052](FEATURE_MATRIX.md#f052) [F072](FEATURE_MATRIX.md#f072) [F089](FEATURE_MATRIX.md#f089) [F101](FEATURE_MATRIX.md#f101) | — |
+| <a name="a06"></a>A06 · 操作账户与权限范围 | 待实机核验 | Windows 11 同账户、临时登记和模拟失配 | ~~启动及提交核对、启动项备份账户校验~~。仍需在 Windows 10 和 11 上核对不同登录及提权场景。无法确认账户时不允许更改用户数据。 | [F007](FEATURE_MATRIX.md#f007) [F010](FEATURE_MATRIX.md#f010) [F039](FEATURE_MATRIX.md#f039) [F052](FEATURE_MATRIX.md#f052) [F072](FEATURE_MATRIX.md#f072) [F089](FEATURE_MATRIX.md#f089) [F101](FEATURE_MATRIX.md#f101) | [1608975](https://github.com/AirYang-1/ClearSweep/commit/16089750b5413184f870dd2eeeac9b3b4e7aecdd) · 未发布 |
 
 **2026-12-20 · A01、A03 本机验证。** Windows 11 x64 通过 46 项目录与历史检查、26 项排除规则与模拟回调检查、18 个相关 Python 测试。单文件开发包已通过载荷、界面资源和权限清单校验。
 
@@ -55,6 +55,12 @@
 - 列表行、详情和救援分别连续确认两次，各产生一项任务和一条记录。测试卸载器返回取消，未启动清理。另测自建软件的子进程完成、队列逐项核对、重复登记、读取受限和中途暂停。
 - Qt 离屏点击覆盖简中、繁中、英文、日文，缩放 100% 和 150%。窗口宽度 840 至 1280 像素，840 为测试强制缩窄。核对同名行、确认、取消、登记变化提示及收起详情后恢复列显示。MSI、商店和占用重试界面使用模拟数据。
 - 未卸载第三方软件。复核范围是卸载登记和命令，未校验卸载文件的完整内容。最终读取登记与 Windows 创建进程之间仍有时间间隔。账户一致性见 [A06](#a06)。
+
+**2026-12-21 · A06 部分验证。** Windows 11 x64 同一账户的非提权开发会话，20 项原生账户与启动项检查、26 项排除规则和回收回调检查、44 个相关 Python 测试通过。单文件开发包的脚本、引擎、界面资源及管理员权限清单通过静态校验。
+
+- 实际桌面账户与引擎返回的 SID 一致。用临时注册表位置和快捷方式样本核对禁用、恢复、原始命令和类型。核对失败时不运行任务、不新建历史；保存中途失去确认时原文件保持不变。额外使用自建卸载器验证取消行为。
+- 模拟不同账户、系统服务、桌面暂不可用和确认后身份变化。Qt 四语界面在 100% 与 150% 缩放下核对关闭、重试、启动管理、设置及卸载确认。商店页面的确认、取消、不可卸载项及结果提示使用模拟数据。没有卸载第三方软件或更改真实启动项。
+- **待实机核验**。Windows 10、Windows 11 分别核对管理员本人提权、标准用户输入另一管理员凭据及桌面身份不可用。尚未实际切换用户或验证这些 UAC 场景。按操作提权仍属 [F072](FEATURE_MATRIX.md#f072)。恢复前的完整性和冲突预检继续由 [A11](#a11) 跟踪。
 
 <a name="s2"></a>
 

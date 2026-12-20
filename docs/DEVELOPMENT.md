@@ -22,6 +22,15 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 操作账户与启动项
+
+1. 运行 `.\BuildQt.ps1 -EngineOnly` 和 `.\VerifyInventory.ps1 -AccountOnly`。验证程序单独编译，用带随机标识的 HKCU 临时键代替 Run，用自建目录代替用户启动文件夹。测试同账户、不同 SID、系统服务身份、旧文件所有者、备份冲突与还原。正式引擎不包含这个临时键。
+2. 在有 Windows 桌面的会话下运行 `python -m unittest test_qt.DesktopAccountTests test_appearance.AppearanceTests.test_account_gate_does_not_read_personal_settings_or_save_while_unverified`。Qt 进程、请求中的账户和引擎分别核对，缺失或失配时拒绝执行。只读账户探测使用 `store-account`。测试读取实际账户及启动项清单，不修改真实启动项。
+3. 将 `QT_QPA_PLATFORM` 设为 `offscreen`、`QT_QUICK_BACKEND` 设为 `software`。分别用 `QT_SCALE_FACTOR=1` 和 `1.5` 运行 `python verify_languages.py <截图目录> --account` 和 `--uninstall`，每次使用独立目录。脚本模拟账户失配、桌面未就绪及重试结果，截图使用示例身份。商店确认框使用 `python verify_store_ui.py <截图目录>`。
+4. 打包后运行 `python verify_package.py`。静态检查覆盖账户模块、Qt 资源、引擎及权限清单。真正的提权验证需在 Windows 10、11 的隔离测试环境分别使用同账户管理员和标准用户加另一管理员凭据，另测无法获取桌面账户。核对清单、启动项、缓存、历史、备份与还原，确认不匹配时不更改任一用户的数据。记录结果时去掉真实账户名、SID 和路径。
+
+### 其他定向验证
+
 修改桌面卸载确认时，先运行 `.\BuildFixtures.ps1` 和 `.\BuildQt.ps1 -EngineOnly`。运行 `python -m unittest test_qt.DesktopConfirmationTests test_qt.DesktopEngineTests test_qt.UninstallFlowTests test_qt.UninstallQueueTests.test_changed_registration_is_never_launched test_qt.UninstallQueueTests.test_queue_rejects_in_place_change_and_ambiguous_or_partial_refresh`。原生测试只对带唯一标记的 HKCU 临时登记和自建卸载器发起卸载。用 `python verify_languages.py <截图目录> --uninstall` 分别检查 100% 和 150% 缩放下的同名行、详情、取消、变更提示和窄窗布局。该界面脚本拦截实际提交。救援与重试界面使用 `--rescue`。
 
 修改批量审阅范围或关联回执时，先构建引擎。运行 `.\VerifyInventory.ps1 -ReviewSnapshotOnly` 和 `python -m unittest test_qt.UninstallQueueTests test_qt.OperationJournalTests test_qt.OperationErrorTests test_compatibility.BridgeFailureTests.test_recycle_receipts_must_match_confirmed_roots test_compatibility.NativeCompatibilityTests.test_nested_recheck_cannot_expand_scope_or_ignore_a_stale_child`。用 `python verify_languages.py <截图目录> --review` 和 `python verify_languages.py <截图目录> --history` 检查共享路径、取消确认、关联备份、导出隐私及窄屏布局。离屏截图需有实际内容，脚本会检查空白画面。
