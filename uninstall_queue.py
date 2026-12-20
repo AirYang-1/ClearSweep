@@ -6,6 +6,7 @@ import re
 from PySide6.QtCore import QObject, Property, QLockFile, Signal, Slot
 
 from operations import write_atomic
+from desktop_account import require_account
 from ui_strings import review_text
 
 
@@ -134,6 +135,7 @@ class UninstallQueue(QObject):
         lock = QLockFile(str(self._path) + ".lock")
         lock.setStaleLockTime(0)
         try:
+            require_account()
             self._path.parent.mkdir(parents=True, exist_ok=True)
             if not lock.tryLock(0):
                 self._status("另一实例正在使用卸载队列。关闭该实例后可重新读取。")

@@ -10,6 +10,7 @@ import re
 from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
+from desktop_account import require_account
 
 
 TRACKED = {
@@ -63,12 +64,22 @@ FILE_BACKUP_KIND = "独立文件备份"
 BACKUP_ID = re.compile(r"[a-f0-9]{32}\Z")
 
 
-def write_atomic(path, data):
+def write_atomic(path, data, *, create_parent=False):
+    account = require_account()
+    if create_parent:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
     file = QSaveFile(str(path))
     if not file.open(QIODevice.WriteOnly):
         raise OSError(file.errorString())
-    if file.write(data) != len(data) or not file.commit():
-        raise OSError(file.errorString())
+    try:
+        if file.write(data) != len(data):
+            raise OSError(file.errorString())
+        require_account(account)
+        if not file.commit():
+            raise OSError(file.errorString())
+    except OSError:
+        file.cancelWriting()
+        raise
 
 
 class HiddenListings:
@@ -94,6 +105,7 @@ class HiddenListings:
         return identity is not None and identity == self.identity(app)
 
     def set(self, app, hidden):
+        require_account()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(self.path) + ".lock")
         if not lock.tryLock(250):
@@ -149,6 +161,7 @@ class InventoryView:
 
     @contextmanager
     def locked_state(self):
+        require_account()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(self.path) + ".lock")
         if not lock.tryLock(250):
@@ -274,9 +287,8 @@ class OperationJournal:
         self.backup_root = backup_root or self.root.parent / "FileBackups"
 
     def _save(self, record):
-        self.root.mkdir(parents=True, exist_ok=True)
         write_atomic(self.root / (record["id"] + ".json"),
-                     json.dumps(record, ensure_ascii=False).encode("utf-8"))
+                     json.dumps(record, ensure_ascii=False).encode("utf-8"), create_parent=True)
 
     def start(self, action, payload, target, related):
         time = datetime.now().astimezone()

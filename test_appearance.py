@@ -29,6 +29,22 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(len(self.settings.themes),9)
         self.assertFalse(self.file.exists())
 
+    def test_account_gate_does_not_read_personal_settings_or_save_while_unverified(self):
+        from unittest.mock import patch
+        from desktop_account import DesktopSession
+        with patch.object(Path, "read_text", side_effect=AssertionError("unexpected settings read")):
+            style = Appearance(transient_language="ja-JP")
+            self.assertEqual(style.language, "ja-JP")
+            self.assertIsNone(style.path)
+        self.settings.setOption("compactRows", True)
+        with patch("desktop_account.probe", return_value=DesktopSession()):
+            self.settings.save()
+            self.assertFalse(self.file.exists())
+            self.assertFalse(self.settings.exportFile(str(self.root / "export.json")))
+            self.assertFalse((self.root / "export.json").exists())
+        self.settings.save()
+        self.assertTrue(self.file.exists())
+
     def test_language_persists_but_stays_out_of_theme_files(self):
         exported = self.root / "theme.json"
         for language in ("en-US", "ja-JP", "zh-TW", "zh-CN"):

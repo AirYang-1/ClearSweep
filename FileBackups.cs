@@ -125,6 +125,7 @@ namespace ClearSweep
 
         internal static string Create(string batch, string original)
         {
+            string account = DesktopAccount.Require();
             original = ValidateOriginal(original);
             CheckAncestors(original);
             string folder = BatchPath(batch, true);
@@ -137,8 +138,9 @@ namespace ClearSweep
                 string content = Path.Combine(stage, "files");
                 string digest = Fingerprint(original, content);
                 if (digest != Fingerprint(content)) throw new IOException("备份读回校验失败：" + original);
-                var snapshot = new Snapshot { path = original, digest = digest, account = Account() };
+                var snapshot = new Snapshot { path = original, digest = digest, account = account };
                 File.WriteAllText(Path.Combine(stage, "snapshot.json"), Json.Serialize(snapshot), new UTF8Encoding(false));
+                DesktopAccount.Require(account);
                 Directory.Move(stage, Path.Combine(folder, id));
                 return id;
             } catch (Exception error) {
@@ -198,6 +200,7 @@ namespace ClearSweep
             if (Util.AttributesOrMissing(original).HasValue) throw new IOException("原位置已有同名文件或目录，已停止恢复：" + original);
             string content;
             var snapshot = Read(batch, id, original, out content);
+            DesktopAccount.Require(snapshot.account);
             if (new DriveInfo(Path.GetPathRoot(parent)).AvailableFreeSpace < Cleanup.Measure(content))
                 throw new IOException("原目录所在磁盘可用空间不足：" + parent);
             string stage = Path.Combine(parent, ".clearsweep-restore-" + Guid.NewGuid().ToString("N"));
@@ -206,6 +209,7 @@ namespace ClearSweep
                     throw new IOException("备份内容校验失败，无法恢复：" + original);
                 CheckAncestors(parent);
                 // Windows directory rename is atomic and fails if the destination appears.
+                DesktopAccount.Require(snapshot.account);
                 Directory.Move(stage, original);
             } catch (Exception error) {
                 try { DiscardStage(stage); }

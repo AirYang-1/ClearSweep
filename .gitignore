@@ -24,6 +24,8 @@
 !/updates.py
 !/space_analysis.py
 !/Bridge.cs
+!/DesktopAccount.cs
+!/desktop_account.py
 !/Services.cs
 !/ReviewSnapshot.cs
 !/ShellRecycle.cs

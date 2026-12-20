@@ -43,7 +43,7 @@ def main():
         assert key in normalized and payload(key)==path.read_bytes(),f'Stale UI module: {key}'
     embedded=archive.open_embedded_archive('PYZ.pyz')
     assert all(name in embedded.toc for name in ('appearance','app_meta','ui_strings')),'Missing settings/version/translation module'
-    for module in ('appearance','ui_strings','app_meta','resources_rc','startup_feedback','bridge_client','file_dialogs','updates','space_analysis','operations','configuration','uninstall_queue','batch_residual','store_apps','lock_review'):
+    for module in ('appearance','ui_strings','app_meta','resources_rc','startup_feedback','bridge_client','desktop_account','file_dialogs','updates','space_analysis','operations','configuration','uninstall_queue','batch_residual','store_apps','lock_review'):
         packed=embedded.extract(module)
         assert packed==compile((root/(module+'.py')).read_bytes(),packed.co_filename,'exec',dont_inherit=True),f'Stale Python module: {module}'
     import resources_rc

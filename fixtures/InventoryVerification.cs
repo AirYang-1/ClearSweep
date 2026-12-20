@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
+using System.Xml.Linq;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 using ClearSweep;
@@ -20,6 +22,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--account") {
+            try { VerifyAccount(); VerifyShortcutBackup(); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--review-snapshot") {
             try { VerifyReviewSnapshots(); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -384,6 +391,84 @@ internal static class InventoryVerification
             &&!Cleanup.AllowedPath(Path.Combine(Path.GetPathRoot(profile),@"$Recycle.Bin\test")),"downloads, volume and recycle storage protected");
     }
 
+    static void Rejected(Action operation,string label)
+    {
+        try { operation(); }
+        catch (IOException) { Check(true,label); return; }
+        catch (InvalidOperationException) { Check(true,label); return; }
+        throw new Exception(label);
+    }
+
+    static void VerifyAccount()
+    {
+        var current=new SecurityIdentifier(DesktopAccount.Require());
+        var other=new SecurityIdentifier("S-1-5-21-1-2-3-1234");
+        Check(current.Value==DesktopAccount.Match(current,current),"current interactive desktop is verified");
+        Check(DesktopAccount.Match(current,other)==""&&DesktopAccount.Match(null,current)==""
+              &&DesktopAccount.Match(current,null)=="","different or missing identities cannot authorize");
+        foreach(var type in new[]{WellKnownSidType.LocalSystemSid,WellKnownSidType.LocalServiceSid,WellKnownSidType.NetworkServiceSid}) {
+            var service=new SecurityIdentifier(type,null);
+            Check(DesktopAccount.Match(service,service)=="","service identity blocked: "+type);
+        }
+        string run=StartupStore.Run;
+        if(!run.StartsWith(@"Software\ClearSweep.Test.",StringComparison.Ordinal))
+            throw new Exception("Test registration path not isolated");
+        string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Test."+Guid.NewGuid().ToString("N"));
+        StartupStore.TestFolder=folder;
+        const string name="Owned fixture", command=@"%TEMP%\ClearSweep-test-unused.exe";
+        using(var user=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64)) {
+            if(user.OpenSubKey(run)!=null)throw new Exception("Registration already exists");
+            try {
+                using(var key=user.CreateSubKey(run)) {
+                    key.SetValue(name,command,RegistryValueKind.ExpandString);
+                    var entry=StartupStore.Scan(new List<string>()).Single(i=>i.Path==run&&i.Name==name);
+                    Check(entry.Account==current.Value&&entry.Manage,"scanned entry is bound to the desktop SID");
+                    entry.Account=other.Value;
+                    Rejected(()=>StartupStore.Disable(entry),"foreign registration cannot be disabled");
+                    Check(!Directory.Exists(folder)&&key.GetValue(name)!=null,"failed check leaves registration and backup storage untouched");
+                    entry.Account=current.Value;
+                    string record=StartupStore.Disable(entry);
+                    Check(key.GetValue(name)==null&&StartupStore.RecoveryStatus(record)=="present","isolated registration backed up before disable");
+                    var backup=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
+                    var data=XElement.Load(record);
+                    Check((string)data.Element("Account")==current.Value,"backup stores verified SID");
+                    data.Element("Account").Value=other.Value;
+                    data.Save(record);
+                    var warnings=new List<string>();
+                    Check(StartupStore.RecoveryStatus(record)=="other-account"&&
+                        !StartupStore.Scan(warnings).Any(i=>i.Record==record)&&warnings.Count>0,
+                        "foreign backup skipped and flagged during inventory and recovery");
+                    Rejected(()=>StartupStore.Restore(backup),"changed account blocks restoration");
+                    data.Add(new XElement("Account",current.Value));
+                    data.Save(record);
+                    Rejected(()=>StartupStore.Restore(backup),"duplicate account fields fail closed");
+                    data.Elements("Account").Remove();
+                    data.Save(record);
+                    var owner=File.GetAccessControl(record).GetOwner(typeof(SecurityIdentifier));
+                    Check(StartupStore.RecoveryStatus(record)==(owner.Equals(current)?"present":"other-account"),
+                        "legacy backup requires matching file owner");
+                    data.Add(new XElement("Account",current.Value));
+                    data.Save(record);
+                    backup.Command="stale command";
+                    Rejected(()=>StartupStore.Restore(backup),"stale selection cannot restore another command");
+                    Check(key.GetValue(name)==null&&File.Exists(record),"blocked restore retains backup without writing");
+                    backup.Command=command;
+                    StartupStore.Restore(backup);
+                    Check(!File.Exists(record)&&key.GetValueKind(name)==RegistryValueKind.ExpandString&&
+                        (string)key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)==command,
+                        "verified restore preserves text and expansion type");
+                }
+            } finally {
+                user.DeleteSubKey(run,false);
+                StartupStore.TestFolder=null;
+                if(Directory.Exists(folder)) {
+                    foreach(string file in Directory.GetFiles(folder,"*.xml"))File.Delete(file);
+                    Directory.Delete(folder);
+                }
+            }
+        }
+    }
+
     static void VerifyShortcutBackup()
     {
         string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Shortcut."+Guid.NewGuid().ToString("N"));
@@ -391,7 +476,7 @@ internal static class InventoryVerification
         StartupStore.TestStartup=startup;StartupStore.TestFolder=backup;
         Directory.CreateDirectory(startup);
         string link=Path.Combine(startup,"sample.lnk");
-        var entry=new StartupEntry{Name="sample.lnk",Command=link,Path=link,Kind="File",Manage=true};
+        var entry=new StartupEntry{Name="sample.lnk",Command=link,Path=link,Kind="File",Manage=true,Account=DesktopAccount.Require()};
         try {
             try { StartupStore.Disable(entry); throw new Exception("Missing shortcut was accepted"); }
             catch(InvalidOperationException) {}
@@ -400,7 +485,13 @@ internal static class InventoryVerification
             StartupStore.Disable(entry);
             var record=Directory.GetFiles(backup,"*.xml")[0];
             Check(!File.Exists(link)&&File.Exists(Path.ChangeExtension(record,".lnk")),"shortcut moves into the backup folder");
-            StartupStore.Restore(new StartupEntry{Disabled=true,Record=record});
+            var saved=StartupStore.Scan(new List<string>()).Single(item=>item.Record==record);
+            saved.Account="";
+            try { StartupStore.Restore(saved); throw new Exception("Missing account was accepted"); }
+            catch(IOException) {}
+            if(File.Exists(link)||!File.Exists(record))throw new Exception("Blocked shortcut restore changed state");
+            saved.Account=entry.Account;
+            StartupStore.Restore(saved);
             Check(File.ReadAllText(link)=="owned shortcut fixture"&&!File.Exists(record),"restore returns the original shortcut");
         } finally {
             foreach(string folder in new[]{startup,backup})if(Directory.Exists(folder)) {

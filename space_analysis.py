@@ -11,9 +11,10 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QObject, Property, QRunnable, QSaveFile, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from bridge_client import invoke
+from operations import write_atomic
 
 
 SNAPSHOT_ENTRIES = 10_000
@@ -392,7 +393,6 @@ class SpaceAnalysis(QObject):
             return
         try:
             directory = self._snapshot_file().with_suffix("")
-            directory.mkdir(parents=True, exist_ok=True)
             created = datetime.now(timezone.utc)
             mark = "p" if partial_snapshot(self._snapshot) else "f"
             path = directory / f"{created.strftime(SNAPSHOT_CLOCK)}-{mark}-{uuid4().hex}.json"
@@ -400,9 +400,7 @@ class SpaceAnalysis(QObject):
             data = json.dumps(record, ensure_ascii=False).encode("utf-8")
             if len(data) > SNAPSHOT_MAX_BYTES:
                 raise OSError("快照数据超过保存上限。")
-            output = QSaveFile(str(path))
-            if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data) or not output.commit():
-                raise OSError(output.errorString())
+            write_atomic(path, data, create_parent=True)
             self._saved_current_snapshot = True
             self._operation_error = False
             self._load_snapshot_history()

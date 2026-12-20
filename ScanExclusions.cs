@@ -323,6 +323,7 @@ namespace ClearSweep
             if (content.Length > Json.MaxJsonLength) throw new IOException("排除规则文件过大。");
             string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
+                DesktopAccount.Require();
                 File.WriteAllBytes(temporary, content);
                 if (File.Exists(file)) File.Replace(temporary, file, null);
                 else File.Move(temporary, file);

@@ -797,7 +797,17 @@ ApplicationWindow {
                     Component.onCompleted:if(visible)visited=true
                     sourceComponent:ColumnLayout {
                         spacing:17
-                        TitleText {text:appearance.localized("启动管理", appearance.language)}
+                        RowLayout {
+                            Layout.fillWidth:true;spacing:16
+                            TitleText {text:appearance.localized("启动管理", appearance.language)}
+                            SmallText {
+                                objectName:"startupAccount";Layout.fillWidth:true;Layout.minimumWidth:0
+                                text:win.uiText("操作账户")+"  ·  "+backend.accountLabel
+                                horizontalAlignment:Text.AlignRight;elide:Text.ElideMiddle
+                                HoverHandler {id:accountHover}
+                                DarkTip {visible:accountHover.hovered&&parent.truncated;text:backend.accountLabel}
+                            }
+                        }
                         GlassTabBar {
                             objectName:"startupTabs"
                             Layout.fillWidth:true;spacing:6
@@ -805,7 +815,11 @@ ApplicationWindow {
                             GlassButton {objectName:"startupBackupsTab";text:"已禁用备份";iconName:"restore";selected:backend.startupBackups;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.setStartupBackups(true)}
                             Item {Layout.fillWidth:true}
                         }
-                        SmallText {text:appearance.localized("当前用户入口可以备份禁用和恢复；系统范围仅供查看。", appearance.language)}
+                        SmallText {
+                            Layout.fillWidth:true;wrapMode:Text.Wrap
+                            color:backend.startupIncomplete?appearance.palette.warning:win.muted
+                            text:win.uiText(backend.startupIncomplete?"部分启动项或备份无法读取或核对账户，已跳过并保留原项。":"当前用户入口可以备份禁用和恢复；系统范围仅供查看。")
+                        }
                         GlassPanel {
                             Layout.fillWidth:true;Layout.fillHeight:true
                             ColumnLayout {
@@ -986,7 +1000,16 @@ ApplicationWindow {
         height:backend.confirmMsiOperation?Math.min(win.height - 80, Math.max(319, implicitHeaderHeight + confirmBody.implicitHeight + implicitFooterHeight + 2 * padding))
               :backend.confirmStoreUninstall?Math.max(285,Math.round(255*appearance.fontScale)):430
         padding:25;closePolicy:Popup.CloseOnEscape
-        header:Text {text:confirmDialog.title;color:win.ink;font.pixelSize:Math.round(18 * appearance.fontScale);font.weight:Font.DemiBold;padding:25;bottomPadding:12;wrapMode:Text.Wrap;textFormat:Text.PlainText}
+        header:Column {
+            padding:25;bottomPadding:10;spacing:5
+            TitleText {width:parent.width-50;text:confirmDialog.title;font.pixelSize:Math.round(18 * appearance.fontScale);wrapMode:Text.Wrap}
+            SmallText {
+                objectName:"confirmationAccount";width:parent.width-50
+                text:win.uiText("操作账户")+"  ·  "+backend.accountLabel;elide:Text.ElideMiddle
+                HoverHandler {id:confirmationAccountHover}
+                DarkTip {visible:confirmationAccountHover.hovered&&parent.truncated;text:backend.accountLabel}
+            }
+        }
         contentItem:ScrollView {clip:true;contentWidth:availableWidth;TextArea {id:confirmBody;text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
         footer:Row {
             spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22

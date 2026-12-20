@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -67,11 +66,13 @@ namespace ClearSweep
             return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
         }
         static string SaveIcon(AppEntry a) {
-            string root=Path.Combine(Util.DataRoot,"IconCache");Directory.CreateDirectory(root);
+            string root=Path.Combine(Util.DataRoot,"IconCache");
             string key;
             using(var hash=SHA256.Create())key=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(a.Id+"|"+a.Version+"|"+a.IconLocation))).Replace("-","");
             string file=Path.Combine(root,key+".png");
             if(!File.Exists(file)) {
+                DesktopAccount.Require();
+                Directory.CreateDirectory(root);
                 var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create((BitmapSource)a.Icon));
                 using(var stream=File.Create(file))encoder.Save(stream);
             }return file;
@@ -110,36 +111,9 @@ namespace ClearSweep
             using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
         }
 
-        [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
-        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
-        [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
-        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-
-        static string InteractiveDesktopAccount()
-        {
-            // The desktop shell keeps the signed-in user's token when UAC runs this process as another user.
-            IntPtr window = GetShellWindow();
-            uint processId;
-            if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out processId) == 0) return "";
-            var process = OpenProcess(0x1000, false, processId); // PROCESS_QUERY_LIMITED_INFORMATION
-            if (process == IntPtr.Zero) return "";
-            try {
-                IntPtr token;
-                if (!OpenProcessToken(process, 0x0008, out token)) return ""; // TOKEN_QUERY
-                try {
-                    using (var shell = new WindowsIdentity(token))
-                    using (var current = WindowsIdentity.GetCurrent()) {
-                        if (shell.IsSystem || !shell.User.Equals(current.User)) return "";
-                        return current.User.Value;
-                    }
-                } finally { CloseHandle(token); }
-            } finally { CloseHandle(process); }
-        }
-
         static UninstallRetry.Result RetryReview(Dictionary<string,object> input,AppEntry app,bool msi)
         {
-            return UninstallRetry.Check(app,S(input,"retryAccount"),InteractiveDesktopAccount(),
+            return UninstallRetry.Check(app,S(input,"retryAccount"),DesktopAccount.VerifiedSid(),
                 S(input,"retryAfter"),S(input,"retryPath"),msi);
         }
 
@@ -212,6 +186,9 @@ namespace ClearSweep
                 bool streaming=args.Length==1&&args[0]=="--scan-control";
                 var input=Json.Deserialize<Dictionary<string,object>>(streaming?Console.In.ReadLine():Console.In.ReadToEnd());
                 var action=S(input,"action");var warnings=new List<string>();
+                // Even inventory scans may write icon caches and install history.
+                // Only the account probe is available without a verified desktop.
+                if(action!="store-account")DesktopAccount.Require(S(input,"desktopSid"));
                 ScanControl scan=null;
                 if(streaming) {
                     if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search")
@@ -231,21 +208,21 @@ namespace ClearSweep
                 if(action=="exclusions") {
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
                 } else if(action=="recycle-bin-summary") {
-                    data=DesktopCleanup.QueryBins(InteractiveDesktopAccount());
+                    data=DesktopCleanup.QueryBins(DesktopAccount.VerifiedSid());
                 } else if(action=="recycle-bin-empty") {
-                    data=DesktopCleanup.EmptyBin(InteractiveDesktopAccount(),S(input,"account"),S(input,"root"),S(input,"volume"),
+                    data=DesktopCleanup.EmptyBin(DesktopAccount.VerifiedSid(),S(input,"account"),S(input,"root"),S(input,"volume"),
                         Int64.Parse(S(input,"count")),Int64.Parse(S(input,"bytes")));
                 } else if(action=="clipboard-inspect") {
-                    data=DesktopCleanup.InspectClipboard(InteractiveDesktopAccount());
+                    data=DesktopCleanup.InspectClipboard(DesktopAccount.VerifiedSid());
                 } else if(action=="clipboard-clear") {
-                    data=DesktopCleanup.ClearClipboard(InteractiveDesktopAccount(),S(input,"account"),UInt32.Parse(S(input,"sequence")));
+                    data=DesktopCleanup.ClearClipboard(DesktopAccount.VerifiedSid(),S(input,"account"),UInt32.Parse(S(input,"sequence")));
                 } else if(action=="store-account") {
-                    data=new {account=InteractiveDesktopAccount()};
+                    data=new {account=DesktopAccount.VerifiedSid()};
                 } else if(action=="file-locks") {
-                    data=WindowsFileLocks.Inspect(S(input,"path"),InteractiveDesktopAccount(),UInt32.Parse(S(input,"caller")));
+                    data=WindowsFileLocks.Inspect(S(input,"path"),DesktopAccount.VerifiedSid(),UInt32.Parse(S(input,"caller")));
                 } else if(action=="lock-close" || action=="lock-end") {
                     data=WindowsFileLocks.Release(S(input,"path"),UInt32.Parse(S(input,"pid")),S(input,"start"),
-                        S(input,"image"),InteractiveDesktopAccount(),UInt32.Parse(S(input,"caller")),action=="lock-end");
+                        S(input,"image"),DesktopAccount.VerifiedSid(),UInt32.Parse(S(input,"caller")),action=="lock-end");
                 } else if(action=="retry-review") {
                     data=RetryReview(input,App((Dictionary<string,object>)input["app"]),Flag(input,"msi"));
                 } else if(action=="change-exclusion") {
@@ -279,7 +256,7 @@ namespace ClearSweep
                         :section=="downloads"?DownloadReview.Scan(S(input,"custom"),Int32.Parse(S(input,"age")),scan,out note)
                         :CacheReview.Scan(section,S(input,"custom"),scan,CacheRules(input));
                     bool cancelled=scan!=null&&scan.Finish();
-                    bool accountVerified=!scopedReview||!String.IsNullOrEmpty(InteractiveDesktopAccount());
+                    bool accountVerified=!String.IsNullOrEmpty(DesktopAccount.VerifiedSid());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
                         reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
                         size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
@@ -289,11 +266,11 @@ namespace ClearSweep
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),
                             KeepPath=S(item,"keepPath"),KeepStamp=S(item,"keepStamp")}).ToArray();
-                    data=DuplicateReview.Recycle(S(input,"custom"),choices,InteractiveDesktopAccount());
+                    data=DuplicateReview.Recycle(S(input,"custom"),choices,DesktopAccount.VerifiedSid());
                 } else if(action=="installer-recycle"||action=="organize-recycle"||action=="download-recycle") {
                     var targets=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(FolderTarget).ToArray();
-                    string folder=S(input,"custom"), account=InteractiveDesktopAccount();
+                    string folder=S(input,"custom"), account=DesktopAccount.VerifiedSid();
                     data=action=="installer-recycle"?InstallerReview.Recycle(folder,targets,account)
                         :action=="download-recycle"?DownloadReview.Recycle(folder,Int32.Parse(S(input,"age")),targets,account)
                         :FileOrganizer.Recycle(folder,targets,account);
@@ -358,7 +335,7 @@ namespace ClearSweep
                     if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
                     data="已备份："+Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps);
                 } else if(action=="startup") {
-                    data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString()}).ToArray(),warnings=warnings.ToArray()};
+                    data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
                     var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("核对目标与读取软件登记");
@@ -396,11 +373,11 @@ namespace ClearSweep
                         registryAnchor=cancelled||groupAnchor==null?null:PackRegistration(groupAnchor),inventoryComplete=complete,filePreviewPartial=partial,
                         manualPath,historyId=history==null?"":history.Id,historyName=history==null?"":history.Name};
                 } else if(action=="msi-inspect") {
-                    data=MsiDiagnostics.Inspect(App((Dictionary<string,object>)input["app"]),InteractiveDesktopAccount());
+                    data=MsiDiagnostics.Inspect(App((Dictionary<string,object>)input["app"]),DesktopAccount.VerifiedSid());
                 } else if(action=="msi-repair" || action=="msi-modify" || action=="msi-uninstall") {
                     var app=App((Dictionary<string,object>)input["app"]);
                     RequireRetry(input,app,true);
-                    var package=MsiDiagnostics.RequireOperation(app,InteractiveDesktopAccount(),action,S(input,"token"));
+                    var package=MsiDiagnostics.RequireOperation(app,DesktopAccount.VerifiedSid(),action,S(input,"token"));
                     var previousPaths=action=="msi-uninstall" ? Cleanup.CapturePaths(app) : new string[0];
                     int exitCode;
                     using(var process=MsiDiagnostics.Launch(package,action)) {
@@ -505,7 +482,7 @@ namespace ClearSweep
                     } else data="已备份："+Cleanup.RemoveOrphan(app);
                 } else if(action=="disable"||action=="restore") {
                     var i=(Dictionary<string,object>)input["item"];
-                    var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
+                    var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Account=S(i,"account"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
                     Microsoft.Win32.RegistryValueKind kind;if(Enum.TryParse(S(i,"valueKind"),out kind))entry.ValueKind=kind;
                     if (action=="disable") {
                         string record=StartupStore.Disable(entry);

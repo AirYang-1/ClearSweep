@@ -117,6 +117,7 @@ namespace ClearSweep
         public string Kind;
         public string Path;
         public string Record;
+        public string Account;
         public RegistryValueKind ValueKind;
         public string Details { get { return Name+"\n"+Command+"\n"+Scope; } }
     }
@@ -158,6 +159,7 @@ namespace ClearSweep
             var start=new ProcessStartInfo(exe, args) { UseShellExecute = true, WorkingDirectory=System.IO.Path.GetDirectoryName(exe) };
             // Capturing pre-uninstall paths and checking the executable can take time.
             if(!Cleanup.RegistrationUnchanged(app))throw new IOException(Cleanup.UnverifiedUninstall);
+            DesktopAccount.Require();
             return Process.Start(start);
         }
         public static void ExportCsv(string path, IEnumerable<AppEntry> items)
@@ -878,12 +880,14 @@ namespace ClearSweep
             if (verifyBackup != null) verifyBackup(file);
             return ScanExclusions.ProtectKey(app.NativeKey, () => {
                 if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
+                DesktopAccount.Require();
                 using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
                 return file;
             });
         }
         internal static string ExportRegistry(string key,RegistryView view)
         {
+            DesktopAccount.Require();
             var dir=System.IO.Path.Combine(Util.DataRoot,"Backups");
             foreach(var folder in new[]{Util.DataRoot,dir}) {
                 var attributes=Util.AttributesOrMissing(folder);
@@ -905,7 +909,11 @@ namespace ClearSweep
 
     internal static class StartupStore
     {
+#if INVENTORY_FIXTURE
+        internal static readonly string Run=@"Software\ClearSweep.Test."+Guid.NewGuid().ToString("N");
+#else
         const string Run=@"Software\Microsoft\Windows\CurrentVersion\Run";
+#endif
         internal static string TestFolder;
         internal static string TestStartup;
         static string UserStartup {get{return TestStartup??Environment.GetFolderPath(Environment.SpecialFolder.Startup);}}
@@ -926,15 +934,31 @@ namespace ClearSweep
             return record;
         }
 
+        static bool OwnedRecord(XElement data,string path,string account)
+        {
+            if(data.Name!="Startup"||String.IsNullOrEmpty(account))return false;
+            var saved=data.Elements("Account").ToArray();
+            if(saved.Length!=0)return saved.Length==1&&saved[0].Value==account;
+            // Earlier releases wrote no SID. Only accept a legacy file whose
+            // Windows owner is the signed-in user, never a group or unknown SID.
+            var owner=File.GetAccessControl(path,System.Security.AccessControl.AccessControlSections.Owner)
+                .GetOwner(typeof(System.Security.Principal.SecurityIdentifier));
+            return owner!=null&&owner.Value==account;
+        }
+
         internal static string RecoveryStatus(string path)
         {
             if (String.IsNullOrEmpty(path)) return "startup-unlinked";
-            var attributes = Util.AttributesOrMissing(BackupRecordPath(path));
+            string record=BackupRecordPath(path);
+            var attributes = Util.AttributesOrMissing(record);
             if (!attributes.HasValue) return "missing";
-            return (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? "present" : "unknown";
+            if((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint))!=0)return "unknown";
+            try {return OwnedRecord(XElement.Load(record),record,DesktopAccount.Require())?"present":"other-account";}
+            catch(System.Xml.XmlException) {return "unknown";}
         }
         public static List<StartupEntry> Scan(List<string> warnings)
         {
+            string account=DesktopAccount.Require();
             var list=new List<StartupEntry>();
             foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
             foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32}) {
@@ -952,7 +976,8 @@ namespace ClearSweep
             }
             foreach(var folder in new[]{Environment.SpecialFolder.Startup,Environment.SpecialFolder.CommonStartup}) {
                 try{
-                    string path=Environment.GetFolderPath(folder);if(!Directory.Exists(path))continue;
+                    string path=folder==Environment.SpecialFolder.Startup?UserStartup:Environment.GetFolderPath(folder);
+                    if(!Directory.Exists(path))continue;
                     foreach(string p in Directory.GetFiles(path)) {
                         if(!p.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))continue;
                         list.Add(new StartupEntry{Name=System.IO.Path.GetFileName(p),Command=p,Path=p,Kind="File",Scope=folder==Environment.SpecialFolder.Startup?"当前用户":"所有用户（只读）",Source="启动文件夹",State="已注册",Manage=folder==Environment.SpecialFolder.Startup});
@@ -961,18 +986,28 @@ namespace ClearSweep
             }
             if(Directory.Exists(Folder))foreach(string file in Directory.GetFiles(Folder,"*.xml")) {
                 try {
+                    BackupRecordPath(file);
+                    if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("启动项备份不能是链接。");
                     var x=XElement.Load(file);
+                    if(!OwnedRecord(x,file,account)) {
+                        warnings.Add("启动项备份的账户无法核对，已跳过。");
+                        continue;
+                    }
                     list.Add(new StartupEntry{Name=(string)x.Element("Name"),Command=(string)x.Element("Command"),Path=(string)x.Element("Path"),Kind=(string)x.Element("Kind"),Source="ClearSweep 备份",Scope="当前用户",State="已禁用 / 可恢复",Manage=true,Disabled=true,Record=file});
                 }catch(Exception e){warnings.Add("备份不可读："+e.Message);}
             }
+            DesktopAccount.Require(account);
+            foreach(var item in list)if(item.Manage)item.Account=account;
             return list.OrderBy(i=>i.Name).ToList();
         }
         public static string Disable(StartupEntry item)
         {
             if(!item.Manage||item.Disabled)throw new InvalidOperationException("仅能禁用当前用户已注册项目。");
+            DesktopAccount.Require(item.Account);
             Directory.CreateDirectory(Folder);
             string record=System.IO.Path.Combine(Folder,Guid.NewGuid().ToString("N")+".xml");
-            var x=new XElement("Startup",new XElement("Name",item.Name),new XElement("Command",item.Command),new XElement("Path",item.Path),new XElement("Kind",item.Kind),new XElement("ValueKind",item.ValueKind.ToString()));
+            BackupRecordPath(record);
+            var x=new XElement("Startup",new XElement("Account",item.Account),new XElement("Name",item.Name),new XElement("Command",item.Command),new XElement("Path",item.Path),new XElement("Kind",item.Kind),new XElement("ValueKind",item.ValueKind.ToString()));
             if(item.Kind=="Registry") {
                 if(item.Path!=Run)throw new InvalidOperationException("启动项来源不匹配。");
                 using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
@@ -981,7 +1016,7 @@ namespace ClearSweep
                         ||key.GetValueKind(item.Name)!=item.ValueKind)
                         throw new InvalidOperationException("启动项已改变，请刷新。");
                     SaveRecord(x,record);
-                    try {key.DeleteValue(item.Name);}
+                    try {DesktopAccount.Require(item.Account);key.DeleteValue(item.Name);}
                     catch {
                         if(key.GetValue(item.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!=null)
                             File.Delete(record);
@@ -995,7 +1030,7 @@ namespace ClearSweep
                     throw new InvalidOperationException("启动快捷方式已改变，请刷新。");
                 string target=System.IO.Path.ChangeExtension(record,".lnk");
                 x.Add(new XElement("DisabledPath",target));SaveRecord(x,record);
-                try {File.Move(original,target);}
+                try {DesktopAccount.Require(item.Account);File.Move(original,target);}
                 catch {
                     if(!File.Exists(target))File.Delete(record);
                     throw;
@@ -1012,14 +1047,20 @@ namespace ClearSweep
         }
         public static void Restore(StartupEntry item)
         {
-            if(!item.Disabled||RecoveryStatus(item.Record)!="present")throw new InvalidOperationException("启动项备份已丢失或位置无效。");
+            DesktopAccount.Require(item.Account);
+            if(!item.Manage||!item.Disabled||RecoveryStatus(item.Record)!="present")
+                throw new InvalidOperationException("启动项备份不可用或账户无法核验。请刷新启动项。");
             string record=BackupRecordPath(item.Record);
             var x=XElement.Load(record);
+            if(!OwnedRecord(x,record,item.Account))throw new IOException(DesktopAccount.Blocked);
             string kind=(string)x.Element("Kind"),path=(string)x.Element("Path"),name=(string)x.Element("Name"),command=(string)x.Element("Command");
+            if(kind!=item.Kind||path!=item.Path||name!=item.Name||command!=item.Command)
+                throw new IOException("启动项备份已改变，请刷新。");
             if(kind=="Registry") {
                 if(path!=Run)throw new InvalidOperationException("备份中的原始位置无效。");
                 RegistryValueKind valueKind;
                 if(!Enum.TryParse((string)x.Element("ValueKind"),out valueKind)||(valueKind!=RegistryValueKind.String&&valueKind!=RegistryValueKind.ExpandString))throw new InvalidOperationException("备份类型无效。");
+                DesktopAccount.Require(item.Account);
                 using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
                 using(var key=root.CreateSubKey(Run)) {
                     if(key.GetValueNames().Contains(name,StringComparer.OrdinalIgnoreCase))throw new InvalidOperationException("原位置已有同名启动项，恢复已停止；备份保留。");
@@ -1035,6 +1076,7 @@ namespace ClearSweep
                 if(!attributes.HasValue||(attributes.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
                     throw new IOException("备份的快捷方式已丢失或无效。");
                 if(Util.AttributesOrMissing(original).HasValue)throw new IOException("原位置已有同名文件或目录，恢复已停止；备份保留。");
+                DesktopAccount.Require(item.Account);
                 File.Move(disabled,original);
             }else throw new InvalidOperationException("无效备份。");
             File.Delete(record);

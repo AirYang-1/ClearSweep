@@ -8,11 +8,12 @@ import os
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QSaveFile, QIODevice, QTimer, QUrl, Signal, Slot, QRect
+from PySide6.QtCore import QFileSystemWatcher, QObject, Property, QTimer, QUrl, Signal, Slot, QRect
 from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegion
 
 
 from app_meta import THEMES
+from operations import write_atomic
 from ui_strings import LANGUAGES, maintenance_text, review_text, space_text, status_text, translate
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
@@ -99,7 +100,7 @@ class Appearance(QObject):
     changed = Signal()
     backdropChanged = Signal()
 
-    def __init__(self, path=None, picker=None):
+    def __init__(self, path=None, picker=None, *, transient_language=None):
         super().__init__()
         self._file_picker = picker
         self.path = Path(path) if path else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ClearSweep' / 'appearance.json'
@@ -123,6 +124,11 @@ class Appearance(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
         self._timer.timeout.connect(self.save)
+        if transient_language is not None:
+            # The account gate must not open another user's settings or wallpaper.
+            self.path = None
+            self._values["language"] = transient_language
+            return
         try:
             raw = json.loads(self.path.read_text(encoding='utf-8'))
             if not isinstance(raw, dict): raise ValueError('Invalid preferences')
@@ -469,10 +475,8 @@ class Appearance(QObject):
     def exportFile(self, path):
         try:
             data=dict(format='ClearSweep.Appearance',version=2,appearance={k:v for k,v in self._values.items() if k not in LOCAL_SETTINGS})
-            target=QSaveFile(path)
-            if not target.open(QIODevice.WriteOnly): raise OSError(target.errorString())
             blob=json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8')
-            if target.write(blob)!=len(blob) or not target.commit(): raise OSError(target.errorString())
+            write_atomic(path, blob)
             self._message='主题已导出';self.changed.emit();return True
         except OSError as error:
             self._message='导出失败：'+str(error);self.changed.emit();return False
@@ -638,14 +642,11 @@ class Appearance(QObject):
 
     @Slot()
     def save(self):
-        if not self._dirty: return
+        if not self._dirty or self.path is None: return
         self._timer.stop()
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            target = QSaveFile(str(self.path))
-            if not target.open(QIODevice.WriteOnly): raise OSError(target.errorString())
             data = json.dumps(self._values, ensure_ascii=False, indent=2).encode('utf-8')
-            if target.write(data) != len(data) or not target.commit(): raise OSError(target.errorString())
+            write_atomic(self.path, data, create_parent=True)
             self._dirty = False
             self._message = '设置已保存'
         except OSError as error:

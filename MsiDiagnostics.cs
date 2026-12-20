@@ -204,6 +204,7 @@ namespace ClearSweep
         {
             string option=operation=="msi-repair" ? "/fomus" : operation=="msi-modify" ? "/i" : "/x";
             string executable=Path.Combine(Environment.SystemDirectory,"msiexec.exe");
+            DesktopAccount.Require();
             return Process.Start(new ProcessStartInfo(executable,option+" "+package.Product+" /norestart")
                 {UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory});
         }

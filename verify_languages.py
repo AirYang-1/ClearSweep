@@ -5,7 +5,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-from PySide6.QtCore import QObject, QPointF, Qt, QUrl
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -15,15 +15,64 @@ from PySide6.QtWidgets import QApplication
 from appearance import Appearance
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from operations import OperationJournal
-from qt_app import Backend, Job
+from qt_app import Backend, Job, check_desktop
+import desktop_account
 from uninstall_queue import REVIEW, WAITING
 from verify_layout import visual_items
 
 
+def verify_gate(app, output):
+    """Only the probes are simulated. Use the real startup window and its controls."""
+    from PySide6.QtGui import QIcon
+    mismatch = desktop_account.DesktopSession("A", "B", r"WORKSTATION\Administrator",
+                                               "S-1-5-21-1234567890-1234567890-1234567890-1001")
+    unknown = desktop_account.DesktopSession("A", "", r"WORKSTATION\Administrator")
+    valid = desktop_account.DesktopSession("A", "A")
+    for locale, close in (("zh_CN", False), ("en_US", True), ("zh_TW", False), ("ja_JP", True)):
+        errors = []
+        def interact():
+            gate = next(w for w in app.topLevelWindows() if w.objectName() == "accountCheck" and w.isVisible())
+            def click_gate(name):
+                button = next(i for i in visual_items(gate.contentItem()) if i.objectName() == name)
+                center = button.mapToScene(QPointF(button.width()/2, button.height()/2)).toPoint()
+                assert gate.geometry().size().height() > center.y() > 0 and 0 < center.x() < gate.width()
+                QTest.mouseClick(gate, Qt.LeftButton, Qt.NoModifier, center)
+            try:
+                assert gate.property("different") and gate.property("desktopName") == mismatch.desktop_name
+                accounts = [i for i in visual_items(gate.contentItem()) if i.objectName() == "accountValue"]
+                assert len(accounts) == 2 and all(i.property("lineCount") == 1 for i in accounts)
+                image = gate.grabWindow()
+                assert not image.isNull() and image.save(str(output / (locale + "-mismatch.png")))
+                click_gate("accountRetry")
+                QTest.qWait(200)
+                assert gate.property("retried") and not gate.property("different") and not gate.property("desktopName")
+                assert gate.grabWindow().save(str(output / (locale + "-unavailable.png")))
+                click_gate("accountClose" if close else "accountRetry")
+            except Exception as error:
+                errors.append(error)
+                gate.close()
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: (errors.append("timeout"), app.closeAllWindows()))
+        timer.start(5000)
+        with patch("qt_app.QLocale.system") as system, patch.object(desktop_account, "probe",
+                side_effect=[mismatch, unknown, valid]), patch("qt_app.Backend") as backend:
+            system.return_value.name.return_value = locale
+            QTimer.singleShot(220, interact)
+            result = check_desktop(app, QIcon())
+            timer.stop()
+            assert not errors, errors
+            assert result == (None if close else valid)
+            backend.assert_not_called()
+
+
 def verify(root, temp, output, mode=""):
+    if mode == "--account":
+        verify_gate(QApplication.instance(), output)
     prefs = Appearance(temp / "appearance.json")
     prefs.setOption("animationsEnabled", False)
-    backend = Backend()
+    session = desktop_account.probe()
+    backend = Backend(desktop_account.DesktopSession(session.process, session.desktop, r"WORKSTATION\Example"))
     backend._journal = OperationJournal(temp / "Operations")
     backend.ui_text = prefs.ui_text
     prompts = []
@@ -37,7 +86,7 @@ def verify(root, temp, output, mode=""):
     backend._all = [fixture]
     backend._filter()
     backend._startup_loaded = True
-    backend._startup = [dict(name="设置", command="No command", manage=True, disabled=False,
+    backend._startup = [dict(name="设置", command="No command", manage=True, disabled=False, account=session.process,
                              scope="当前用户", state="已注册")]
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("backend", backend)
@@ -100,6 +149,30 @@ def verify(root, temp, output, mode=""):
         assert expected in texts, (query, expected, texts)
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
+
+    def account_flow():
+        for language, width in (("zh-CN", 1280), ("zh-TW", 1120), ("en-US", 840), ("ja-JP", 840)):
+            prefs.setOption("language", language)
+            prefs.setOption("fontScale", 1.15 if width == 840 else 1)
+            window.resize(width, 720)
+            backend.navigate(2)
+            backend._completed("startup", dict(items=backend._startup, warnings=["skipped"]), "")
+            backend.selectStartup(0)
+            QTest.qWait(180)
+            assert backend.accountLabel in find("startupAccount").property("text")
+            capture(language + "-startup")
+            backend.changeStartup()
+            QTest.qWait(150)
+            assert backend.accountLabel in find("confirmationAccount").property("text")
+            capture(language + "-account-confirm")
+            click("confirmCancel")
+            assert not backend._pending and not requests
+            backend.navigate(3)
+            window.setProperty("settingsSection", "integration")
+            QTest.qWait(170)
+            assert any(item.property("text") == backend.accountLabel and item.isVisible()
+                       for item in visual_items(window.contentItem()))
+            capture(language + "-account-settings")
 
     def uninstall_flow():
         target = dict(fixture, name="ClearSweep Demo", publisher="Example Studio", version="3.14.0",
@@ -812,6 +885,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--account":
+            account_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4 languages, account gate recheck and close, startup, cancellation, integration, no native writes")
+            return
         if mode == "--uninstall":
             uninstall_flow()
             assert not overflows, overflows
@@ -929,4 +1008,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tools", "--rescue", "--history", "--disk", "--uninstall")), ""))
+               if arg in ("--review", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account")), ""))

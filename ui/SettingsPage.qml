@@ -440,6 +440,15 @@ Item {
                 SectionHeading { text: appearance.localized("资源管理器与权限", appearance.language) }
                 SettingsBlock {
                     SettingRow {
+                        title: "操作账户"
+                        detail: backend.accountLabel
+                        Caption {
+                            text: appearance.localized(backend.accountVerified ? "已核对桌面账户" : "无法核对操作账户", appearance.language)
+                            color: backend.accountVerified ? appearance.palette.muted : appearance.palette.warning
+                        }
+                    }
+                    Divider {}
+                    SettingRow {
                         title: "资源管理器右键入口"
                         detail: appearance.localized("从快捷方式或目录定位软件", appearance.language)
                         Caption { text: appearance.localized("三期规划", appearance.language) }

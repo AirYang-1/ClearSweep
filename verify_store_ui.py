@@ -5,13 +5,14 @@ import sys
 from unittest.mock import patch
 
 from PySide6.QtCore import QPointF, Qt, QUrl
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance
+from desktop_account import DesktopSession, require_account
 from qt_app import Backend
 from store_apps import _inventory
 from verify_layout import inspect_buttons, visual_items
@@ -19,6 +20,8 @@ from verify_layout import inspect_buttons, visual_items
 
 def main():
     app = QApplication(sys.argv)
+    if app.platformName() == "offscreen":
+        QFontDatabase.addApplicationFont(r"C:\Windows\Fonts\msyh.ttc")
     font = QFont("Microsoft YaHei UI")
     font.setPixelSize(13)
     app.setFont(font)
@@ -26,16 +29,20 @@ def main():
     root = Path(__file__).resolve().parent
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
-    backend = Backend()
+    account = require_account()
+    backend = Backend(DesktopSession(account, account, r"WORKSTATION\Example"))
     appearance = Appearance(output / "appearance.json", picker=backend.picker)
-    account = "S-1-5-21-11-22-33-1000"
     records = [dict(id="ClearSweep.Fixture_1.0.0.0_neutral__example000001", name="应用 A · 商店测试工具",
                     version="1.0.0.0", publisher="ClearSweep", eligible=True),
                dict(id="ClearSweep.Protected_1.0.0.0_neutral__example000001", name="应用 B · 受保护组件",
                     version="1.0.0.0", publisher="ClearSweep", eligible=False)]
     backend._completed("store", _inventory(records, account), "")
-    backend._all = [dict(backend._store[0], id="desktop-fixture", name="桌面测试软件", category="apps",
-                         command=r'"C:\ClearSweep Fixture\uninstall.exe"', size="12 MB", sizeMB=12)]
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DesktopFixture"
+    backend._all = [dict(id="desktop-fixture", name="桌面测试软件", category="apps", readOnly=False,
+                         publisher="ClearSweep", version="1.0", date="未提供", location=r"C:\ClearSweep Fixture",
+                         key=key, view="Registry64", hive="CurrentUser", source="HKCU\\" + key,
+                         registryRevision="12", command=r'"C:\ClearSweep Fixture\uninstall.exe"',
+                         iconUrl="", size="12 MB", sizeMB=12)]
     backend._filter()
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("backend", backend)
@@ -73,6 +80,7 @@ def main():
         assert window.grabWindow().save(str(output / "store-app.png"))
         click("uninstallAction")
         assert backend.confirmAcceptText == "卸载此应用"
+        assert backend.accountLabel in find("confirmationAccount").property("text")
         assert window.grabWindow().save(str(output / "store-confirmation.png"))
         click("confirmCancel")
         submit.assert_not_called()
@@ -98,6 +106,7 @@ def main():
         assert find("appSort").property("count") == 4
         click("uninstallAction", "卸载软件")
         assert backend.confirmAcceptText == "启动卸载" and not backend.confirmStoreUninstall
+        assert backend.accountLabel in find("confirmationAccount").property("text")
         click("confirmCancel")
         assert submit.call_count == 1
     assert not warnings, warnings

@@ -21,6 +21,7 @@ PUBLIC_FILES = (
     "docs/DEVELOPMENT.md", "docs/ROADMAP.md", "docs/FEATURE_MATRIX.md",
     "docs/QUALITY.md", "docs/USER_GUIDE.md",
     "ui_strings.py", "verify_languages.py",
+    "DesktopAccount.cs", "desktop_account.py", "ui/AccountCheck.qml",
     "requirements-qt.txt", "BuildQt.ps1", "BuildFixtures.ps1", "VerifyInventory.ps1",
     "qt_app.py", "operations.py", "configuration.py", "uninstall_queue.py", "batch_residual.py", "store_apps.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
     "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ReviewSnapshot.cs", "ShellRecycle.cs", "DesktopCleanup.cs", "FileBackups.cs", "Rescue.cs", "MsiDiagnostics.cs",

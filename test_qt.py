@@ -15,6 +15,8 @@ from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, remaining_rows, sele
 from qt_app import ALL_APPS_CATEGORY, FAVORITES_CATEGORY, Backend, Startup, native, observe_inventory, product_url, registry_location
 from operations import FILE_BACKUP_KIND, HiddenListings, InventoryView, OperationJournal, html_table, msi_outcome
 import store_apps
+import desktop_account
+from desktop_account import DesktopSession
 
 
 def entry(identity, category, name, size=0, days=0):
@@ -538,6 +540,121 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(counts[4],-1)
         self.backend._store_loaded=True
         self.assertEqual(next(i['count'] for i in self.backend.categoryItems if i['category']==4),0)
+
+
+class DesktopAccountTests(unittest.TestCase):
+    def test_current_desktop_agrees_with_engine(self):
+        sid = desktop_account.require_account()
+        self.assertEqual(native("store-account")["account"], sid)
+        rows = native("startup")["items"]
+        self.assertTrue(all(item.get("account") == sid if item["manage"] else not item.get("account")
+                            for item in rows))
+
+    def test_no_session_unmatched_service_or_missing_shell_never_loads_backend(self):
+        for session in (DesktopSession(), DesktopSession("A"), DesktopSession("A", "B", "sam", "sam"),
+                        *(DesktopSession(s, s) for s in ("S-1-5-18", "S-1-5-19", "S-1-5-20"))):
+            with self.subTest(session=session), patch("qt_app.OperationJournal") as journal:
+                with self.assertRaises(PermissionError):
+                    Backend(session)
+                journal.assert_not_called()
+        with patch.object(desktop_account, "_shell_owner", return_value=(None, 0)):
+            self.assertFalse(desktop_account.probe().verified)
+        with patch.object(desktop_account, "_shell_owner",
+                          side_effect=[desktop_account._shell_owner(), (None, 0)]):
+            self.assertFalse(desktop_account.probe().verified)
+
+    def test_unconfirmed_account_never_creates_a_job_or_history(self):
+        backend = Backend()
+        with patch.object(desktop_account, "probe", return_value=DesktopSession("A", "B")), \
+             patch.object(backend._journal, "start") as start, patch("qt_app.Job") as job:
+            for action in ("inventory", "startup", "disable", "restore", "recycle", "cache-recycle",
+                           "restore-files", "uninstall", "remove-registry", "uninstall-store", "import-config"):
+                self.assertFalse(backend._submit(action))
+            start.assert_not_called()
+            job.assert_not_called()
+            self.assertFalse(backend.busy)
+
+    def test_changed_account_cancels_the_pending_confirmation(self):
+        backend = Backend()
+        with patch.object(backend, "_submit") as submit:
+            for action in ("disable", "restore", "recycle", "start-uninstall-queue", "hide-listing"):
+                backend._confirm(action, "test", "test", item={"account": backend._session.process})
+                self.assertIsNotNone(backend._pending)
+                with patch.object(desktop_account, "probe", return_value=DesktopSession("other", "other")):
+                    backend.accept()
+                self.assertIsNone(backend._pending)
+            submit.assert_not_called()
+
+    def test_startup_selection_is_copied_and_bound_to_the_reviewed_account(self):
+        backend = Backend()
+        entry = dict(name="fixture", command="fixture", manage=True, disabled=False)
+        backend._startup = [entry]
+        backend.selectStartup(0)
+        for account in ("", "other"):
+            entry["account"] = account
+            backend.changeStartup()
+            self.assertIsNone(backend._pending)
+        entry["account"] = backend._session.process
+        backend.changeStartup()
+        reviewed = dict(entry)
+        entry["command"] = "different"
+        with patch.object(backend, "_submit") as submit:
+            backend.accept()
+            submit.assert_called_once_with("disable", item=reviewed)
+        backend._completed("startup", dict(items=[], warnings=["unknown"]), "")
+        self.assertTrue(backend.startupIncomplete)
+        backend._completed("startup", dict(items=[], warnings=[]), "")
+        self.assertFalse(backend.startupIncomplete)
+
+    def test_worker_rechecks_before_dispatch(self):
+        from qt_app import Job
+        job = Job("restore-files", {})
+        results = []
+        job.signals.done.connect(lambda *result: results.append(result))
+        with patch("qt_app.native") as submit, patch.object(desktop_account, "probe", return_value=DesktopSession()):
+            job.run()
+            submit.assert_not_called()
+        self.assertEqual(results, [("restore-files", None, desktop_account.BLOCKED)])
+
+    def test_failed_check_never_replaces_user_files_or_creates_history(self):
+        from operations import write_atomic
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder) / "original"
+            path.write_bytes(b"before")
+            with patch.object(desktop_account, "probe", side_effect=[DesktopSession("A", "A"), DesktopSession()]):
+                with self.assertRaises(PermissionError):
+                    write_atomic(path, b"after")
+            self.assertEqual(path.read_bytes(), b"before")
+            with patch.object(desktop_account, "probe", return_value=DesktopSession()):
+                with self.assertRaises(PermissionError):
+                    OperationJournal(path.parent / "history").start("disable", {}, {}, "")
+                with self.assertRaises(PermissionError):
+                    InventoryView(path.parent / "view.json").show_column("version", True)
+                result = observe_inventory(dict(apps=[]), data_dir=path.parent / "timeline")
+                self.assertIn("timelineWarning", result)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_failed_refresh_drops_startup_actions_until_rechecked(self):
+        backend = Backend()
+        backend._startup = [dict(manage=True, account=backend._session.process)]
+        backend.selectStartup(0)
+        backend._completed("startup", None, desktop_account.BLOCKED)
+        self.assertFalse(backend.accountVerified)
+        self.assertFalse(backend.startupSelected)
+        self.assertFalse(backend.startups)
+        self.assertTrue(backend._account_ok("startup", {}))
+        self.assertTrue(backend.accountVerified)
+
+    def test_native_dispatch_rejects_missing_or_mismatched_caller_before_payload_access(self):
+        engine = Path(__file__).parent / "ClearSweep.Engine.exe"
+        for action in ("inventory", "startup", "cache-scan", "disable", "restore", "restore-files", "recycle"):
+            for fields in ({}, {"desktopSid": "S-1-5-21-1-2-3-1234"}):
+                result = subprocess.run([str(engine)], input=json.dumps(dict(action=action, **fields)),
+                                        capture_output=True, text=True, encoding="utf-8", timeout=10,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual(result.returncode, 1, action)
+                self.assertEqual(json.loads(result.stdout.split("CLEARSWEEP_RESULT:")[-1])["error"],
+                                 desktop_account.BLOCKED)
 
 
 class NativeBridgeTests(unittest.TestCase):

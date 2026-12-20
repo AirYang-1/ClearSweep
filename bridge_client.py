@@ -5,6 +5,7 @@ import json,ntpath,re,subprocess,sys
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
+from desktop_account import require_account
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -100,6 +101,11 @@ def run_scan(command, request, stop, progress, timeout):
 
 def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
+    if action != 'store-account':
+        try:
+            payload["desktopSid"] = require_account()
+        except PermissionError as error:
+            raise RuntimeError(str(error)) from error
     try:
         timeout = None if action in ('uninstall', 'restore-files', 'msi-uninstall', 'msi-repair', 'msi-modify') or payload.get('fileBatch') else 180
         if action in ('msi-inspect', 'file-locks', 'lock-close', 'lock-end', 'retry-review', 'recycle-bin-summary'):

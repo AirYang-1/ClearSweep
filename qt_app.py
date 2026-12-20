@@ -23,13 +23,14 @@ from threading import Event
 from time import monotonic
 IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
 
-from PySide6.QtCore import QIODevice, QLockFile, QObject, Property, QRunnable, QSaveFile, QStandardPaths, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
+from PySide6.QtCore import QEventLoop, QLocale, QLockFile, QObject, Property, QRunnable, QStandardPaths, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
 IMPORT_CHECKPOINTS['qtCoreReady']=perf_counter()
 from PySide6.QtGui import QDesktopServices, QFont, QIcon, QGuiApplication
 IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
 from PySide6.QtQml import QQmlApplicationEngine
 IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
+import desktop_account
 from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, NATIVE_SCANS
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
@@ -185,6 +186,7 @@ def observe_inventory(result, data_dir=None, today=None):
     observed = current.isoformat()
     path = directory / "InventoryTimeline.json"
     try:
+        desktop_account.require_account()
         directory.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(path) + ".lock")
         if not lock.tryLock(250):
@@ -215,11 +217,7 @@ def observe_inventory(result, data_dir=None, today=None):
                                                 versionChanged=record["versionChanged"])))
             records = {key: value for key, value in records.items() if value["lastSeen"] >= cutoff}
             payload = json.dumps({"records": records}, ensure_ascii=False).encode("utf-8")
-            output = QSaveFile(str(path))
-            if not output.open(QIODevice.WriteOnly):
-                raise OSError(output.errorString())
-            if output.write(payload) != len(payload) or not output.commit():
-                raise OSError(output.errorString())
+            write_atomic(path, payload)
             for app, fields in observed_apps:
                 app.update(fields)
         finally:
@@ -328,6 +326,7 @@ class Job(QRunnable):
     @Slot()
     def run(self):
         try:
+            desktop_account.require_account()
             if self.action in NATIVE_SCANS:
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
             elif self.action == BATCH_RESIDUAL_ACTION:
@@ -374,8 +373,24 @@ class Backend(QObject):
     def settingsDataDirectory(self):
         return str(self._journal.root.parent)
 
-    def __init__(self):
+    @Property(str, constant=True)
+    def accountLabel(self):
+        return self._session.process_name or self._session.process
+
+    @Property(bool, notify=changed)
+    def accountVerified(self):
+        return self._account_verified
+
+    @Property(bool, notify=startupsChanged)
+    def startupIncomplete(self):
+        return self._startup_incomplete
+
+    def __init__(self, session=None):
         super().__init__()
+        self._session = session or desktop_account.probe(labels=True)
+        if not self._session.verified:
+            raise PermissionError(desktop_account.BLOCKED)
+        self._account_verified = True
         self._updates = Updates(self)
         # Translate the prompt template before inserting external names, paths or commands.
         self.ui_text = str
@@ -388,6 +403,7 @@ class Backend(QObject):
         self._store_loaded = False
         self._store_account_verified = False
         self._startup_loaded = False
+        self._startup_incomplete = False
         self._selected = {}
         self._rescue = {}
         self._rescue_path = ""
@@ -1551,8 +1567,27 @@ class Backend(QObject):
         self._submit("store" if self._page == 0 and self._category == 4 else "startup" if self._page == 2 else "cleanup" if self._page == 1 and self._target else "inventory",
                      **(self._cleanup_payload() if self._page == 1 and self._target else {}))
 
+    def _account_ok(self, action, payload):
+        try:
+            sid = desktop_account.require_account(self._session.process)
+            self._account_verified = True
+            if action in ("disable", "restore") and payload.get("item", {}).get("account") != sid:
+                self.operationFailed.emit(self.ui_text("无法核对操作账户"),
+                                          self.ui_text("此启动项的账户信息已失效。请刷新启动管理后再试。"))
+                self.changed.emit()
+                return False
+        except PermissionError:
+            self._account_verified = False
+            self._status = "无法核对操作账户"
+            self.operationFailed.emit(self.ui_text(self._status), self.ui_text(desktop_account.BLOCKED))
+            self.changed.emit()
+            return False
+        return True
+
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
+            return False
+        if not self._account_ok(action, payload):
             return False
         record = None
         if action in TRACKED:
@@ -1730,10 +1765,16 @@ class Backend(QObject):
             return
         if error:
             self._post_uninstall_stage = None
+            if error == desktop_account.BLOCKED:
+                self._account_verified = False
             if action in MSI_OPERATIONS or action == 'msi-inspect':
                 self._msi_result = {}
             if action == "startup":
                 self._startup_recovery_record = None
+                self._startup = []
+                self._startup_index = -1
+                self._startup_incomplete = True
+                self.startupsChanged.emit()
             self._last_error=error
             self._lock_error = record if record and action in ("uninstall", "msi-uninstall", "recycle") else {}
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
@@ -1772,7 +1813,8 @@ class Backend(QObject):
                 self._maintenance_message = "操作未完成，可重新扫描"
             if action == "space-recycle":
                 title = "移入回收站未完成"
-            known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall"))
+            known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
+                action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
                 display_error = review_text(error, self.ui_text)
@@ -1890,6 +1932,7 @@ class Backend(QObject):
                 self.information.emit(title, self._status + '\n\n可在「操作与恢复」查看本次记录。')
         elif action == "startup":
             self._startup = data["items"]
+            self._startup_incomplete = bool(data.get("warnings"))
             self._startup_loaded = True
             self._startup_index = -1
             wanted = self._startup_recovery_record
@@ -2124,6 +2167,8 @@ class Backend(QObject):
 
     def _confirm(self, action, title, message, **payload):
         if self._busy or self._uninstall_queue.running: return
+        if not self._account_ok(action, payload):
+            return
         self._pending = (action, payload)
         self.changed.emit()
         self.confirmation.emit(title, message)
@@ -2131,6 +2176,8 @@ class Backend(QObject):
     @Slot()
     def accept(self):
         pending, self._pending = self._pending, None
+        if pending and not self._account_ok(*pending):
+            return
         if pending and pending[0] == "uninstall" and not pending[1].get("fromRetry"):
             if not self._check_uninstall_target(**pending[1]):
                 return
@@ -2750,7 +2797,7 @@ class Backend(QObject):
             restore = item["disabled"]
             self._confirm("restore" if restore else "disable", self.ui_text("恢复启动入口？" if restore else "备份并禁用启动入口？"),
                           item["name"] + "\n\n" + item["command"] + "\n\n" + self.ui_text("同名恢复冲突时将停止并保留备份。"),
-                          item=item)
+                          item=dict(item))
 
     @Slot()
     def export(self):
@@ -3023,6 +3070,53 @@ class Startup(QObject):
             pass
 
 
+def check_desktop(app, icon):
+    """Before loading personal data, allow a failed shell check to be retried."""
+    session = desktop_account.probe(labels=True)
+    if session.verified:
+        return session
+    close_splash()
+    locale = QLocale.system().name()
+    language = ("zh-TW" if locale in ("zh_TW", "zh_HK", "zh_MO") else
+                "zh-CN" if locale.startswith("zh") else "ja-JP" if locale.startswith("ja") else "en-US")
+    style = Appearance(transient_language=language)
+    gate = QQmlApplicationEngine()
+    gate.rootContext().setContextProperty("appearance", style)
+    gate.load(QUrl("qrc:/ClearSweep/ui/AccountCheck.qml") if getattr(sys, "frozen", False)
+              else QUrl.fromLocalFile(str(BASE / "ui" / "AccountCheck.qml")))
+    if not gate.rootObjects():
+        raise RuntimeError("Cannot load account check")
+    window = gate.rootObjects()[0]
+    window.setIcon(icon)
+    loop = QEventLoop()
+
+    def show_state():
+        window.setProperty("processName", session.process_name or session.process)
+        window.setProperty("desktopName", session.desktop_name or session.desktop)
+        window.setProperty("different", bool(session.process and session.desktop and session.process != session.desktop))
+
+    def retry():
+        nonlocal session
+        session = desktop_account.probe(labels=True)
+        if session.verified:
+            window.close()
+        else:
+            show_state()
+            window.setProperty("retried", True)
+
+    show_state()
+    window.retryRequested.connect(retry)
+    window.visibleChanged.connect(lambda visible: None if visible else loop.quit())
+    auto_quit = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        window.show()
+        loop.exec()
+    finally:
+        app.setQuitOnLastWindowClosed(auto_quit)
+    return session if session.verified else None
+
+
 def main():
     app_started = perf_counter()
     if sys.platform == "win32":
@@ -3047,8 +3141,11 @@ def main():
     app.setWindowIcon(icon)
     # QML loads the native Quick renderer; Python Quick bindings are unused.
     os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'
+    session = check_desktop(app, icon)
+    if session is None:
+        return 0
     engine = QQmlApplicationEngine()
-    backend = Backend()
+    backend = Backend(session)
     settings_path=sys.argv[sys.argv.index('--appearance-file')+1] if '--appearance-file' in sys.argv else None
     appearance=Appearance(settings_path, picker=backend.picker)
     backend.ui_text = appearance.ui_text
@@ -3130,6 +3227,7 @@ def main():
 if __name__ == "__main__":
     try: sys.exit(main())
     except Exception:
-        (Path(os.environ.get("LOCALAPPDATA", ".")) / "ClearSweep-Qt-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        if desktop_account.probe().verified:
+            (Path(os.environ.get("LOCALAPPDATA", ".")) / "ClearSweep-Qt-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
         raise
 

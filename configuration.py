@@ -9,6 +9,7 @@ import re
 from PySide6.QtCore import QIODevice, QSaveFile
 
 from bridge_client import invoke
+from desktop_account import require_account
 from operations import InventoryView, write_atomic
 from space_analysis import linked
 
@@ -218,6 +219,7 @@ def transfer(action, filename, scopes, view_path, apps, revision=None):
         result = {}
         # Stage the inventory file before merging rules. A rejected rule revision discards the staged file.
         if changed:
+            account = require_account()
             output = QSaveFile(str(view.path))
             data = _json(state).encode("utf-8")
             if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data):
@@ -225,11 +227,16 @@ def transfer(action, filename, scopes, view_path, apps, revision=None):
         if added:
             result["rules"] = invoke("import-exclusions", profile=profile, revision=rules["revision"])["rules"]
         if changed:
-            if not output.commit():
-                if not added:
+            try:
+                require_account(account)
+                if not output.commit():
                     raise OSError(output.errorString())
+            except OSError as error:
+                output.cancelWriting()
+                if not added:
+                    raise
                 return dict(result, status=f"已合并 {added} 条规则，请重新扫描。软件视图未保存，请重新导入。",
-                            warning=output.errorString())
+                            warning=str(error))
             result["view"] = state
         summary = (["软件视图已更新"] if changed else []) + ([f"已合并 {added} 条规则，请重新扫描"] if added else [])
         return dict(result, status="，".join(summary) + "。")

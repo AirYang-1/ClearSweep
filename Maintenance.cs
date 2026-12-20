@@ -81,6 +81,7 @@ namespace ClearSweep
                         }
                         catch (Exception error) { if (!PathError(error)) throw;}
                     }
+                    DesktopAccount.Require();
                     Directory.CreateDirectory(Util.DataRoot);
                     string temporary=HistoryFile+"."+Guid.NewGuid().ToString("N")+".tmp";
                     try
@@ -415,6 +416,7 @@ namespace ClearSweep
                         current=Broken(key,name,RegistryHive.CurrentUser,RegistryView.Registry64,installed);
                     if (current==null || !current.CanRemove || current.Revision!=revision)
                         throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
+                    DesktopAccount.Require();
                     parent.DeleteSubKey(name);
                     return file;
                 });

@@ -106,6 +106,7 @@ namespace ClearSweep
                         if(current==null||!current.CanRemove||current.Revision!=revision)
                             throw new IOException("登记已变化，已保留备份。");
                     }
+                    DesktopAccount.Require();
                     if(icon)container.DeleteSubKey(leaf);
                     else container.DeleteSubKeyTree(leaf);
                     return backup;
