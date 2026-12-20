@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**2026-12-20** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 4 项本机验证通过，14 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-21** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 5 项本机验证通过，13 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -19,7 +19,7 @@
 
 ## S1 · P1 操作保护（6 项）
 
-发布前优先处理。A05 仍待修复。A06 需要单独的真实账户测试。
+发布前优先处理。A01 至 A05 本机已验证，A06 需要单独的真实账户测试。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@
 | <a name="a02"></a>A02 · ~~回收目标复核~~ | 本机已验证 | 临时目录与 Windows 回收站 | 提交时核对审阅记录。目标或规则变化时停止，未变化的目录可另行确认。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F038](FEATURE_MATRIX.md#f038) [F052](FEATURE_MATRIX.md#f052) [F059](FEATURE_MATRIX.md#f059) [F100](FEATURE_MATRIX.md#f100) | [01cf9be](https://github.com/AirYang-1/ClearSweep/commit/01cf9be7a11e92a4d5519c473294eda97560e6c3) · 未发布 |
 | <a name="a03"></a>A03 · ~~历史目录归属~~ | 本机已验证 | 临时历史与模拟清单 | 所有入口使用同一归属判断，存在歧义时只供查看。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F100](FEATURE_MATRIX.md#f100) | [691fb1a](https://github.com/AirYang-1/ClearSweep/commit/691fb1a1b55b6cfa646e06876183b67cc853eea1) · 未发布 |
 | <a name="a04"></a>A04 · ~~批量审阅的范围与计量~~ | 本机已验证 | Qt 界面、临时目录与 Windows 回收站 | 核对关联软件，按实际处理范围计数和统计体积，回执可追溯。 | [F005](FEATURE_MATRIX.md#f005) [F006](FEATURE_MATRIX.md#f006) [F038](FEATURE_MATRIX.md#f038) [F100](FEATURE_MATRIX.md#f100) | [89f4432](https://github.com/AirYang-1/ClearSweep/commit/89f4432d7066e4c61c17c4e85b6407894da49e5a) · 未发布 |
-| <a name="a05"></a>A05 · 桌面软件卸载确认 | 待修复 | 模拟提交 | 单项、列表和队列遵循一致的身份核对要求，目标不明确时停止。 | [F002](FEATURE_MATRIX.md#f002) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) [F087](FEATURE_MATRIX.md#f087) | — |
+| <a name="a05"></a>A05 · ~~桌面软件卸载确认~~ | 本机已验证 | Qt 确认、Windows 临时登记与测试卸载器 | 单项、列表和队列遵循一致的身份核对要求，目标不明确时停止。 | [F002](FEATURE_MATRIX.md#f002) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) [F087](FEATURE_MATRIX.md#f087) | [b59b0a4](https://github.com/AirYang-1/ClearSweep/commit/b59b0a41382bf45cfbaf140c5de9fefcaf67e845) · 未发布 |
 | <a name="a06"></a>A06 · 操作账户与权限范围 | 待实机核验 | 源码核对 | 在 Windows 10 和 11 上核对不同登录及提权场景。无法确认账户时不允许更改用户数据。 | [F007](FEATURE_MATRIX.md#f007) [F010](FEATURE_MATRIX.md#f010) [F039](FEATURE_MATRIX.md#f039) [F052](FEATURE_MATRIX.md#f052) [F072](FEATURE_MATRIX.md#f072) [F089](FEATURE_MATRIX.md#f089) [F101](FEATURE_MATRIX.md#f101) | — |
 
 **2026-12-20 · A01、A03 本机验证。** Windows 11 x64 通过 46 项目录与历史检查、26 项排除规则与模拟回调检查、18 个相关 Python 测试。单文件开发包已通过载荷、界面资源和权限清单校验。
@@ -48,6 +48,13 @@
 - 真实 Windows 回收只使用自建目录。父子目录同时勾选得到一个根目录、一张回收凭据，两个模拟软件组关联同一操作编号，并从回收站读回原始 17 字节。部分失败、过期子目录、关联备份的筛选与报告隐私使用隔离数据验证。没有卸载真实软件。
 - Qt 离屏测试覆盖批量审阅、共享路径、确认与取消、关联回执和恢复入口。核对四种语言切换，检查 840 至 1280 像素宽的界面截图和控件布局。软件渲染模式跳过不支持的圆角遮罩，已验证主窗口可见。此轮未在硬件加速模式实测圆角。
 - 关联范围以当次扫描已取得的目录证据为准。旧记录不能反推当时未保存的关联。其他清理入口的统一记录仍由 [A10](#a10) 跟踪。
+
+**2026-12-21 · A05 本机验证。** Windows 11 x64 通过 31 个定向测试，单文件开发包的引擎、脚本、界面资源和权限清单校验通过。
+
+- 列表行和详情分别覆盖 16 种清单变化。确认后不再提交旧目标。清单未刷新时，另用当前用户的临时卸载登记验证命令改变、同键更换软件、登记消失，两个入口均未运行旧命令。登记内容恢复但修订号变化也会拦截。
+- 列表行、详情和救援分别连续确认两次，各产生一项任务和一条记录。测试卸载器返回取消，未启动清理。另测自建软件的子进程完成、队列逐项核对、重复登记、读取受限和中途暂停。
+- Qt 离屏点击覆盖简中、繁中、英文、日文，缩放 100% 和 150%。窗口宽度 840 至 1280 像素，840 为测试强制缩窄。核对同名行、确认、取消、登记变化提示及收起详情后恢复列显示。MSI、商店和占用重试界面使用模拟数据。
+- 未卸载第三方软件。复核范围是卸载登记和命令，未校验卸载文件的完整内容。最终读取登记与 Windows 创建进程之间仍有时间间隔。账户一致性见 [A06](#a06)。
 
 <a name="s2"></a>
 

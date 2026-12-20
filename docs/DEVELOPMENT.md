@@ -22,6 +22,8 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+修改桌面卸载确认时，先运行 `.\BuildFixtures.ps1` 和 `.\BuildQt.ps1 -EngineOnly`。运行 `python -m unittest test_qt.DesktopConfirmationTests test_qt.DesktopEngineTests test_qt.UninstallFlowTests test_qt.UninstallQueueTests.test_changed_registration_is_never_launched test_qt.UninstallQueueTests.test_queue_rejects_in_place_change_and_ambiguous_or_partial_refresh`。原生测试只对带唯一标记的 HKCU 临时登记和自建卸载器发起卸载。用 `python verify_languages.py <截图目录> --uninstall` 分别检查 100% 和 150% 缩放下的同名行、详情、取消、变更提示和窄窗布局。该界面脚本拦截实际提交。救援与重试界面使用 `--rescue`。
+
 修改批量审阅范围或关联回执时，先构建引擎。运行 `.\VerifyInventory.ps1 -ReviewSnapshotOnly` 和 `python -m unittest test_qt.UninstallQueueTests test_qt.OperationJournalTests test_qt.OperationErrorTests test_compatibility.BridgeFailureTests.test_recycle_receipts_must_match_confirmed_roots test_compatibility.NativeCompatibilityTests.test_nested_recheck_cannot_expand_scope_or_ignore_a_stale_child`。用 `python verify_languages.py <截图目录> --review` 和 `python verify_languages.py <截图目录> --history` 检查共享路径、取消确认、关联备份、导出隐私及窄屏布局。离屏截图需有实际内容，脚本会检查空白画面。
 
 修改回收前的目标复核时，运行 `.\VerifyInventory.ps1 -ReviewSnapshotOnly`。它使用临时目录验证同名替换、同体积改写、增删子项、占用、规则变化和回收回调，不会移动文件到回收站。重新构建引擎后，运行 `python -m unittest test_compatibility.NativeCompatibilityTests.test_review_stamp_survives_bridge_and_blocks_stale_backup test_qt.OperationErrorTests test_update_and_space.CacheRuleTests.test_migrated_social_cache_is_scoped_and_account_data_is_protected`，核对提交、备份拦截及缓存规则。批量交接和部分失败回执见 `test_qt.UninstallQueueTests`。
