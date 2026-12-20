@@ -155,7 +155,10 @@ namespace ClearSweep
         {
             string exe, args; SplitCommand(app.Command, out exe, out args);
             if (!LocalPath(exe) || !File.Exists(exe)) throw new InvalidOperationException("无法定位卸载程序。请在 Windows“已安装的应用”中处理此项。");
-            return Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true, WorkingDirectory=System.IO.Path.GetDirectoryName(exe) });
+            var start=new ProcessStartInfo(exe, args) { UseShellExecute = true, WorkingDirectory=System.IO.Path.GetDirectoryName(exe) };
+            // Capturing pre-uninstall paths and checking the executable can take time.
+            if(!Cleanup.RegistrationUnchanged(app))throw new IOException(Cleanup.UnverifiedUninstall);
+            return Process.Start(start);
         }
         public static void ExportCsv(string path, IEnumerable<AppEntry> items)
         {
@@ -467,6 +470,27 @@ namespace ClearSweep
                 &&first.Command==second.Command&&first.ReadOnly==second.ReadOnly&&first.Category==second.Category;
         }
 
+        internal const string UnverifiedUninstall = "卸载登记已变化或无法核对，请刷新后重新选择软件。";
+
+        internal static AppEntry ResolveUninstallTarget(AppEntry confirmed,bool appsOnly)
+        {
+            if(!IsUninstallRecord(confirmed)||confirmed.ReadOnly||String.IsNullOrWhiteSpace(confirmed.Command)
+                ||String.IsNullOrEmpty(confirmed.RegistryRevision)
+                ||(confirmed.Category!="apps"&&(appsOnly||confirmed.Category!="components")))
+                throw new IOException(UnverifiedUninstall);
+
+            // Use the same view consolidation and protection flags as the list, without
+            // loading icons or changing the installation history.
+            var warnings=new List<string>();
+            var matches=Inventory.Scan(warnings,true,false)
+                .Where(item=>String.Equals(item.Id,confirmed.Id,StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            if(warnings.Count!=0)throw new IOException("软件清单读取不完整，请刷新后再试。");
+            if(matches.Count!=1||!SameRegistration(matches[0],confirmed)
+                ||matches[0].RegistryRevision!=confirmed.RegistryRevision)
+                throw new IOException(UnverifiedUninstall);
+            return matches[0];
+        }
+
         static bool CanBackUpRegistration(AppEntry app)
         {
             return IsUninstallRecord(app)&&!app.ReadOnly&&app.Category=="apps"
@@ -525,11 +549,16 @@ namespace ClearSweep
         internal static void RequireCurrentRegistrationSnapshot(AppEntry app)
         {
             if(!CanBackUpRegistration(app))throw new IOException("登记受保护或缺少可核验的快照。");
+            if(!RegistrationUnchanged(app))throw new IOException("登记已变化或不存在，请重新扫描。");
+        }
+
+        internal static bool RegistrationUnchanged(AppEntry app)
+        {
             using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
             using(var key=root.OpenSubKey(app.Key)) {
-                if(!MatchesRegistration(key,app)||!MatchesDisplayIdentity(key,app)
-                    ||Inventory.RegistrationStamp(key).ToString(CultureInfo.InvariantCulture)!=app.RegistryRevision)
-                    throw new IOException("登记已变化或不存在，请重新扫描。");
+                if(!MatchesRegistration(key,app)||!MatchesDisplayIdentity(key,app))return false;
+                long stamp=Inventory.RegistrationStamp(key);
+                return stamp>0&&stamp.ToString(CultureInfo.InvariantCulture)==app.RegistryRevision;
             }
         }
 

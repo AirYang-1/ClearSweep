@@ -81,7 +81,8 @@ def main(folder):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | VIEW) as record:
             app = dict(name=name, version="1.0", publisher="ClearSweep queue verification", location=str(path.parent),
                        command=winreg.QueryValueEx(record, "UninstallString")[0], registryRevision=str(winreg.QueryInfoKey(record)[2]),
-                       key=key, hive="CurrentUser", view="Registry64", category="apps", readOnly=False)
+                       key=key, hive="CurrentUser", view="Registry64", category="apps", readOnly=False,
+                       id="CurrentUser / Registry64/" + key, source="HKEY_CURRENT_USER\\" + key)
         review = dict(app=app, retryAccount=account, retryAfter="", retryPath=str(path))
         pending = dict(review, retryAfter=datetime.now().astimezone().isoformat())
         assert invoke("retry-review", **pending)["state"] == "restart"

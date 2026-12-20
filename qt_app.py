@@ -38,7 +38,7 @@ from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
 from app_meta import VERSION
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
                         OperationJournal, TRACKED, html_table, msi_outcome, records_for_groups, write_atomic)
-from uninstall_queue import UninstallQueue
+from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
                             remaining_rows, scan_batch, selected_roots)
 from updates import Updates, verify_download
@@ -382,6 +382,7 @@ class Backend(QObject):
         self._picker = FilePicker(self)
         self._space = SpaceAnalysis(self, picker=self._picker)
         self._all, self._filtered, self._startup, self._residuals, self._store = [], [], [], [], []
+        self._inventory_incomplete = False
         self._registry_anchor = None
         self._category = 0
         self._store_loaded = False
@@ -1668,6 +1669,8 @@ class Backend(QObject):
             if finished is self._scan_job:
                 self._scan_job = None
         self._busy = False
+        if action == "inventory":
+            self._inventory_incomplete = bool(error) or data.get("warnings") != []
         if action == "recycle-bin-empty":
             self._recovery_statuses = {}
             self.recoveryStatusesChanged.emit()
@@ -1769,7 +1772,7 @@ class Backend(QObject):
                 self._maintenance_message = "操作未完成，可重新扫描"
             if action == "space-recycle":
                 title = "移入回收站未完成"
-            known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle"))
+            known_error = error in UI_LABELS and (action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall"))
             display_error = self.ui_text(error) if known_error else error
             if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
                 display_error = review_text(error, self.ui_text)
@@ -2128,6 +2131,9 @@ class Backend(QObject):
     @Slot()
     def accept(self):
         pending, self._pending = self._pending, None
+        if pending and pending[0] == "uninstall" and not pending[1].get("fromRetry"):
+            if not self._check_uninstall_target(**pending[1]):
+                return
         if pending and pending[0] == "start-uninstall-queue":
             self._uninstall_queue.start_confirmed(pending[1]["items"])
             return
@@ -2171,7 +2177,7 @@ class Backend(QObject):
 
     @Slot()
     def uninstall(self):
-        if self._busy or self._uninstall_queue.running:
+        if self._busy or self._pending or self._uninstall_queue.running:
             return
         self._choose_uninstall(self._selected)
 
@@ -2180,7 +2186,7 @@ class Backend(QObject):
             return False
         if app.get("category") == "store":
             return self._store_account_verified and bool(app.get("storeAccount"))
-        return self._listing_category(app) == "apps" and bool(app.get("command") and app.get("registryRevision"))
+        return self._listing_category(app) == "apps" and desktop_ready(app)
 
     @Slot(str)
     def uninstallFromList(self, identity):
@@ -2210,12 +2216,33 @@ class Backend(QObject):
             except OSError as error:
                 self.operationFailed.emit('无法打开 Windows 设置', str(error))
 
+    def _check_uninstall_target(self, app, fromRescue=False):
+        # Rescue has its own fresh inventory. History retries use a separate
+        # account, reboot and file-lock check in the engine.
+        if fromRescue:
+            incomplete = self._rescue.get("complete") is not True
+            rows = [item["app"] for item in self._rescue.get("items", []) if item["canUninstall"]]
+        else:
+            incomplete, rows = self._inventory_incomplete, self._all
+        if not incomplete and desktop_ready(app):
+            current = registration_index(rows).get(app["id"].casefold())
+            if matches_confirmation(current, app):
+                return True
+        reason = ("软件清单读取不完整，请刷新后再试。" if incomplete else
+                  "卸载登记已变化或无法核对，请刷新后重新选择软件。")
+        self.information.emit(self.ui_text("未启动卸载"), self.ui_text(reason))
+        self.changed.emit()
+        return False
+
     def _confirm_uninstall(self, a, **context):
-        if a.get('readOnly'): return
-        if a and a.get("command"):
-            self._confirm("uninstall", self.ui_text("卸载 {name}？").format(name=a["name"]),
-                          self.ui_text("将启动此软件自带的卸载程序。后续选项由你确认。") + "\n\n" + a["command"],
-                          app=dict(a), **context)
+        if self._pending or not a or a.get("readOnly") or not a.get("command"):
+            return
+        if not self._check_uninstall_target(a, **context):
+            return
+        details = self.ui_text("发布者　{publisher}\n版本　{version}\n登记来源　{view}\n{source}").format(**a)
+        self._confirm("uninstall", self.ui_text("卸载 {name}？").format(name=a["name"]),
+                      self.ui_text("将启动此软件自带的卸载程序。后续选项由你确认。")
+                      + "\n\n" + details + "\n\n" + a["command"], app=dict(a), **context)
 
     @Slot()
     def copyCommand(self):

@@ -413,16 +413,20 @@ namespace ClearSweep
                     using(var key=root.OpenSubKey(app.Key))present=key!=null;
                     data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed,previousPaths,account=CurrentAccount()};
                 } else if(action=="uninstall") {
-                    var app=App((Dictionary<string,object>)input["app"]);
-                    if(app.ReadOnly)throw new InvalidOperationException("此系统或隐藏条目仅供查看，请在 Windows 中管理。");
+                    var request=(Dictionary<string,object>)input["app"];
+                    var app=App(request);
+                    if(!request.ContainsKey("readOnly")||app.ReadOnly||S(request,"id")!=app.Id
+                        ||S(request,"source")!=app.NativeKey||S(request,"hive")!=app.Hive.ToString()
+                        ||S(request,"view")!=app.View.ToString())
+                        throw new IOException(Cleanup.UnverifiedUninstall);
                     if (Flag(input,"fromRescue")) {
                         Rescue.RequireCurrentRegistration(app);
                         Rescue.RequireLocalUninstaller(app);
                     }
                     RequireRetry(input,app,false);
+                    app=Cleanup.ResolveUninstallTarget(app,Flag(input,"fromQueue")||Flag(input,"fromRetry"));
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
-                    if (Flag(input,"fromQueue")) Cleanup.RequireCurrentRegistrationSnapshot(app);
                     using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
                     bool present=true;
                     for(int attempt=0;attempt<6;attempt++) {

@@ -166,6 +166,9 @@ try:
             raise AssertionError('An outdated rescue registration must not launch')
         finally:
             winreg.SetValueEx(record,'DisplayVersion',0,winreg.REG_SZ,target['version'])
+    # Restoring the value also changed the key's last-write stamp.
+    backend.locateRescuePath(str(shortcut));wait_until(lambda:not backend.busy)
+    backend.selectRescueMatch(target['id'])
     data_file=next(row for row in scan_space(str(install),Event(),lambda _:None)['files'] if Path(row['path']).name=='fixture-data.txt')
     try:
         native('space-recycle',path=data_file['path'],bytes=data_file['bytes'],modified=data_file['modified'])

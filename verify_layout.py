@@ -57,7 +57,7 @@ def main():
                  publisher="Long Publisher / 软件发布者",version="2026.11.08.12345-extended-build",
                  size="1.23 GB",sizeMB=1259,date="2026-11-08",location=r"C:\Program Files\Example\VeryLongFolder\Application",
                  command=r'"C:\Program Files\Example\uninstall.exe" /remove',category="apps",
-                 readOnly=False,view="Registry32",iconUrl="")
+                 readOnly=False,view="Registry32",iconUrl="",key="Fixture",hive="CurrentUser",registryRevision="42")
     component=dict(fixture,id='component',name='Creative USB Native ASIO',category='components')
     backend._all=[fixture,component];backend._filter()
     backend._startup_loaded=True
@@ -192,14 +192,15 @@ def main():
             if page==0:
                 items=list(visual_items(window.contentItem()))
                 category=next(i for i in items if i.objectName()=='appCategory')
-                assert category.property("count")==6 and category.isVisible()
+                assert category.property("count")==len(backend.categoryItems) and category.isVisible()
                 search=next(i for i in items if i.objectName()=='appSearch')
                 origin=category.mapToScene(QPointF(0,0))
                 assert search.mapToScene(QPointF(search.width(),0)).x() < origin.x()
                 assert origin.x()+category.width()<=window.width()+.75
                 name=next(i for i in items if i.objectName()=='appNameCell')
                 size=next(i for i in items if i.objectName()=='appSizeCell')
-                assert name.mapToScene(QPointF(name.width(),0)).x()<=size.mapToScene(QPointF(0,0)).x(), 'Long application name overlaps size column'
+                if size.isVisible():
+                    assert name.mapToScene(QPointF(name.width(),0)).x()<=size.mapToScene(QPointF(0,0)).x(), 'Long application name overlaps size column'
                 identity=next(i for i in items if i.objectName()=='detailIdentityName')
                 metadata=next(i for i in items if i.objectName()=='detailMetadataScroll')
                 assert metadata.height() >= 75, ('Detail metadata viewport too small', metadata.height())

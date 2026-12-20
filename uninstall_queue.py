@@ -1,6 +1,7 @@
 """Persist user-approved desktop uninstall targets and dispatch them serially."""
 
 import json
+import re
 
 from PySide6.QtCore import QObject, Property, QLockFile, Signal, Slot
 
@@ -15,6 +16,30 @@ VERIFY = "待核对"
 TERMINAL = {REVIEW, VERIFY, "已取消", "待重启", "失败", "登记已变化", "已不在清单"}
 APP_FIELDS = ("id", "name", "publisher", "version", "location", "command", "key",
               "hive", "view", "source", "category", "registryRevision")
+
+
+def desktop_ready(app):
+    """Only the details and rescue pages also accept removable runtime components."""
+    return (isinstance(app, dict) and app.get("readOnly") is False
+            and app.get("category") in ("apps", "components")
+            and app.get("hive") in ("CurrentUser", "LocalMachine")
+            and app.get("view") in ("Registry32", "Registry64")
+            and all(isinstance(app.get(field), str) and (field == "location" or app[field].strip())
+                    for field in APP_FIELDS)
+            and re.fullmatch(r"[1-9][0-9]{0,18}", app["registryRevision"]) is not None)
+
+
+def registration_index(apps):
+    """A duplicate registry identity is ambiguous even if the first row matches."""
+    index = {}
+    for app in apps:
+        key = app["id"].casefold()
+        index[key] = None if key in index else app
+    return index
+
+
+def matches_confirmation(current, target):
+    return desktop_ready(current) and all(current[key] == target.get(key) for key in APP_FIELDS)
 
 
 class UninstallQueue(QObject):
@@ -143,8 +168,10 @@ class UninstallQueue(QObject):
         return True
 
     def _eligible(self, app):
-        return (app and not app.get("readOnly") and self._backend._listing_category(app) == "apps"
-                and all(app.get(key) for key in ("id", "key", "command", "registryRevision")))
+        return desktop_ready(app) and self._backend._listing_category(app) == "apps"
+
+    def _matches(self, current, target):
+        return matches_confirmation(current, target) and self._backend._listing_category(current) == "apps"
 
     @staticmethod
     def _snapshot(app):
@@ -177,10 +204,12 @@ class UninstallQueue(QObject):
     def addSelected(self):
         if not self.selecting or not self._marked or self._backend.busy or self.running:
             return
-        current = {app["id"]: app for app in self._backend._all}
-        additions = [dict(app=target, state=WAITING, message="等待确认后启动原卸载器。")
-                     for identity, target in self._marked.items() if identity not in self.queued
-                     and self._eligible(current.get(identity)) and self._snapshot(current[identity]) == target]
+        additions = []
+        queued = self.queued
+        index = registration_index(self._backend._all)
+        for identity, target in self._marked.items():
+            if identity not in queued and self._matches(index.get(identity.casefold()), target):
+                additions.append(dict(app=target, state=WAITING, message="等待确认后启动原卸载器。"))
         if not additions:
             self._marked.clear()
             self._status("所选软件的登记已变化，请刷新后重新选择。")
@@ -210,10 +239,10 @@ class UninstallQueue(QObject):
     def requestStart(self):
         if not self.available or self.running or self._backend.busy:
             return
-        items = self._waiting_apps()
+        items = [dict(app) for app in self._waiting_apps()]
         if not items:
             return
-        details = "\n\n".join(f"{index}. {app['name']} · {app['version']}\n{app['source']} [{app['view']}]\n{app['command']}"
+        details = "\n\n".join(f"{index}. {app['name']} · {app['version']} · {app['publisher']}\n{app['source']} [{app['view']}]\n{app['command']}"
                                for index, app in enumerate(items, 1))
         tr = self._backend.ui_text
         notes = [tr("按下列顺序逐个重新核对登记并启动原卸载器。卸载器中的步骤由你确认。"),
@@ -224,7 +253,11 @@ class UninstallQueue(QObject):
                                "\n".join(notes) + "\n\n" + details, items=items)
 
     def start_confirmed(self, items):
-        if not self.available or self.running or self._backend.busy or items != self._waiting_apps():
+        if not self.available or self.running or self._backend.busy:
+            return
+        if items != self._waiting_apps():
+            self._status("所选软件的登记已变化，请刷新后重新选择。")
+            self._notify("未启动卸载")
             return
         if not items:
             return
@@ -254,7 +287,7 @@ class UninstallQueue(QObject):
         return self._save([dict(row, **values) if row["app"]["id"] == identity else row for row in self._rows])
 
     def inventory_finished(self, data, error):
-        if error or data.get("warnings"):
+        if error or data.get("warnings") != []:
             self._finish("清单读取不完整，队列已暂停。" + ("\n" + error if error else "请刷新后再继续。"))
             return
         if self._pause:
@@ -267,9 +300,10 @@ class UninstallQueue(QObject):
             return
         target = items[0]
         identity = target["id"]
-        current = next((app for app in self._backend._all if app["id"] == identity), None)
-        if not self._eligible(current) or self._snapshot(current) != target:
-            state = "登记已变化" if current is not None else "已不在清单"
+        index = registration_index(self._backend._all)
+        current = index.get(identity.casefold())
+        if not self._matches(current, target):
+            state = "登记已变化" if identity.casefold() in index else "已不在清单"
             detail = "请在最新清单中核对该软件，再决定是否重新加入。"
             stored = self._update_row(identity, state=state, message=detail)
             self._finish(f"队列已暂停 · {target['name']} · {state}" if stored else self._feedback)
@@ -279,7 +313,7 @@ class UninstallQueue(QObject):
             return
         self._active_id = identity
         self._status("正在卸载 · " + current["name"])
-        if not self._backend._submit("uninstall", queued=True, fromQueue=True, app=current):
+        if not self._backend._submit("uninstall", queued=True, fromQueue=True, app=dict(current)):
             stored = self._update_row(identity, state=VERIFY, message="本次调用未能启动，请核对操作提示。")
             self._finish("无法开始已确认的卸载，队列已暂停。" if stored else self._feedback)
 

@@ -9,6 +9,7 @@ import subprocess
 import csv
 import json
 import tempfile
+import winreg
 from PySide6.QtCore import QCoreApplication, QThreadPool
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION, remaining_rows, selected_roots
 from qt_app import ALL_APPS_CATEGORY, FAVORITES_CATEGORY, Backend, Startup, native, observe_inventory, product_url, registry_location
@@ -19,6 +20,13 @@ import store_apps
 def entry(identity, category, name, size=0, days=0):
     return dict(id=identity, category=category, name=name, publisher="Example",
                 sizeMB=size, date=(date.today()-timedelta(days=days)).isoformat())
+
+
+def desktop_entry(identity, name):
+    key = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + identity
+    return dict(entry(identity, "apps", name), readOnly=False, version="1.0", registryRevision="42",
+                key=key, hive="CurrentUser", view="Registry64", source="HKEY_CURRENT_USER\\" + key,
+                location=r"C:\Fixture", command=f'"C:\\Fixture\\{identity}.exe"', icon="")
 
 
 class HiddenListingTests(unittest.TestCase):
@@ -129,7 +137,7 @@ class InventoryViewTests(unittest.TestCase):
 
     def test_quick_uninstall_confirms_clicked_row_and_protects_hidden_or_ineligible_apps(self):
         backend = Backend()
-        apps = [dict(entry(identity, "apps", name), readOnly=False, command=identity + ".exe", registryRevision="initial")
+        apps = [desktop_entry(identity, name)
                 for identity, name in (("a", "First"), ("b", "Second"), ("c", "Stale"))]
         apps[2]["registryRevision"] = ""
         backend._all = apps + [dict(entry("driver", "components", "Protected"), readOnly=True)]
@@ -557,31 +565,115 @@ class NativeBridgeTests(unittest.TestCase):
             if not data["accountVerified"]:
                 self.assertTrue(app["readOnly"])
 
-    def mock_uninstall_app(self, argument):
-        root=Path(__file__).parent
-        exe=root/'fixtures'/'FakeUninstaller.exe'
-        self.assertTrue(exe.is_file(), 'Compile fixtures/FakeUninstaller.cs first')
-        return dict(name='ClearSweep mock uninstaller',publisher='Fixture',version='1',location=str(root/'fixtures'/'nonexistent-app'),command=f'"{exe}" {argument}',key='Software\\ClearSweepVerification\\Missing-'+uuid.uuid4().hex,hive='CurrentUser',view='Registry64',category='apps',readOnly=False)
-
-    def test_uninstall_waits_for_bootstrapper_child(self):
-        marker=Path(__file__).parent/'fixtures'/('finished-'+uuid.uuid4().hex+'.txt')
-        data=native('uninstall',app=self.mock_uninstall_app(f'"{marker}"'))
-        self.assertTrue(marker.is_file(), 'Returned before mock child completed')
-        self.assertEqual(data['exitCode'],0)
-        self.assertTrue(data['canReview'])
-        marker.unlink()
-
-    def test_cancelled_uninstall_does_not_offer_cleanup(self):
-        data=native('uninstall',app=self.mock_uninstall_app('--cancel'))
-        self.assertEqual(data['exitCode'],1602)
-        self.assertFalse(data['canReview'])
-
     def test_already_removed_registry_key_is_not_a_residual(self):
-        app=self.mock_uninstall_app('--cancel')
-        app['key']='SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClearSweep-Missing-'+uuid.uuid4().hex
-        app['command']='"'+str(Path(__file__).parent/'fixtures'/'nonexistent-app'/'uninstall.exe')+'"'
+        app=desktop_entry('ClearSweep-Missing-'+uuid.uuid4().hex, 'Missing test app')
+        app['location']=str(Path(__file__).parent/'fixtures'/'nonexistent-app')
+        app['command']='"'+str(Path(app['location'])/'uninstall.exe')+'"'
         result=native('cleanup',app=app)
         self.assertFalse(any(item['kind']=='注册表' for item in result['items']))
+
+
+class DesktopEngineTests(unittest.TestCase):
+    """Run only the GUID-owned fixture, including changes invisible to the Qt list."""
+
+    def setUp(self):
+        from verify_uninstall_queue import register_fixture, remove_fixture_registration, VIEW
+        folder = Path(__file__).resolve().parent / "fixtures"
+        self.temp = tempfile.TemporaryDirectory(dir=folder)
+        self.addCleanup(self.temp.cleanup)
+        self.owner = uuid.uuid4().hex
+        self.key, self.root = register_fixture(Path(self.temp.name), self.owner, "ClearSweep test " + self.owner,
+                                               folder / "InstalledFixture.exe")
+        self.addCleanup(remove_fixture_registration, self.key, self.owner)
+        self.view = VIEW
+        self.marker = self.root / "launch.txt"
+        self.fake = folder / "FakeUninstaller.exe"
+        self.assertTrue(self.fake.is_file(), "Run BuildFixtures.ps1 first")
+        self.command = f'"{self.fake}" --cwd "{self.marker}"'
+
+    def change(self, **values):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.key, 0, winreg.KEY_SET_VALUE | self.view) as key:
+            for field, value in values.items():
+                winreg.SetValueEx(key, field, 0, winreg.REG_SZ, value)
+
+    def target(self):
+        result = native("rescue", path=str(self.root / "installed"))
+        self.assertTrue(result["complete"])
+        app, = [row["app"] for row in result["items"] if row["app"]["key"].casefold() == self.key.casefold()]
+        return app
+
+    def test_uninstall_waits_for_bootstrapper_child(self):
+        app = self.target()
+        self.assertEqual(app["command"], f'"{self.root / "installed" / "uninstall.exe"}" --uninstall "{self.root}"')
+        data = native("uninstall", app=app)
+        self.assertEqual((self.root / "uninstalled.receipt").read_text(), self.owner)
+        self.assertEqual(data["exitCode"], 0)
+        self.assertTrue(data["canReview"])
+
+    def test_cancelled_uninstall_does_not_offer_cleanup(self):
+        self.change(UninstallString=f'"{self.fake}" --cancel')
+        app = self.target()
+        for origin in ({}, {"fromQueue": True}, {"fromRescue": True}):
+            with self.subTest(origin=origin):
+                data = native("uninstall", app=app, **origin)
+                self.assertEqual(data["exitCode"], 1602)
+                self.assertFalse(data["canReview"])
+
+    def test_live_key_changes_after_prompt_block_both_entry_points(self):
+        from verify_uninstall_queue import remove_fixture_registration
+        for change in ("command", "replacement", "missing"):
+            self.change(UninstallString=self.command, DisplayName="ClearSweep test " + self.owner)
+            app = self.target()
+            self.assertEqual(app["command"], self.command)
+            windows = {"row": Backend(), "detail": Backend()}
+            for b in windows.values():
+                b._all = [dict(app)]
+                b._filter()
+            windows["row"].uninstallFromList(app["id"])
+            windows["detail"].uninstall()
+            if change == "command":
+                self.change(UninstallString=f'"{self.fake}" --cancel')
+            elif change == "replacement":
+                self.change(UninstallString=self.command, DisplayName="Replacement")
+            else:
+                remove_fixture_registration(self.key, self.owner)
+            # Qt still holds the original row. Only the engine sees the change.
+            for origin, b in windows.items():
+                with self.subTest(change=change, origin=origin), patch.object(b, "_submit", side_effect=native) as submit:
+                    with self.assertRaisesRegex(RuntimeError, "登记已变化"):
+                        b.accept()
+                    submit.assert_called_once()
+                    self.assertFalse(self.marker.exists())
+
+    def test_stale_or_inconsistent_registration_never_runs_the_command(self):
+        from verify_uninstall_queue import remove_fixture_registration
+        self.change(UninstallString=self.command)
+        original = self.target()
+        self.assertEqual(original["command"], self.command)
+        for field, value in (("source", "wrong"), ("id", "other"), ("hive", "LocalMachine"),
+                             ("view", "Registry32"), ("registryRevision", ""), ("category", "components"),
+                             ("publisher", "other"), ("version", "2"), ("location", ""), ("readOnly", True)):
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                native("uninstall", app=dict(original, **{field: value}))
+        self.change(UninstallString=f'"{self.fake}" --cancel')
+        with self.assertRaises(RuntimeError):
+            native("uninstall", app=original)
+        self.change(UninstallString=self.command, DisplayName="Replacement")
+        with self.assertRaises(RuntimeError):
+            native("uninstall", app=original)
+        self.change(DisplayName=original["name"])
+        renewed = self.target()
+        self.assertNotEqual(renewed["registryRevision"], original["registryRevision"])
+        for origin in ({}, {"fromQueue": True}, {"fromRescue": True}):
+            with self.subTest(origin=origin), self.assertRaisesRegex(RuntimeError, "登记已变化"):
+                native("uninstall", app=original, **origin)
+        self.change(NoRemove="1")
+        with self.assertRaises(RuntimeError):
+            native("uninstall", app=renewed)
+        remove_fixture_registration(self.key, self.owner)
+        with self.assertRaises(RuntimeError):
+            native("uninstall", app=renewed)
+        self.assertFalse(self.marker.exists())
 
 
 class MsiFlowTests(unittest.TestCase):
@@ -816,6 +908,100 @@ foreach ($scenario in @('wrong-account', 'stale-package', 'protected', 'backgrou
                                                      "allowed", "family-present"])
 
 
+class DesktopConfirmationTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = Backend()
+        self.app = desktop_entry("target", "Same name")
+        self.other = desktop_entry("other", "Same name")
+        self.backend._all = [self.app, self.other]
+        self.backend._filter()
+        self.alerts = []
+        self.backend.information.connect(lambda title, body: self.alerts.append(body))
+
+    def prompt(self, origin):
+        self.backend.select("other" if origin == "row" else "target")
+        if origin == "row":
+            self.backend.uninstallFromList("target")
+        else:
+            self.backend.uninstall()
+        self.assertEqual(self.backend._pending[1]["app"]["id"], "target")
+
+    def test_each_entry_rejects_stale_missing_or_ambiguous_targets(self):
+        b = self.backend
+        for origin in ("row", "detail"):
+            for change in ({"command": "replacement.exe"}, {"name": "Replacement"}, {"publisher": "other"},
+                           {"version": "2"}, {"registryRevision": "43"}, {"readOnly": True}, {"location": ""},
+                           {"hive": "LocalMachine"}, {"view": "Registry32"}, {"key": "other"},
+                           {"source": "other"}, {"category": "hidden"}, "missing", "duplicate", "partial", "failed"):
+                with self.subTest(origin=origin, change=change), patch.object(b, "_submit") as submit:
+                    b._completed("inventory", dict(apps=[self.app, self.other], warnings=[]), "")
+                    self.prompt(origin)
+                    if change == "failed":
+                        b._completed("inventory", None, "test error")
+                    elif change == "partial":
+                        b._completed("inventory", dict(apps=[self.app], warnings=["test"]), "")
+                    elif change == "missing":
+                        b._all = [self.other]
+                    elif change == "duplicate":
+                        b._all = [self.app, dict(self.app, id="TARGET")]
+                    else:
+                        b._all = [dict(self.app, **change), self.other]
+                    self.alerts.clear()
+                    b.accept()
+                    b.accept()
+                    submit.assert_not_called()
+                    self.assertTrue(self.alerts)
+                    self.assertIsNone(b._pending)
+
+    def test_each_entry_submits_only_once_and_keeps_the_confirmed_target(self):
+        b = self.backend
+        for origin in ("row", "detail"):
+            with self.subTest(origin=origin), patch.object(b, "_submit") as submit:
+                self.prompt(origin)
+                b.select("other")
+                b.uninstall()
+                b.accept()
+                b.accept()
+                submit.assert_called_once_with("uninstall", app=self.app)
+                self.prompt(origin)
+                b.cancel()
+                b.accept()
+                self.assertEqual(submit.call_count, 1)
+
+    def test_missing_revision_and_in_place_changes_do_not_submit(self):
+        b = self.backend
+        with patch.object(b, "_submit") as submit:
+            self.prompt("detail")
+            self.app["command"] = "different"
+            b.accept()
+            self.app["registryRevision"] = ""
+            b.uninstall()
+            self.assertIsNone(b._pending)
+            submit.assert_not_called()
+
+    def test_component_requires_details_and_rescue_uses_its_own_snapshot(self):
+        b = self.backend
+        component = dict(self.app, category="components")
+        b._all = [component]
+        b.setCategory(5)
+        with patch.object(b, "_submit") as submit:
+            b.uninstallFromList(component["id"])
+            self.assertIsNone(b._pending)
+            self.assertFalse(b.uninstallQueue._eligible(component))
+            b.uninstall()
+            b.accept()
+            submit.assert_called_once_with("uninstall", app=component)
+            submit.reset_mock()
+            b._page = 6
+            b._rescue = dict(complete=True, items=[dict(app=self.other, canUninstall=True)])
+            b.selectRescueMatch(self.other["id"])
+            b.useRescueMatch("uninstall")
+            self.assertTrue(b._pending[1]["fromRescue"])
+            b._rescue["complete"] = False
+            b.accept()
+            submit.assert_not_called()
+
+
 class UninstallFlowTests(unittest.TestCase):
     def test_localized_prompts_preserve_raw_target_and_cancel(self):
         from ui_strings import translate
@@ -823,12 +1009,15 @@ class UninstallFlowTests(unittest.TestCase):
         prompts = []
         backend.confirmation.connect(lambda title, message: prompts.append((title, message)))
         app = dict(self.target, name="设置 {name} · %1", command=r'"C:\设置\启动项.exe" /remove')
+        backend._all = [app]
         with patch.object(backend, "_submit") as submit:
             for language in ("en-US", "ja-JP"):
                 backend.ui_text = lambda text: translate(text, language)
                 backend._choose_uninstall(app)
                 self.assertIn(app["name"], prompts[-1][0])
                 self.assertIn(app["command"], prompts[-1][1])
+                for field in ("publisher", "version", "source", "view"):
+                    self.assertIn(app[field], prompts[-1][1])
                 self.assertEqual(backend._pending[1]["app"], app)
                 backend.cancel()
                 package = dict(app, category="store", storeAccount="account", readOnly=False, version="1.0")
@@ -843,7 +1032,7 @@ class UninstallFlowTests(unittest.TestCase):
 
     def setUp(self):
         self.backend=Backend()
-        self.target=dict(entry('removed','apps','Original software'),icon='')
+        self.target=desktop_entry('removed','Original software')
         self.backend._uninstall_target=dict(self.target)
 
     def test_scan_and_refresh_then_confirm_original_target(self):
@@ -1273,6 +1462,28 @@ class UninstallQueueTests(unittest.TestCase):
         self.complete("inventory", {"apps": changed, "warnings": []})
         self.assertEqual([row["state"] for row in self.queue.rows], ["登记已变化", "排队中"])
         self.assertFalse(self.queue.running)
+        self.assertEqual(self.backend._journal.list_entries()[0], [])
+
+    def test_queue_rejects_in_place_change_and_ambiguous_or_partial_refresh(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.queue._rows[0]["app"]["command"] = "different.exe"
+        self.backend.accept()
+        self.assertFalse(self.queue.running)
+        self.assertEqual(self.backend._jobs, [])
+        self.queue._rows[0]["app"]["command"] = self.apps[0]["command"]
+        for warnings in (None, ["incomplete"]):
+            self.queue.requestStart()
+            self.backend.accept()
+            self.complete("inventory", {"apps": self.apps, "warnings": warnings} if warnings else {"apps": self.apps})
+            self.assertFalse(self.queue.running)
+            self.assertEqual(self.queue.pendingCount, 2)
+        self.queue.requestStart()
+        self.backend.accept()
+        self.complete("inventory", {"apps": self.apps + [dict(self.apps[0], id="ONE")], "warnings": []})
+        self.assertFalse(self.queue.running)
+        self.assertEqual(self.queue.rows[0]["state"], "登记已变化")
+        self.assertEqual(self.backend._jobs, [])
         self.assertEqual(self.backend._journal.list_entries()[0], [])
 
     def test_reopened_queue_does_not_repeat_an_interrupted_operation(self):

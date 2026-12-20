@@ -419,10 +419,16 @@ ApplicationWindow {
                         }
                         ListView {
                             id:appList;objectName:"applicationList";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:backend.apps
-                            readonly property bool showSize: sorter.storeView || backend.appColumns.indexOf("size") >= 0
-                            readonly property bool showDate: sorter.storeView || backend.appColumns.indexOf("date") >= 0
+                            // Keep room for the icon, name, row actions and scrollbar even
+                            // with the inspector open. Never persist responsive changes.
+                            readonly property int columnSpace: width - 43 - 46 - (showRowActions ? 77 : 40) - Math.round(140 * appearance.fontScale)
+                            readonly property bool showDate: (sorter.storeView || backend.appColumns.indexOf("date") >= 0)
+                                && columnSpace >= 107 + 13
+                            readonly property bool showSize: (sorter.storeView || backend.appColumns.indexOf("size") >= 0)
+                                && columnSpace >= 76 + 13 + (showDate ? 120 : 0)
                             readonly property bool showPublisher: sorter.storeView || backend.appColumns.indexOf("publisher") >= 0
                             readonly property bool showVersion: !sorter.storeView && backend.appColumns.indexOf("version") >= 0
+                                && columnSpace >= 76 + 13 + (showDate ? 120 : 0) + (showSize ? 89 : 0)
                             readonly property bool showRowActions: !backend.uninstallQueue.selecting
                             boundsBehavior:Flickable.StopAtBounds;reuseItems:true;spacing:2;ScrollBar.vertical:SlimBar {}
                             currentIndex:backend.apps.findIndex(row=>row.id===backend.selected.id)
@@ -488,7 +494,9 @@ ApplicationWindow {
                                         SmallText {
                                             objectName:"appPublisherCell"
                                             visible:!!text
-                                            text:[backend.crossCategoryApps?win.uiText(appRow.modelData.listCategory):"",
+                                            text:appList.columnSpace < 120 && appRow.modelData.listDisambiguation
+                                                ? [appRow.modelData.listDisambiguation, appList.showPublisher?appRow.modelData.publisher:""].filter(Boolean).join(" · ")
+                                                : [backend.crossCategoryApps?win.uiText(appRow.modelData.listCategory):"",
                                                 appList.showPublisher?appRow.modelData.listSubtitle||appRow.modelData.publisher:appRow.modelData.listDisambiguation||""].filter(Boolean).join(" · ")
                                             elide:Text.ElideRight;Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:Math.round(12 * appearance.fontScale)
                                         }

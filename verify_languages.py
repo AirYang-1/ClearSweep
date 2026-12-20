@@ -32,7 +32,8 @@ def verify(root, temp, output, mode=""):
     backend._submit = lambda action, **kwargs: requests.append(action) or False
     fixture = dict(id="fixture", name="设置", publisher="常规", version="3.14", size="1 GB",
                    sizeMB=1024, date="2026-12-13", location=r"C:\测试\设置", command="unused",
-                   category="apps", readOnly=False, view="Registry32", iconUrl="")
+                   category="apps", readOnly=False, view="Registry32", iconUrl="", hive="CurrentUser",
+                   key="Fixture", source=r"HKEY_CURRENT_USER\Software\Fixture", registryRevision="123")
     backend._all = [fixture]
     backend._filter()
     backend._startup_loaded = True
@@ -99,6 +100,53 @@ def verify(root, temp, output, mode=""):
         assert expected in texts, (query, expected, texts)
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
+
+    def uninstall_flow():
+        target = dict(fixture, name="ClearSweep Demo", publisher="Example Studio", version="3.14.0",
+                      key=r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ClearSweepDemo",
+                      command=r'"C:\Program Files\ClearSweep Demo\remove.exe" /confirm')
+        target["source"] = "HKEY_CURRENT_USER\\" + target["key"]
+        second = dict(target, id="other", version="3.15.0", command="different")
+        backend._all = [target, second]
+        backend._filter()
+        info = window.findChild(QObject, "informationDialog")
+        for language, theme, width in (("zh-CN", "smoke", 1280), ("zh-TW", "sand", 1120),
+                                       ("en-US", "smoke", 1120), ("ja-JP", "sand", 840)):
+            prefs.setOption("language", language)
+            prefs.setOption("fontScale", 1.15 if width < 1280 else 1)
+            prefs.selectTheme(theme)
+            window.resize(width, 720)
+            backend.select(second["id"])
+            QTest.qWait(160)
+            listing = find("applicationList")
+            action = find("appQuickUninstall-fixture")
+            assert action.mapToItem(listing, QPointF(action.width(), 0)).x() < listing.width() - 6
+            assert find("appNameCell").width() >= 130
+            assert listing.property("showDate") == (width >= 1120)
+            capture(language + "-list")
+            click("appQuickUninstall-fixture")
+            assert backend.selected["id"] == second["id"]
+            assert backend._pending[1]["app"]["id"] == target["id"]
+            assert all(target[field] in prompts[-1][1] for field in ("publisher", "version", "source", "view", "command"))
+            capture(language + "-row")
+            click("confirmCancel")
+            assert not requests and backend._pending is None
+            backend.select(target["id"])
+            click("uninstallAction")
+            assert prompts[-1] == prompts[-2]
+            target["registryRevision"] = str(int(target["registryRevision"]) + 1)
+            click("confirmAccept")
+            assert not requests and backend._pending is None
+            assert info.property("visible") and info.property("title") == prefs.ui_text("未启动卸载")
+            assert info.property("message") == prefs.ui_text("卸载登记已变化或无法核对，请刷新后重新选择软件。")
+            capture(language + "-changed")
+            click("informationClose")
+            click("uninstallAction")
+            click("confirmAccept")
+            assert requests == ["uninstall"]
+            requests.clear()
+        click("toggleAppDetails")
+        assert listing.property("showDate") and listing.property("showSize")
 
     def disk_flow():
         from threading import Event
@@ -764,6 +812,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--uninstall":
+            uninstall_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4 languages, row and details, cancel, changed registration blocked, one mock submission")
+            return
         if mode == "--disk":
             disk_flow()
             assert not overflows, overflows
@@ -842,6 +896,7 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert prompts[-1][0] == ("Uninstall 设置?" if language == "en-US" else "「设置」をアンインストールしますか？")
             assert prompts[-1][1].endswith("\n\n" + fixture["command"])
+            assert all(fixture[key] in prompts[-1][1] for key in ("publisher", "version", "source", "view"))
             capture(language + "-confirm")
             click("confirmCancel")
             QTest.qWait(180)
@@ -874,4 +929,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tools", "--rescue", "--history", "--disk")), ""))
+               if arg in ("--review", "--tools", "--rescue", "--history", "--disk", "--uninstall")), ""))

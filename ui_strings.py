@@ -1168,6 +1168,10 @@ LABELS = {
     # Confirmation actions
     "卸载 {name}？": ("Uninstall {name}?", "「{name}」をアンインストールしますか？"),
     "将启动此软件自带的卸载程序。后续选项由你确认。": ("The app's own uninstaller will open. Review its prompts before continuing.", "アプリのアンインストーラーを起動します。以降は画面の指示を確認してください。"),
+    "发布者　{publisher}\n版本　{version}\n登记来源　{view}\n{source}": ("Publisher  {publisher}\nVersion  {version}\nSource  {view}\n{source}", "発行元　{publisher}\nバージョン　{version}\n登録元　{view}\n{source}"),
+    "未启动卸载": ("Uninstaller not started", "アンインストールは開始されませんでした"),
+    "软件清单读取不完整，请刷新后再试。": ("The app list is incomplete. Refresh and try again.", "一覧が不完全です。更新してから再試行してください。"),
+    "卸载登记已变化或无法核对，请刷新后重新选择软件。": ("The uninstall entry changed or could not be verified. Refresh and select the app again.", "登録が変更されたか、確認できません。一覧を更新してアプリを選び直してください。"),
     "Windows 将为当前登录账户移除此应用，该账户的应用数据可能一并删除。": ("Windows will remove this app for the signed-in account. This account's app data may also be deleted.", "現在のアカウントからこのアプリを削除します。このアカウントのアプリデータも削除される場合があります。"),
     "软件包：{package}\n版本：{version}": ("Package: {package}\nVersion: {version}", "パッケージ：{package}\nバージョン：{version}"),
     "查看“{name}”的关联残留？": ("Review leftovers for {name}?", "「{name}」の残留項目を確認しますか？"),
