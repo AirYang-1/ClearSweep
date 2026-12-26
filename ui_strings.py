@@ -35,6 +35,11 @@ LABELS = {
     "返回软件管理": ("Back to apps", "アプリに戻る"),
     "重新扫描 / F5": ("Refresh / F5", "再読み込み / F5"),
     "最小化": ("Minimize", "最小化"),
+    "正在等待操作结果": ("Waiting for the result", "処理結果を待っています"),
+    "继续等待": ("Keep waiting", "このまま待つ"),
+    "请在操作结束后再关闭窗口。最小化不会中断当前操作。": ("Close this window after the operation finishes. You can minimize it while you wait.", "処理が完了してからウィンドウを閉じてください。最小化しても処理は続きます。"),
+    "结果尚未确认。请先检查实际状态，避免重复执行。": ("Result unconfirmed. Check the current state before repeating this action.", "結果は未確認です。重複実行を防ぐため、先に現在の状態を確認してください。"),
+    "排除规则": ("Exclusion rules", "除外ルール"),
     "最大化 / 还原": ("Maximize / Restore", "最大化 / 元に戻す"),
     "关闭": ("Close", "閉じる"),
     "搜索软件": ("Search apps", "アプリを検索"),
@@ -375,6 +380,9 @@ LABELS = {
     "无法使用卸载队列": ("Queue unavailable", "キューを使用できません"),
     "无法读取卸载队列。": ("Cannot read the queue.", "キューを読み込めません。"),
     "无法保存卸载队列。": ("Cannot save the queue.", "キューを保存できません。"),
+    "未保存卸载结果，请核对清单和操作历史。": ("Result not saved. Check the app list and history.", "結果を保存できませんでした。一覧と履歴を確認してください。"),
+    "队列已暂停，未保存当前结果。请核对清单和操作历史。": ("Queue paused. The result was not saved. Check the app list and history.", "キューを一時停止しました。結果を保存できなかったため、一覧と履歴を確認してください。"),
+    "请先核对上次的操作结果。继续时只运行排队中的项目。": ("Check the last result first. Only waiting items will run when you resume.", "前回の結果を確認してください。再開時は待機中の項目だけが実行されます。"),
     "队列记录格式无效": ("Invalid queue data", "キューのデータ形式が無効です"),
     "另一实例正在使用卸载队列。关闭该实例后可重新读取。": ("Close the other ClearSweep window using this queue, then reload.", "別の ClearSweep がキューを使用中です。そちらを閉じて再読み込みしてください。"),
     "上次运行中断。请核对清单和卸载历史。": ("The last run was interrupted. Check the app list and history.", "前回の処理が中断されました。アプリ一覧と履歴を確認してください。"),
@@ -1472,7 +1480,8 @@ def review_text(text, tr):
     if separator and title in ("正在卸载", "批量扫描未完成"):
         return tr(title) + separator + value
     head, newline, detail = text.partition("\n")
-    if head in ("无法读取卸载队列。", "无法保存卸载队列。", "清单读取不完整，队列已暂停。"):
+    if head in ("无法读取卸载队列。", "无法保存卸载队列。", "清单读取不完整，队列已暂停。",
+                "队列已暂停，未保存当前结果。请核对清单和操作历史。"):
         return tr(head) + newline + (tr(detail) if detail == "队列记录格式无效" else detail)
     if text == "清单读取不完整，队列已暂停。请刷新后再继续。":
         return tr("清单读取不完整，队列已暂停。") + " " + tr("请刷新后再继续。")

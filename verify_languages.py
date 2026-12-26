@@ -975,6 +975,90 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def closing_flow():
+        queue = backend.uninstallQueue
+        backend._submit = Backend._submit.__get__(backend)
+        assert queue.open()
+        target = dict(fixture, name="ClearSweep Sample · 设计工具", icon="")
+        second = dict(target, id="other", name="Example Editor", key="Other")
+        backend._all = [target, second]
+        backend._filter()
+        app = QApplication.instance()
+        app.commitDataRequest.connect(backend.sessionEnding, Qt.ConnectionType.DirectConnection)
+
+        def finish(action, data):
+            job, = backend._jobs
+            assert job.action == action
+            job.signals.done.emit(action, data, "")
+            QTest.qWait(90)
+
+        def active():
+            popup = window.findChild(QObject, "closeGuard")
+            return popup.property("visible")
+
+        with patch("qt_app.QThreadPool.globalInstance") as pool:
+            for language, theme, width in (("zh-CN", "smoke", 1280), ("zh-TW", "sand", 1120),
+                                           ("en-US", "smoke", 840), ("ja-JP", "sand", 840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("language", language)
+                prefs.setOption("fontScale", 1.15 if width == 840 else 1)
+                window.resize(width, 720)
+                backend.navigate(0)
+                QTest.qWait(90)
+                calls = pool.return_value.start.call_count
+                assert backend._submit("uninstall", app=dict(target))
+                click("caption-close")
+                assert active() and window.isVisible()
+                assert find("closeGuardTarget").property("text").endswith(target["name"])
+                capture(language + "-closing")
+                click("closeGuardStay")
+                assert not active() and backend.busy and not window.close()
+                QTest.qWait(90)
+                click("closeGuardMinimize")
+                assert window.visibility() == window.Visibility.Minimized and backend.busy
+                window.showNormal()
+                QTest.qWait(100)
+                assert not window.close()
+                finish("uninstall", dict(exitCode=1602, canReview=False))
+                assert not active() and not backend.busy and window.isVisible()
+                assert pool.return_value.start.call_count == calls + 1
+
+                assert queue._save([dict(app=queue._snapshot(item), state=WAITING, message="")
+                                    for item in (target, second)])
+                backend.openUninstallQueue()
+                QTest.qWait(130)
+                click("uninstallQueueRun")
+                click("confirmAccept")
+                finish("inventory", dict(apps=[target, second], warnings=[]))
+                click("caption-close")
+                assert queue.pauseRequested and not active() and window.isVisible()
+                with patch("uninstall_queue.write_atomic", side_effect=OSError("Disk full")):
+                    finish("uninstall", dict(exitCode=0, canReview=True))
+                assert [row["state"] for row in queue.rows] == ["待核对", WAITING]
+                assert not queue.running and not backend._jobs
+                assert find("queueFeedback").property("text").startswith(
+                    prefs.ui_text("队列已暂停，未保存当前结果。请核对清单和操作历史。"))
+                capture(language + "-paused")
+                click("uninstallQueueRun")
+                assert [item["id"] for item in backend._pending[1]["items"]] == ["other"]
+                click("confirmCancel")
+                assert not backend._pending and pool.return_value.start.call_count == calls + 3
+
+            # Simulate a Windows session end without asking Windows to log off.
+            backend.navigate(0)
+            assert backend._submit("uninstall", app=dict(target))
+            with patch.object(app, "isSavingSession", return_value=True):
+                assert backend.requestClose() and not active()
+            record = backend._journal.list_entries()[0][0]
+            assert record["state"] == "待核对"
+            backend.navigate(5)
+            backend.selectHistory(record["id"])
+            QTest.qWait(120)
+            assert find("historyPendingNotice").isVisible()
+            finish("uninstall", dict(exitCode=1602, canReview=False))
+            assert not backend._jobs and not queue.running
+            assert window.close()
+
     def scan_flow():
         # Exercise the real refresh dispatcher and signal connections without
         # starting the engine or invoking a write operation.
@@ -1151,6 +1235,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--closing":
+            closing_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four languages, title bar and window close, minimize, cancellation, paused queue, simulated session end")
+            return
         if mode == "--account":
             account_flow()
             assert not overflows, overflows
@@ -1283,4 +1373,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing")), ""))

@@ -338,6 +338,10 @@ class Signals(QObject):
 
 
 REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION}
+UNINSTALL_JOBS = MSI_OPERATIONS | {"uninstall", "uninstall-store"}
+# These file and settings changes do not create an operation journal entry.
+EXTRA_WRITES = {"import-config": "应用所列变更", "export-config": "导出配置…",
+                "change-exclusion": "排除规则", "export-driver": "备份驱动…"}
 
 
 class Job(QRunnable):
@@ -369,7 +373,7 @@ class Job(QRunnable):
                 result = native(self.action, **self.payload)
             self.signals.done.emit(self.action, result, "")
         except Exception as error:
-            uncertain = self.action in ACTIVITY_ACTIONS and isinstance(error, UnverifiedResult)
+            uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS and isinstance(error, UnverifiedResult)
             self.signals.done.emit(self.action, {"unverified": True} if uncertain else None, str(error))
 
 
@@ -1219,6 +1223,42 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def busy(self): return self._busy
 
+    @Property(str, notify=changed)
+    def closingAction(self):
+        for job in self._jobs:
+            label = TRACKED.get(job.action) or EXTRA_WRITES.get(job.action)
+            if label:
+                target = (job.payload.get("app") or {}).get("name", "")
+                return self.ui_text(label) + (" · " + target if target else "")
+        return ""
+
+    @Slot()
+    def sessionEnding(self):
+        # Windows may terminate the process without another event-loop iteration.
+        # The initial journal entry and queue marker were saved before dispatch.
+        self._uninstall_queue.pause()
+
+    @Slot(result=bool)
+    def requestClose(self):
+        app = QGuiApplication.instance()
+        if isinstance(app, QGuiApplication) and app.isSavingSession():
+            self.sessionEnding()
+            return True
+        if self._uninstall_queue.running:
+            self._uninstall_queue.pause()
+            if not self.queuePage:
+                self.openUninstallQueue()
+            return False
+        if self.closingAction:
+            return False
+        if self._pending:
+            self.cancel()
+        if self._recovery_job:
+            self._recovery_job[1].stop.set()
+        self._stop_history_load()
+        self.cancelScan()
+        return True
+
     @Property("QVariantList", notify=changed)
     def exclusionRows(self):
         rules = self._exclusion_rules or {"paths": [], "keys": []}
@@ -1824,10 +1864,17 @@ class Backend(QObject):
             job.signals.progress.connect(self._scan_progress)
             job.signals.done.connect(self._scan_done)
         else:
-            job.signals.done.connect(self._completed)
+            job.signals.done.connect(self._job_done)
         self.changed.emit()
         QThreadPool.globalInstance().start(job)
         return True
+
+    @Slot(str, object, str)
+    def _job_done(self, action, data, error):
+        # A late or duplicate reply must not finish a subsequent queue item.
+        source = self.sender()
+        if any(job.signals is source and job.action == action for job in self._jobs):
+            self._completed(action, data, error)
 
     @Slot(str, object, str)
     def _scan_done(self, action, data, error):
@@ -1904,12 +1951,20 @@ class Backend(QObject):
             self._history_write_warning = history_error
             if self._page == 5:
                 self._load_history()
-            if history_error and action in ACTIVITY_ACTIONS and not error:
+            if history_error and not queued and not error and action not in ("uninstall-store", "restore-files"):
                 self.information.emit(self.ui_text("操作历史"), review_text(history_error, self.ui_text))
+                if action in UNINSTALL_JOBS:
+                    self._post_uninstall_stage = None
+                    self._msi_result = {}
+                    self._status = "结果尚未确认。请先检查实际状态，避免重复执行。"
+                    self.changed.emit()
+                    if data.get("exitCode") == 0:
+                        self._submit("inventory")
+                    return
         if action in SPACE_RECYCLES | REGISTRY_CHANGES and not error and isinstance(data, dict):
             data = data["message"]
         if action in LOCK_JOBS:
-            self._lock_review.completed(action, data, error, getattr(finished, "payload", {}))
+            self._lock_review.completed(action, data, error or history_error, getattr(finished, "payload", {}))
             if not self._busy:
                 self._status = self._context_status()
             self.changed.emit()
@@ -1918,7 +1973,9 @@ class Backend(QObject):
         if finished and finished.payload.get("fromRetry"):
             self._lock_review.invalidate_retry()
         if queued and action == "uninstall":
-            self._uninstall_queue.uninstall_finished(data, error or history_error, record)
+            self._uninstall_queue.uninstall_finished(data, history_error or error, record)
+            if not self._busy:
+                self._status = self._uninstall_queue.feedback.split("\n", 1)[0]
             self.changed.emit()
             self._load_startup_if_needed()
             return
@@ -1996,7 +2053,10 @@ class Backend(QObject):
             display_error = self.ui_text(error) if known_error else error
             if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
                 display_error = review_text(error, self.ui_text)
-            if history_error and action in ACTIVITY_ACTIONS:
+            if isinstance(data, dict) and data.get("unverified"):
+                self._status = "结果尚未确认。请先检查实际状态，避免重复执行。"
+                display_error = self.ui_text(self._status) + "\n\n" + display_error
+            if history_error:
                 display_error += "\n\n" + review_text(history_error, self.ui_text)
             self.operationFailed.emit(self.ui_text(title), display_error)
             self.changed.emit()
@@ -2114,7 +2174,8 @@ class Backend(QObject):
             if action == 'uninstall-store':
                 self._status = data['message']
                 title = '商店应用已卸载' if data['verified'] else '商店应用结果待核对'
-                self.information.emit(title, self._status + '\n\n可在「操作与恢复」查看本次记录。')
+                note = review_text(history_error, self.ui_text) if history_error else "可在「操作与恢复」查看本次记录。"
+                self.information.emit(title, self._status + "\n\n" + note)
         elif action == "startup":
             self._startup = data["items"]
             self._startup_incomplete = bool(data.get("warnings"))
@@ -2309,7 +2370,10 @@ class Backend(QObject):
         else:
             self._status = data["message"] if action in ("recycle", "remove-registry", "disable") and isinstance(data, dict) else str(data)
         if action == "restore-files":
-            self.information.emit(self.ui_text("目录恢复完成"), review_text(self._status, self.ui_text))
+            message = review_text(self._status, self.ui_text)
+            if history_error:
+                message += "\n\n" + review_text(history_error, self.ui_text)
+            self.information.emit(self.ui_text("目录恢复完成"), message)
         self.changed.emit()
         if action == 'cleanup' and self._post_uninstall_stage == 'scanning':
             self._post_uninstall_stage = 'refreshing'
@@ -3476,6 +3540,8 @@ def main():
     app.aboutToQuit.connect(lambda:(appearance.remember_window(window),appearance.save()))
     app.aboutToQuit.connect(backend.space.cancel)
     app.aboutToQuit.connect(backend.cancelScan)
+    app.commitDataRequest.connect(backend.sessionEnding, Qt.ConnectionType.DirectConnection)
+    app.aboutToQuit.connect(backend.sessionEnding)
     if "--size" in sys.argv:
         width, height = map(int, sys.argv[sys.argv.index("--size") + 1].split("x"))
         window.setWidth(width)

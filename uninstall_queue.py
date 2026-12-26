@@ -99,6 +99,10 @@ class UninstallQueue(QObject):
     def pendingCount(self):
         return sum(row["state"] == WAITING for row in self._rows)
 
+    @Property(bool, notify=changed)
+    def needsCheck(self):
+        return any(row["state"] == VERIFY for row in self._rows)
+
     @Property(int, notify=changed)
     def reviewableCount(self):
         return sum(row["state"] == REVIEW for row in self._rows)
@@ -168,14 +172,23 @@ class UninstallQueue(QObject):
             dict(row, state=VERIFY, message="上次运行中断。请核对清单和卸载历史。")
             if row["state"] == RUNNING else row for row in saved
         ]
-        self._status("")
+        self._status("请先核对上次的操作结果。继续时只运行排队中的项目。" if self.needsCheck else "")
         return True
 
     def _save(self, rows):
         try:
             write_atomic(self._path, json.dumps(rows, ensure_ascii=False, indent=2).encode("utf-8"))
         except OSError as error:
-            self._status("无法保存卸载队列。\n" + str(error))
+            if self._active_id:
+                # RUNNING was committed before dispatch. Keep the same conservative
+                # state as a restart, even if a subsequent save succeeds this session.
+                self._rows = [
+                    dict(row, state=VERIFY, message="未保存卸载结果，请核对清单和操作历史。")
+                    if row["app"]["id"] == self._active_id else row for row in self._rows
+                ]
+                self._status("队列已暂停，未保存当前结果。请核对清单和操作历史。\n" + str(error))
+            else:
+                self._status("无法保存卸载队列。\n" + str(error))
             return False
         self._rows = rows
         self.changed.emit()
@@ -301,6 +314,8 @@ class UninstallQueue(QObject):
         return self._save([dict(row, **values) if row["app"]["id"] == identity else row for row in self._rows])
 
     def inventory_finished(self, data, error):
+        if not self.running or self._active_id:
+            return
         if error or data.get("warnings") != []:
             self._finish("清单读取不完整，队列已暂停。" + ("\n" + error if error else "请刷新后再继续。"))
             return
@@ -332,6 +347,8 @@ class UninstallQueue(QObject):
             self._finish("无法开始已确认的卸载，队列已暂停。" if stored else self._feedback)
 
     def uninstall_finished(self, data, error, record):
+        if not self.running or not self._active_id:
+            return
         result = data or {}
         code = result.get("exitCode")
         state = (VERIFY if error else "已取消" if code == 1602 else "待重启" if code in (1641, 3010)
@@ -344,7 +361,7 @@ class UninstallQueue(QObject):
         elif state == VERIFY and not error:
             detail += "尚未确认软件移除，请核对登记。"
         if not self._update_row(self._active_id, state=state, message=detail,
-                                operationId=record["id"] if record else "", **review_metadata(result)):
+                                operationId=record["id"] if record else "", **(review_metadata(result) if state == REVIEW else {})):
             self._finish(self._feedback)
             return
         self._active_id = ""

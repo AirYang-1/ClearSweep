@@ -292,6 +292,13 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                     }
                     LabelText {
+                        objectName: "historyPendingNotice"
+                        visible: page.detail.state === "待核对"
+                        text: page.label("结果尚未确认。请先检查实际状态，避免重复执行。")
+                        color: appearance.palette.warning
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                    }
+                    LabelText {
                         visible: !!page.detail.id
                         objectName: "historyDiagnostic"
                         text: page.showPaths ? appearance.localizedReview(page.detail.message || "", appearance.language)

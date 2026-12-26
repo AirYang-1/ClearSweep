@@ -71,12 +71,16 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true
-                color: appearance.palette.muted
+                color: page.queue.needsCheck && !page.queue.running ? appearance.palette.warning : appearance.palette.muted
                 objectName: "queueFeedback"
                 text: appearance.localizedReview(page.queue.feedback || "按加入顺序逐个启动原卸载器。", appearance.language)
                 font.pixelSize: Math.round(12 * appearance.fontScale)
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                HoverHandler { id: feedbackHover }
+                DarkTip { visible: feedbackHover.hovered && parent.truncated; text: parent.text }
             }
         }
     }

@@ -35,16 +35,14 @@ ApplicationWindow {
     width:1380;height:860;minimumWidth:1120;minimumHeight:700
     visible:true;color:"transparent";title:"ClearSweep v"+backend.appVersion
     onClosing: close => {
-        if (backend.uninstallQueue.running) {
-            close.accepted = false
-            backend.uninstallQueue.pause()
-            backend.openUninstallQueue()
-        }
+        close.accepted = backend.requestClose()
+        if (!close.accepted && !backend.uninstallQueue.running && !closeGuard.visible)
+            closeGuard.open()
     }
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -277,6 +275,7 @@ ApplicationWindow {
                     model:["minimize","maximize","close"]
                     delegate:Item {
                         required property string modelData;required property int index;width:34;height:29
+                        objectName:"caption-" + modelData
                         Rectangle {anchors.fill:parent;radius:8;color:captionHover.hovered?(index===2?"#9F3E53":Qt.alpha(appearance.palette.overlay, 0.145)):"transparent"}
                         LineIcon {objectName:index===1?"maximizeGlyph":"captionGlyph";property string text:index===1&&win.visibility===Window.Maximized?"\uE923":"\uE922";anchors.centerIn:parent;width:14;height:14;name:index===1&&win.visibility===Window.Maximized?"restore":modelData;ink:win.ink}
                         HoverHandler {id:captionHover}
@@ -298,6 +297,7 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     id:softwareHeader
+                    readonly property bool compact: width < 635 * appearance.fontScale
                     anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
                     spacing:12
                     visible:backend.page===0||backend.page===6
@@ -306,17 +306,17 @@ ApplicationWindow {
                         objectName:"softwareTabs";spacing:6
                         GlassButton {
                             objectName:backend.page===6?"historyBackAction":"installedAppsTab"
-                            text:"已安装";iconName:"apps";selected:backend.page===0&&!backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
+                            text:"已安装";iconName:softwareHeader.compact?"":"apps";selected:backend.page===0&&!backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
                             onClicked:if(backend.page===6||backend.queuePage)backend.navigate(0);else searchBox.forceActiveFocus()
                         }
                         GlassButton {
-                            objectName:"rescueAction";text:"卸载救援";iconName:"search";selected:backend.page===6
+                            objectName:"rescueAction";text:"卸载救援";iconName:softwareHeader.compact?"":"search";selected:backend.page===6
                             quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(6)
                         }
                         GlassButton {
                             objectName:"uninstallQueueTab"
                             text:win.uiText("卸载队列") + (backend.uninstallQueue.pendingCount ? " · " + backend.uninstallQueue.pendingCount : "")
-                            iconName:"clock";selected:backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
+                            iconName:softwareHeader.compact?"":"clock";selected:backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
                             onClicked:backend.openUninstallQueue()
                         }
                         Item {Layout.fillWidth:true}
@@ -391,7 +391,9 @@ ApplicationWindow {
                             onActivated:backend.sort(storeView&&currentIndex===1?2:currentIndex)
                         }
                         GlassButton {
-                            id:appExport;objectName:"appExport";text:"导出";iconName:"export";implicitHeight:37;enabled:!backend.busy
+                            id:appExport;objectName:"appExport";text:softwareHeader.compact?"":"导出";iconName:"export";implicitHeight:37;enabled:!backend.busy
+                            Accessible.name:win.uiText("导出")
+                            DarkTip {visible:appExport.hovered&&softwareHeader.compact;text:win.uiText("导出")}
                             onClicked:appExportMenu.open()
                             GlassPopup {
                                 id:appExportMenu
@@ -992,6 +994,7 @@ ApplicationWindow {
             SmallText {
                 id:operationStatus
                 objectName:"operationStatus";Layout.fillWidth:true;Layout.minimumWidth:0
+                maximumLineCount:1
                 text:appearance.localizedStatus(backend.status, appearance.language);elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
                 color:backend.scanActive?win.ink:win.muted
                 HoverHandler {id:operationStatusHover}
@@ -1024,6 +1027,48 @@ ApplicationWindow {
         active:visited
         sourceComponent:FilePickerDialog {picker:backend.picker}
         Connections {target:backend.picker;function onRequested(){filePickerLoader.visited=true}}
+    }
+    GlassDialog {
+        id:closeGuard; objectName:"closeGuard"
+        modal:true; focus:true; anchors.centerIn:parent
+        closePolicy:Popup.CloseOnEscape
+        width:Math.min(464,win.width-48); padding:24
+        contentItem:ColumnLayout {
+            spacing:14
+            RowLayout {
+                spacing:10; Layout.fillWidth:true
+                LineIcon {name:"clock";ink:appearance.accentColor;Layout.preferredWidth:22;Layout.preferredHeight:22}
+                TitleText {
+                    text:win.uiText("正在等待操作结果")
+                    font.pixelSize:Math.round(18*appearance.fontScale)
+                    Layout.fillWidth:true;wrapMode:Text.Wrap
+                }
+            }
+            SmallText {
+                objectName:"closeGuardTarget"
+                text:backend.closingAction;color:win.ink;font.weight:Font.DemiBold
+                Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.WrapAnywhere
+                maximumLineCount:2;elide:Text.ElideRight
+            }
+            SmallText {
+                text:win.uiText("请在操作结束后再关闭窗口。最小化不会中断当前操作。")
+                Layout.fillWidth:true;wrapMode:Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth:true;Layout.topMargin:6;spacing:8
+                Item {Layout.fillWidth:true}
+                GlassButton {objectName:"closeGuardStay"; text:"继续等待";quiet:true;onClicked:closeGuard.close()}
+                GlassButton {
+                    objectName:"closeGuardMinimize"; text:"最小化"; iconName:"minimize"; primary:true
+                    onClicked:{closeGuard.close();win.showMinimized()}
+                }
+            }
+        }
+        Connections {
+            target:backend
+            function onChanged(){if(closeGuard.visible && !backend.closingAction)closeGuard.close()}
+        }
+        Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false

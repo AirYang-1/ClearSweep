@@ -476,7 +476,7 @@ class OperationJournal:
             error = error or result.get("error", "")
         state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
-        if action in ACTIVITY_ACTIONS and result.get("unverified"):
+        if result.get("unverified"):
             state = "待核对"
         elif action in REGISTRY_CHANGES:
             if result.get("backup"):

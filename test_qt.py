@@ -1650,6 +1650,102 @@ class UninstallFlowTests(unittest.TestCase):
                 self.assertIn('重启', self.backend.status)
 
 
+class WindowCloseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.b = Backend()
+        self.b._journal = OperationJournal(Path(temporary.name) / "Operations")
+        self.target = dict(id="sample", name="Example app")
+        pool = patch("qt_app.QThreadPool.globalInstance")
+        self.pool = pool.start().return_value
+        self.addCleanup(pool.stop)
+
+    def test_close_policy_is_based_on_dispatched_action_not_busy_or_confirmation(self):
+        from qt_app import Job
+        from operations import TRACKED
+        b = self.b
+        b._confirm("uninstall", "fixture", "fixture", app=self.target)
+        self.assertTrue(b.requestClose())
+        self.assertIsNone(b._pending)
+        b.accept()
+        self.pool.start.assert_not_called()
+        b._busy = True
+        for action in (*TRACKED, "change-exclusion", "import-config", "export-config", "export-driver"):
+            b._jobs = [Job(action, {})]
+            self.assertFalse(b.requestClose(), action)
+        for action in ("inventory", "startup", "preview-config", "file-locks", "cleanup", "cache-scan"):
+            b._jobs = [Job(action, {})]
+            self.assertTrue(b.requestClose(), action)
+
+    def test_single_uninstall_waits_for_cancellation_receipt_and_never_runs_twice(self):
+        b = self.b
+        self.assertTrue(b._submit("uninstall", app=self.target))
+        self.assertIn("Example app", b.closingAction)
+        self.assertFalse(b.requestClose())
+        self.assertFalse(b.requestClose())
+        self.assertFalse(b._submit("uninstall", app=self.target))
+        self.assertEqual(b._journal.list_entries()[0][0]["state"], "待核对")
+        job = b._jobs[0]
+        job.signals.done.emit("uninstall", dict(exitCode=1602, canReview=False), "")
+        self.assertTrue(b.requestClose())
+        self.assertEqual(b._journal.list_entries()[0][0]["state"], "已取消")
+        self.pool.start.assert_called_once()
+
+    def test_interrupted_single_remains_unconfirmed_after_reopening(self):
+        b = self.b
+        b._submit("uninstall", app=self.target)
+        b.sessionEnding()
+        reopened = Backend()
+        reopened._journal = OperationJournal(b._journal.root)
+        reopened.navigate(5)
+        self.assertEqual(reopened.selectedHistory["state"], "待核对")
+        self.assertFalse(reopened._jobs)
+        self.assertIsNone(reopened._pending)
+        self.pool.start.assert_called_once()
+
+    def test_unverified_reply_is_not_a_failure_or_automatic_retry(self):
+        from bridge_client import UnverifiedResult
+        b = self.b
+        b._submit("uninstall", app=self.target)
+        with patch("qt_app.native", side_effect=UnverifiedResult("unknown response")):
+            b._jobs[0].run()
+        self.assertEqual(b._journal.list_entries()[0][0]["state"], "待核对")
+        self.assertFalse(b._jobs)
+        self.assertFalse(b.busy)
+        self.pool.start.assert_called_once()
+
+    def test_restore_completion_keeps_history_warning_in_the_same_dialog(self):
+        b = self.b
+        notices = []
+        b.information.connect(lambda title, text: notices.append(text))
+        self.assertTrue(b._submit("restore-files", app=self.target))
+        self.assertFalse(b.requestClose())
+        with patch.object(b._journal, "_save", side_effect=OSError("disk full")):
+            b._jobs[0].signals.done.emit("restore-files", "restored", "")
+        self.assertEqual(len(notices), 1)
+        self.assertIn("restored", notices[0])
+        self.assertIn("disk full", notices[0])
+        self.assertTrue(b.requestClose())
+
+    def test_missing_final_history_write_blocks_follow_up_cleanup(self):
+        b = self.b
+        notices = []
+        b.information.connect(lambda title, text: notices.append(text))
+        b._submit("uninstall", app=self.target)
+        with patch.object(b._journal, "_save", side_effect=OSError("disk full")):
+            b._jobs[0].signals.done.emit("uninstall", dict(exitCode=0, canReview=True), "")
+        self.assertIn("disk full", notices[0])
+        self.assertEqual(b._journal.list_entries()[0][0]["state"], "待核对")
+        self.assertEqual([job.action for job in b._jobs], ["inventory"])
+        self.assertIsNone(b._post_uninstall_stage)
+        self.assertTrue(b.requestClose())
+
+
 class UninstallQueueTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -2084,6 +2180,101 @@ class UninstallQueueTests(unittest.TestCase):
             self.assertEqual(reopened._scan_job.payload["app"], first["app"])
         finally:
             queue._lock.unlock()
+
+    def test_queue_save_failure_after_dispatch_is_immediately_unconfirmed_even_after_reopen(self):
+        group = self.launch_first()
+        with patch("uninstall_queue.write_atomic", side_effect=OSError("disk full")) as save:
+            self.complete("uninstall", dict(exitCode=0, canReview=True, previousPaths=["unused"]))
+            save.assert_called_once()
+        self.assertFalse(self.queue.running or self.backend.busy or self.backend._jobs)
+        self.assertEqual([row["state"] for row in self.queue.rows], ["待核对", "排队中"])
+        self.assertIn("disk full", self.queue.feedback)
+        self.assertEqual(self.queue.reviewableCount, 0)
+        self.assertEqual(self.backend._journal.list_entries()[0][0]["id"], group)
+        self.assertEqual(json.loads(self.queue._path.read_text(encoding="utf-8"))[0]["state"], "卸载中")
+        self.queue._lock.unlock()
+        resumed = Backend()
+        resumed._journal = self.backend._journal
+        queue = resumed.uninstallQueue
+        self.assertTrue(queue.open())
+        try:
+            self.assertEqual([row["state"] for row in queue.rows], ["待核对", "排队中"])
+            self.assertTrue(queue.needsCheck and queue.feedback)
+            self.assertFalse(resumed._jobs)
+            queue.requestStart()
+            self.assertEqual([app["id"] for app in resumed._pending[1]["items"]], ["two"])
+            resumed.accept()
+            resumed._completed("inventory", {"apps": self.apps, "warnings": []}, "")
+            self.assertEqual([job.payload["app"]["id"] for job in resumed._jobs], ["two"])
+        finally:
+            queue._lock.unlock()
+
+    def test_write_failure_before_dispatch_does_not_claim_an_uninstall(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.backend.accept()
+        with patch("uninstall_queue.write_atomic", side_effect=OSError("disk full")):
+            self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertFalse(self.queue.running or self.backend._jobs)
+        self.assertEqual(self.queue.pendingCount, 2)
+        self.assertFalse(self.queue.needsCheck)
+        self.assertEqual(self.backend._journal.list_entries()[0], [])
+
+    def test_both_history_start_and_queue_fallback_write_fail_without_launch(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.backend.accept()
+        from uninstall_queue import write_atomic
+        def save(path, payload):
+            if b"operationId" in payload or json.loads(payload)[0]["state"] != "卸载中":
+                raise OSError("second write failed")
+            write_atomic(path, payload)
+        with patch("uninstall_queue.write_atomic", side_effect=save), patch.object(
+                self.backend._journal, "start", side_effect=OSError("cannot save history")):
+            self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertFalse(self.queue.running or self.backend._jobs)
+        self.assertEqual([row["state"] for row in self.queue.rows], ["待核对", "排队中"])
+        self.assertEqual(self.backend._journal.list_entries()[0], [])
+
+    def test_history_result_write_failure_pauses_and_cannot_repeat(self):
+        self.launch_first()
+        with patch.object(self.backend._journal, "_save", side_effect=OSError("disk full")):
+            self.complete("uninstall", dict(exitCode=0, canReview=True))
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertTrue(self.queue.needsCheck)
+        self.assertIn("disk full", self.queue.rows[0]["message"])
+        self.assertEqual(self.backend._journal.list_entries()[0][0]["state"], "待核对")
+        self.assertFalse(self.queue.running or self.backend._jobs)
+
+    def test_session_end_during_inventory_prevents_dispatch(self):
+        self.prepare()
+        self.queue.requestStart()
+        self.backend.accept()
+        self.backend.sessionEnding()
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertFalse(self.queue.running or self.backend._jobs)
+        self.assertEqual(self.queue.pendingCount, 2)
+
+    def test_close_during_queue_pauses_after_receipt_and_stale_signal_cannot_advance_it(self):
+        self.launch_first()
+        first = self.backend._jobs[0]
+        self.assertFalse(self.backend.requestClose())
+        self.assertTrue(self.queue.pauseRequested)
+        first.signals.done.emit("uninstall", dict(exitCode=0, canReview=True), "")
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertFalse(self.queue.running or self.backend._jobs)
+        self.assertTrue(self.backend.requestClose())
+        self.queue.requestStart()
+        self.backend.accept()
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        second = self.backend._jobs[0]
+        first.signals.done.emit("uninstall", dict(exitCode=0, canReview=True), "")
+        self.assertEqual(self.backend._jobs, [second])
+        self.backend.sessionEnding()
+        second.signals.done.emit("uninstall", dict(exitCode=1602, canReview=False), "")
+        self.complete("inventory", {"apps": self.apps, "warnings": []})
+        self.assertEqual([row["state"] for row in self.queue.rows], ["待审阅残留", "已取消"])
+        self.assertFalse(self.queue.running or self.backend._jobs)
 
     def test_reopened_queue_does_not_repeat_an_interrupted_operation(self):
         self.launch_first()
