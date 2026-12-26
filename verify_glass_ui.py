@@ -495,7 +495,8 @@ def main():
     backend._scan_job=job
     backend._jobs.append(job)
     backend._busy=True
-    backend._scan_progress("检查 App Paths 登记", 123)
+    job.signals.progress.connect(backend._scan_progress)
+    job.signals.progress.emit("检查 App Paths 登记", 123)
     QTest.qWait(100)
     assert find('cancelNativeScan').isVisible()
     assert '123' in find('operationStatus').property('text')

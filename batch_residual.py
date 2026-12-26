@@ -4,6 +4,8 @@ import ntpath
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
+from bridge_client import lock_scan_rows, stop_scan_result
+
 
 ACTION = "batch-residuals"
 FILE_KINDS = {"文件夹", "文件", "快捷方式"}
@@ -84,6 +86,8 @@ def scan_batch(targets, stop, invoke, progress):
             reports.append(dict(target=target, data={}, error=str(error)))
         else:
             reports.append(dict(target=target, data=result, error=""))
+            if stop.is_set():
+                stop_scan_result(result)
             if result.get("scan", {}).get("cancelled"):
                 break
     cancelled = stop.is_set() or any(report["data"].get("scan", {}).get("cancelled") for report in reports)
@@ -151,6 +155,8 @@ class BatchResidualReview(QObject):
             if item.get("kind") == "文件夹" and item["canClean"] and _signature(item) in checked:
                 item["selected"] = True
             rows.append(item)
+        if read_only:
+            lock_scan_rows(rows)
         if error:
             state, detail = "读取失败", error
         elif scan.get("cancelled"):
@@ -161,6 +167,17 @@ class BatchResidualReview(QObject):
             state = "预览部分内容" if data.get("filePreviewPartial") else "已扫描"
             detail = "可在此勾选目录并打开单项审阅。"
         return dict(target=target, rows=rows, state=state, detail=detail)
+
+    def invalidate(self, identity=None):
+        if not self._groups:
+            return
+        for key, group in self._groups.items():
+            if identity is None or key == identity:
+                lock_scan_rows(group["rows"])
+                group.update(state="需重新扫描", detail="可查看已读取的证据，重新扫描后再勾选。")
+        if identity is None:
+            self._message = "需重新扫描"
+        self._rebuild_shared()
 
     def finished(self, result, error):
         if error:
@@ -306,7 +323,6 @@ class BatchResidualReview(QObject):
         if self._groups:
             for group in self._groups.values():
                 group.update(state="需重新扫描", detail="排除规则已更新，重新扫描后可核对可用操作。")
-                for row in group["rows"]:
-                    row.update(canClean=False, selected=False)
+                lock_scan_rows(group["rows"])
             self._message = "排除规则已更新，可重新扫描以核对处理条件。"
             self._rebuild_shared()

@@ -1362,6 +1362,27 @@ class UninstallQueueTests(unittest.TestCase):
         batch.toggle(0, True)
         self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"])
 
+    def test_batch_late_stop_and_failed_rescan_revoke_only_stale_choices(self):
+        self.finish_successful_queue()
+        backend, batch = self.backend, self.backend.batchResiduals
+        backend.openBatchResiduals()
+        batch.scan()
+        reports = [dict(target=target, data=dict(items=[dict(kind="文件夹", path="C:\\" + target["app"]["id"],
+                        canClean=True, stamp="A"*64)]), error="") for target in self.queue.residual_targets()]
+        backend.cancelScan()
+        self.complete(BATCH_RESIDUAL_ACTION, dict(cancelled=False, total=2, reports=reports))
+        self.assertEqual([group["state"] for group in batch.groups], ["已扫描", "扫描中断"])
+        batch.toggle(0, True)
+        self.assertEqual(batch.groups[0]["selection"], 1)
+        batch.openReview()
+        self.complete("cleanup", error="unavailable")
+        self.assertFalse(batch.rows[0]["canClean"] or batch.rows[0]["selected"])
+        backend.openBatchResiduals()
+        batch.scan()
+        self.complete(BATCH_RESIDUAL_ACTION, error="failed")
+        self.assertTrue(all(group["state"] == "需重新扫描" for group in batch.groups))
+        self.assertFalse(backend.scanActive or backend.busy)
+
     def open_nested_review(self, first, second):
         group = self.finish_successful_queue()
         backend = self.backend
@@ -1616,6 +1637,152 @@ class UninstallQueueTests(unittest.TestCase):
             self.assertFalse(reopened.uninstallQueue.running)
         finally:
             reopened.uninstallQueue._lock.unlock()
+
+
+class ScanLifecycleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.pool = self.enterContext(patch("qt_app.QThreadPool"))
+        self.backend = b = Backend()
+        b._all = [desktop_entry("fixture", "Fixture")]
+        b._set_cleanup_target(b._all[0])
+        b.navigate(1)
+        b._completed("cleanup", self.reply(), "")
+        b.toggleResidual(0, True)
+        b.toggleResidual(1, True)
+        self.assertEqual(b.cleanCount, 2)
+        self.assertTrue(b.registryBackupCount and b.canRegistry and b.canHideListing)
+
+    def reply(self, **extra):
+        rows = [dict(kind="文件夹", path="C:\\Example" + name, bytes=10, stamp="A"*64,
+                     canClean=True, selected=True) for name in ("One", "Two")]
+        rows.append(dict(kind="注册表", path=r"HKCU\Example", canClean=True, registryBackup={"id": "test"}))
+        return dict(items=rows, registryAnchor={"id": "test"}, **extra)
+
+    def assert_locked(self):
+        b = self.backend
+        self.assertFalse(b.cleanCount or b.canRegistry or b.canHideListing or b.registryBackupCount)
+        self.assertFalse(any(row.get("stamp") or row.get("registryBackup") for row in b.residuals))
+        b.toggleResidual(0, True)
+        b.recycle()
+        b.removeRegistry()
+        b.backupRegistryGroup()
+        b.hideCleanupListing()
+        self.assertIsNone(b._pending)
+
+    def test_failed_refresh_freezes_on_start_and_retry_requires_new_ticks(self):
+        b = self.backend
+        b.refresh()
+        self.assert_locked()
+        b._scan_job.signals.done.emit("cleanup", None, "failed")
+        self.assertEqual(len(b.residuals), 3)
+        self.assertIn("上次结果仅供查看", b.cleanupSummary)
+        self.assert_locked()
+        b.refresh()
+        b._scan_job.signals.done.emit("cleanup", self.reply(filePreviewPartial=True), "")
+        self.assertIn("部分目录内容预览", b.cleanupSummary)
+        self.assertFalse(b.cleanCount or b.cleanupNeedsRescan)
+        b.toggleResidual(0, True)
+        b.recycle()
+        self.assertEqual(b._pending[1]["paths"], [r"C:\ExampleOne"])
+        self.assertEqual(self.pool.globalInstance.return_value.start.call_count, 2)
+
+    def test_stop_after_worker_queued_success_locks_actions_on_qt_delivery(self):
+        b = self.backend
+        pool = QThreadPool()
+        self.pool.globalInstance.return_value = pool
+        with patch("qt_app.invoke", return_value=self.reply(scan=dict(cancelled=False, stage="核验目录归属和内容"))):
+            b.refresh()
+            self.assertTrue(pool.waitForDone(4000))
+            self.assertTrue(b.scanActive)
+            b.cancelScan()
+            self.app.processEvents()
+        self.assertFalse(b.busy or b.scanActive)
+        self.assertIn("已取消", b.cleanupSummary)
+        self.assertIn("核验目录归属和内容", b.cleanupSummary)
+        self.assert_locked()
+
+    def test_old_signals_cannot_finish_a_new_job_or_restore_the_previous_target(self):
+        b = self.backend
+        b.refresh()
+        previous = b._scan_job
+        b._set_cleanup_target(desktop_entry("new", "New"))
+        previous.signals.done.emit("cleanup", self.reply(), "")
+        self.assertFalse(b.residuals or b.busy or b.scanActive)
+        b.refresh()
+        current = b._scan_job
+        current.signals.progress.emit("current", 25)
+        previous.signals.progress.emit("old", 7)
+        previous.signals.done.emit("cleanup", None, "stale")
+        self.assertIn("current", b.status)
+        self.assertIs(b._scan_job, current)
+        b._refresh_exclusion_results()
+        current.signals.done.emit("cleanup", self.reply(), "")
+        self.assertFalse(b.residuals or b.busy or b.scanActive)
+        self.assert_locked()
+
+    def test_pending_confirmation_blocks_refresh_and_cannot_follow_a_changed_target(self):
+        b = self.backend
+        b.recycle()
+        self.assertIsNotNone(b._pending)
+        b.refresh()
+        b._set_cleanup_target(desktop_entry("new", "New"))
+        b.accept()
+        self.pool.globalInstance.return_value.start.assert_not_called()
+        self.assertIsNone(b._pending)
+
+    def test_incomplete_inventory_and_failed_account_check_revoke_actions(self):
+        b = self.backend
+        with patch("desktop_account.require_account", side_effect=PermissionError):
+            b.refresh()
+        self.assert_locked()
+        self.assertFalse(b.scanActive)
+        b.refresh()
+        b._scan_job.signals.done.emit("cleanup", self.reply(inventoryComplete=False), "")
+        self.assertIn("清单读取不完整", b.cleanupSummary)
+        self.assert_locked()
+
+    def test_late_stop_covers_cache_search_shell_and_driver_actions(self):
+        b = self.backend
+        for action in ("cache-scan", "keyword-search", "shell-review", "maintenance", "drivers"):
+            with self.subTest(action=action):
+                self.assertTrue(b._submit(action))
+                b.cancelScan()
+                row = dict(canClean=True, canReview=True, canExport=True, canRemove=True, selected=True,
+                           searchReview="审阅目录", directory=r"C:\Example")
+                b._scan_job.signals.done.emit(action, dict(items=[row]), "")
+                self.assertFalse(any(row.get(key) for key in (
+                    "canClean", "canReview", "canExport", "canRemove", "selected", "searchReview")))
+
+    def test_rescue_recheck_and_incomplete_special_scan(self):
+        b = self.backend
+        b._begin_residual_review(b._all[0], fromRescue=True)
+        b._scan_job.signals.done.emit("cleanup", None, "failed")
+        b.refresh()
+        self.assertTrue(b._scan_job.payload["fromRescue"])
+        b._scan_job.signals.done.emit("cleanup", self.reply(), "")
+        b.openMaintenance(6)
+        b.scanMaintenance()
+        b._scan_job.signals.done.emit("maintenance", dict(
+            items=[dict(canRemove=True, canReview=False)], warnings=["unreadable"]), "")
+        self.assertIn("部分记录未能读取", b.maintenanceMessage)
+        self.assertEqual(b.maintenanceActionCount, 0)
+        b.reviewMaintenanceRow(0)
+        self.assertIsNone(b._pending)
+
+    def test_cancel_does_not_discard_registry_backup_receipt(self):
+        b = self.backend
+        b.backupRegistryGroup()
+        with patch.object(b._journal, "start", return_value={"id": "backup"}):
+            b.accept()
+        self.assertTrue(b.registryBackupActive)
+        b.cancelScan()
+        b._scan_job.signals.done.emit("backup-registry-group", dict(message="已停止，剩余 1 条未处理。", state="停止"), "")
+        self.assertIn("剩余 1 条", b.status)
+        self.assertFalse(b.scanActive or b.busy)
 
 
 class MaintenanceFlowTests(unittest.TestCase):

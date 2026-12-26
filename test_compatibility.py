@@ -53,6 +53,31 @@ class BridgeFailureTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
                         invoke(action)
 
+    def test_engine_success_cannot_override_a_timeout_or_stop(self):
+        row = dict(kind="文件夹", path=r"C:\Fixture", stamp="A"*64, selected=True, canClean=True)
+        data = dict(items=[row], registryAnchor={"id": "old"})
+        response = self.result(json.dumps(dict(ok=True, data=data, scan=dict(cancelled=False, stage="read", count=1))))
+        for timeout in (False, True):
+            stop = Event()
+            if not timeout:
+                stop.set()
+            with patch("bridge_client.run_scan", return_value=(response, "已达扫描时间上限" if timeout else "")):
+                result = invoke("cleanup", scan_stop=stop)
+            self.assertTrue(result["scan"]["cancelled"])
+            self.assertEqual(result["scan"]["reason"], "已达扫描时间上限" if timeout else "已取消")
+            self.assertNotIn("registryAnchor", result)
+            saved = result["items"][0]
+            self.assertEqual(saved["path"], row["path"])
+            self.assertFalse(saved["canClean"] or saved["selected"] or saved["stamp"])
+
+    def test_success_requires_an_explicit_inventory_check(self):
+        for value in (None, 1, "true"):
+            response = self.result(json.dumps(dict(ok=True, data=dict(items=[], inventoryComplete=value),
+                                                   scan=dict(cancelled=False, stage="", count=0))))
+            with patch("bridge_client.run_scan", return_value=(response, "")):
+                with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
+                    invoke("cleanup", scan_stop=Event())
+
     def test_recycle_receipts_must_match_confirmed_roots(self):
         root = r"C:\Example"
         item = dict(path=root, recycledPath="bin")
@@ -92,6 +117,27 @@ print('CLEARSWEEP_RESULT:' + json.dumps(dict(ok=True, data=dict(items=[dict(path
 class WorkerRecoveryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QCoreApplication.instance() or QCoreApplication([])
+
+    def test_real_directory_stop_on_delivery_then_refresh_same_path(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder, "preview.txt")
+            path.write_bytes(b"fixture")
+            backend = Backend()
+            backend.navigate(1)
+            backend._review_directory(folder)
+            self.assertTrue(QThreadPool.globalInstance().waitForDone(15000))
+            backend.cancelScan()
+            self.app.processEvents()
+            self.assertTrue(backend.cleanupNeedsRescan)
+            self.assertIn("已取消", backend.cleanupSummary)
+            self.assertEqual([row["path"] for row in backend.residuals], [folder, str(path)])
+            backend.refresh()
+            self.assertEqual(backend._scan_job.payload, {"manualPath": folder})
+            self.assertTrue(QThreadPool.globalInstance().waitForDone(15000))
+            self.app.processEvents()
+            self.assertFalse(backend.busy or backend.cleanupNeedsRescan or backend.cleanCount)
+            self.assertEqual([row["path"] for row in backend.residuals], [folder, str(path)])
+            self.assertEqual(path.read_bytes(), b"fixture")
 
     def test_repeated_workers_release_payloads_and_recover_after_failure(self):
         backend=Backend();messages=[]

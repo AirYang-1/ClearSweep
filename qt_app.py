@@ -32,7 +32,7 @@ IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
 import desktop_account
 from lock_review import LOCK_JOBS, LockReview
-from bridge_client import invoke, NATIVE_SCANS
+from bridge_client import invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
@@ -316,12 +316,16 @@ class Signals(QObject):
     progress = Signal(str, int)
 
 
+REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION}
+
+
 class Job(QRunnable):
     def __init__(self, action, payload):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
-        self.stop = Event() if action in NATIVE_SCANS or action in ("drivers", "backup-registry-group", BATCH_RESIDUAL_ACTION) else None
+        self.stop = Event() if action in REVIEW_SCANS or action == "backup-registry-group" else None
+        self.scope = None
 
     @Slot()
     def run(self):
@@ -438,6 +442,8 @@ class Backend(QObject):
         self._cleanup_group = ""
         self._batch_identity = ""
         self._target = {}
+        self._cleanup_from_rescue = False
+        self._scan_revision = 0
         self._startup_index = -1
         self._startup_backups = False
         self._startup_recovery_record = None
@@ -462,7 +468,6 @@ class Backend(QObject):
         self._uninstall_target = {}
         self._post_uninstall_stage = None
         self._residuals_scanned = False
-        self._residuals_complete = True
         self._residual_preview_partial = False
         self._maintenance_view = False
         self._maintenance_rows = []
@@ -794,7 +799,7 @@ class Backend(QObject):
     @Slot(str)
     def recycleSpaceFile(self, path):
         row = next((item for item in self._space.files if item["path"] == path), None)
-        if row and row.get("modified") and not row.get("protectedData") and not self._space.busy and not self._space.cancelled:
+        if row and row.get("modified") and not row.get("protectedData") and self._space.canRecycle:
             self._confirm("space-recycle", self.ui_text("将此文件移入回收站？"),
                           f"{row['size']}\n\n{path}",path=path,bytes=row["bytes"],modified=row["modified"])
 
@@ -814,10 +819,10 @@ class Backend(QObject):
     def cleanupSummary(self):
         if not self._target:
             return "在软件详情中选择「审阅残留」"
+        if self._residual_interruption:
+            return self._residual_interruption
         if not self._residuals_scanned:
             return "正在核验关联路径…" if self._busy else "可刷新以重新审阅关联路径"
-        if self._residual_interruption:
-            return "重新扫描后可核对处理条件"
         eligible = sum(row["canClean"] and row["kind"] == "文件夹" for row in self._residuals)
         readonly = sum(not row["canClean"] and not row.get("parent") and not row.get("registryBackup")
                        for row in self._residuals)
@@ -830,11 +835,13 @@ class Backend(QObject):
                 parts.append(f"{self.registryBackupCount} 条登记可分组备份")
             if registry:
                 parts.append(f"{registry} 条孤立登记")
-        if not self._residuals_complete:
-            parts.append("清单读取不完整")
         if self._residual_preview_partial:
             parts.append("部分目录内容预览")
         return " · ".join(parts)
+
+    @Property(bool, notify=changed)
+    def cleanupNeedsRescan(self):
+        return bool(self._target and self._residual_interruption)
 
     @Property(bool, notify=changed)
     def manualCleanup(self):
@@ -1215,10 +1222,11 @@ class Backend(QObject):
         self.chooseConfiguration(True, False, False, True)
 
     def _refresh_exclusion_results(self):
+        self._invalidate_review()
         self._residuals = []
         self._registry_anchor = None
         self._residuals_scanned = False
-        self._residual_interruption = ""
+        self._residual_interruption = "排除规则已更新，请重新扫描。" if self._target else ""
         self._maintenance_rows = []
         self._maintenance_diagnostics = False
         self._maintenance_message = "排除规则已更新，请重新扫描。"
@@ -1265,7 +1273,8 @@ class Backend(QObject):
 
     @Slot(str, int)
     def _scan_progress(self, stage, count):
-        if self.scanActive and not self.scanStopping:
+        if (self.scanActive and not self.scanStopping and self.sender() is self._scan_job.signals
+                and (not self._scan_job.scope or self._scan_job.scope[0] == self._scan_revision)):
             if self.registryBackupActive:
                 self._registry_backup_count = count
                 self._status = f"{stage} · {count}/{self.registryBackupTotal}"
@@ -1309,6 +1318,8 @@ class Backend(QObject):
         return sum(bool(row.get("registryBackup")) for row in self._residuals) if self._registry_anchor else 0
     @Property(bool, notify=changed)
     def canHideListing(self):
+        if self.cleanupNeedsRescan or self._busy:
+            return False
         app = self._cleanup_listing()
         return bool(app and not self._hidden_listings.contains(app) and any(row["kind"]=="注册表" and not row.get("relatedRegistry") for row in self._residuals))
     @Property(str, notify=changed)
@@ -1383,8 +1394,6 @@ class Backend(QObject):
         if self._page == 1:
             if self._maintenance_view:
                 return self._maintenance_message or "残留审阅 · 选择扫描范围"
-            if self._residual_interruption:
-                return self._residual_interruption
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
         if self._page == 2:
             return f'启动管理 · {len(self._startup)} 个入口 · 系统范围只读'
@@ -1522,9 +1531,10 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        if self._busy or self._pending:
+            return
         if self.lockPage or (self._page == 6 and not self.msiPage):
-            if not self._busy and not self._pending:
-                self.pathRefreshRequested.emit()
+            self.pathRefreshRequested.emit()
             return
         if self.msiPage:
             self.refreshMsi()
@@ -1558,8 +1568,7 @@ class Backend(QObject):
             self.changed.emit()
             return
         if self._page == 1 and self.manualCleanup:
-            if not self._busy:
-                self._review_directory(self._target["manualPath"])
+            self._submit("cleanup", manualPath=self._target["manualPath"])
             return
         if self._page == 0 and self.crossCategoryApps:
             self._submit("inventory", refreshStore=True)
@@ -1584,10 +1593,55 @@ class Backend(QObject):
             return False
         return True
 
+    def _invalidate_review(self):
+        self._scan_revision += 1
+        if self._pending and self._pending[0] in (
+                "recycle", "remove-registry", "backup-registry-group", "hide-listing", "show-cleanup",
+                "cache-recycle", "installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle",
+                "space-recycle", "remove-reference", "shell-change"):
+            self._pending = None
+
+    def _scan_scope(self, action):
+        if action == "cleanup":
+            target = dict(self._target), self._cleanup_group, self._batch_identity
+        elif action == BATCH_RESIDUAL_ACTION:
+            target = self._uninstall_queue.residual_targets()
+        elif action == "cache-scan":
+            target = self._space_section, dict(self._cache_roots), self._downloads_age, self.cacheRuleSelection
+        else:
+            target = self._maintenance_mode, dict(self._keyword_request)
+        return self._scan_revision, target
+
+    def _scope_matches(self, job):
+        return job.scope is None or job.scope == self._scan_scope(job.action)
+
+    def _freeze_cleanup(self, reason=""):
+        self._registry_anchor = None
+        self._residuals_scanned = False
+        self._residual_interruption = reason
+        lock_scan_rows(self._residuals)
+        if self._batch_identity and (reason or self._residuals) and not self.batchResidualPage:
+            self._batch_residuals.invalidate(self._batch_identity)
+        self.residualsChanged.emit()
+
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action in REVIEW_SCANS and self._pending:
+            return False
+        if action == "cleanup":
+            self._freeze_cleanup()
+            if self._cleanup_from_rescue:
+                payload["fromRescue"] = True
+        elif action == BATCH_RESIDUAL_ACTION:
+            if self._batch_identity:
+                self._freeze_cleanup("需重新扫描")
+            self._batch_residuals.invalidate()
         if not self._account_ok(action, payload):
+            if action == "cleanup":
+                self._freeze_cleanup("无法核对操作账户")
+                self._post_uninstall_stage = None
+                self.changed.emit()
             return False
         record = None
         if action in TRACKED:
@@ -1683,13 +1737,24 @@ class Backend(QObject):
         job.record = record
         job.journal = self._journal
         self._jobs.append(job)
-        job.signals.done.connect(self._completed)
         if job.stop is not None:
             self._scan_job = job
+            if action in REVIEW_SCANS:
+                job.scope = self._scan_scope(action)
             job.signals.progress.connect(self._scan_progress)
+            job.signals.done.connect(self._scan_done)
+        else:
+            job.signals.done.connect(self._completed)
         self.changed.emit()
         QThreadPool.globalInstance().start(job)
         return True
+
+    @Slot(str, object, str)
+    def _scan_done(self, action, data, error):
+        # A queued reply from an older scan must never finish a newer job of the same kind.
+        job = self._scan_job
+        if job is not None and self.sender() is job.signals and action == job.action:
+            self._completed(action, data, error)
 
     @Slot(str, object, str)
     def _completed(self, action, data, error):
@@ -1697,13 +1762,33 @@ class Backend(QObject):
         if action == "inventory" and "inventoryStarted" in self._startup_timings and "firstFrame" not in self._startup_timings:
             self._startup_inventory_result = (action, data, error)
             return
-        finished=next((job for job in self._jobs if job.action==action),None)
+        finished = self._scan_job if self.scanActive and self._scan_job.action == action else next(
+            (job for job in self._jobs if job.action == action), None)
         if finished is not None:
             self._jobs.remove(finished)
             finished.signals.deleteLater()
             if finished is self._scan_job:
                 self._scan_job = None
         self._busy = False
+        if finished and action in REVIEW_SCANS:
+            if not self._scope_matches(finished):
+                if action == "cleanup":
+                    self._post_uninstall_stage = None
+                self._status = self._context_status()
+                self.changed.emit()
+                self._load_startup_if_needed()
+                return
+            if not error and finished.stop.is_set():
+                if action == BATCH_RESIDUAL_ACTION:
+                    # A stop between groups has no partial group. A late stop after
+                    # the worker queued success invalidates just the last group.
+                    if not data["cancelled"] and data["reports"]:
+                        last = data["reports"][-1]
+                        if not last["error"]:
+                            stop_scan_result(last["data"])
+                    data["cancelled"] = True
+                else:
+                    stop_scan_result(data)
         if action == "inventory":
             self._inventory_incomplete = bool(error) or data.get("warnings") != []
         if action == "recycle-bin-empty":
@@ -1765,6 +1850,8 @@ class Backend(QObject):
             return
         if error:
             self._post_uninstall_stage = None
+            if action == "cleanup":
+                self._freeze_cleanup("扫描失败 · 上次结果仅供查看" if self._residuals else "扫描失败")
             if error == desktop_account.BLOCKED:
                 self._account_verified = False
             if action in MSI_OPERATIONS or action == 'msi-inspect':
@@ -1823,14 +1910,19 @@ class Backend(QObject):
             return
         interruption = ""
         scan = data.get("scan", {}) if isinstance(data, dict) else {}
+        reason = ""
         if scan.get("cancelled"):
+            reason = scan.get("reason") or "已取消"
+        elif action == "cleanup" and not data.get("inventoryComplete", True):
+            reason = "清单读取不完整"
+        elif action in ("maintenance", "shell-review", "drivers") and data.get("warnings"):
+            reason = "部分记录未能读取"
+        elif action == "keyword-search" and data.get("limit"):
+            lock_scan_rows(data["items"])
+        if reason:
             rows = data["items"]
-            for row in rows:
-                for flag in ("canClean", "canRemove", "canReview", "canExport", "selected"):
-                    if flag in row:
-                        row[flag] = False
-            reason = scan.get("reason", "已取消")
-            interruption = f"{reason} · 停在「{scan['stage']}」" if scan["stage"] else reason
+            lock_scan_rows(rows)
+            interruption = f"{reason} · 停在「{scan['stage']}」" if scan.get("stage") and scan.get("cancelled") else reason
             interruption += f" · 保留 {len(rows)} 项部分结果，仅供查看" if rows else " · 暂无已核验结果"
         if action in CONFIG_PROGRESS:
             if "rules" in data:
@@ -1946,6 +2038,8 @@ class Backend(QObject):
             self.startupsChanged.emit()
             self._status = self._context_status()
         elif action == "cleanup":
+            for row in data["items"]:
+                row["selected"] = False
             if data.get("manualPath"):
                 path = data["manualPath"]
                 self._target = {"manualPath": path, "location": path, "historyId": data["historyId"],
@@ -1955,11 +2049,10 @@ class Backend(QObject):
             self._residuals = data["items"]
             self._registry_anchor = None if interruption else data.get("registryAnchor")
             self._residuals_scanned = True
-            self._residuals_complete = data.get("inventoryComplete", True)
             self._residual_preview_partial = data.get("filePreviewPartial", False)
             self._residual_interruption = interruption
             self.residualsChanged.emit()
-            self._status = interruption or self._context_status()
+            self._status = self._context_status()
         elif action == "keyword-search":
             self._maintenance_rows = data["items"]
             if not interruption and not data.get("limit"):
@@ -1991,8 +2084,6 @@ class Backend(QObject):
                 self._maintenance_message += f" · {self.maintenanceDiagnosticCount} 项可查看诊断"
             if data.get("ignored", 0):
                 self._maintenance_message += f" · 已略过 {data['ignored']} 条正常图标登记"
-            if data.get("warnings"):
-                self._maintenance_message += " · 部分记录未能读取"
             self._maintenance_diagnostics = bool(self._maintenance_rows) and not self.maintenanceActionCount
             if interruption:
                 self._maintenance_message = interruption
@@ -2369,9 +2460,10 @@ class Backend(QObject):
             self._begin_residual_review(self._selected)
 
     def _begin_residual_review(self, app, *, group="", batch_identity="", **context):
-        if self._busy or self._uninstall_queue.running:
+        if self._busy or self._pending or self._uninstall_queue.running:
             return
         self._set_cleanup_target(app)
+        self._cleanup_from_rescue = bool(context.get("fromRescue"))
         self._cleanup_group = group
         self._batch_identity = batch_identity
         self.navigate(1)
@@ -2469,6 +2561,8 @@ class Backend(QObject):
                       app=dict(self._msi_target), token=result['token'])
 
     def _set_cleanup_target(self, target):
+        self._invalidate_review()
+        self._cleanup_from_rescue = False
         self._target = dict(target)
         self._cleanup_group = ""
         self._batch_identity = ""
@@ -2476,7 +2570,6 @@ class Backend(QObject):
         self._residuals = []
         self._registry_anchor = None
         self._residuals_scanned = False
-        self._residuals_complete = True
         self._residual_preview_partial = False
         self._residual_interruption = ""
         self.residualsChanged.emit()

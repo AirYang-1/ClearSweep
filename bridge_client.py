@@ -33,6 +33,28 @@ NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan"
 RESULT = "CLEARSWEEP_RESULT:"
 PROGRESS = "CLEARSWEEP_PROGRESS:"
 
+
+def lock_scan_rows(rows):
+    """Keep evidence for inspection, revoke every action granted by a scan."""
+    for row in rows:
+        if row.get("kind") and (row.get("canClean") or row.get("registryBackup") or row.get("parent")):
+            row["risk"] = "重新扫描后可核对处理条件"
+        for flag in ("canClean", "canRemove", "canReview", "canExport", "selected"):
+            if flag in row:
+                row[flag] = False
+        row.pop("registryBackup", None)
+        row.pop("searchReview", None)
+        if "stamp" in row:
+            row["stamp"] = ""
+
+
+def stop_scan_result(data, reason=""):
+    # A stop can arrive after the engine has finished writing a success reply.
+    scan = data.setdefault("scan", {})
+    scan.update(cancelled=True, reason=reason or scan.get("reason") or "已取消")
+    data.pop("registryAnchor", None)
+    lock_scan_rows(data["items"])
+
 def valid_recycle_bin(row):
     if not isinstance(row, dict):
         return False
@@ -215,9 +237,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if (not isinstance(scan, dict) or type(scan.get("cancelled")) is not bool
                 or not isinstance(scan.get("stage"), str) or type(scan.get("count")) is not int):
             raise RuntimeError(label+'失败，扫描状态不完整。')
-        if scan["cancelled"] and stop_reason:
-            scan["reason"] = stop_reason
         data["scan"] = scan
+        if stop_reason or scan_stop.is_set() or scan["cancelled"]:
+            stop_scan_result(data, stop_reason)
+        elif action == "cleanup" and type(data.get("inventoryComplete")) is not bool:
+            raise RuntimeError("审阅数据不完整，请重新扫描。")
     if action=='uninstall' and (not isinstance(data,dict) or type(data.get('exitCode')) is not int or type(data.get('canReview')) is not bool):
         raise RuntimeError(label+'失败，未能确认卸载结果；未启动残留清理。')
     if action in ('msi-uninstall', 'msi-repair', 'msi-modify') and (not isinstance(data, dict)

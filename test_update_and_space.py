@@ -526,6 +526,33 @@ class SpaceTests(unittest.TestCase):
                 self.assertFalse(space.snapshotHistory)
                 self.assertEqual(path.read_bytes(), b"1234")
 
+    def test_old_disk_scan_signals_and_scan_limit_cannot_enable_recycle(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder) / "data.bin"
+            path.write_bytes(b"1234")
+            space = SpaceAnalysis(picker=None)
+            with patch("space_analysis.QThreadPool.globalInstance"), patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+                space.scan(folder)
+                old = space._job
+                ready = scan_space(folder, old.stop, lambda _: None)
+                space.cancel()
+                old.signals.done.emit(ready, "")
+                self.assertFalse(space.canRecycle)
+                space.scan(folder)
+                current = space._job
+                self.assertTrue(old.stop.is_set())
+                current.signals.progress.emit(123)
+                old.signals.progress.emit(456)
+                old.signals.done.emit(ready, "")
+                self.assertIn("123", space.status)
+                self.assertIs(space._job, current)
+                current.signals.done.emit(dict(ready, reason="已达扫描上限"), "")
+                self.assertTrue(space.files and space.canSnapshot)
+                self.assertFalse(space.canRecycle)
+                space.scan(folder)
+                space._job.signals.done.emit(ready, "")
+                self.assertTrue(space.canRecycle)
+
     def test_snapshot_shows_deltas_without_guessing_unread_directories(self):
         before=dict(entries={"photo":3,"unread":10,"removed":8},omitted=["not scanned"])
         after=dict(entries={"photo":7,"not scanned":20},omitted=["unread"])

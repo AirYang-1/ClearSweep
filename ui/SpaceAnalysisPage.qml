@@ -267,7 +267,7 @@ ColumnLayout {
                             text:"移入回收站…"
                             Layout.preferredWidth: Math.round(150 * appearance.fontScale)
                             quiet:true
-                            enabled:!!row.modelData.modified && !page.analysis.busy && !page.analysis.cancelled && !backend.busy
+                            enabled:!!row.modelData.modified && page.analysis.canRecycle && !backend.busy
                             onClicked:backend.recycleSpaceFile(row.modelData.path)
                         }
                         Text {

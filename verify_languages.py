@@ -718,7 +718,8 @@ def verify(root, temp, output, mode=""):
             backend._jobs.append(job)
             backend._scan_job = job
             backend._busy = True
-            backend._scan_progress("查找注册表键和数值名称", 123)
+            job.signals.progress.connect(backend._scan_progress)
+            job.signals.progress.emit("查找注册表键和数值名称", 123)
             QTest.qWait(100)
             assert prefs.ui_text("查找注册表键和数值名称") in find("operationStatus").property("text")
             click("cancelNativeScan")
@@ -793,6 +794,56 @@ def verify(root, temp, output, mode=""):
             backend.picker.cancel()
             QTest.qWait(180)
             assert not backend._pending and not requests
+
+    def scan_flow():
+        # Exercise the real refresh dispatcher and signal connections without
+        # starting the engine or invoking a write operation.
+        backend._submit = Backend._submit.__get__(backend)
+        backend._set_cleanup_target(fixture)
+        backend.navigate(1)
+        prefs.setOption("fontScale", 1.15)
+        path = r"C:\Example\测试 · 文件"
+        def result():
+            return dict(items=[
+                dict(kind="文件夹", path=path, size="3 MB", bytes=3145728, stamp="A"*64, canClean=True,
+                     evidence="卸载登记的安装目录", risk="可由你审阅后移入回收站"),
+                dict(kind="注册表", path=r"HKCU\Software\Example [Registry32]", canClean=True,
+                     registryBackup=fixture, evidence="已验证登记的安装目录和原卸载程序均已缺失",
+                     risk="需要单独确认并先备份 .reg")], registryAnchor=fixture,
+                scan=dict(cancelled=False, stage="核验归属和残留目录", count=2))
+
+        with patch("qt_app.QThreadPool.globalInstance") as pool:
+            backend._completed("cleanup", result(), "")
+            for language, width in (("zh-CN", 1280), ("en-US", 840), ("ja-JP", 840), ("zh-TW", 980)):
+                prefs.setOption("language", language)
+                window.resize(width, 700)
+                QTest.qWait(120)
+                click("residualCheckbox")
+                assert backend.cleanCount == 1
+                QTest.keyClick(window, Qt.Key_F5)
+                QTest.qWait(100)
+                assert backend.scanActive and not backend.cleanCount and not backend.registryBackupCount
+                backend._scan_job.signals.done.emit("cleanup", None, "Fixture failure")
+                QTest.qWait(120)
+                click("operationErrorClose")
+                capture(language + "-refresh-failure")
+                assert prefs.ui_text("上次结果仅供查看") in find("residualSummary").property("text")
+                assert not find("residualCheckbox").isEnabled()
+                click("residualRetry")
+                job = backend._scan_job
+                job.signals.progress.emit("核验归属和残留目录", 2)
+                click("cancelNativeScan")
+                job.signals.done.emit("cleanup", result(), "")
+                capture(language + "-late-stop")
+                assert prefs.ui_text("已取消") in find("residualSummary").property("text")
+                assert find("residualSummary").property("text") != find("operationStatus").property("text")
+                assert not find("recycleResidualAction").isEnabled() and not backend.canRegistry
+                click("residualRetry")
+                backend._scan_job.signals.done.emit("cleanup", result(), "")
+                QTest.qWait(130)
+                assert find("residualCheckbox").isEnabled() and not backend.cleanCount
+                assert not backend.cleanupNeedsRescan and backend.registryBackupCount == 1
+            assert pool.return_value.start.call_count == 12 and not prompts
 
     def review_flow():
         queue = backend.uninstallQueue
@@ -921,6 +972,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: file and registry search, history, App Paths, shell, drivers, Windows tools, no writes or QML warnings")
             return
+        if mode == "--scan":
+            scan_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four languages, F5, failed refresh, late stop, retry, no confirmation or QML warnings")
+            return
         if mode == "--review":
             review_flow()
             assert not overflows, overflows
@@ -1008,4 +1065,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account")), ""))

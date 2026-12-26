@@ -56,8 +56,16 @@ ColumnLayout {
                 DetailText {
                     objectName: "residualSummary"
                     Layout.fillWidth: true; Layout.minimumWidth: 0
+                    color: backend.cleanupNeedsRescan ? appearance.palette.warning : appearance.palette.muted
                     text: page.summary; wrapMode: Text.Wrap
                 }
+            }
+            GlassButton {
+                objectName: "residualRetry"
+                visible: backend.cleanupNeedsRescan
+                text: "重新扫描"; iconName: "refresh"; implicitHeight: 34
+                enabled: !backend.busy
+                onClicked: backend.refresh()
             }
             GlassButton {
                 objectName: "returnToBatchResiduals"

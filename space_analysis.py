@@ -261,6 +261,7 @@ class SpaceAnalysis(QObject):
         self._directories, self._files = [], []
         self._stop = Event()
         self._cancelled = False
+        self._limited = False
         self._rules_changed = False
         self._job = None
         self._picker = picker
@@ -299,6 +300,10 @@ class SpaceAnalysis(QObject):
     @Property(bool, notify=changed)
     def cancelled(self):
         return self._cancelled
+
+    @Property(bool, notify=changed)
+    def canRecycle(self):
+        return bool(self._files) and not (self.busy or self._cancelled or self._limited)
 
     @Property(bool, notify=changed)
     def canGoUp(self):
@@ -464,8 +469,9 @@ class SpaceAnalysis(QObject):
         self._operation_error = False
         self._status = "正在读取目录…"
         self._cancelled = False
+        self._limited = False
         self._rules_changed = False
-        self._stop.clear()
+        self._stop = Event()
         self._job = job = SpaceScan(path, self._stop)
         job.signals.progress.connect(self._progress)
         job.signals.done.connect(self._finished)
@@ -510,12 +516,14 @@ class SpaceAnalysis(QObject):
 
     @Slot(int)
     def _progress(self, entries):
-        if self.busy and not self.stopping:
+        if self.busy and not self.stopping and self.sender() is self._job.signals:
             self._status = f"统计目录内容 · 已检查 {entries:,} 项"
             self.changed.emit()
 
     @Slot(object, str)
     def _finished(self, result, error):
+        if not self.busy or self.sender() is not self._job.signals:
+            return
         job, self._job = self._job, None
         job.signals.deleteLater()
         if self._rules_changed:
@@ -526,6 +534,7 @@ class SpaceAnalysis(QObject):
             self._directories, self._files = result["directories"], result["files"]
             # The cancel click can arrive after the worker queued its result.
             self._cancelled = self._stop.is_set() or result["reason"] == "已取消"
+            self._limited = bool(result["reason"]) and not self._cancelled
             self._snapshot = None if self._cancelled else result.get("snapshot")
             reason = "已取消" if self._cancelled else result.get("limitDetail") or result["reason"]
             parts = [f"已检查 {result['entries']:,} 项", f"文件大小合计 {size_text(result['total'])}"]
@@ -535,6 +544,8 @@ class SpaceAnalysis(QObject):
                 parts.append(f"按规则排除 {result['excluded']:,} 项")
             if reason or result["skipped"]:
                 parts.append((reason + " · " if reason else "") + "部分结果")
+            if reason:
+                parts.append("重新扫描后才可回收文件")
             if not reason and self._snapshot and not self._snapshot.get("complete", True):
                 parts.append("已达快照记录上限")
             self._status = self._scan_summary = " · ".join(parts)
