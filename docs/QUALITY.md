@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**更新于 2026-12-21** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 5 项本机验证通过，13 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 6 项本机验证通过，12 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -66,11 +66,11 @@
 
 ## S2 · P2 可靠性与数据准确性（11 项）
 
-优先处理扫描状态、卸载结果、历史和恢复。互相影响的改动可与 S1 一起开发，分别记录验收。
+A07 已通过本机验证，其余 10 项待修复。下一项优先核对 MSI 卸载结果和残留审阅，再处理历史和恢复。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
-| <a name="a07"></a>A07 · 刷新、取消和部分结果 | 待修复 | 模拟时序 | 未完整核验的结果只能查看。重新扫描后仅允许操作当前范围。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F065](FEATURE_MATRIX.md#f065) [F100](FEATURE_MATRIX.md#f100) | — |
+| <a name="a07"></a>A07 · ~~刷新、取消和部分结果~~ | 本机已验证 | Qt 线程、临时目录与模拟时序 | 未完整核验的结果只能查看。重新扫描后仅允许操作当前范围。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F065](FEATURE_MATRIX.md#f065) [F100](FEATURE_MATRIX.md#f100) | [c3a9b29](https://github.com/AirYang-1/ClearSweep/commit/c3a9b29f29b1c03504632475e9ac16f1e489ae35) · 未发布 |
 | <a name="a08"></a>A08 · MSI 卸载后的残留判断 | 待修复 | 隔离验证 | 按产品及安装范围核对移除状态，允许复核已卸载产品的专属目录。 | [F005](FEATURE_MATRIX.md#f005) [F022](FEATURE_MATRIX.md#f022) [F024](FEATURE_MATRIX.md#f024) [F069](FEATURE_MATRIX.md#f069) | — |
 | <a name="a09"></a>A09 · 历史报告和备份索引 | 待修复 | 临时记录 | 列表分页不影响同组报告完整性或既有备份检索。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F017](FEATURE_MATRIX.md#f017) [F038](FEATURE_MATRIX.md#f038) [F101](FEATURE_MATRIX.md#f101) | — |
 | <a name="a10"></a>A10 · 各类操作的统一记录 | 待修复 | 源码核对 | 空间回收和专项登记变更能查到处理结果、失败原因及可用的备份引用。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F038](FEATURE_MATRIX.md#f038) [F042](FEATURE_MATRIX.md#f042) [F052](FEATURE_MATRIX.md#f052) [F054](FEATURE_MATRIX.md#f054) [F055](FEATURE_MATRIX.md#f055) [F056](FEATURE_MATRIX.md#f056) [F057](FEATURE_MATRIX.md#f057) [F100](FEATURE_MATRIX.md#f100) [F112](FEATURE_MATRIX.md#f112) | — |
@@ -81,6 +81,12 @@
 | <a name="a15"></a>A15 · 同时打开多个窗口的偏好保存 | 待修复 | 临时配置 | 分别修改的设置都能保留，同一设置发生冲突时有明确规则。 | [F018](FEATURE_MATRIX.md#f018) [F070](FEATURE_MATRIX.md#f070) [F085](FEATURE_MATRIX.md#f085) [F114](FEATURE_MATRIX.md#f114) | — |
 | <a name="a16"></a>A16 · 缓存统计覆盖范围 | 待修复 | 隔离验证 | 标明统计上限、未统计项目和中断原因，区分零占用与尚未测量。 | [F052](FEATURE_MATRIX.md#f052) [F065](FEATURE_MATRIX.md#f065) [F073](FEATURE_MATRIX.md#f073) [F074](FEATURE_MATRIX.md#f074) [F086](FEATURE_MATRIX.md#f086) [F095](FEATURE_MATRIX.md#f095) | — |
 | <a name="a17"></a>A17 · 开发包与正式包的版本标识 | 待修复 | 版本核对 | 关于页标明渠道和构建标识。正式版比较、更新提示及官方文件校验保持正确。 | [F019](FEATURE_MATRIX.md#f019) [F063](FEATURE_MATRIX.md#f063) [F084](FEATURE_MATRIX.md#f084) | — |
+
+**2026-12-27 · A07 本机验证。** Windows 11 x64 通过 42 个定向测试。单文件开发包的源码、引擎、界面资源与管理员权限清单静态校验通过。
+
+- 修复前，刷新失败、停止后收到成功回复和切换目标三种模拟场景均可进入回收确认。修复后旧勾选立即失效，三种场景均无法发起回收。切换目标后丢弃旧回复。实际用临时目录等待引擎完成，在 Qt 处理回复前停止，再按原路径重扫，文件内容保持不变。
+- 批量审阅保留此前核验完成的组。单项重审失败时撤销对应组勾选。专项、缓存和磁盘扫描验证了取消后操作受限，磁盘达到扫描上限后禁用文件回收。只达到目录预览上限时保留已核验目录的审阅能力。
+- Qt 离屏测试在 100% 和 150% 缩放下检查简中、繁中、英文和日文的 F5、错误提示、取消和重扫。另测批量审阅、专项工具和磁盘页。未实际卸载软件、清理用户目录或修改用户登记。真实跨账户提权见 [A06](#a06)，缓存统计范围见 [A16](#a16)。
 
 <a name="s3"></a>
 
@@ -98,7 +104,9 @@
 
 ## 验证范围
 
-| 范围 | 本次结果 |
+下表记录初次审查的结果。之后各批修复的测试数量、环境和未覆盖项见上方对应的日期记录。
+
+| 范围 | 初次审查结果 |
 | --- | --- |
 | 定向测试 | 正式标签 45 项、主分支 76 项分别通过。两组有重叠，按版本单列。 |
 | 界面验证 | 主分支操作历史与恢复、队列与残留、磁盘与快照三组流程通过。另记录空间管理的待适配项 A19。 |
@@ -106,4 +114,4 @@
 | 操作保护 | 用临时目录和模拟记录复核权限判断、内容校验和恢复冲突等条件。没有执行真实卸载或清理用户数据。 |
 | 文档 | A20 已核对[桌面队列](USER_GUIDE.md#串行卸载队列)与[商店应用](USER_GUIDE.md#卸载当前账户的商店应用)的不同入口。A21 已补齐[功能范围](FEATURE_MATRIX.md)、[发布节奏](DEVELOPMENT.md#源码推送与下载版节奏)和指南中的适用版本。 |
 
-本轮验证环境为 Windows 11 x64。项目已有测试通过与新增的边界问题可以同时成立。Windows 10、多账户提权及真实卸载器的完整行为仍需在相应环境复核。
+初次审查环境为 Windows 11 x64。Windows 10、多账户提权及真实卸载器的完整行为仍需在相应环境复核。

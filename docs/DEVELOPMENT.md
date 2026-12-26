@@ -29,6 +29,14 @@ py -3.14 -m venv .venv-qt
 3. 将 `QT_QPA_PLATFORM` 设为 `offscreen`、`QT_QUICK_BACKEND` 设为 `software`。分别用 `QT_SCALE_FACTOR=1` 和 `1.5` 运行 `python verify_languages.py <截图目录> --account` 和 `--uninstall`，每次使用独立目录。脚本模拟账户失配、桌面未就绪及重试结果，截图使用示例身份。商店确认框使用 `python verify_store_ui.py <截图目录>`。
 4. 打包后运行 `python verify_package.py`。静态检查覆盖账户模块、Qt 资源、引擎及权限清单。真正的提权验证需在 Windows 10、11 的隔离测试环境分别使用同账户管理员和标准用户加另一管理员凭据，另测无法获取桌面账户。核对清单、启动项、缓存、历史、备份与还原，确认不匹配时不更改任一用户的数据。记录结果时去掉真实账户名、SID 和路径。
 
+### 刷新、取消和部分结果
+
+先用 `.\BuildQt.ps1 -EngineOnly` 构建原生引擎。扫描相关检查使用临时目录及隔离配置，回收和登记变更只核对可用状态与确认流程。
+
+1. `python -m unittest test_qt.ScanLifecycleTests test_qt.MaintenanceFlowTests test_qt.UninstallFlowTests test_compatibility.BridgeFailureTests test_compatibility.WorkerRecoveryTests.test_real_directory_stop_on_delivery_then_refresh_same_path` 检查失败、超时、迟到回复、目标和规则变化。真实目录用例等待工作线程完成，先发出停止请求，再由 Qt 处理已排队的结果。
+2. `python -m unittest test_qt.UninstallQueueTests.test_batch_cancel_preserves_completed_groups_and_locks_partial_group test_qt.UninstallQueueTests.test_batch_late_stop_and_failed_rescan_revoke_only_stale_choices test_qt.UninstallQueueTests.test_batch_groups_share_evidence_and_revalidate_independent_ticks test_update_and_space.SpaceTests.test_old_disk_scan_signals_and_scan_limit_cannot_enable_recycle` 检查批量审阅交接、磁盘扫描和旧信号隔离。
+3. 在离屏软件渲染下分别用 100% 和 150% 缩放运行 `python verify_languages.py <截图目录> --scan`。四种语言均实际按 F5、取消并点击「重新扫描」，不启动清理。关联的批量审阅、专项扫描和磁盘页分别用 `--review`、`--tools`、`--disk` 验证。
+
 ### 其他定向验证
 
 修改桌面卸载确认时，先运行 `.\BuildFixtures.ps1` 和 `.\BuildQt.ps1 -EngineOnly`。运行 `python -m unittest test_qt.DesktopConfirmationTests test_qt.DesktopEngineTests test_qt.UninstallFlowTests test_qt.UninstallQueueTests.test_changed_registration_is_never_launched test_qt.UninstallQueueTests.test_queue_rejects_in_place_change_and_ambiguous_or_partial_refresh`。原生测试只对带唯一标记的 HKCU 临时登记和自建卸载器发起卸载。用 `python verify_languages.py <截图目录> --uninstall` 分别检查 100% 和 150% 缩放下的同名行、详情、取消、变更提示和窄窗布局。该界面脚本拦截实际提交。救援与重试界面使用 `--rescue`。
