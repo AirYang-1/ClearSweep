@@ -92,6 +92,10 @@ python verify_languages.py <截图目录> --review
 
 运行 `python -m unittest test_qt.PagedHistoryTests test_qt.OperationJournalTests test_qt.UninstallQueueTests.test_nested_receipts_are_scoped_to_each_group_and_export_hides_paths`，核对 249、250、251、1000 条边界、跨页导出、旧备份查询、坏记录计数及过期回复。上面的 `--history` 检查还会实际点击翻页、复制编号、按 F5 和导出 HTML。复制使用模拟剪贴板。等待索引完成时运行 Qt 事件循环，避免轮询阻塞 Python 后台读取。
 
+[A10 操作记录](QUALITY.md#a10)在用户确认后先保存「待核对」。六类空间回收使用 `receipts=true`，按 Windows 已完成的项目回传。两类登记操作使用 `receipt=true`，在导出后、再次核对原键前记录备份路径和摘要。未请求回执的旧调用方仍收到文本。Python 核对账户、目标和返回字段。未取得可信结果时禁止推断成功或自动重试。
+
+在 Windows PowerShell 中运行 `.\BuildQt.ps1 -EngineOnly` 后执行 `python -m unittest test_qt.ActivityHistoryTests test_compatibility.BridgeFailureTests test_compatibility.NativeCompatibilityTests.test_activity_engine_does_not_claim_receipts_for_rejected_targets`。覆盖部分回收、备份后失败、异常回执、历史写入失败、报告脱敏和引擎拒绝无效目标。用 `.\VerifyInventory.ps1 -DesktopCleanupOnly` 模拟回收站与剪贴板操作，避免改动用户数据。上述 `--history` 检查也覆盖部分完成、不可撤销提示和四语报告。
+
 磁盘占用和快照对比用 `python verify_languages.py <截图目录> --disk` 检查。先构建 Windows 引擎，分别以 `QT_SCALE_FACTOR=1` 和 `1.5` 运行，截图目录分开。脚本扫描临时目录，检查路径、逐级浏览、聊天数据只读、回收确认取消、四语切换和 105 项变化的排序与显示。通过控制后台结果送达顺序验证取消，再用受限扫描核对没有共同项目时的提示。配合 `python -m unittest -k snapshot -k partial_history -k cancelled_and_limited -k totals_drill_down -k path_exclusions -k large_file_changed test_update_and_space.SpaceTests` 验证统计、旧版基线、排除范围与文件变更保护。
 
 界面语言变更用 `python -m unittest -k language test_appearance` 检查译文、占位符、偏好保存与主题隔离。用 `python -m unittest test_qt.UninstallFlowTests.test_localized_prompts_preserve_raw_target_and_cancel` 检查操作提示。把 `QT_SCALE_FACTOR` 分别设为 `1` 与 `1.5`，运行 `python verify_languages.py <截图目录>`，用独立目录核对设置、跨语言搜索、清单、启动项和模拟卸载取消。脚本使用临时数据并禁用后台操作。
