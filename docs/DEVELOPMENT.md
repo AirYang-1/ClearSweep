@@ -29,6 +29,14 @@ py -3.14 -m venv .venv-qt
 3. 将 `QT_QPA_PLATFORM` 设为 `offscreen`、`QT_QUICK_BACKEND` 设为 `software`。分别用 `QT_SCALE_FACTOR=1` 和 `1.5` 运行 `python verify_languages.py <截图目录> --account` 和 `--uninstall`，每次使用独立目录。脚本模拟账户失配、桌面未就绪及重试结果，截图使用示例身份。商店确认框使用 `python verify_store_ui.py <截图目录>`。
 4. 打包后运行 `python verify_package.py`。静态检查覆盖账户模块、Qt 资源、引擎及权限清单。真正的提权验证需在 Windows 10、11 的隔离测试环境分别使用同账户管理员和标准用户加另一管理员凭据，另测无法获取桌面账户。核对清单、启动项、缓存、历史、备份与还原，确认不匹配时不更改任一用户的数据。记录结果时去掉真实账户名、SID 和路径。
 
+### 恢复前的备份检查
+
+[A11](QUALITY.md#a11) 共用 `StartupStore.Review` 核对禁用项、启动管理和恢复入口。新 XML 保存格式版本和内容摘要，旧记录保留所有者检查，并在恢复时比对本次审阅的摘要。目录预检复用 `FileBackups.Fingerprint`。Qt 切换记录时取消只读检查并丢弃旧回执。含独立目录的检查最多等待 300 秒，其他检查为 8 秒。超时不会放行恢复。
+
+1. 在 Windows 桌面运行 `.\BuildQt.ps1 -EngineOnly` 和 `.\VerifyInventory.ps1 -RecoveryOnly`。测试版用临时目录、模拟快捷方式文件及随机命名的 HKCU 测试键，还原后核对原始内容和注册表值类型，不使用真实 Run 键或用户启动目录进行写入。
+2. 运行 `python -m unittest test_qt.OperationJournalTests test_qt.DesktopAccountTests test_compatibility.NativeCompatibilityTests.test_background_backup_probe_reads_final_result_and_honors_stop test_compatibility.NativeCompatibilityTests.test_real_probe_in_qt_worker_delivers_missing_backup_and_does_not_allow_restore`。检查历史归属、过期确认、真实后台引擎和缺件拦截。
+3. 使用上面的 Qt 离屏环境分别运行 `python verify_languages.py <截图目录> --account` 与 `python verify_languages.py <截图目录> --history`，用独立目录核对两档缩放、四种语言下的提示、重新核对、打开目录和取消确认。
+
 ### 刷新、取消和部分结果
 
 先用 `.\BuildQt.ps1 -EngineOnly` 构建原生引擎。扫描相关检查使用临时目录及隔离配置，回收和登记变更只核对可用状态与确认流程。
