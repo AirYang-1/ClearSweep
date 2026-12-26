@@ -25,7 +25,7 @@ LABELS.update({'exclusions':'读取排除规则','change-exclusion':'保存排�
 LABELS.update({'export-exclusions':'导出扫描规则','preview-exclusions':'预览扫描规则','import-exclusions':'导入扫描规则'})
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'registry-original-present', 'startup-unlinked',
-                   'other-account', 'modified'}
+                   'other-account', 'modified', 'backup-incomplete', 'shortcut-missing', 'restricted', 'startup-legacy'}
 LABELS['keyword-search']='按关键词查找文件和登记'
 LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
 LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
@@ -115,14 +115,14 @@ def valid_recycle_bin(row):
             and all(isinstance(row.get(key), str) for key in ("volume", "detail")))
 
 
-def run_scan(command, request, stop, progress, timeout):
-    """Leave stdin open until cancellation so the read-only engine can finish its current scan."""
+def run_scan(command, request, stop, progress, timeout, *, probe=False):
+    """Controlled scans drain on cancellation. A read-only backup probe can stop immediately."""
     messages = Queue()
     notes = deque(maxlen=8)
     stage, count, reason = "", 0, ""
     if stop.is_set():
         return dict(items=[], scan=dict(cancelled=True, stage=stage, count=count, reason="已取消"))
-    with subprocess.Popen([*command, "--scan-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen(command if probe else [*command, "--scan-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                           creationflags=subprocess.CREATE_NO_WINDOW) as process:
         def read_output():
@@ -139,8 +139,12 @@ def run_scan(command, request, stop, progress, timeout):
         try:
             process.stdin.write(request + "\n")
             process.stdin.flush()
+            if probe:
+                process.stdin.close()
             while True:
                 if not reason and (stop.is_set() or monotonic() >= deadline):
+                    if probe:
+                        raise RuntimeError("备份核验已中断，请重新核对。")
                     reason = "已取消" if stop.is_set() else "已达扫描时间上限"
                     process.stdin.close()
                     stop_deadline = monotonic() + 3
@@ -184,12 +188,18 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if action in ('msi-inspect', 'file-locks', 'lock-close', 'lock-end', 'retry-review', 'recycle-bin-summary'):
             timeout = 30
         if action == 'recovery-status':
-            timeout = 8
+            # Reading a directory tree and its file contents can take longer than metadata probes.
+            timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
         if action == 'rescue':
             timeout = 25
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
-        if scan_stop is not None and action in NATIVE_SCANS:
+        if scan_stop is not None and action == 'recovery-status':
+            outcome = run_scan(command, request, scan_stop, None, timeout, probe=True)
+            if isinstance(outcome, dict):
+                raise RuntimeError("备份核验已中断，请重新核对。")
+            process, _ = outcome
+        elif scan_stop is not None and action in NATIVE_SCANS:
             outcome = run_scan(command, request, scan_stop, scan_progress, timeout)
             if isinstance(outcome, dict):
                 return outcome

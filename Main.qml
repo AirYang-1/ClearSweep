@@ -815,16 +815,32 @@ ApplicationWindow {
                             GlassButton {objectName:"startupBackupsTab";text:"已禁用备份";iconName:"restore";selected:backend.startupBackups;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.setStartupBackups(true)}
                             Item {Layout.fillWidth:true}
                         }
-                        SmallText {
-                            Layout.fillWidth:true;wrapMode:Text.Wrap
-                            color:backend.startupIncomplete?appearance.palette.warning:win.muted
-                            text:win.uiText(backend.startupIncomplete?"部分启动项或备份无法读取或核对账户，已跳过并保留原项。":"当前用户入口可以备份禁用和恢复；系统范围仅供查看。")
+                        RowLayout {
+                            Layout.fillWidth:true; spacing:6
+                            SmallText {
+                                Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
+                                color:backend.startupIncomplete?appearance.palette.warning:win.muted
+                                text:win.uiText(backend.startupIncomplete?"部分启动项或备份无法读取或核对账户，已跳过并保留原项。":
+                                    backend.startupBackups?"选择一份备份，查看恢复前的核验结果。":"当前用户入口可以备份禁用和恢复；系统范围仅供查看。")
+                            }
+                            GlassButton {
+                                objectName:"startupRecheck";visible:backend.startupBackups
+                                text:"重新核对";iconName:"refresh";quiet:true;implicitHeight:34
+                                enabled:!backend.busy;onClicked:backend.refresh()
+                            }
+                            GlassButton {
+                                objectName:"startupBackupFolder";visible:backend.startupBackups
+                                iconName:"folder";quiet:true;implicitWidth:36;implicitHeight:34
+                                Accessible.name:win.uiText("打开备份目录")
+                                onClicked:backend.openBackupFolder(-1)
+                                DarkTip {visible:parent.hovered;text:win.uiText("打开备份目录")}
+                            }
                         }
                         GlassPanel {
                             Layout.fillWidth:true;Layout.fillHeight:true
                             ColumnLayout {
                                 anchors.fill:parent;anchors.margins:12;spacing:8
-                                RowLayout {Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:18;SmallText {text:appearance.localized("启动项目", appearance.language);Layout.preferredWidth:170} SmallText {text:appearance.localized("命令或文件", appearance.language);Layout.fillWidth:true} SmallText {text:appearance.localized("范围", appearance.language);Layout.preferredWidth:100} SmallText {text:appearance.localized("状态", appearance.language);Layout.preferredWidth:86}}
+                                RowLayout {Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:18;spacing:10;SmallText {text:appearance.localized("启动项目", appearance.language);Layout.preferredWidth:170} SmallText {text:appearance.localized("命令或文件", appearance.language);Layout.fillWidth:true} SmallText {text:appearance.localized("范围", appearance.language);Layout.preferredWidth:100} SmallText {text:appearance.localized("状态", appearance.language);Layout.preferredWidth:86}}
                                 Rule {Layout.fillWidth:true}
                                 ListView {
                                     id:startupList;objectName:"startupList"
@@ -842,7 +858,7 @@ ApplicationWindow {
                                             color:!startupRow.picked&&startupHover.hovered?Qt.alpha(appearance.palette.overlay,.047):"transparent"
                                         }
                                         SelectionRow {anchors.fill:parent;visible:startupRow.picked;cornerRadius:12}
-                                        RowLayout {anchors.fill:parent;anchors.margins:10;anchors.leftMargin:18;spacing:10;Text {text:startupRow.modelData.name;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:win.uiText(startupRow.modelData.scope);elide:Text.ElideRight;Layout.preferredWidth:100} SmallText {text:win.uiText(startupRow.modelData.state);elide:Text.ElideRight;color:startupRow.modelData.disabled?appearance.palette.warning:appearance.palette.success;Layout.preferredWidth:86}}
+                                        RowLayout {anchors.fill:parent;anchors.margins:10;anchors.leftMargin:18;spacing:10;Text {text:startupRow.modelData.name;textFormat:Text.PlainText;color:win.ink;font.pixelSize:Math.round(13 * appearance.fontScale);Layout.preferredWidth:170;elide:Text.ElideRight} SmallText {text:startupRow.modelData.command;elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0} SmallText {text:win.uiText(startupRow.modelData.scope);elide:Text.ElideRight;Layout.preferredWidth:100} SmallText {text:win.uiText(startupRow.modelData.state);elide:Text.ElideRight;color:startupRow.modelData.disabled&&startupRow.modelData.backupStatus!=="present"?appearance.palette.warning:appearance.palette.success;Layout.preferredWidth:86}}
                                         HoverHandler {id:startupHover;cursorShape:Qt.PointingHandCursor}
                                         TapHandler {onTapped:backend.selectStartup(startupRow.modelData.sourceIndex)}
                                         DarkTip {visible:startupHover.hovered;text:startupRow.modelData.command}
@@ -851,7 +867,22 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        RowLayout {Layout.fillWidth:true;SmallText {text:win.uiText(backend.startupBackups?"备份共 %1 份":"启动入口共 %1 个").arg(startupList.count)} Item {Layout.fillWidth:true} SmallText {visible:!!backend.startupSelected.name&&!backend.startupSelected.manage;text:appearance.localized("系统范围入口只读", appearance.language)} GlassButton {text:backend.startupSelected.disabled?"恢复启动入口…":"备份并禁用…";primary:true;enabled:!!backend.startupSelected.manage&&!backend.busy;onClicked:backend.changeStartup()}}
+                        RowLayout {
+                            Layout.fillWidth:true;spacing:12
+                            SmallText {text:win.uiText(backend.startupBackups?"备份共 %1 份":"启动入口共 %1 个").arg(startupList.count)}
+                            SmallText {
+                                objectName:"startupCheckText"; Layout.fillWidth:true;Layout.minimumWidth:0
+                                wrapMode:Text.Wrap;horizontalAlignment:Text.AlignRight
+                                color:backend.startupSelected.backupStatus==="present"?appearance.palette.success:
+                                    backend.startupBackups?appearance.palette.warning:win.muted
+                                text:backend.startupSelected.disabled?win.uiText(backend.backupCheckText(backend.startupSelected.backupStatus||"")):
+                                    backend.startupSelected.name&&!backend.startupSelected.manage?win.uiText("系统范围入口只读"):""
+                            }
+                            GlassButton {
+                                objectName:"startupChange";text:backend.startupBackups?"恢复启动入口…":"备份并禁用…"
+                                primary:true;enabled:backend.startupCanChange&&!backend.busy;onClicked:backend.changeStartup()
+                            }
+                        }
                     }
                 }
                 Loader {

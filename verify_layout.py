@@ -150,15 +150,12 @@ def main():
                 assert window.grabWindow().save(str(output / f"layout-{width}-recovery.png"))
                 buttons += inspect_buttons(window)
                 restore = next(item for item in visual_items(history) if item.objectName() == "restoreFileBackupAction")
-                assert restore.isVisible()
+                assert restore.isVisible() and not restore.isEnabled()
                 point = restore.mapToScene(QPointF(restore.width()/2, restore.height()/2)).toPoint()
                 QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
                 app.processEvents()
                 dialog = window.findChild(QObject, "confirmationDialog")
-                assert dialog.property("visible") and backend._pending[0] == "restore-files"
-                assert fixture["location"] in dialog.property("message")
-                QTest.keyClick(window, Qt.Key_Escape)
-                app.processEvents()
+                assert not dialog.property("visible")
                 assert not backend._pending
             if page == 6:
                 rescue = next(item for item in visual_items(window.contentItem()) if item.objectName()=="rescuePage")

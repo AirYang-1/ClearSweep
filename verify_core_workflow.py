@@ -269,7 +269,9 @@ try:
     else:
         raise AssertionError('Damaged backup must block restore')
     saved.write_text(identity, encoding='ascii')
-    backend.navigate(5);backend.selectHistory(recovered['id']);backend.openRecoveryItem(1)
+    backend.navigate(5);backend.selectHistory(recovered['id'])
+    wait_until(lambda:backend.recoveryStatuses.get('states')==['missing','present'])
+    backend.openRecoveryItem(1)
     check(backend._pending and backend._pending[0] == 'restore-files' and not install.exists(),
           'restore requires a separate confirmation')
     backend.cancel();check(not install.exists(), 'cancel keeps original destination unchanged')
@@ -599,6 +601,7 @@ try:
         raise AssertionError('An occupied startup value must block restore')
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,startup_key,0,winreg.KEY_WRITE|winreg.KEY_WOW64_64KEY) as record:
         winreg.DeleteValue(record,startup_name)
+    second = next(row for row in native('startup')['items'] if row['record']==second_receipt['record'])
     native('restore',item=second)
     report=dict(checks=checks,passed=len(checks),ownedFixtureOnly=True,fixtureDirectory=str(run),registryBackup=str(backup),userSoftwareModified=False)
     (run/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report,ensure_ascii=True))

@@ -10,7 +10,13 @@ namespace ClearSweep
 {
     internal static class FileBackups
     {
-        static readonly string Root = Path.Combine(Util.DataRoot, "FileBackups");
+#if INVENTORY_FIXTURE
+        internal static string TestDataRoot;
+        static string DataRoot { get { return TestDataRoot ?? Util.DataRoot; } }
+#else
+        static string DataRoot { get { return Util.DataRoot; } }
+#endif
+        static string Root { get { return Path.Combine(DataRoot, "FileBackups"); } }
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32768 };
 
         public sealed class Snapshot
@@ -58,8 +64,8 @@ namespace ClearSweep
         {
             string result = Path.Combine(Root, Id(batch));
             if (create) {
-                CheckAncestors(Path.GetDirectoryName(Util.DataRoot));
-                EnsureDirectory(Util.DataRoot);
+                CheckAncestors(Path.GetDirectoryName(DataRoot));
+                EnsureDirectory(DataRoot);
                 EnsureDirectory(Root);
                 EnsureDirectory(result);
             }
@@ -150,6 +156,12 @@ namespace ClearSweep
             }
         }
 
+        sealed class BackupProblem : IOException
+        {
+            public readonly string Status;
+            public BackupProblem(string status, string message) : base(message) { Status = status; }
+        }
+
         static Snapshot Read(string batch, string id, string expectedPath, out string content)
         {
             if (!Util.AttributesOrMissing(Path.Combine(Root, Id(batch), Id(id))).HasValue)
@@ -158,13 +170,19 @@ namespace ClearSweep
             RequireDirectory(folder);
             string manifest = Path.Combine(folder, "snapshot.json");
             var attributes = Util.AttributesOrMissing(manifest);
-            if (!attributes.HasValue || (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || new FileInfo(manifest).Length > 32768)
-                throw new IOException("备份清单已缺失或无法读取：" + folder);
+            if (!attributes.HasValue)
+                throw new BackupProblem("backup-incomplete", "备份清单已缺失或无法读取：" + folder);
+            if ((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || new FileInfo(manifest).Length > 32768)
+                throw new BackupProblem("unknown", "备份清单已缺失或无法读取：" + folder);
             var snapshot = Json.Deserialize<Snapshot>(File.ReadAllText(manifest, Encoding.UTF8));
-            if (snapshot == null || snapshot.account != Account() || !String.Equals(snapshot.path, expectedPath, StringComparison.OrdinalIgnoreCase)
-                || String.IsNullOrEmpty(snapshot.digest) || snapshot.digest.Length != 64)
-                throw new IOException("备份记录与当前账户或所选原路径不匹配。");
+            if (snapshot == null || String.IsNullOrEmpty(snapshot.account) || String.IsNullOrEmpty(snapshot.digest)
+                || snapshot.digest.Length != 64 || !String.Equals(snapshot.path, expectedPath, StringComparison.OrdinalIgnoreCase))
+                throw new BackupProblem("backup-incomplete", "备份记录与当前账户或所选原路径不匹配。");
+            if (snapshot.account != Account())
+                throw new BackupProblem("other-account", "备份记录与当前账户或所选原路径不匹配。");
             content = Path.Combine(folder, "files");
+            if (!Util.AttributesOrMissing(content).HasValue)
+                throw new BackupProblem("backup-incomplete", "备份内容目录已缺失：" + folder);
             RequireDirectory(content);
             return snapshot;
         }
@@ -181,9 +199,16 @@ namespace ClearSweep
 
         internal static string RecoveryStatus(string batch, string id, string original)
         {
-            string content;
-            try { Read(batch, id, Util.Full(original), out content); }
+            try {
+                string content;
+                var snapshot = Read(batch, id, Util.Full(original), out content);
+                if (snapshot.digest != Fingerprint(content)) return "modified";
+            } catch (BackupProblem error) { return error.Status; }
             catch (DirectoryNotFoundException) { return "missing"; }
+            catch (UnauthorizedAccessException) { return "restricted"; }
+            catch (IOException) { return "unknown"; }
+            catch (ArgumentException) { return "unknown"; }
+            catch (InvalidOperationException) { return "unknown"; }
             try {
                 original = ValidateOriginal(original);
                 CheckAncestors(Path.GetDirectoryName(original));

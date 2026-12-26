@@ -1,4 +1,4 @@
-[CmdletBinding()]param([switch]$ScanRulesOnly,[switch]$DesktopCleanupOnly,[switch]$ResidualProtectionOnly,[switch]$ReviewSnapshotOnly,[switch]$AccountOnly,[switch]$MsiResidualOnly)
+[CmdletBinding()]param([switch]$ScanRulesOnly,[switch]$DesktopCleanupOnly,[switch]$ResidualProtectionOnly,[switch]$ReviewSnapshotOnly,[switch]$AccountOnly,[switch]$MsiResidualOnly,[switch]$RecoveryOnly)
 $ErrorActionPreference='Stop'
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf=Join-Path $framework 'WPF'
@@ -9,6 +9,7 @@ $sources=@('DesktopAccount.cs','Services.cs','MsiDiagnostics.cs','ReviewSnapshot
 & (Join-Path $framework 'csc.exe') /nologo /define:INVENTORY_FIXTURE /target:exe /platform:x64 /codepage:65001 "/out:$target" @refs @sources
 if($LASTEXITCODE -ne 0){throw 'Inventory fixture compilation failed'}
 if($AccountOnly){& $target '--account'}
+elseif($RecoveryOnly){& $target '--recovery'}
 elseif($MsiResidualOnly){& $target '--msi-residual'}
 elseif($ReviewSnapshotOnly){& $target '--review-snapshot'}
 elseif($ResidualProtectionOnly){& $target '--residual-protection'}

@@ -345,7 +345,7 @@ class Job(QRunnable):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
-        self.stop = Event() if action in REVIEW_SCANS or action in ("backup-registry-group", "history-index") else None
+        self.stop = Event() if action in REVIEW_SCANS or action in ("backup-registry-group", "history-index", "recovery-status") else None
         self.scope = None
 
     @Slot()
@@ -355,7 +355,7 @@ class Job(QRunnable):
             if self.action == "history-index":
                 records, skipped = self.journal.list_entries(self.stop)
                 result = HistoryIndex(records), skipped
-            elif self.action in NATIVE_SCANS:
+            elif self.action in NATIVE_SCANS or self.action == "recovery-status":
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
             elif self.action == BATCH_RESIDUAL_ACTION:
                 result = scan_batch(self.payload["targets"], self.stop, invoke, self.signals.progress.emit)
@@ -993,6 +993,16 @@ class Backend(QObject):
     @Property("QVariantMap", notify=changed)
     def startupSelected(self):
         return self._startup[self._startup_index] if 0 <= self._startup_index < len(self._startup) else {}
+
+    @Property(bool, notify=changed)
+    def startupCanChange(self):
+        item = self.startupSelected
+        if not item.get("manage"):
+            return False
+        if not item.get("disabled"):
+            return True
+        return bool(item.get("backupStatus") in ("present", "startup-legacy")
+                    and re.fullmatch(r"[0-9A-F]{64}", item.get("revision") or ""))
     @Property(int, notify=changed)
     def startupIndex(self):
         return self._startup_index
@@ -1008,6 +1018,8 @@ class Backend(QObject):
         self._startup_backups = enabled
         if self.startupSelected and bool(self.startupSelected.get("disabled")) != enabled:
             self._startup_index = -1
+        if self._page == 2:
+            self._status = self._context_status()
         self.changed.emit()
     @Property(str, notify=changed)
     def cleanupName(self): return self._target.get("name", "")
@@ -1191,6 +1203,15 @@ class Backend(QObject):
     @Property("QVariantMap", notify=recoveryStatusesChanged)
     def recoveryStatuses(self):
         return self._recovery_statuses
+
+    @Slot(str, result=str)
+    def backupCheckText(self, state):
+        return {"checking": "正在核验…", "present": "校验通过 · 可恢复", "missing": "备份已不存在",
+                "conflict": "原位置已有同名项目", "blocked": "原位置暂不可用于恢复",
+                "other-account": "备份来自其他 Windows 账户", "modified": "备份内容已变化，已停止恢复。",
+                "backup-incomplete": "备份清单或内容不完整", "shortcut-missing": "缺少备份的快捷方式",
+                "startup-unlinked": "旧记录缺少唯一备份编号", "restricted": "访问受限或路径包含链接",
+                "startup-legacy": "旧备份缺少创建时的校验值，请确认来源。"}.get(state, "无法核验")
 
     @Property(str, notify=changed)
     def historyWarning(self):
@@ -1442,7 +1463,10 @@ class Backend(QObject):
                 return self._maintenance_message or "残留审阅 · 选择扫描范围"
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
         if self._page == 2:
-            return f'启动管理 · {len(self._startup)} 个入口 · 系统范围只读'
+            if self._startup_backups:
+                return "启动管理 · 恢复时将再次核对备份与原位置"
+            count = sum(not item.get("disabled") for item in self._startup)
+            return f'启动管理 · {count} 个入口 · 系统范围只读'
         scope = '当前用户 Appx 清单' if self._category == 4 else f'桌面记录共 {self.count} 条'
         if self._category == 4 and self._store_loaded and not self._store_account_verified:
             scope = '进程账户 Appx 清单 · 仅供查看'
@@ -1600,6 +1624,8 @@ class Backend(QObject):
         if self._page == 5:
             self._navigate(5)
             return
+        if self._page == 2 and self.startupSelected.get("disabled") and self.startupSelected.get("record"):
+            self._startup_recovery_record = Path(self.startupSelected["record"])
         if self._page == 7 or (self._page == 1 and self._maintenance_view):
             self.scanMaintenance()
             return
@@ -1910,6 +1936,11 @@ class Backend(QObject):
             return
         if error:
             self._post_uninstall_stage = None
+            if action == "restore" and finished:
+                for entry in self._startup:
+                    if entry.get("disabled") and entry.get("record") == finished.payload["item"].get("record"):
+                        entry.update(manage=False, backupStatus="unknown", state="无法核验")
+                self.startupsChanged.emit()
             if action == "cleanup":
                 self._freeze_cleanup("扫描失败 · 上次结果仅供查看" if self._residuals else "扫描失败")
             if error == desktop_account.BLOCKED:
@@ -2329,6 +2360,15 @@ class Backend(QObject):
     def accept(self):
         pending, self._pending = self._pending, None
         if pending and not self._account_ok(*pending):
+            return
+        if pending and pending[0] == "restore-files":
+            checked = pending[1].pop("_checked", None)
+            if checked is not self._recovery_statuses or checked.get("record") != self.selectedHistory.get("id"):
+                self.information.emit(self.ui_text("恢复中心"), self.ui_text("核验结果已变化，请重新核对。"))
+                return
+        if pending and pending[0] == "restore" and (
+                not self.startupCanChange or self.startupSelected != pending[1]["item"]):
+            self.information.emit(self.ui_text("启动管理"), self.ui_text("核验结果已变化，请重新核对。"))
             return
         if pending and pending[0] == "uninstall" and not pending[1].get("fromRetry"):
             if not self._check_uninstall_target(**pending[1]):
@@ -2947,10 +2987,13 @@ class Backend(QObject):
     @Slot()
     def changeStartup(self):
         item = self.startupSelected
-        if item and item["manage"]:
+        if not self._pending and self.startupCanChange:
             restore = item["disabled"]
+            note = self.ui_text("同名恢复冲突时将停止并保留备份。")
+            if restore and item["backupStatus"] == "startup-legacy":
+                note = self.ui_text("旧备份缺少创建时的校验值，请确认来源。") + "\n" + note
             self._confirm("restore" if restore else "disable", self.ui_text("恢复启动入口？" if restore else "备份并禁用启动入口？"),
-                          item["name"] + "\n\n" + item["command"] + "\n\n" + self.ui_text("同名恢复冲突时将停止并保留备份。"),
+                          item["name"] + "\n\n" + item["command"] + "\n\n" + note,
                           item=dict(item))
 
     @Slot()
@@ -3035,16 +3078,25 @@ class Backend(QObject):
         QGuiApplication.clipboard().setText(identity)
         return True
 
+    @staticmethod
+    def _matches_file_backup(selected, item):
+        batch, identity = selected.get("fileBatch"), item.get("backupId")
+        return (isinstance(batch, str) and BACKUP_ID.fullmatch(batch) and selected["id"].endswith("-" + batch)
+                and isinstance(identity, str) and BACKUP_ID.fullmatch(identity)
+                and any(path.casefold() == item["path"].casefold() for path in selected.get("requested", [])))
+
     @Slot()
     def refreshRecoveryStatuses(self):
+        if self._recovery_job is not None:
+            self._recovery_job[1].stop.set()
         selected = self.selectedHistory if self._page == 5 else {}
         kinds = {"回收站", "注册表备份", "启动项备份", FILE_BACKUP_KIND}
         items = []
         for item in selected.get("items", []):
             kind = item["kind"] if item["kind"] in kinds else ""
-            probe = {"kind": kind, "backup": item["backup"]}
-            if kind == FILE_BACKUP_KIND:
-                probe.update(path=item["path"], batch=selected.get("fileBatch", ""), backupId=item.get("backupId", ""))
+            probe = {"kind": kind, "backup": item.get("backup", "")}
+            if kind == FILE_BACKUP_KIND and self._matches_file_backup(selected, item):
+                probe.update(path=item["path"], batch=selected["fileBatch"], backupId=item["backupId"])
             elif kind == "注册表备份":
                 probe.update(path=item["path"], backupOnly=selected.get("action") == "backup-registry-group"
                              or (selected.get("action") in REGISTRY_CHANGES and selected.get("state") == "部分完成"),
@@ -3070,12 +3122,17 @@ class Backend(QObject):
 
     @Slot(str, object, str)
     def _recovery_check_finished(self, action, data, error):
+        if self._recovery_job is None or self.sender() is not self._recovery_job[1].signals:
+            return
         request, job = self._recovery_job
         self._recovery_job = None
         job.signals.deleteLater()
         if request is self._recovery_request:
             self._recovery_request = None
             states = ["unknown" if item["kind"] else "" for item in request[1]] if error else data
+            for index, item in enumerate(request[1]):
+                if item["kind"] == FILE_BACKUP_KIND and "batch" not in item:
+                    states[index] = "backup-incomplete"
             self._recovery_statuses = dict(record=request[0], states=states)
             self.recoveryStatusesChanged.emit()
         self._start_recovery_check()
@@ -3107,6 +3164,40 @@ class Backend(QObject):
             self.information.emit(self.ui_text("注册表备份"), self.ui_text("当前用户没有可打开的备份目录。"))
 
     @Slot(int)
+    def openBackupFolder(self, index):
+        # Derive the location from the application's own root. Never launch a path from a record.
+        root = self._journal.root.parent
+        if index == -1:
+            folders = [root / "DisabledStartupV2"]
+        else:
+            selected = self.selectedHistory
+            items = selected.get("items", [])
+            if not 0 <= index < len(items):
+                return
+            item = items[index]
+            if item["kind"] == "启动项备份":
+                folders = [root / "DisabledStartupV2"]
+            elif item["kind"] == FILE_BACKUP_KIND:
+                folders = [root / "FileBackups"]
+                batch, identity = selected.get("fileBatch") or "", item.get("backupId") or ""
+                if BACKUP_ID.fullmatch(batch) and selected["id"].endswith("-" + batch) and BACKUP_ID.fullmatch(identity):
+                    folders += [folders[0] / batch, folders[0] / batch / identity]
+            else:
+                return
+        try:
+            location = None
+            for folder in [root, *folders]:
+                if not folder.is_dir() or linked(folder.lstat()):
+                    break
+                location = folder
+            if location and location != root:
+                self._open_recovery_location(str(location))
+                return
+        except OSError:
+            pass
+        self.information.emit(self.ui_text("无法定位备份"), self.ui_text("备份目录不存在或无法访问。"))
+
+    @Slot(int)
     def openRecoveryItem(self, index):
         tr = self.ui_text
         selected = self.selectedHistory
@@ -3131,14 +3222,17 @@ class Backend(QObject):
                 self._submit("startup")
         elif item["kind"] == FILE_BACKUP_KIND:
             batch, identity = selected.get("fileBatch"), item.get("backupId")
-            if not (isinstance(batch, str) and BACKUP_ID.fullmatch(batch) and selected["id"].endswith("-" + batch)
-                    and isinstance(identity, str) and BACKUP_ID.fullmatch(identity)
-                    and item["path"].casefold() in {path.casefold() for path in selected["requested"]}):
+            if not self._matches_file_backup(selected, item):
                 self.information.emit(tr("无法定位文件备份"), tr("备份编号或原路径与所选操作不匹配。"))
+                return
+            checked = self._recovery_statuses
+            states = checked.get("states", [])
+            if (self._pending or checked.get("record") != selected["id"] or len(states) != len(items)
+                    or states[index] != "present"):
                 return
             self._confirm("restore-files", tr("将备份恢复到原位置？"),
                           tr("将核验备份内容和当前账户。原位置存在同名项目时会停止。") + "\n\n" + item["path"],
-                          batch=batch, backupId=identity, path=item["path"], related=selected["group"],
+                          batch=batch, backupId=identity, path=item["path"], related=selected["group"], _checked=checked,
                           paths=[item["path"]], item={"name": selected["app"], "path": item["path"]})
         elif item["kind"] == "注册表备份":
             backup = Path(item["backup"])

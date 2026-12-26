@@ -22,6 +22,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--recovery") {
+            try { VerifyFileRecovery(); VerifyShortcutBackup(); VerifyAccount(); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--msi-residual") {
             try { VerifyMsiResiduals(); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -552,6 +557,21 @@ internal static class InventoryVerification
                     var backup=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
                     var data=XElement.Load(record);
                     Check((string)data.Element("Account")==current.Value,"backup stores verified SID");
+                    key.SetValue(name,"new command",RegistryValueKind.String);
+                    var conflict=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
+                    Check(StartupStore.RecoveryStatus(record)=="conflict"&&conflict.BackupStatus=="conflict"&&!conflict.Manage,
+                          "Run collision is visible in both recovery views");
+                    Rejected(()=>StartupStore.Restore(backup),"late Run conflict rejected");
+                    Check((string)key.GetValue(name)=="new command"&&File.Exists(record),"conflicting Run value and backup retained");
+                    key.DeleteValue(name);
+                    data.Element("Command").Value="changed";
+                    data.Save(record);
+                    Check(StartupStore.RecoveryStatus(record)=="modified","changed Run command detected before restoration");
+                    data.Element("Command").Value=command;
+                    data.Element("ValueKind").Value="DWord";
+                    data.Save(record);
+                    Check(StartupStore.RecoveryStatus(record)=="backup-incomplete","unsupported value type rejected");
+                    data.Element("ValueKind").Value="ExpandString";
                     data.Element("Account").Value=other.Value;
                     data.Save(record);
                     var warnings=new List<string>();
@@ -589,6 +609,71 @@ internal static class InventoryVerification
         }
     }
 
+    static void VerifyFileRecovery()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Recovery."+Guid.NewGuid().ToString("N"));
+        string parent=Path.Combine(root,"parent"), original=Path.Combine(parent,"sample");
+        string batch=Guid.NewGuid().ToString("N");
+        FileBackups.TestDataRoot=Path.Combine(root,"data");
+        Directory.CreateDirectory(original);
+        try {
+            string file=Path.Combine(original,"sample.txt");
+            File.WriteAllText(file,"version1");
+            string id=FileBackups.Create(batch,original);
+            string backup=Path.Combine(FileBackups.TestDataRoot,"FileBackups",batch,id);
+            string manifest=Path.Combine(backup,"snapshot.json"), content=Path.Combine(backup,"files");
+            string copy=Path.Combine(content,"sample.txt");
+            Func<string> state=()=>FileBackups.RecoveryStatus(batch,id,original);
+            Check(state()=="conflict","existing original directory blocks restoration");
+            File.Delete(file);
+            Directory.Delete(original);
+            Check(state()=="present","complete manifest and file contents pass read-only preflight");
+            File.WriteAllText(copy,"version2");
+            Check(state()=="modified","same-length content changes detected before confirmation");
+            Rejected(()=>FileBackups.Restore(batch,id,original),"final restore independently verifies content");
+            File.Delete(copy);
+            Check(state()=="modified"&&!Directory.Exists(original),"missing child cannot publish an empty directory");
+            File.WriteAllText(copy,"version1");
+            using(File.Open(copy,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                Check(state()=="unknown","unreadable file is not cleared for restore");
+            Directory.Move(content,content+".held");
+            Check(state()=="backup-incomplete","missing content directory is distinguished from an empty backup");
+            Directory.Move(content+".held",content);
+            string json=File.ReadAllText(manifest);
+            File.Delete(manifest);
+            Check(state()=="backup-incomplete","missing manifest blocks recovery");
+            File.WriteAllText(manifest,json.Replace(DesktopAccount.Require(),"S-1-5-21-1-2-3-1234"));
+            Check(state()=="other-account","snapshot owned by another account blocked");
+            File.WriteAllText(manifest,json);
+            Directory.Delete(parent);
+            Check(state()=="blocked","missing parent is not recreated");
+            Directory.CreateDirectory(parent);
+            Check(state()=="present","recheck can clear the previous failure");
+            File.WriteAllText(original,"other");
+            Check(state()=="conflict","new file in original position blocks restore");
+            Rejected(()=>FileBackups.Restore(batch,id,original),"final check also blocks a late conflict");
+            Check(File.ReadAllText(original)=="other","conflict preserves the new file");
+            File.Delete(original);
+            FileBackups.Restore(batch,id,original);
+            Check(File.ReadAllText(file)=="version1"&&File.ReadAllText(copy)=="version1"&&state()=="conflict",
+                  "restored bytes match and the backup remains available");
+        } finally {
+            FileBackups.TestDataRoot=null;
+            RemoveRecoveryFixture(root);
+        }
+    }
+
+    static void RemoveRecoveryFixture(string folder)
+    {
+        string prefix=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Recovery.");
+        if(!Path.GetFullPath(folder).StartsWith(prefix,StringComparison.OrdinalIgnoreCase) ||
+           (File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)
+            throw new IOException("Unexpected fixture location");
+        foreach(string child in Directory.GetDirectories(folder))RemoveRecoveryFixture(child);
+        foreach(string file in Directory.GetFiles(folder))File.Delete(file);
+        Directory.Delete(folder);
+    }
+
     static void VerifyShortcutBackup()
     {
         string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Shortcut."+Guid.NewGuid().ToString("N"));
@@ -606,12 +691,44 @@ internal static class InventoryVerification
             var record=Directory.GetFiles(backup,"*.xml")[0];
             Check(!File.Exists(link)&&File.Exists(Path.ChangeExtension(record,".lnk")),"shortcut moves into the backup folder");
             var saved=StartupStore.Scan(new List<string>()).Single(item=>item.Record==record);
+            string copy=Path.ChangeExtension(record,".lnk");
+            File.Move(copy,copy+".held");
+            Check(StartupStore.RecoveryStatus(record)=="shortcut-missing","XML alone cannot authorize shortcut recovery");
+            Check(!StartupStore.Scan(new List<string>()).Single(i=>i.Record==record).Manage,"missing shortcut disables action in inventory");
+            File.Move(copy+".held",copy);
+            File.Move(record,record+".held");
+            Check(StartupStore.RecoveryStatus(record)=="missing","shortcut alone cannot authorize recovery");
+            File.Move(record+".held",record);
+            var xml=XElement.Load(record);
+            var legacy=new XElement(xml);
+            legacy.Element("Digest").Remove();
+            legacy.Save(record);
+            Check(StartupStore.RecoveryStatus(record)=="backup-incomplete","missing digest does not silently turn a new backup into legacy");
+            legacy.Attribute("Format").Remove();
+            legacy.Save(record);
+            var older=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
+            Check(older.BackupStatus=="startup-legacy"&&older.Manage,"legacy record advertises that no initial digest exists");
+            File.WriteAllText(copy,"different");
+            Rejected(()=>StartupStore.Restore(older),"legacy shortcut cannot change after review");
+            File.WriteAllText(copy,"owned shortcut fixture");
+            xml.Save(record);
+            File.WriteAllText(link,"conflict");
+            Check(StartupStore.RecoveryStatus(record)=="conflict","startup shortcut target already occupied");
+            Rejected(()=>StartupStore.Restore(saved),"conflict is checked again by the startup engine");
+            Check(File.ReadAllText(link)=="conflict"&&File.Exists(record),"shortcut conflict leaves both intact");
+            File.Delete(link);
+            File.WriteAllText(copy,"changed");
+            Check(StartupStore.RecoveryStatus(record)=="modified","changed shortcut is not ready");
+            Rejected(()=>StartupStore.Restore(saved),"final check blocks changed shortcut");
+            File.WriteAllText(copy,"owned shortcut fixture");
+            Check(StartupStore.RecoveryStatus(record)=="present","shortcut repair passes a recheck");
             saved.Account="";
             try { StartupStore.Restore(saved); throw new Exception("Missing account was accepted"); }
             catch(IOException) {}
             if(File.Exists(link)||!File.Exists(record))throw new Exception("Blocked shortcut restore changed state");
             saved.Account=entry.Account;
             StartupStore.Restore(saved);
+            Check(StartupStore.RecoveryStatus(record)=="missing","consumed XML no longer available");
             Check(File.ReadAllText(link)=="owned shortcut fixture"&&!File.Exists(record),"restore returns the original shortcut");
         } finally {
             foreach(string folder in new[]{startup,backup})if(Directory.Exists(folder)) {

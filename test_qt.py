@@ -223,10 +223,65 @@ class OperationJournalTests(unittest.TestCase):
             self.assertIsNone(backend._pending)
             self.assertEqual(messages.pop(), ("tr-无法定位文件备份", "tr-备份编号或原路径与所选操作不匹配。"))
         backend._history = [record]
+        for state in ("", "checking", "missing", "conflict", "modified", "unknown", "restricted", "backup-incomplete",
+                      "blocked", "other-account", "startup-legacy"):
+            backend._recovery_statuses = dict(record=record["id"], states=[state])
+            backend.openRecoveryItem(0)
+            self.assertIsNone(backend._pending, state)
+        backend._recovery_statuses = dict(record="different", states=["present"])
+        backend.openRecoveryItem(0)
+        self.assertIsNone(backend._pending)
+        backend._recovery_statuses = dict(record=record["id"], states=["present"])
         backend.openRecoveryItem(0)
         self.assertEqual(backend._pending[1]["path"], path)
         self.assertEqual(backend._pending[1]["related"], "group")
-        backend.cancel()
+        backend._recovery_statuses = dict(record=record["id"], states=["conflict"])
+        with patch.object(backend, "_submit") as submit:
+            backend.accept()
+            submit.assert_not_called()
+            backend._recovery_statuses = dict(record=record["id"], states=["present"])
+            backend.openRecoveryItem(0)
+            backend.accept()
+            self.assertEqual(submit.call_args.args, ("restore-files",))
+            self.assertNotIn("_checked", submit.call_args.kwargs)
+
+    def test_backup_browser_only_opens_owned_folders_even_when_files_are_missing(self):
+        backend = Backend()
+        batch, identity = "a"*32, "b"*32
+        with tempfile.TemporaryDirectory() as folder, patch.object(backend, "_open_recovery_location") as launch:
+            root = Path(folder)
+            backend._journal = OperationJournal(root / "Operations")
+            row = dict(id="op-"+batch, fileBatch=batch,
+                       items=[dict(kind=FILE_BACKUP_KIND, backupId=identity, backup=r"C:\Windows")])
+            backend._history, backend._selected_history = [row], row["id"]
+            backend.openBackupFolder(0)
+            launch.assert_not_called()
+            parent = root / "FileBackups" / batch
+            parent.mkdir(parents=True)
+            backend.openBackupFolder(0)
+            launch.assert_called_once_with(str(parent))
+            (parent / identity).mkdir()
+            backend.openBackupFolder(0)
+            launch.assert_called_with(str(parent / identity))
+            row["items"][0]["backupId"] = ".."
+            backend.openBackupFolder(0)
+            launch.assert_called_with(str(root / "FileBackups"))
+            (root / "DisabledStartupV2").mkdir()
+            backend.openBackupFolder(-1)
+            launch.assert_called_with(str(root / "DisabledStartupV2"))
+
+    def test_mismatched_backup_is_not_probed_or_reported_as_restorable(self):
+        backend = Backend()
+        backend._page = 5
+        row = dict(id="op-" + "a"*32, fileBatch="b"*32, requested=["fixture"],
+                   items=[dict(kind=FILE_BACKUP_KIND, path="fixture", backupId="c"*32)])
+        backend._history = [row]
+        with patch.object(QThreadPool, "globalInstance") as pool:
+            backend.selectHistory(row["id"])
+            job = pool.return_value.start.call_args.args[0]
+            self.assertNotIn("path", job.payload["items"][0])
+            job.signals.done.emit("recovery-status", ["present"], "")
+            self.assertEqual(backend.recoveryStatuses["states"], ["backup-incomplete"])
 
     def test_interrupted_recycle_only_indexes_committed_backups_for_requested_paths(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
@@ -264,6 +319,7 @@ class OperationJournalTests(unittest.TestCase):
             backend.selectHistory("first")
             first = start.call_args.args[0]
             backend.selectHistory("second")
+            self.assertTrue(first.stop.is_set())
             self.assertEqual(start.call_count, 1)
             self.assertFalse(backend.busy)
             first.signals.done.emit("recovery-status", ["present"], "")
@@ -864,8 +920,43 @@ class DesktopAccountTests(unittest.TestCase):
         sid = desktop_account.require_account()
         self.assertEqual(native("store-account")["account"], sid)
         rows = native("startup")["items"]
-        self.assertTrue(all(item.get("account") == sid if item["manage"] else not item.get("account")
+        self.assertTrue(all(item.get("account") == sid if item["manage"] or item["disabled"] else not item.get("account")
                             for item in rows))
+
+    def test_startup_recheck_keeps_exact_record_and_blocks_stale_restore(self):
+        backend = Backend()
+        backend._page = 2
+        backend.setStartupBackups(True)
+        item = dict(name="same", command="test", account=backend._session.process, disabled=True, manage=True,
+                    revision="A"*64, record=r"C:\Test\one.xml")
+        other = dict(item, record=r"C:\Test\two.xml", backupStatus="present")
+        backend._startup = [item, other]
+        backend.selectStartup(0)
+        for state in ("", "checking", "missing", "shortcut-missing", "conflict", "modified", "unknown", "restricted"):
+            item["backupStatus"] = state
+            backend.changeStartup()
+            self.assertFalse(backend.startupCanChange)
+            self.assertIsNone(backend._pending)
+        with patch.object(backend, "_submit") as submit:
+            backend.refresh()
+            submit.assert_called_once_with("startup")
+            item["backupStatus"] = "present"
+            backend._completed("startup", dict(items=[other, item], warnings=[]), "")
+            self.assertEqual(backend.startupIndex, 1)
+            self.assertTrue(backend.startupCanChange)
+            backend.changeStartup()
+            self.assertEqual(backend._pending[0], "restore")
+            backend.selectStartup(0)
+            backend.accept()
+            self.assertEqual(submit.call_count, 1)
+            backend.selectStartup(1)
+            item["backupStatus"] = "startup-legacy"
+            messages = []
+            backend.confirmation.connect(lambda title, text: messages.append(text))
+            backend.changeStartup()
+            self.assertIn("旧备份", messages[0])
+            backend.accept()
+            submit.assert_called_with("restore", item=item)
 
     def test_no_session_unmatched_service_or_missing_shell_never_loads_backend(self):
         for session in (DesktopSession(), DesktopSession("A"), DesktopSession("A", "B", "sam", "sam"),
@@ -1825,6 +1916,7 @@ class UninstallQueueTests(unittest.TestCase):
         backend.clearHistoryApp()
         backend.setRecoveryGroup(linked)
         backend.selectHistory(row["id"])
+        backend._recovery_statuses = dict(record=row["id"], states=["present", "present"])
         backend.openRecoveryItem(1)
         self.assertEqual(backend._pending[1]["path"], parent["path"])
         self.assertEqual(backend._pending[1]["backupId"], "a"*32)

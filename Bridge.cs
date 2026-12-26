@@ -377,7 +377,8 @@ namespace ClearSweep
                     if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
                     data=ChangeRegistration(input,saved=>Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps,saved));
                 } else if(action=="startup") {
-                    data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account}).ToArray(),warnings=warnings.ToArray()};
+                    data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account,
+                        backupStatus=i.BackupStatus,revision=i.Revision}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
                     var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("核对目标与读取软件登记");
@@ -532,6 +533,8 @@ namespace ClearSweep
                 } else if(action=="disable"||action=="restore") {
                     var i=(Dictionary<string,object>)input["item"];
                     var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Account=S(i,"account"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
+                    entry.BackupStatus=S(i,"backupStatus");
+                    entry.Revision=S(i,"revision");
                     Microsoft.Win32.RegistryValueKind kind;if(Enum.TryParse(S(i,"valueKind"),out kind))entry.ValueKind=kind;
                     if (action=="disable") {
                         string record=StartupStore.Disable(entry);

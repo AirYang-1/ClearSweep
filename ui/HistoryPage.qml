@@ -51,6 +51,8 @@ ColumnLayout {
     }
 
     function recoveryText(kind, status) {
+        if (kind === "独立文件备份" || kind === "启动项备份")
+            return backend.backupCheckText(status || "checking")
         switch (status) {
         case "checking": return "正在核验…"
         case "present": return kind === "回收站" ? "仍在回收站" : "备份已找到"
@@ -63,7 +65,6 @@ ColumnLayout {
         case "registry-conflict": return "原视图已有同名登记"
         case "registry-original-present": return "备份校验通过 · 原位置仍有登记"
         case "registry-unlinked": return "备份已找到 · 旧记录缺少视图信息"
-        case "startup-unlinked": return "旧记录缺少唯一备份编号"
         case "other-account": return "备份来自其他 Windows 账户"
         case "modified": return "注册表备份内容已变化"
         case "unknown": return "无法核验"
@@ -355,6 +356,8 @@ ColumnLayout {
                             required property var modelData
                             required property int index
                             readonly property string checkStatus: page.recoveryStatuses[index] || ""
+                            readonly property bool fileBackup: modelData.kind === "独立文件备份"
+                            readonly property bool canInspect: fileBackup || modelData.kind === "启动项备份"
                             Layout.fillWidth: true
                             spacing: 4
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(appearance.palette.overlay, 0.145) }
@@ -363,14 +366,35 @@ ColumnLayout {
                                 color: appearance.palette.text
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             }
-                            LabelText {
-                                objectName: "recoveryStateLabel" + index
-                                text: page.label(page.recoveryText(modelData.kind, recoveryItem.checkStatus))
-                                visible: !!text
-                                color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus)
-                                       ? appearance.palette.success : recoveryItem.checkStatus === "checking"
-                                       ? appearance.palette.muted : appearance.palette.warning
-                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                visible: !!checkLabel.text
+                                LabelText {
+                                    id: checkLabel
+                                    objectName: "recoveryStateLabel" + index
+                                    text: page.label(page.recoveryText(modelData.kind, recoveryItem.checkStatus))
+                                    color: ["present", "registry-clear", "registry-original-present"].includes(recoveryItem.checkStatus)
+                                           ? appearance.palette.success : recoveryItem.checkStatus === "checking"
+                                           ? appearance.palette.muted : appearance.palette.warning
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap
+                                }
+                                GlassButton {
+                                    objectName: "recheckBackup" + index
+                                    visible: recoveryItem.canInspect
+                                    Accessible.name: page.label("重新核对")
+                                    quiet: true; iconName: "refresh"; implicitWidth: 34; implicitHeight: 32
+                                    enabled: !backend.busy && recoveryItem.checkStatus !== "checking"
+                                    onClicked: backend.refreshRecoveryStatuses()
+                                    DarkTip { visible: parent.hovered; text: page.label("重新核对") }
+                                }
+                                GlassButton {
+                                    objectName: "browseBackup" + index
+                                    visible: recoveryItem.canInspect
+                                    Accessible.name: page.label("打开备份目录")
+                                    quiet: true; iconName: "folder"; implicitWidth: 34; implicitHeight: 32
+                                    onClicked: backend.openBackupFolder(index)
+                                    DarkTip { visible: parent.hovered; text: page.label("打开备份目录") }
+                                }
                             }
                             LabelText {
                                 objectName: "registryBackupView" + index
@@ -399,7 +423,7 @@ ColumnLayout {
                                       modelData.backup ? "定位启动项备份" : "转到启动管理"
                                 iconName: modelData.kind === "独立文件备份" ? "restore" : "folder"
                                 alignLeft: true; quiet: true; Layout.fillWidth: true
-                                enabled: !backend.busy
+                                enabled: !backend.busy && (!recoveryItem.fileBackup || recoveryItem.checkStatus === "present")
                                 onClicked: backend.openRecoveryItem(index)
                             }
                         }

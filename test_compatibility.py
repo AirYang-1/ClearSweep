@@ -202,6 +202,35 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_background_backup_probe_reads_final_result_and_honors_stop(self):
+        missing = dict(kind="独立文件备份", batch=uuid.uuid4().hex, backupId=uuid.uuid4().hex,
+                       path=r"C:\Fixture\Sample", backup="")
+        probes = [missing, dict(kind="启动项备份", backup="")]
+        stop = Event()
+        self.assertEqual(invoke("recovery-status", items=probes, scan_stop=stop), ["missing", "startup-unlinked"])
+        stop.set()
+        with patch("bridge_client.subprocess.Popen") as launch:
+            with self.assertRaises(RuntimeError):
+                invoke("recovery-status", items=probes, scan_stop=stop)
+            launch.assert_not_called()
+
+    def test_real_probe_in_qt_worker_delivers_missing_backup_and_does_not_allow_restore(self):
+        app = QCoreApplication.instance() or QCoreApplication([])
+        backend = Backend()
+        batch = uuid.uuid4().hex
+        backend._page = 5
+        row = dict(id="op-"+batch, fileBatch=batch, requested=[r"C:\Fixture\Example"],
+                   items=[dict(kind="独立文件备份", path=r"C:\Fixture\Example", backupId=uuid.uuid4().hex)])
+        backend._history = [row]
+        backend.selectHistory(row["id"])
+        deadline = time.monotonic() + 10
+        while backend._recovery_job and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.01)
+        self.assertEqual(backend.recoveryStatuses["states"], ["missing"])
+        backend.openRecoveryItem(0)
+        self.assertIsNone(backend._pending)
+
     def test_activity_engine_does_not_claim_receipts_for_rejected_targets(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             path = str(Path(folder) / "missing.txt")

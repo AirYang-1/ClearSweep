@@ -119,6 +119,8 @@ namespace ClearSweep
         public string Path;
         public string Record;
         public string Account;
+        public string BackupStatus;
+        public string Revision;
         public RegistryValueKind ValueKind;
         public string Details { get { return Name+"\n"+Command+"\n"+Scope; } }
     }
@@ -959,15 +961,92 @@ namespace ClearSweep
             return owner!=null&&owner.Value==account;
         }
 
+        // Bind the reviewed fields and the shortcut bytes, not just the XML's existence.
+        static string Revision(XElement x,string shortcut)
+        {
+            using(var hash=System.Security.Cryptography.SHA256.Create())
+            using(var stream=new MemoryStream())
+            using(var writer=new BinaryWriter(stream)) {
+                foreach(string field in new[]{"Kind","Name","Command","Path","ValueKind","DisabledPath"})
+                    writer.Write((string)x.Element(field)??"");
+                if(shortcut!=null)using(var input=File.OpenRead(shortcut)) {
+                    if(input.Length==0)throw new IOException("启动快捷方式为空。");
+                    writer.Write(hash.ComputeHash(input));
+                }
+                writer.Flush();
+                return BitConverter.ToString(hash.ComputeHash(stream.ToArray())).Replace("-","");
+            }
+        }
+
+        static string Inspect(XElement x,StartupEntry entry)
+        {
+            if(new[]{"Name","Kind","Path","Command"}.Any(k=>x.Elements(k).Count()!=1) ||
+               (x.Attribute("Format")!=null && ((string)x.Attribute("Format")!="2" || x.Element("Digest")==null)) ||
+               x.Elements("Digest").Count()>1 || String.IsNullOrEmpty(entry.Name) ||
+               String.IsNullOrWhiteSpace(entry.Command))return "backup-incomplete";
+            string shortcut=null;
+            if(entry.Kind=="Registry") {
+                if(entry.Path!=Run || x.Elements("ValueKind").Count()!=1 ||
+                   !Enum.TryParse((string)x.Element("ValueKind"),out entry.ValueKind) ||
+                   (entry.ValueKind!=RegistryValueKind.String && entry.ValueKind!=RegistryValueKind.ExpandString))
+                    return "backup-incomplete";
+            } else if(entry.Kind=="File") {
+                string original=Util.Full(entry.Path);
+                shortcut=Path.ChangeExtension(entry.Record,".lnk");
+                if(!original.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase) || original.IndexOf(':',2)>=0 ||
+                   !String.Equals(original,entry.Command,StringComparison.OrdinalIgnoreCase) ||
+                   !String.Equals(Path.GetFileName(original),entry.Name,StringComparison.OrdinalIgnoreCase) ||
+                   !String.Equals(Path.GetDirectoryName(original),Util.Full(UserStartup),StringComparison.OrdinalIgnoreCase) ||
+                   x.Elements("DisabledPath").Count()!=1 ||
+                   !String.Equals(shortcut,Util.Full((string)x.Element("DisabledPath")),StringComparison.OrdinalIgnoreCase))
+                    return "backup-incomplete";
+                var attributes=Util.AttributesOrMissing(shortcut);
+                if(!attributes.HasValue)return "shortcut-missing";
+                if((attributes.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return "restricted";
+            } else return "backup-incomplete";
+            entry.Revision=Revision(x,shortcut);
+            string expected=(string)x.Element("Digest");
+            if(expected!=null && expected!=entry.Revision)return "modified";
+            if(entry.Kind=="Registry") {
+                using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
+                using(var key=root.OpenSubKey(Run))
+                    if(key!=null && key.GetValueNames().Contains(entry.Name,StringComparer.OrdinalIgnoreCase))return "conflict";
+            } else {
+                var folder=Util.AttributesOrMissing(UserStartup);
+                if(!folder.HasValue || (folder.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=FileAttributes.Directory)
+                    return "blocked";
+                if(Util.AttributesOrMissing(entry.Path).HasValue)return "conflict";
+            }
+            return expected==null?"startup-legacy":"present";
+        }
+
+        static string Review(string path,string account,out StartupEntry entry)
+        {
+            entry=null;
+            if(String.IsNullOrEmpty(path))return "startup-unlinked";
+            try {
+                string record=BackupRecordPath(path);
+                var attributes=Util.AttributesOrMissing(record);
+                if(!attributes.HasValue)return "missing";
+                if((attributes.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return "restricted";
+                var x=XElement.Load(record);
+                if(!OwnedRecord(x,record,account))return "other-account";
+                entry=new StartupEntry{Name=(string)x.Element("Name")??Path.GetFileName(record),
+                    Command=(string)x.Element("Command")??"",Path=(string)x.Element("Path"),Kind=(string)x.Element("Kind"),
+                    Source="ClearSweep 备份",Scope="当前用户",Disabled=true,Record=record,Account=account};
+                return Inspect(x,entry);
+            } catch(System.Xml.XmlException) {return "backup-incomplete";}
+            catch(UnauthorizedAccessException) {return "restricted";}
+            catch(IOException) {return "unknown";}
+            catch(ArgumentException) {return "unknown";}
+            catch(InvalidOperationException) {return "unknown";}
+            catch(NotSupportedException) {return "unknown";}
+        }
+
         internal static string RecoveryStatus(string path)
         {
-            if (String.IsNullOrEmpty(path)) return "startup-unlinked";
-            string record=BackupRecordPath(path);
-            var attributes = Util.AttributesOrMissing(record);
-            if (!attributes.HasValue) return "missing";
-            if((attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint))!=0)return "unknown";
-            try {return OwnedRecord(XElement.Load(record),record,DesktopAccount.Require())?"present":"other-account";}
-            catch(System.Xml.XmlException) {return "unknown";}
+            StartupEntry entry;
+            return Review(path,DesktopAccount.Require(),out entry);
         }
         public static List<StartupEntry> Scan(List<string> warnings)
         {
@@ -999,14 +1078,18 @@ namespace ClearSweep
             }
             if(Directory.Exists(Folder))foreach(string file in Directory.GetFiles(Folder,"*.xml")) {
                 try {
-                    BackupRecordPath(file);
-                    if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("启动项备份不能是链接。");
-                    var x=XElement.Load(file);
-                    if(!OwnedRecord(x,file,account)) {
+                    StartupEntry entry;
+                    string status=Review(file,account,out entry);
+                    if(entry==null) {
                         warnings.Add("启动项备份的账户无法核对，已跳过。");
                         continue;
                     }
-                    list.Add(new StartupEntry{Name=(string)x.Element("Name"),Command=(string)x.Element("Command"),Path=(string)x.Element("Path"),Kind=(string)x.Element("Kind"),Source="ClearSweep 备份",Scope="当前用户",State="已禁用 / 可恢复",Manage=true,Disabled=true,Record=file});
+                    entry.BackupStatus=status;
+                    entry.Manage=status=="present"||status=="startup-legacy";
+                    entry.State=status=="present"?"可恢复":status=="startup-legacy"?"旧备份":
+                        status=="conflict"?"同名冲突":status=="modified"?"内容已变化":
+                        status=="shortcut-missing"||status=="backup-incomplete"?"备份不完整":"无法核验";
+                    list.Add(entry);
                 }catch(Exception e){warnings.Add("备份不可读："+e.Message);}
             }
             DesktopAccount.Require(account);
@@ -1028,6 +1111,7 @@ namespace ClearSweep
                     if(key==null||key.GetValue(item.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string!=item.Command
                         ||key.GetValueKind(item.Name)!=item.ValueKind)
                         throw new InvalidOperationException("启动项已改变，请刷新。");
+                    x.Add(new XElement("Digest",Revision(x,null)));
                     SaveRecord(x,record);
                     try {DesktopAccount.Require(item.Account);key.DeleteValue(item.Name);}
                     catch {
@@ -1042,7 +1126,9 @@ namespace ClearSweep
                 if(!File.Exists(original)||(File.GetAttributes(original)&FileAttributes.ReparsePoint)!=0)
                     throw new InvalidOperationException("启动快捷方式已改变，请刷新。");
                 string target=System.IO.Path.ChangeExtension(record,".lnk");
-                x.Add(new XElement("DisabledPath",target));SaveRecord(x,record);
+                x.Add(new XElement("DisabledPath",target));
+                x.Add(new XElement("Digest",Revision(x,original)));
+                SaveRecord(x,record);
                 try {DesktopAccount.Require(item.Account);File.Move(original,target);}
                 catch {
                     if(!File.Exists(target))File.Delete(record);
@@ -1054,6 +1140,7 @@ namespace ClearSweep
 
         static void SaveRecord(XElement data,string record)
         {
+            data.SetAttributeValue("Format","2");
             string temporary=System.IO.Path.ChangeExtension(record,".tmp");
             try {data.Save(temporary);File.Move(temporary,record);}
             finally {if(File.Exists(temporary))File.Delete(temporary);}
@@ -1061,30 +1148,24 @@ namespace ClearSweep
         public static void Restore(StartupEntry item)
         {
             DesktopAccount.Require(item.Account);
-            if(!item.Manage||!item.Disabled||RecoveryStatus(item.Record)!="present")
+            StartupEntry current;
+            string status=Review(item.Record,item.Account,out current);
+            if(status=="conflict")throw new InvalidOperationException("原位置已有同名启动项，恢复已停止；备份保留。");
+            if(!item.Manage||!item.Disabled||(status!="present"&&status!="startup-legacy"))
                 throw new InvalidOperationException("启动项备份不可用或账户无法核验。请刷新启动项。");
-            string record=BackupRecordPath(item.Record);
-            var x=XElement.Load(record);
-            if(!OwnedRecord(x,record,item.Account))throw new IOException(DesktopAccount.Blocked);
-            string kind=(string)x.Element("Kind"),path=(string)x.Element("Path"),name=(string)x.Element("Name"),command=(string)x.Element("Command");
-            if(kind!=item.Kind||path!=item.Path||name!=item.Name||command!=item.Command)
+            string record=current.Record,kind=current.Kind,path=current.Path,name=current.Name,command=current.Command;
+            if(kind!=item.Kind||path!=item.Path||name!=item.Name||command!=item.Command||
+               status!=item.BackupStatus||current.Revision!=item.Revision)
                 throw new IOException("启动项备份已改变，请刷新。");
             if(kind=="Registry") {
-                if(path!=Run)throw new InvalidOperationException("备份中的原始位置无效。");
-                RegistryValueKind valueKind;
-                if(!Enum.TryParse((string)x.Element("ValueKind"),out valueKind)||(valueKind!=RegistryValueKind.String&&valueKind!=RegistryValueKind.ExpandString))throw new InvalidOperationException("备份类型无效。");
                 DesktopAccount.Require(item.Account);
                 using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
                 using(var key=root.CreateSubKey(Run)) {
                     if(key.GetValueNames().Contains(name,StringComparer.OrdinalIgnoreCase))throw new InvalidOperationException("原位置已有同名启动项，恢复已停止；备份保留。");
-                    key.SetValue(name,command,valueKind);
+                    key.SetValue(name,command,current.ValueKind);
                 }
             }else if(kind=="File") {
-                string original=Util.Full(path),disabled=Util.Full((string)x.Element("DisabledPath"));
-                if(!String.Equals(System.IO.Path.GetDirectoryName(original),Util.Full(UserStartup),StringComparison.OrdinalIgnoreCase)||
-                   !original.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)||
-                   !String.Equals(disabled,System.IO.Path.ChangeExtension(record,".lnk"),StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("备份路径无效。");
+                string original=Util.Full(path),disabled=Path.ChangeExtension(record,".lnk");
                 var attributes=Util.AttributesOrMissing(disabled);
                 if(!attributes.HasValue||(attributes.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
                     throw new IOException("备份的快捷方式已丢失或无效。");

@@ -167,6 +167,32 @@ def verify(root, temp, output, mode=""):
             capture(language + "-account-confirm")
             click("confirmCancel")
             assert not backend._pending and not requests
+            original = backend._startup[:1]
+            sample = dict(original[0], name="Editor.lnk", command=r"C:\Startup\Editor.lnk",
+                          record=r"C:\Test\backup.xml", disabled=True, manage=False, state="备份不完整",
+                          backupStatus="shortcut-missing", revision="A"*64)
+            backend._completed("startup", dict(items=original+[sample], warnings=[]), "")
+            click("startupBackupsTab")
+            backend.selectStartup(1)
+            QTest.qWait(100)
+            assert not find("startupChange").isEnabled()
+            assert backend.status == "启动管理 · 恢复时将再次核对备份与原位置"
+            assert find("startupCheckText").property("text") == prefs.ui_text("缺少备份的快捷方式")
+            capture(language + "-startup-missing")
+            click("startupRecheck")
+            assert requests.pop() == "startup"
+            updated = dict(sample, manage=True, backupStatus="present", state="可恢复")
+            backend._completed("startup", dict(items=original+[updated], warnings=[]), "")
+            QTest.qWait(100)
+            assert backend.startupIndex == 1 and find("startupChange").isEnabled()
+            capture(language + "-startup-ready")
+            click("startupChange")
+            assert backend._pending[0] == "restore"
+            click("confirmCancel")
+            click("startupEntriesTab")
+            assert backend.status == "启动管理 · 1 个入口 · 系统范围只读"
+            backend._completed("startup", dict(items=original, warnings=[]), "")
+            assert not backend._pending and not requests
             backend.navigate(3)
             window.setProperty("settingsSection", "integration")
             QTest.qWait(170)
@@ -391,7 +417,8 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(85)
 
         with patch.object(backend, "_start_recovery_check"):
-            for language, theme, width in (("en-US", "smoke", 1120), ("ja-JP", "sand", 840)):
+            for language, theme, width in (("zh-CN", "smoke", 1280), ("zh-TW", "sand", 1120),
+                                           ("en-US", "smoke", 1120), ("ja-JP", "sand", 840)):
                 prefs.selectTheme(theme)
                 prefs.setOption("fontScale", 1.15)
                 prefs.setOption("language", language)
@@ -442,10 +469,24 @@ def verify(root, temp, output, mode=""):
                 assert find("historyCount").property("text").endswith(" · 1")
                 statuses("present", "conflict")
                 assert find("recoveryStateLabel1").property("text") == tr("原位置已有同名项目")
+                assert not find("restoreFileBackupAction").isEnabled()
+                scroll = find("historyDetailScroll").property("contentItem")
+                scroll.setProperty("contentY", max(0, scroll.property("contentHeight") - scroll.height()))
+                QTest.qWait(100)
                 capture(language + "-recovery")
+                click("recheckBackup1")
+                assert not find("restoreFileBackupAction").isEnabled() and not find("recheckBackup1").isEnabled()
+                statuses("present", "modified")
+                assert not find("restoreFileBackupAction").isEnabled() and find("recheckBackup1").isEnabled()
+                assert find("recoveryStateLabel1").property("text") == tr("备份内容已变化，已停止恢复。")
+                with patch.object(backend, "_open_recovery_location") as browse:
+                    (journal.root.parent / "FileBackups").mkdir(exist_ok=True)
+                    click("browseBackup1")
+                    browse.assert_called_once_with(str(journal.root.parent / "FileBackups"))
                 window.resize(width, 700)
                 QTest.qWait(110)
                 statuses("present", "present")
+                assert find("restoreFileBackupAction").isEnabled()
                 scroll = find("historyDetailScroll").property("contentItem")
                 restore = find("restoreFileBackupAction")
                 scroll.setProperty("contentY", max(0, min(scroll.property("contentHeight") - scroll.height(),
