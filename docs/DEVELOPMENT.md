@@ -70,6 +70,18 @@ py -3.14 -m venv .venv-qt
 
 MSI 变更可运行 `python -m unittest test_qt.MsiFlowTests` 与 `python verify_msi_ui.py <截图目录>`，覆盖入口、权限、确认、取消和历史。真实 Windows 可核对产品、组件和新旧登记，实际维护仅针对已准备的测试产品执行。
 
+MSI 卸载后的残留审阅按 [A08](QUALITY.md#a08) 验证。卸载前记录安装范围和原目录身份，卸载后用当前账户的 Windows DPAPI 保护核验记录。审阅和实际操作时重新查询 [MSI 产品信息](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msigetproductinfoexw)并[枚举安装实例](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumproductsexw)。跨账户查询被拒绝或结果不完整时保留只读。
+
+```powershell
+.\VerifyInventory.ps1 -MsiResidualOnly
+.\VerifyInventory.ps1 -ReviewSnapshotOnly
+.\VerifyInventory.ps1 -ResidualProtectionOnly
+python -m unittest test_qt.MsiFlowTests test_qt.UninstallFlowTests test_qt.UninstallQueueTests.test_msi_receipt_survives_reopening_only_for_its_own_queue_group test_compatibility.BridgeFailureTests.test_inconsistent_msi_receipts_never_reach_review test_compatibility.NativeCompatibilityTests.test_generic_installer_is_never_a_residual_or_removal_proof
+python verify_languages.py <截图目录> --review
+```
+
+使用当前构建的引擎。MSI 专项在测试编译中模拟安装上下文和枚举结果，在临时目录中检查原目录身份、同名替换和凭据失效。离屏界面以 100% 和 150% 缩放分别检查四种语言。实机提升权限后枚举全部账户和卸载专用测试产品需另行验收。
+
 文件占用与重试变更可运行 `python verify_lock_ui.py <截图目录>`。真实 Windows 验收运行 `BuildFixtures.ps1` 后执行 `python verify_file_locks.py <测试目录>`。该脚本创建专属登记和占用窗口，核对文件未变化、占用释放、待重启拦截及登记变化后的复核。
 
 卸载救援、MSI 和占用重试的多语言界面用 `python verify_languages.py <截图目录> --rescue` 检查。分别设置 `QT_SCALE_FACTOR=1` 和 `1.5`，使用不同的截图目录。脚本在临时配置和日志目录下模拟登记、维护操作、重试复核和进程结果，检查按当前路径刷新、窄窗操作区、禁用状态、确认取消与报告反馈。配合 `python -m unittest test_qt.MsiFlowTests` 核对退出代码、原始错误和旧记录拦截。
