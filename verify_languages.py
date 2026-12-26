@@ -1,5 +1,6 @@
 """Run the language switch, tool finder, settings and inventory with disposable data."""
 import os
+from datetime import date, timedelta
 from pathlib import Path
 import sys
 import tempfile
@@ -975,6 +976,40 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def dates_flow():
+        today = date.today().isoformat()
+        original = dict(fixture, name="Example Editor", publisher="Example", date="2018-01-01",
+                        reportedDate="2018-01-01", dateSource="安装器登记 InstallDate",
+                        firstSeen=(date.today() - timedelta(days=60)).isoformat(), firstCatalog=True)
+        for language, theme, width in (("zh-CN", "smoke", 1280), ("zh-TW", "sand", 1120),
+                                       ("en-US", "smoke", 1120), ("ja-JP", "sand", 1280)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language", language)
+            window.resize(width, 720)
+            for changes, source in ((dict(registryUpdated=today), "卸载登记更新时间（参考）"),
+                                    (dict(firstCatalog=False, firstSeen=today), "首次发现"),
+                                    (dict(versionChanged=today), "观察到版本变化")):
+                QTest.mouseMove(window, QPointF(10, 10).toPoint())
+                backend._all = [dict(original, **changes)]
+                backend.setCategory(3)
+                QTest.qWait(110)
+                cell = find("appDateCell")
+                expected = today + (" *" if "registryUpdated" in changes else "")
+                assert cell.property("text") == expected
+                QTest.mouseMove(window, cell.mapToScene(QPointF(cell.width()/2, cell.height()/2)).toPoint())
+                QTest.qWait(780)
+                popup = find("darkToolTipSurface").parentItem()
+                tips = [item.property("text") for item in visual_items(popup)
+                        if item.isVisible() and expected in str(item.property("text"))]
+                assert len(tips) == 1 and expected + " · " + prefs.ui_text(source) in tips[0], (language, tips)
+                assert "2018-01-01" not in tips[0]
+                if "registryUpdated" in changes:
+                    capture(language + "-dates")
+            backend.setCategory(0)
+            QTest.qWait(120)
+            assert find("appDateCell").property("text") == "2018-01-01"
+        assert not requests
+
     def closing_flow():
         queue = backend.uninstallQueue
         backend._submit = Backend._submit.__get__(backend)
@@ -1235,6 +1270,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--dates":
+            dates_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four languages, recent date cells, hover sources and return to original installer dates")
+            return
         if mode == "--closing":
             closing_flow()
             assert not overflows, overflows
@@ -1373,4 +1414,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates")), ""))

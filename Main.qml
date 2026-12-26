@@ -556,8 +556,8 @@ ApplicationWindow {
                                     text:{
                                         const app = appRow.modelData
                                         if (!visible || appearance.language === "zh-CN") return app.listTooltip || app.name
-                                        const date = app.date === "未提供" ? win.uiText("未提供") : app.date
-                                        const source = app.dateSource ? " · " + win.uiText(app.dateSource) : ""
+                                        const date = win.uiText(app.dateDisplay || app.date || "未提供")
+                                        const source = app.dateDisplaySource ? " · " + win.uiText(app.dateDisplaySource) : ""
                                         return [app.name, win.uiText(app.listCategory || ""), app.publisher,
                                                 win.uiText("版本") + " · " + (app.version || "—"),
                                                 win.uiText("日期") + " · " + date + source,

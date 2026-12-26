@@ -10,6 +10,7 @@
 !/BuildFixtures.ps1
 !/VerifyInventory.ps1
 !/qt_app.py
+!/inventory_timeline.py
 !/operations.py
 !/configuration.py
 !/uninstall_queue.py

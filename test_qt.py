@@ -649,6 +649,192 @@ class PagedHistoryTests(unittest.TestCase):
             self.assertFalse(b.historyWarning)
 
 
+class InventoryTimelineTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.path = self.directory / "InventoryTimeline.json"
+        self.target = dict(desktop_entry("Example", "Example Editor"), date="未提供",
+                           dateSource="未提供可用日期", reportedDate="", registryUpdated="")
+        self.today = date.today()
+
+    def day(self, ago):
+        return (self.today - timedelta(days=ago)).isoformat()
+
+    def scan(self, ago, *apps):
+        result = observe_inventory(dict(apps=[dict(app) for app in apps], warnings=[]),
+                                   self.directory, self.today - timedelta(days=ago))
+        self.assertNotIn("timelineWarning", result)
+        return result["apps"]
+
+    def saved(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def test_disappearance_and_reused_key_after_65_days_starts_a_new_product(self):
+        first, = self.scan(65, self.target)
+        self.assertTrue(first["firstCatalog"])
+        self.scan(64)
+        replacement, = self.scan(0, dict(self.target, name="Other", publisher="Other Publisher"))
+        self.assertFalse(replacement["firstCatalog"])
+        self.assertEqual(replacement["firstSeen"], self.day(0))
+        self.assertEqual(replacement["versionChanged"], "")
+        self.assertEqual(self.saved()["archive"][0]["firstSeen"], self.day(65))
+        b = Backend()
+        b._all = [replacement]
+        b.setCategory(3)
+        self.assertEqual([a["id"] for a in b.apps], ["Example"])
+        self.assertEqual(b.selected["dateDisplaySource"], "首次发现")
+        self.assertEqual(next(c["count"] for c in b.categoryItems if c["category"] == 3), 1)
+
+    def test_reinstall_same_day_does_not_inherit_a_previous_upgrade(self):
+        self.scan(40, self.target)
+        updated = dict(self.target, version="2")
+        self.scan(4, updated)
+        self.scan(0)
+        app, = self.scan(0, updated)
+        self.assertEqual((app["firstSeen"], app["firstCatalog"], app["versionChanged"]), (self.day(0), False, ""))
+        self.assertEqual(self.saved()["archive"][0]["versionChanged"], self.day(4))
+        self.scan(0, updated)
+        self.assertEqual(len(self.saved()["archive"]), 1)
+
+    def test_continuous_registration_replacement_does_not_inherit_the_previous_version(self):
+        cases = [({}, dict(publisher="Other")), ({}, dict(location=r"D:\Other")),
+                 (dict(location=""), dict(location="", name="Other")),
+                 (dict(publisher="未知发布者"), dict(publisher="未知发布者", name="Other")),
+                 (dict(msiProduct="{11111111-1111-1111-1111-111111111111}"),
+                  dict(msiProduct="{22222222-2222-2222-2222-222222222222}"))]
+        for index, (old, new) in enumerate(cases):
+            with self.subTest(new=new):
+                item = dict(self.target, id=str(index))
+                self.scan(5, dict(item, **old))
+                current, = self.scan(1, dict(item, version="2", **new))
+                self.assertEqual((current["firstSeen"], current["versionChanged"]), (self.day(1), ""))
+                self.assertFalse(current["firstCatalog"])
+
+    def test_localized_name_and_missing_metadata_keep_the_last_known_anchors(self):
+        self.scan(130, self.target)
+        changed = dict(self.target, id="EXAMPLE", publisher="  EXAMPLE ", name="示例编辑器", location="c:/FIXTURE/")
+        localized, = self.scan(80, changed)
+        self.assertEqual(localized["firstSeen"], self.day(130))
+        self.assertEqual(localized["versionChanged"], "")
+        self.scan(4, dict(changed, version="—", publisher="未知发布者", location=""))
+        updated, = self.scan(2, dict(changed, version="2"))
+        stable, = self.scan(0, dict(changed, version="2"))
+        for row in (updated, stable):
+            self.assertEqual((row["firstSeen"], row["versionChanged"]), (self.day(130), self.day(2)))
+        self.assertEqual(self.saved()["archive"], [])
+        raw = self.path.read_text(encoding="utf-8")
+        for value in ("示例编辑器", "FIXTURE", "Fixture", ".exe"):
+            self.assertNotIn(value, raw)
+
+    def test_msi_localization_and_concurrent_registry_views_remain_distinct(self):
+        app = dict(self.target, msiProduct="{AA111111-1111-1111-1111-111111111111}", location="")
+        other = dict(app, id="Registry32/Example", view="Registry32")
+        self.scan(65, app)
+        new, current = self.scan(0, other, dict(app, name="编辑工具", msiProduct=app["msiProduct"].lower(),
+                                               version="2"))
+        self.assertEqual((new["firstSeen"], new["versionChanged"]), (self.day(0), ""))
+        self.assertEqual((current["firstSeen"], current["versionChanged"]), (self.day(65), self.day(0)))
+        self.assertEqual(len(self.saved()["records"]), 2)
+
+    def test_upgrade_with_versioned_name_and_folder_requires_matching_parent(self):
+        def sample(version, parent="Editor"):
+            return dict(self.target, name="Editor " + version, version=version,
+                        location=rf"C:\Apps\{parent}\app-{version}")
+        self.scan(68, sample("1.0"))
+        upgrade, = self.scan(3, sample("2.0"))
+        self.assertEqual((upgrade["firstSeen"], upgrade["versionChanged"]), (self.day(68), self.day(3)))
+        moved, = self.scan(0, sample("3.0", "Other"))
+        self.assertEqual((moved["firstSeen"], moved["versionChanged"]), (self.day(0), ""))
+
+    def test_native_refresh_without_explicit_completeness_does_not_mark_apps_absent(self):
+        with patch("qt_app.invoke", return_value={"apps": []}), patch("qt_app.observe_inventory") as observe:
+            self.assertEqual(native("inventory"), {"apps": []})
+            observe.assert_not_called()
+
+    def test_locked_timeline_skips_scan_without_resetting_history(self):
+        from PySide6.QtCore import QLockFile
+        self.scan(67, self.target)
+        lock = QLockFile(str(self.path) + ".lock")
+        self.assertTrue(lock.tryLock(0))
+        try:
+            self.assertIn("timelineWarning", observe_inventory(dict(apps=[]), self.directory))
+        finally:
+            lock.unlock()
+        current, = self.scan(0, self.target)
+        self.assertEqual(current["firstSeen"], self.day(67))
+
+    def test_partial_or_failed_refresh_does_not_observe_an_absence(self):
+        self.scan(32, self.target)
+        previous = self.path.read_bytes()
+        observe_inventory(dict(warnings=["denied"], apps=[]), self.directory)
+        with patch("inventory_timeline.write_atomic", side_effect=OSError("disk full")):
+            failed = observe_inventory(dict(apps=[dict(self.target, publisher="Other")]), self.directory)
+        self.assertIn("disk full", failed["timelineWarning"])
+        self.assertNotIn("firstSeen", failed["apps"][0])
+        self.assertEqual(self.path.read_bytes(), previous)
+        app, = self.scan(0, self.target)
+        self.assertEqual(app["firstSeen"], self.day(32))
+
+    def test_legacy_inventory_rebaselines_only_previously_present_keys_and_keeps_history(self):
+        prior = dict(firstSeen=self.day(100), initial=False, versionChanged=self.day(48),
+                     version="0.9", lastSeen=self.day(7))
+        legacy = dict(records={"example": prior, "removed": dict(prior, lastSeen=self.day(60))})
+        self.path.write_text(json.dumps(legacy), encoding="utf-8")
+        existing, new, returned = self.scan(2, self.target, dict(self.target, id="new"),
+                                           dict(self.target, id="removed"))
+        self.assertEqual([app["firstCatalog"] for app in (existing, new, returned)], [True, False, False])
+        self.assertEqual((existing["firstSeen"], existing["versionChanged"]), (self.day(2), ""))
+        payload = self.saved()
+        self.assertEqual(payload["schema"], 2)
+        self.assertIn(dict(prior, id="example"), payload["archive"])
+        self.scan(0, self.target)
+        self.assertEqual(len(self.saved()["archive"]), 4)
+
+    def test_only_retired_records_expire_at_180_days(self):
+        self.scan(181, self.target, dict(self.target, id="removed"))
+        self.scan(1, self.target)
+        self.assertEqual(len(self.saved()["archive"]), 1)
+        stable, = self.scan(0, self.target)
+        self.assertEqual(stable["firstSeen"], self.day(181))
+        self.assertEqual(self.saved()["archive"], [])
+
+    def test_invalid_or_newer_file_and_ambiguous_registration_do_not_overwrite_records(self):
+        for content in ("{", '{"records":{"bad":{}}}', '{"schema":3,"records":{}}'):
+            self.path.write_text(content, encoding="utf-8")
+            result = observe_inventory(dict(apps=[dict(self.target)]), self.directory)
+            self.assertIn("timelineWarning", result)
+            self.assertEqual(self.path.read_text(encoding="utf-8"), content)
+        self.path.write_text('{"records":{}}', encoding="utf-8")
+        result = observe_inventory(dict(apps=[self.target, dict(self.target, id="example")]), self.directory)
+        self.assertIn("timelineWarning", result)
+        self.assertEqual(self.saved(), {"records": {}})
+
+    def test_recent_sort_tooltip_and_html_share_evidence_without_overwriting_original_dates(self):
+        declared = dict(self.target, date="2018-01-01", reportedDate="2018-01-01", dateSource="安装器登记 InstallDate")
+        b = Backend()
+        b._all = [dict(declared, registryUpdated=self.day(2)), dict(declared, id="version", versionChanged=self.day(1)),
+                  dict(self.target, id="new", firstSeen=self.day(0), firstCatalog=False),
+                  dict(self.target, id="first", firstSeen=self.day(0), firstCatalog=True),
+                  dict(self.target, id="invalid", date=self.day(0)[:8] + "00"),
+                  dict(self.target, id="tie", date=self.day(3), registryUpdated=self.day(3),
+                       dateSource="安装器登记 InstallDate")]
+        b.setCategory(3)
+        expected = [(self.day(0), "首次发现"), (self.day(1), "观察到版本变化"),
+                    (self.day(2) + " *", "卸载登记更新时间（参考）"), (self.day(3), "安装器登记 InstallDate")]
+        self.assertEqual([(a["dateDisplay"], a["dateDisplaySource"]) for a in b.apps], expected)
+        for app, (day, label) in zip(b.apps, expected):
+            self.assertIn(day + " · " + label, app["listTooltip"])
+        with patch.object(b, "_choose_html") as export:
+            b.exportAppsHtml()
+            self.assertEqual([row[-2:] for row in export.call_args.args[-1]], expected)
+        b.setCategory(0)
+        self.assertEqual(b._all[0]["dateDisplay"], "2018-01-01")
+        self.assertEqual(b._all[0]["dateDisplaySource"], declared["dateSource"])
+        self.assertEqual(b._all[0]["registryUpdated"], self.day(2))
+
+
 class InventoryDetailsTests(unittest.TestCase):
     def test_first_catalog_is_distinct_from_a_later_new_app_and_version_change(self):
         old = dict(entry("LocalMachine/Registry64/Example", "apps", "Example"), date="未提供", version="1")

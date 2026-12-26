@@ -1256,6 +1256,7 @@ LABELS = {
     "正在等待卸载程序及其安装助手结束…": ("Waiting for the uninstaller and its helpers to exit…", "アンインストーラーと関連処理の終了を待っています…"),
     "已复制卸载命令": ("Uninstall command copied", "アンインストールコマンドをコピーしました"),
     "安装器登记 InstallDate": ("Installer InstallDate", "インストーラーの InstallDate"),
+    "未提供可用日期": ("No usable date", "有効な日付なし"),
     "卸载登记更新时间（参考）": ("Registry change (estimate)", "登録更新日（参考）"),
     "日期": ("Date", "日付"),
     "取消": ("Cancel", "キャンセル"),

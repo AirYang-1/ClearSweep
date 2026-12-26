@@ -23,7 +23,7 @@ from threading import Event
 from time import monotonic
 IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
 
-from PySide6.QtCore import QEventLoop, QLocale, QLockFile, QObject, Property, QRunnable, QStandardPaths, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
+from PySide6.QtCore import QEventLoop, QLocale, QObject, Property, QRunnable, QStandardPaths, QThreadPool, QTimer, QUrl, QUrlQuery, Signal, Slot, Qt
 IMPORT_CHECKPOINTS['qtCoreReady']=perf_counter()
 from PySide6.QtGui import QDesktopServices, QFont, QIcon, QGuiApplication
 IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
@@ -38,6 +38,7 @@ from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_conf
 from appearance import Appearance, history_keywords
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
 from app_meta import VERSION
+from inventory_timeline import activity_date, display_date, observe_inventory
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
                         HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, TRACKED, has_recovery,
                         html_table, msi_outcome, write_atomic)
@@ -180,62 +181,6 @@ def ask_local_model(model, question, context):
         connection.close()
 
 
-def observe_inventory(result, data_dir=None, today=None):
-    if result.get("warnings"):
-        return result
-    directory = data_dir or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep"
-    current = today or date.today()
-    observed = current.isoformat()
-    path = directory / "InventoryTimeline.json"
-    try:
-        desktop_account.require_account()
-        directory.mkdir(parents=True, exist_ok=True)
-        lock = QLockFile(str(path) + ".lock")
-        if not lock.tryLock(250):
-            raise OSError("另一实例正在保存清单记录")
-        try:
-            try:
-                records = json.loads(path.read_text(encoding="utf-8"))["records"]
-                initial = False
-                if not isinstance(records, dict):
-                    raise ValueError("清单记录格式无效")
-            except FileNotFoundError:
-                records, initial = {}, True
-            cutoff = (current - timedelta(days=180)).isoformat()
-            observed_apps = []
-            for app in result["apps"]:
-                key = app["id"].casefold()
-                record = records.get(key)
-                if record is None:
-                    record = dict(firstSeen=observed, initial=initial, versionChanged="", version="")
-                version = app.get("version", "")
-                if version not in ("", "—"):
-                    if record["version"] and record["version"] != version:
-                        record["versionChanged"] = observed
-                    record["version"] = version
-                record["lastSeen"] = observed
-                records[key] = record
-                observed_apps.append((app, dict(firstSeen=record["firstSeen"], firstCatalog=record["initial"],
-                                                versionChanged=record["versionChanged"])))
-            records = {key: value for key, value in records.items() if value["lastSeen"] >= cutoff}
-            payload = json.dumps({"records": records}, ensure_ascii=False).encode("utf-8")
-            write_atomic(path, payload)
-            for app, fields in observed_apps:
-                app.update(fields)
-        finally:
-            lock.unlock()
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        result["timelineWarning"] = "本次未能保存清单时间记录：" + str(error)
-    return result
-
-
-def activity_date(app, today):
-    dates = (app.get("date", ""), app.get("registryUpdated", ""),
-             app.get("versionChanged", ""), "" if app.get("firstCatalog") else app.get("firstSeen", ""))
-    return max((day for day in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day or "") and day <= today),
-               default="")
-
-
 def product_url(value):
     url = QUrl((value or "").strip(), QUrl.StrictMode)
     return url if url.isValid() and url.scheme() in ("https", "http") and url.host() and not url.userInfo() else QUrl()
@@ -258,7 +203,9 @@ def native(action: str, **payload):
     if action == 'store': return store_inventory()
     if action == 'uninstall-store': return uninstall_store(**payload)
     if action == "inventory":
-        return observe_inventory(invoke(action, **payload))
+        result = invoke(action, **payload)
+        # Only an explicitly complete native inventory can establish an absence.
+        return observe_inventory(result) if result.get("warnings") == [] else result
     if action == "app-size":
         scope = invoke("app-size-scope", **payload)
         rules = invoke("exclusions", directory=scope["path"])
@@ -1539,12 +1486,8 @@ class Backend(QObject):
                 a['listCanFavorite'] = listing == 'apps'
                 a['listFavorite'] = a['listCanFavorite'] and self._inventory_view.is_favorite(a)
                 a['listCanUninstall'] = self._can_uninstall_from_list(a)
-                a['dateDisplay'] = a['date'] + (' *' if a.get('dateEstimated') else '')
-                if self._category == 3:
-                    latest = activity_date(a, today)
-                    if latest and (a['date'] == '未提供' or latest > a['date']):
-                        a['dateDisplay'] = latest + (' *' if latest == a.get("registryUpdated") else '')
-                date_info = f"日期：{a['date']}" + (f" · {a['dateSource']}" if a.get('dateSource') else '')
+                a['dateDisplay'], a['dateDisplaySource'] = display_date(a, today, self._category == 3)
+                date_info = f"日期：{a['dateDisplay']}" + (f" · {a['dateDisplaySource']}" if a['dateDisplaySource'] else '')
                 a['listTooltip'] = '\n'.join(filter(None, [a['name'], a['listCategory'], a['publisher'], f'版本：{version}', date_info,
                                                             a.get('location'), a.get('source'), a.get('view')]))
         self._filtered = [a for a in records if any(q in (a.get(field) or "").casefold()
@@ -3344,7 +3287,7 @@ class Backend(QObject):
     def exportAppsHtml(self):
         if not self._busy:
             rows = [(app["name"], app["publisher"], app.get("version", ""), app.get("size", ""),
-                     app.get("dateDisplay", app["date"]), app.get("dateSource", ""))
+                     app.get("dateDisplay", app["date"]), app.get("dateDisplaySource", app.get("dateSource", "")))
                     for app in self._filtered]
             self._choose_html("应用清单", "ClearSweep-apps.html",
                               ("应用", "发布者", "版本", "估算大小", "日期", "日期依据"), rows)
