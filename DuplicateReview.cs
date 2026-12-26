@@ -192,7 +192,7 @@ namespace ClearSweep
             return rows;
         }
 
-        internal static string Recycle(string input, Selection[] selections, string account)
+        internal static string Recycle(string input, Selection[] selections, string account, Action<string,string> receipt=null)
         {
             if(String.IsNullOrEmpty(account))throw new IOException("无法核对当前桌面账户，请重新以当前 Windows 用户运行。");
             string root=FolderReview.RequireDirectory(input);
@@ -240,7 +240,7 @@ namespace ClearSweep
                         if(file.Id==keep.Id || file.Bytes!=keep.Bytes)
                             throw new IOException("所选文件与保留路径不构成独立副本。请重新扫描。");
                         return Entry(file,apps,true,"");
-                    });
+                    },receipt);
             } finally { foreach(var handle in retainedHandles)handle.Dispose(); }
         }
     }

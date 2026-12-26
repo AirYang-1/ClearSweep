@@ -124,7 +124,8 @@ namespace ClearSweep
                 message = "清空请求已结束，Windows 仍报告 " + after.count + " 项。";
             else
                 message = "已清空 " + root.Substring(0,2) + " 的回收站。";
-            return new {item=after, message};
+            bool verifiedEmpty=status==0 && after.readable && after.volume==volume && after.count==0;
+            return new {item=after, message, verifiedEmpty};
         }
 
         static T WithClipboard<T>(Func<T> action)

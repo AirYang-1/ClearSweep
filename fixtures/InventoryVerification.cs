@@ -777,12 +777,15 @@ internal static class InventoryVerification
         } catch(IOException) { Check(attempts.Count==0, "a changed total size blocks clearing the bin"); }
         var json = new JavaScriptSerializer();
         var result = DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 900, query, empty);
-        Check(attempts.SequenceEqual(new[]{root}) && json.Serialize(result).Contains("已清空"),
+        Check(attempts.SequenceEqual(new[]{root}) && json.Serialize(result).Contains("已清空")
+              && json.Serialize(result).Contains("\"verifiedEmpty\":true"),
               "only the confirmed drive is cleared and the post-check verifies an empty bin");
         result = DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 900, drive=>before, drive=>unchecked((int)0x80070005));
-        Check(json.Serialize(result).Contains("0x80070005"), "a Shell failure reports the actual result");
+        Check(json.Serialize(result).Contains("0x80070005") && json.Serialize(result).Contains("\"verifiedEmpty\":false"),
+              "a Shell failure reports the actual result");
         result = DesktopCleanup.EmptyVerifiedBin(account, account, root, volume, 3, 900, drive=>before, drive=>0);
-        Check(json.Serialize(result).Contains("仍报告"), "remaining items are reported after the Shell completes");
+        Check(json.Serialize(result).Contains("仍报告") && json.Serialize(result).Contains("\"verifiedEmpty\":false"),
+              "remaining items are reported after the Shell completes");
 
         int clears = 0;
         Func<bool> clear = () => { clears++; return true; };

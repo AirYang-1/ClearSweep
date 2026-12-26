@@ -30,8 +30,58 @@ LABELS['keyword-search']='按关键词查找文件和登记'
 LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
 LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search"))
+SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
+                            "download-recycle", "duplicate-recycle"))
+REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))
+PERMANENT_ACTIONS = frozenset(("recycle-bin-empty", "clipboard-clear"))
+ACTIVITY_ACTIONS = SPACE_RECYCLES | REGISTRY_CHANGES | PERMANENT_ACTIONS
 RESULT = "CLEARSWEEP_RESULT:"
 PROGRESS = "CLEARSWEEP_PROGRESS:"
+
+
+class UnverifiedResult(RuntimeError):
+    """The worker may already have performed a write. Never infer success or retry."""
+
+
+def activity_paths(action, payload):
+    if action == "cache-recycle":
+        return list(payload["paths"])
+    if action in ("space-recycle", "shell-change"):
+        return [payload["path"]]
+    if action in SPACE_RECYCLES:
+        return [item["path"] for item in payload["items"]]
+    if action == "remove-reference":
+        return [r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + payload["name"]]
+    if action == "recycle-bin-empty":
+        return [payload["root"]]
+    return []
+
+
+def check_change_receipt(action, payload, data):
+    if (not isinstance(data, dict) or data.get("account") != payload["desktopSid"]
+            or not all(isinstance(data.get(k), str) for k in ("message", "error"))):
+        raise UnverifiedResult("操作回执或账户无法核对，请检查实际结果。")
+    paths = activity_paths(action, payload)
+    if action in SPACE_RECYCLES:
+        rows = data.get("items")
+        if not isinstance(rows, list) or not all(
+                isinstance(item, dict) and isinstance(item.get("path"), str)
+                and isinstance(item.get("recycledPath"), str) for item in rows):
+            raise UnverifiedResult("回收操作结果不完整。请在回收站核对。")
+        expected = {ntpath.normcase(path) for path in paths}
+        actual = {ntpath.normcase(item["path"]) for item in rows}
+        if (not expected or len(expected) != len(paths) or len(actual) != len(rows) or not actual <= expected
+                or (not data["error"] and actual != expected)):
+            raise UnverifiedResult("回收回执与确认的项目不一致，请到回收站和恢复中心核对。")
+        return
+    if data["error"] and all(data.get(k) == "" for k in ("path", "backup", "digest")):
+        return  # The operation stopped before a backup was exported.
+    if (not all(isinstance(data.get(k), str) for k in ("path", "backup", "digest"))
+            or data.get("view") != "Registry64" or data["path"].casefold() != paths[0].casefold()
+            or not re.fullmatch(r"[A-Za-z]:\\(?:[^\\]+\\)*ClearSweep\\Backups\\\d{8}-\d{6}-[a-f0-9]{32}\.reg",
+                                data["backup"], re.I)
+            or not (re.fullmatch(r"[0-9a-fA-F]{64}", data["digest"]) or (data["error"] and not data["digest"]))):
+        raise UnverifiedResult("登记备份回执与确认的项目不一致，请检查备份目录。")
 
 
 def lock_scan_rows(rows):
@@ -125,7 +175,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
     if action != 'store-account':
         try:
-            payload["desktopSid"] = require_account()
+            expected = payload.pop("expectedAccount", None)
+            payload["desktopSid"] = require_account(expected) if expected else require_account()
         except PermissionError as error:
             raise RuntimeError(str(error)) from error
     try:
@@ -146,35 +197,42 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         else:
             process=subprocess.run(command,input=request,capture_output=True,text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=timeout)
     except subprocess.TimeoutExpired as error:
-        raise RuntimeError(label+'超时。请稍后重试；本次未自动重试。') from error
+        raise UnverifiedResult(label+'超时。请稍后重试；本次未自动重试。') from error
     except OSError as error:
         raise RuntimeError(label+'失败，无法启动 Windows 操作引擎。\n\n'+str(error)) from error
     try:
         result=json.loads(process.stdout.lstrip('\ufeff').rsplit('\nCLEARSWEEP_RESULT:',1)[-1])
     except (ValueError,TypeError) as error:
         detail=process.stderr.strip()[-2000:]
-        raise RuntimeError(label+f'失败，操作引擎未返回有效结果（退出代码 0x{process.returncode & 0xffffffff:08X}）。'+('\n\n'+detail if detail else '')) from error
+        raise UnverifiedResult(label+f'失败，操作引擎未返回有效结果（退出代码 0x{process.returncode & 0xffffffff:08X}）。'+('\n\n'+detail if detail else '')) from error
     if not isinstance(result,dict) or type(result.get('ok')) is not bool:
-        raise RuntimeError(label+'失败，操作引擎返回了不支持的数据。')
+        raise UnverifiedResult(label+'失败，操作引擎返回了不支持的数据。')
     if not result['ok']:raise RuntimeError(str(result.get('error') or label+'未完成。'))
     if process.returncode or 'data' not in result:
-        raise RuntimeError(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
+        raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if ((action in SPACE_RECYCLES and payload.get("receipts"))
+            or (action in REGISTRY_CHANGES and payload.get("receipt"))):
+        check_change_receipt(action, payload, data)
+        return data
     if action == 'recycle-bin-summary' and (
             not isinstance(data, dict) or not isinstance(data.get("account"), str) or not data["account"]
             or not isinstance(data.get("items"), list) or not all(valid_recycle_bin(row) for row in data["items"])):
         raise RuntimeError("回收站占用数据不完整。")
     if action == 'recycle-bin-empty' and (
             not isinstance(data, dict) or not valid_recycle_bin(data.get("item"))
-            or data["item"]["root"] != payload["root"] or not isinstance(data.get("message"), str)):
-        raise RuntimeError("清空结果无法核验，请重新读取回收站。")
+            or data["item"]["root"] != payload["root"] or not isinstance(data.get("message"), str)
+            or type(data.get("verifiedEmpty")) is not bool
+            or (data["verifiedEmpty"] and (not data["item"]["readable"] or data["item"]["count"] != 0
+                                           or data["item"]["volume"] != payload["volume"]))):
+        raise UnverifiedResult("清空结果无法核验，请重新读取回收站。")
     if action == 'clipboard-inspect' and (
             not isinstance(data, dict) or not isinstance(data.get("account"), str) or not data["account"]
             or type(data.get("sequence")) is not int or not 0 < data["sequence"] <= 0xffffffff
             or type(data.get("hasContent")) is not bool):
         raise RuntimeError("剪贴板状态无法核验。")
     if action == 'clipboard-clear' and (not isinstance(data, dict) or type(data.get("cleared")) is not bool):
-        raise RuntimeError("剪贴板清除结果无法核验。")
+        raise UnverifiedResult("剪贴板清除结果无法核验。")
     if action in ('exclusions', 'change-exclusion', 'import-exclusions', 'preview-exclusions', 'export-exclusions'):
         if not isinstance(data, dict):
             raise RuntimeError(label+'失败，操作结果不完整。')

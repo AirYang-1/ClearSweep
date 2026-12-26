@@ -276,6 +276,171 @@ class OperationJournalTests(unittest.TestCase):
             self.assertEqual(backend.recoveryStatuses, {})
 
 
+class ActivityHistoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.b = Backend()
+        self.b._journal = OperationJournal(Path(folder.name) / "ClearSweep" / "Operations")
+        self.b._target = dict(name="unrelated", location=r"C:\other")
+        self.b._cleanup_group = "other-group"
+        self.sid = self.b._session.process
+        self.paths = [r"C:\private\first.txt", r"C:\private\second.txt"]
+        self.backup = str(Path(folder.name) / "ClearSweep" / "Backups" / ("20261227-101010-" + "b"*32 + ".reg"))
+        for obj, method in [(self.b, "_start_recovery_check"), (self.b.space, "scan"), (QThreadPool, "globalInstance")]:
+            mock = patch.object(obj, method)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def dispatch(self, action, payload, reply):
+        b = self.b
+        b._confirm(action, "test", "mock", **payload)
+        b.accept()
+        job = b._jobs[0]
+        record = job.record
+        self.assertEqual(record["group"], record["id"])
+        self.assertEqual(record["account"], self.sid)
+        self.assertNotIn("unrelated", str(record))
+        self.assertEqual(job.payload["expectedAccount"], self.sid)
+        def read():
+            return json.loads((b._journal.root / (record["id"] + ".json")).read_text(encoding="utf8"))
+        self.assertEqual(read()["state"], "待核对")
+        with patch("bridge_client.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(ok=True, data=reply)), "")
+            job.run()
+            run.assert_called_once()
+        self.assertFalse(b.busy)
+        return read()
+
+    def test_all_space_actions_confirm_only_returned_paths_and_redact_reports(self):
+        from bridge_client import SPACE_RECYCLES
+        b = self.b
+        for action in sorted(SPACE_RECYCLES):
+            paths = self.paths[:1] if action == "space-recycle" else self.paths
+            payload = (dict(path=paths[0]) if action == "space-recycle" else
+                       dict(paths=paths, section="models") if action == "cache-recycle" else
+                       dict(items=[dict(path=p, keepPath=r"C:\private\kept.txt") for p in paths]))
+            for count in range(len(paths)+1):
+                with self.subTest(action=action, count=count):
+                    reply = dict(account=self.sid, items=[dict(path=p, recycledPath="bin-"+str(i))
+                                 for i,p in enumerate(paths[:count])], message="ok",
+                                 error="" if count == len(paths) else "locked " + paths[count])
+                    row = self.dispatch(action, payload, reply)
+                    self.assertEqual(row["requested"], paths)
+                    self.assertEqual([item["path"] for item in row["items"]], paths[:count])
+                    self.assertEqual(row["state"], "完成" if count == len(paths) else "部分完成" if count else "失败")
+                    if reply["error"]:
+                        self.assertEqual(row["message"], reply["error"])
+                    b._load_history()
+                    b.selectHistory(row["id"])
+                    self.assertEqual(b.hasRelatedRecovery, bool(count))
+                    with patch.object(b, "_choose_html") as export:
+                        b.exportHistory(False)
+                        hidden = export.call_args.args[3]
+                        self.assertEqual(len(hidden), 1)
+                        for token in ("private", "bin-", self.sid, "locked"):
+                            self.assertNotIn(token, str(hidden))
+                        self.assertIn(f"{count} / {len(paths)}", hidden[0][-1])
+                        b.exportHistory(True)
+                        detail = export.call_args.args[3][0][-1]
+                        for token in paths + [self.sid]:
+                            self.assertIn(token, detail)
+                        if action == "duplicate-recycle":
+                            self.assertIn("kept.txt", detail)
+
+    def test_registration_export_remains_locatable_on_post_backup_failure(self):
+        from bridge_client import activity_paths
+        b = self.b
+        for action, payload in [
+                ("remove-reference", dict(name="private.exe")),
+                ("shell-change", dict(mode="verbs", path=r"HKEY_CURRENT_USER\Software\Classes\*\shell\private")),
+                ("shell-change", dict(mode="icons", path=r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{12345678-1111-2222-3333-444444444444}"))]:
+            path = activity_paths(action, payload)[0]
+            for state in ("完成", "部分完成", "失败"):
+                with self.subTest(action=action, mode=payload.get("mode"), state=state):
+                    saved = state != "失败"
+                    data = dict(account=self.sid, view="Registry64", path=path if saved else "",
+                                digest="A"*64 if saved else "", backup=self.backup if saved else "",
+                                error="" if state=="完成" else "changed " + path, message="ok")
+                    row = self.dispatch(action, payload, data)
+                    self.assertEqual(row["state"], state)
+                    self.assertEqual(row["requested"], [path])
+                    b._load_history()
+                    b.selectHistory(row["id"])
+                    self.assertEqual(b.hasRelatedRecovery, saved)
+                    with patch.object(b, "_choose_html") as export:
+                        b.exportHistory(False)
+                        hidden = str(export.call_args.args[3])
+                        for token in ("HKEY_CURRENT_USER", self.sid, "private", ".reg"):
+                            self.assertNotIn(token, hidden)
+                    if not saved:
+                        continue
+                    Path(self.backup).parent.mkdir(exist_ok=True, parents=True)
+                    Path(self.backup).write_bytes(b"fixture")
+                    b._page = 5
+                    b.refreshRecoveryStatuses()
+                    probe = b._recovery_request[1][0]
+                    self.assertEqual((probe["path"],probe["backup"],probe["account"],probe["view"],probe["digest"]),
+                                     (path,self.backup,self.sid,"Registry64","A"*64))
+                    self.assertEqual(probe["backupOnly"], state == "部分完成")
+                    with patch.object(b, "_open_recovery_location") as show:
+                        b.openRecoveryItem(0)
+                        show.assert_called_once_with("/select," + self.backup)
+                    b._page = 0
+
+    def test_cancel_write_failure_and_unverified_response_do_not_invent_success(self):
+        b = self.b
+        b._confirm("space-recycle", "test", "test", path=self.paths[0])
+        b.cancel()
+        self.assertEqual(b._journal.list_entries(), ([], 0))
+        with patch.object(b._journal, "_save", side_effect=OSError("no space")):
+            self.assertFalse(b._submit("download-recycle", items=[dict(path=self.paths[0])]))
+        self.assertFalse(b._jobs)
+        for reply in (dict(account="other", items=[], message="ok", error=""), "legacy"):
+            row = self.dispatch("space-recycle", dict(path=self.paths[0]), reply)
+            self.assertEqual(row["state"], "待核对")
+            self.assertFalse(row["items"])
+
+    def test_failed_result_write_keeps_pending_and_warns(self):
+        b = self.b
+        notices, failures = [], []
+        b.information.connect(lambda title, text: notices.append(text))
+        b.operationFailed.connect(lambda title, text: failures.append(text))
+        with patch.object(b._journal, "complete", side_effect=OSError("disk full")):
+            for error in ("", "locked"):
+                result = dict(account=self.sid, message="ok", error=error,
+                              items=[] if error else [dict(path=self.paths[0], recycledPath="bin")])
+                row = self.dispatch("space-recycle", dict(path=self.paths[0]), result)
+                self.assertEqual(row["state"], "待核对")
+                self.assertFalse(row["items"])
+        self.assertEqual((len(notices), len(failures)), (1, 1))
+        self.assertIn("locked", failures[0])
+        for message in (notices[0], failures[0], b.historyWarning):
+            self.assertIn("disk full", message)
+
+    def test_permanent_actions_have_no_restore_item_or_clipboard_data(self):
+        b = self.b
+        payload = dict(account=self.sid, sequence=987654321)
+        row = self.dispatch("clipboard-clear", payload, dict(cleared=True, content="unsaved clipboard"))
+        self.assertNotIn("unsaved clipboard", str(row))
+        self.assertNotIn("sequence", row)
+        self.assertEqual(row["state"], "完成")
+        for empty in (True, False):
+            item = dict(root="D:\\", volume="volume", readable=True, count=0 if empty else 1, bytes=0, detail="")
+            payload = dict(account=self.sid, root=item["root"], volume="volume", count=3, bytes=10)
+            row = self.dispatch("recycle-bin-empty", payload, dict(item=item, verifiedEmpty=empty, message="done"))
+            self.assertEqual(row["state"], "完成" if empty else "待核对")
+            b._load_history()
+            b.selectHistory(row["id"])
+            self.assertIn("无法从恢复中心撤销", b.historyReviewDetails(False, "zh-CN"))
+        b.setHistoryView("", True, "")
+        self.assertEqual(b.historyTotal, 0)
+
+
 class PagedHistoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

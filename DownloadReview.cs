@@ -122,11 +122,11 @@ namespace ClearSweep
             return rows;
         }
 
-        internal static string Recycle(string input, int age, FolderReview.Target[] targets, string account)
+        internal static string Recycle(string input, int age, FolderReview.Target[] targets, string account, Action<string,string> receipt=null)
         {
             var cutoff=Cutoff(age);
             return FolderReview.Recycle(input,targets,account,false,"个下载文件",
-                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions,cutoff,false));
+                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions,cutoff,false),receipt);
         }
     }
 }

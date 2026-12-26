@@ -167,11 +167,11 @@ namespace ClearSweep
             return rows.OrderByDescending(row=>row.CanClean).ThenByDescending(row=>row.Bytes).ToList();
         }
 
-        internal static string Recycle(string input, FolderReview.Target[] targets, string account)
+        internal static string Recycle(string input, FolderReview.Target[] targets, string account, Action<string,string> receipt=null)
         {
             var cutoff = DateTime.UtcNow.AddDays(-MinimumAgeDays);
             return FolderReview.Recycle(input,targets,account,false,"个安装包",
-                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions,cutoff));
+                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions,cutoff),receipt);
         }
     }
 }

@@ -593,6 +593,64 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(90)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def activity_history_flow():
+        journal = backend._journal = OperationJournal(temp / "ActivityOperations")
+        private = r"C:\Private\sample"
+        paths = [private + suffix for suffix in ("-1.zip", "-2.zip")]
+        with patch("operations.require_account", return_value="S-1-5-21-123456789-1001"):
+            downloads = journal.start("download-recycle", dict(items=[dict(path=p) for p in paths]), {}, "")
+            journal.complete(downloads, dict(items=[dict(path=paths[0], recycledPath="private-bin")]),
+                             "locked " + paths[1])
+            path = r"HKEY_CURRENT_USER\Software\Classes\Directory\shell\Private"
+            entry = journal.start("shell-change", dict(mode="verbs", path=path), {}, "")
+            journal.complete(entry, dict(backup=private+".reg", view="Registry64", path=path,
+                                         account=entry["account"], digest="a"*64), "changed " + path)
+            clip = journal.start("clipboard-clear", {}, {}, "")
+            journal.complete(clip, dict(cleared=True), "")
+        before = {p: p.read_bytes() for p in journal.root.iterdir()}
+        with patch.object(backend, "_start_recovery_check"):
+            for language, width in (("zh-CN", 1280), ("zh-TW", 840), ("en-US", 840), ("ja-JP", 840)):
+                prefs.setOption("language", language)
+                prefs.selectTheme("smoke" if language in ("en-US", "zh-CN") else "sand")
+                window.resize(width, 720)
+                backend.navigate(5)
+                QTest.qWait(100)
+                backend.selectHistory(clip["id"])
+                QTest.qWait(90)
+                assert prefs.ui_text("此操作无法从恢复中心撤销。") in find("historyReviewDetails").property("text")
+                assert not backend.hasRelatedRecovery
+                click("recoveryCenterTab")
+                assert backend.historyTotal == 2
+                backend.selectHistory(entry["id"])
+                QTest.qWait(85)
+                assert prefs.ui_text("备份已保留，请核对原登记。") in find("historyReviewDetails").property("text")
+                assert backend._recovery_request[1][0]["backupOnly"]
+                find("historySearch").setProperty("text", prefs.ui_text("下载文件"))
+                QTest.qWait(120)
+                assert backend.historyTotal == 1 and backend.selectedHistory["id"] == downloads["id"]
+                backend._recovery_statuses = dict(record=downloads["id"], states=["present"])
+                backend.recoveryStatusesChanged.emit()
+                QTest.qWait(90)
+                info = find("historyReviewDetails").property("text")
+                assert prefs.ui_text("已确认回收 {done} / {total} 项").format(done=1, total=2) in info
+                assert private not in info and downloads["account"] not in info
+                assert prefs.ui_text("部分完成") in find("historySummary").property("text")
+                capture(language + "-activity-partial")
+                click("historyExportAction")
+                report = temp / (language + "-private-activity.html")
+                backend.picker.accept(str(report))
+                QTest.qWait(100)
+                hidden = report.read_text(encoding="utf8")
+                assert prefs.ui_text("下载文件") in hidden and info in hidden
+                assert not any(s in hidden for s in (private, downloads["account"], "private-bin", "locked"))
+                click("historyPathsAction")
+                shown = find("historyReviewDetails").property("text")
+                assert paths[1] in shown and downloads["account"] in shown
+                assert "locked " + paths[1] in find("historyDiagnostic").property("text")
+                backend.navigate(0)
+                QTest.qWait(80)
+        assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
+
     def rescue_flow():
         name = "设置 · 检查 %1 {code}"
         path = r"C:\测试\设置 · %1\检查.exe"
@@ -1073,9 +1131,10 @@ def verify(root, temp, output, mode=""):
         if mode == "--history":
             history_flow()
             paged_history_flow()
+            activity_history_flow()
             assert not overflows, overflows
             assert not warnings, warnings
-            print("PASS: four-language history, paging, refresh, unreadable records, backup IDs, scoped recovery, cancellation and cross-page HTML privacy")
+            print("PASS: four-language history, paging, refresh, recovery, partial receipts, permanent actions and HTML privacy")
             return
         if mode == "--rescue":
             rescue_flow()

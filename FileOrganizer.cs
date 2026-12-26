@@ -128,10 +128,10 @@ namespace ClearSweep
                 .ThenBy(row=>row.Path,StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        internal static string Recycle(string input, FolderReview.Target[] targets, string account)
+        internal static string Recycle(string input, FolderReview.Target[] targets, string account, Action<string,string> receipt=null)
         {
             return FolderReview.Recycle(input,targets,account,true,"个整理项目",
-                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions));
+                (path,apps,exclusions)=>Inspect(path,apps,true,exclusions),receipt);
         }
     }
 }

@@ -10,6 +10,7 @@ import re
 from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
+from bridge_client import ACTIVITY_ACTIONS, REGISTRY_CHANGES, SPACE_RECYCLES, activity_paths
 from desktop_account import require_account
 
 
@@ -28,7 +29,24 @@ TRACKED = {
     "lock-diagnostic": "文件占用诊断",
     "lock-close": "请求关闭占用进程",
     "lock-end": "结束占用进程",
+    **dict.fromkeys(SPACE_RECYCLES, "移入回收站"),
+    **dict.fromkeys(REGISTRY_CHANGES, "备份并移除"),
+    "recycle-bin-empty": "永久清空",
+    "clipboard-clear": "清除当前内容",
 }
+
+
+def activity_target(action, payload):
+    # Names are visible in redacted reports. Keep paths and account identifiers
+    # out of the title, including names supplied by a shell extension.
+    if action == "cache-recycle":
+        return {"system": "临时文件", "models": "AI 模型"}.get(payload.get("section"), "应用缓存")
+    if action == "shell-change":
+        return "此电脑图标" if payload.get("mode") == "icons" else "右键菜单"
+    return {"space-recycle": "磁盘占用", "installer-recycle": "遗留安装包",
+            "organize-recycle": "文件整理", "download-recycle": "下载文件",
+            "duplicate-recycle": "重复文件", "remove-reference": "App Paths",
+            "recycle-bin-empty": "回收站", "clipboard-clear": "剪贴板"}[action]
 
 MSI_OPERATIONS = frozenset(("msi-uninstall", "msi-repair", "msi-modify"))
 RETRY_ACTIONS = frozenset(("uninstall", "msi-uninstall"))
@@ -344,6 +362,8 @@ class HistoryIndex:
             if item["kind"] in ("启动项备份", "注册表备份") and query in ntpath.basename(item["backup"]).casefold():
                 return True
         terms = keywords(row["label"], row["state"]).casefold()
+        if row["action"] in ACTIVITY_ACTIONS and query in keywords(row["app"], row["label"]).casefold():
+            return True
         return query in terms or (" " in query and any(query in name + " " + pair for pair in terms.splitlines()))
 
 
@@ -359,6 +379,9 @@ class OperationJournal:
     def start(self, action, payload, target, related):
         time = datetime.now().astimezone()
         identity = time.strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid4().hex
+        if action in ACTIVITY_ACTIONS:
+            target = {"name": activity_target(action, payload)}
+            related = ""
         record = {
             "id": identity, "group": related or identity, "action": action, "label": TRACKED[action],
             "time": time.isoformat(timespec="seconds"), "state": "待核对",
@@ -368,6 +391,12 @@ class OperationJournal:
             "items": [], "requested": payload.get("paths", []),
             "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
         }
+        if action in ACTIVITY_ACTIONS:
+            record.update(account=require_account(), requested=activity_paths(action, payload))
+            if action == "duplicate-recycle":
+                record["retained"] = list(dict.fromkeys(item["keepPath"] for item in payload["items"]))
+            if action == "recycle-bin-empty":
+                record["confirmedCount"] = payload["count"]
         if action == "recycle" and payload.get("backupFiles"):
             record["fileBatch"] = identity.rsplit("-", 1)[1]
         if action == "recycle" and "reviewScope" in payload:
@@ -442,10 +471,24 @@ class OperationJournal:
 
     def complete(self, record, data, error):
         result = data if isinstance(data, dict) else {}
+        action = record["action"]
+        if action in ACTIVITY_ACTIONS:
+            error = error or result.get("error", "")
         state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
-        action = record["action"]
-        if action == "uninstall" and not error:
+        if action in ACTIVITY_ACTIONS and result.get("unverified"):
+            state = "待核对"
+        elif action in REGISTRY_CHANGES:
+            if result.get("backup"):
+                attachments.append(dict(kind="注册表备份", **{field: result[field] for field in
+                                    ("path", "backup", "view", "account", "digest")}))
+                if error:
+                    state = "部分完成"
+        elif action == "recycle-bin-empty" and not error:
+            state = "完成" if result.get("verifiedEmpty") is True else "待核对"
+        elif action == "clipboard-clear" and not error:
+            message = "已清除当前剪贴板。" if result["cleared"] else "当前剪贴板没有内容。"
+        elif action == "uninstall" and not error:
             code = result.get("exitCode")
             state = {1602: "已取消", 3010: "待重启", 1641: "待重启"}.get(
                 code, "完成" if result.get("canReview") else "待核对" if code == 0 else "失败")
@@ -454,7 +497,7 @@ class OperationJournal:
             state = "完成" if result.get("verified") else "待核对"
         elif action in MSI_OPERATIONS and not error:
             state, message = msi_outcome(action, result)
-        elif action == "recycle":
+        elif action == "recycle" or action in SPACE_RECYCLES:
             for item in result.get("items", []):
                 attachments.append(dict(kind="回收站", path=item["path"], backup=item["recycledPath"]))
             if record.get("fileBatch"):
@@ -512,6 +555,9 @@ class OperationJournal:
                         ("group", "app", "action", "label", "time", "state", "message", "version", "source", "location"))
                     and isinstance(record.get("items"), list)
                     and isinstance(record.get("requested"), list)
+                    and isinstance(record.get("account", ""), str)
+                    and isinstance(record.get("retained", []), list)
+                    and all(isinstance(item, str) for item in record.get("retained", []))
                     and all(isinstance(item, dict) and all(isinstance(item.get(key), str)
                             for key in ("kind", "path", "backup"))
                             and isinstance(item.get("backupId", ""), str) for item in record["items"])

@@ -13,7 +13,7 @@ from threading import Event
 import uuid
 
 from PySide6.QtCore import QCoreApplication, QThreadPool
-from bridge_client import invoke, run_scan
+from bridge_client import UnverifiedResult, activity_paths, invoke, run_scan
 from qt_app import Backend, native
 
 
@@ -102,6 +102,32 @@ class BridgeFailureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "回收回执"):
                 invoke("recycle", paths=[root], receipts=True, fileBatch="b"*32)
 
+    def test_activity_receipts_must_match_selection_account_and_registration(self):
+        from desktop_account import require_account
+        account = require_account()
+        def reject(action, payload, data):
+            result = self.result(json.dumps(dict(ok=True, data=data)))
+            with patch("bridge_client.subprocess.run", return_value=result) as run, self.assertRaises(UnverifiedResult):
+                invoke(action, **payload)
+            run.assert_called_once()
+
+        item = dict(path=r"C:\Test\one.txt", recycledPath="bin")
+        data = dict(items=[item], message="done", account=account, error="")
+        payload = dict(items=[dict(path=item["path"])], receipts=True)
+        for change in (dict(items=[]), dict(items=[item,item]), dict(account="other"), dict(items=[{}]),
+                       dict(items=[dict(item, path=r"C:\Test\two.txt")], error="partial")):
+            reject("download-recycle", payload, dict(data, **change))
+        payload = dict(name="fixture.exe", receipt=True)
+        backup = "C:\\Users\\Fixture\\ClearSweep\\Backups\\20261227-123456-" + "1"*32 + ".reg"
+        data = dict(path=activity_paths("remove-reference", payload)[0], view="Registry64", backup=backup,
+                    digest="1"*64, account=account, message="ok", error="")
+        for change in (dict(account="other"), dict(view="Registry32"), dict(path="wrong"),
+                       dict(backup=r"C:\wrong.reg"), dict(digest=""), dict(path="other", error="partial")):
+            reject("remove-reference", payload, dict(data, **change))
+        bin_row = dict(root="D:\\", volume="vol", readable=True, count=3, bytes=4, detail="")
+        reject("recycle-bin-empty", dict(root="D:\\", volume="vol"),
+               dict(item=bin_row, message="done", verifiedEmpty=True))
+
     def test_scan_stream_forwards_counts_and_stops_without_losing_a_result(self):
         script = """
 import json, sys
@@ -176,6 +202,27 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_activity_engine_does_not_claim_receipts_for_rejected_targets(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = str(Path(folder) / "missing.txt")
+            target = dict(path=path, bytes=5, stamp="old")
+            for action, payload in (
+                    ("cache-recycle", dict(section="apps", paths=[path], stamps={path: "1"*64})),
+                    ("space-recycle", dict(path=path, bytes=5, modified="0")),
+                    ("installer-recycle", dict(items=[target])),
+                    ("organize-recycle", dict(items=[target])),
+                    ("download-recycle", dict(items=[target], age=30)),
+                    ("duplicate-recycle", dict(items=[dict(target, group="invalid", keepPath=path, keepStamp="old")]))):
+                with self.subTest(action=action):
+                    result = invoke(action, receipts=True, custom=folder, **payload)
+                    self.assertTrue(result["error"])
+                    self.assertEqual(result["items"], [])
+            for action, payload in (("remove-reference", dict(name="invalid/entry")),
+                                    ("shell-change", dict(mode="verbs", path="invalid"))):
+                result = invoke(action, receipt=True, revision="invalid", **payload)
+                self.assertTrue(result["error"])
+                self.assertFalse(result["backup"] or result["path"] or result["digest"])
+
     def test_generic_installer_is_never_a_residual_or_removal_proof(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             product = "{" + str(uuid.uuid4()).upper() + "}"

@@ -383,7 +383,8 @@ namespace ClearSweep
             if (section!="apps" && section!="system" && section!="models") throw new IOException("扫描范围无效，请重新扫描。");
         }
 
-        public static string Recycle(Dictionary<string,string> requested,string section,string custom,IEnumerable<string> rules=null)
+        public static string Recycle(Dictionary<string,string> requested,string section,string custom,IEnumerable<string> rules=null,
+                                     Action<string,string> receipt=null)
         {
             RequireCacheSection(section);
             var paths=requested.Keys;
@@ -411,7 +412,8 @@ namespace ClearSweep
             foreach (var location in locations) {
                 try {
                     if(location.File)using(System.IO.File.Open(location.Path,FileMode.Open,FileAccess.Read,FileShare.None)) {}
-                    ShellRecycle.MoveChecked(location.Path, () => verify(location,ScanExclusions.Load()));
+                    string destination=ShellRecycle.MoveChecked(location.Path, () => verify(location,ScanExclusions.Load()));
+                    if(receipt!=null)receipt(location.Path,destination);
                     completed++;
                 } catch (Exception error) {
                     throw new IOException("已移入回收站 "+completed+" 个项目。\n未完成："+location.Path+"\n"+error.Message,error);
@@ -425,7 +427,7 @@ namespace ClearSweep
             return ProtectedExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
         }
 
-        public static string RecycleAnalyzedFile(string path,long bytes,long modified)
+        public static string RecycleAnalyzedFile(string path,long bytes,long modified,Action<string,string> receipt=null)
         {
             if (!Util.LocalPath(path) || path.IndexOf(':',2)>=0) throw new IOException("仅支持本机普通文件。");
             path=Util.Full(path);
@@ -450,7 +452,8 @@ namespace ClearSweep
             if(apps.Any(app=>Cleanup.ReferencesPath(app,path)))
                 throw new IOException("此文件位于已安装软件的目录中，请先核对所属软件。");
             using(System.IO.File.Open(path,FileMode.Open,FileAccess.Read,FileShare.None)) {}
-            ShellRecycle.Move(path);
+            string destination=ShellRecycle.Move(path);
+            if(receipt!=null)receipt(path,destination);
             return "已移入回收站："+path;
         }
     }

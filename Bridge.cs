@@ -113,6 +113,39 @@ namespace ClearSweep
             using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
         }
 
+        // Older direct callers still receive text. The desktop journal needs the
+        // exact Windows receipts, including successes before a later failure.
+        static object SpaceRecycle(Dictionary<string,object> input,Func<Action<string,string>,string> run)
+        {
+            if(!Flag(input,"receipts"))return run(null);
+            string account=CurrentAccount(),message="",error="";
+            var items=new List<object>();
+            try {
+                message=run((path,destination)=>items.Add(new {path,recycledPath=destination??""}));
+            } catch(Exception failure) {
+                error=failure.Message;
+            }
+            return new {items,account,message,error};
+        }
+
+        static object ChangeRegistration(Dictionary<string,object> input,Func<Action<string,string>,string> run)
+        {
+            if(!Flag(input,"receipt"))return "已备份："+run(null);
+            string account=CurrentAccount(),path="",backup="",digest="",error="";
+            try {
+                run((key,file)=>{
+                    // Capture the export before the second live registration check.
+                    path=key;
+                    backup=file;
+                    digest=BackupDigest(file);
+                });
+            } catch(Exception failure) {
+                error=failure.Message;
+            }
+            return new {account,path,backup,digest,view="Registry64",error,
+                        message=error.Length==0?"已备份："+backup:""};
+        }
+
         static UninstallRetry.Result RetryReview(Dictionary<string,object> input,AppEntry app,bool msi)
         {
             return UninstallRetry.Check(app,S(input,"retryAccount"),DesktopAccount.VerifiedSid(),
@@ -151,7 +184,14 @@ namespace ClearSweep
             if (separator<=0) return "unknown";
             string hiveName = path.Substring(0,separator), key = path.Substring(separator+1);
             if (hiveName!="HKEY_CURRENT_USER" && hiveName!="HKEY_LOCAL_MACHINE") return "unknown";
-            if (!key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase)) return "unknown";
+            if (!key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase)) {
+                if(hiveName!="HKEY_CURRENT_USER" || viewName!="Registry64")return "unknown";
+                string prefix=Maintenance.AppPaths+"\\";
+                bool appPath=key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
+                    && key.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)
+                    && key.Substring(prefix.Length).IndexOfAny(Path.GetInvalidFileNameChars())<0;
+                if(!appPath && !ShellReview.IsBackupKey(key))return "unknown";
+            }
             if (!String.Equals(BackupDigest(file),digest,StringComparison.OrdinalIgnoreCase)) return "modified";
             var hive = hiveName=="HKEY_CURRENT_USER" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine;
             var view = viewName=="Registry32" ? RegistryView.Registry32 : RegistryView.Registry64;
@@ -268,20 +308,20 @@ namespace ClearSweep
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),
                             KeepPath=S(item,"keepPath"),KeepStamp=S(item,"keepStamp")}).ToArray();
-                    data=DuplicateReview.Recycle(S(input,"custom"),choices,DesktopAccount.VerifiedSid());
+                    data=SpaceRecycle(input,report=>DuplicateReview.Recycle(S(input,"custom"),choices,DesktopAccount.VerifiedSid(),report));
                 } else if(action=="installer-recycle"||action=="organize-recycle"||action=="download-recycle") {
                     var targets=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(FolderTarget).ToArray();
                     string folder=S(input,"custom"), account=DesktopAccount.VerifiedSid();
-                    data=action=="installer-recycle"?InstallerReview.Recycle(folder,targets,account)
-                        :action=="download-recycle"?DownloadReview.Recycle(folder,Int32.Parse(S(input,"age")),targets,account)
-                        :FileOrganizer.Recycle(folder,targets,account);
+                    data=SpaceRecycle(input,report=>action=="installer-recycle"?InstallerReview.Recycle(folder,targets,account,report)
+                        :action=="download-recycle"?DownloadReview.Recycle(folder,Int32.Parse(S(input,"age")),targets,account,report)
+                        :FileOrganizer.Recycle(folder,targets,account,report));
                 } else if(action=="cache-recycle") {
                     string section=S(input,"section");
                     CacheReview.RequireCacheSection(section);
-                    data=CacheReview.Recycle(ReviewedPaths(input),section,S(input,"custom"),CacheRules(input));
+                    data=SpaceRecycle(input,report=>CacheReview.Recycle(ReviewedPaths(input),section,S(input,"custom"),CacheRules(input),report));
                 } else if(action=="space-recycle") {
-                    data=CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")));
+                    data=SpaceRecycle(input,report=>CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")),report));
                 } else if(action=="inventory") {
                     var apps=Inventory.Scan(warnings,true);
                     if(warnings.Count==0)try { Maintenance.Remember(apps); }
@@ -299,7 +339,7 @@ namespace ClearSweep
                         canRemove=!cancelled&&r.CanRemove,revision=r.Revision,reason=r.Reason}).ToArray(),
                         ignored=findings.Count(r=>r.Registered),warnings=warnings.ToArray()};
                 } else if(action=="shell-change") {
-                    data="已备份："+ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"));
+                    data=ChangeRegistration(input,saved=>ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"),saved));
                 } else if(action=="keyword-search") {
                     data=KeywordSearch.Find(S(input,"kind"),S(input,"scope"),S(input,"query"),S(input,"view"),scan);
                 } else if(action=="maintenance") {
@@ -335,7 +375,7 @@ namespace ClearSweep
                 } else if(action=="remove-reference") {
                     var apps=Inventory.Scan(warnings,true,false);
                     if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
-                    data="已备份："+Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps);
+                    data=ChangeRegistration(input,saved=>Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps,saved));
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {

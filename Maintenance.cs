@@ -395,7 +395,7 @@ namespace ClearSweep
             return result.OrderByDescending(r => r.CanRemove).ThenBy(r => r.Name,StringComparer.CurrentCultureIgnoreCase);
         }
 
-        public static string RemoveReference(string name, string revision, List<AppEntry> installed)
+        public static string RemoveReference(string name, string revision, List<AppEntry> installed, Action<string,string> saved=null)
         {
             if (String.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars())>=0
                 || !name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))
@@ -411,6 +411,7 @@ namespace ClearSweep
                 if (current==null || !current.CanRemove || current.Revision!=revision)
                     throw new InvalidOperationException("登记或目标文件已变化，请重新扫描。");
                 string file=Cleanup.ExportRegistry(current.Path,RegistryView.Registry64);
+                if(saved!=null)saved(current.Path,file);
                 return ScanExclusions.ProtectKey(current.Path, () => {
                     using (var key=parent.OpenSubKey(name))
                         current=Broken(key,name,RegistryHive.CurrentUser,RegistryView.Registry64,installed);

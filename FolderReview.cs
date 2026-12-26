@@ -51,7 +51,8 @@ namespace ClearSweep
         }
 
         internal static string Recycle(string input, Target[] targets, string account, bool recursive, string label,
-                                       Func<string,List<AppEntry>,ScanExclusions,CacheReview.Entry> inspect)
+                                       Func<string,List<AppEntry>,ScanExclusions,CacheReview.Entry> inspect,
+                                       Action<string,string> receipt=null)
         {
             if (String.IsNullOrEmpty(account)) throw new IOException("无法核对当前桌面账户，请重新以当前 Windows 用户运行。");
             string directory = RequireDirectory(input);
@@ -78,7 +79,8 @@ namespace ClearSweep
                     verify(target);
                     if (File.Exists(target.Path))
                         using (File.Open(target.Path,FileMode.Open,FileAccess.Read,FileShare.None)) {}
-                    ShellRecycle.MoveChecked(target.Path, () => verify(target));
+                    string destination=ShellRecycle.MoveChecked(target.Path, () => verify(target));
+                    if(receipt!=null)receipt(target.Path,destination);
                     completed++;
                 } catch(Exception error) {
                     throw new IOException("已移入回收站 "+completed+" "+label+"。\n"+error.Message,error);

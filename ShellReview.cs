@@ -78,7 +78,17 @@ namespace ClearSweep
             return result.OrderByDescending(row=>row.CanRemove).ThenBy(row=>row.Name,StringComparer.CurrentCultureIgnoreCase);
         }
 
-        public static string Change(bool icon,string path,string revision)
+        internal static bool IsBackupKey(string key)
+        {
+            int separator=key.LastIndexOf('\\');
+            if(separator<=0 || separator==key.Length-1)return false;
+            string parent=key.Substring(0,separator),leaf=key.Substring(separator+1);
+            Guid id;
+            return Verbs.Contains(parent,StringComparer.OrdinalIgnoreCase)
+                || (String.Equals(parent,Namespace,StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(leaf,"B",out id));
+        }
+
+        public static string Change(bool icon,string path,string revision,Action<string,string> saved=null)
         {
             const string user=@"HKEY_CURRENT_USER\";
             if(!path.StartsWith(user,StringComparison.OrdinalIgnoreCase))
@@ -99,6 +109,7 @@ namespace ClearSweep
                     if(current==null||!current.CanRemove||current.Revision!=revision)
                         throw new IOException("登记已变化，请重新扫描。");
                     backup=Cleanup.ExportRegistry(current.Path,RegistryView.Registry64);
+                    if(saved!=null)saved(current.Path,backup);
                 }
                 return ScanExclusions.ProtectKey(path, () => {
                     using (var key=container.OpenSubKey(leaf)) {

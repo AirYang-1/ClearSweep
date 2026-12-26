@@ -32,7 +32,8 @@ IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
 import desktop_account
 from lock_review import LOCK_JOBS, LockReview
-from bridge_client import invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS
+from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
+                           SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance, history_keywords
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
@@ -295,6 +296,25 @@ def linked_folder_lines(root, show_paths, tr):
 
 
 def review_details(record, show_paths, tr):
+    action = record.get("action")
+    if action in ACTIVITY_ACTIONS:
+        lines = []
+        if action in SPACE_RECYCLES:
+            done = {os.path.normcase(item["path"]) for item in record["items"] if item["kind"] == "回收站"}
+            lines.append(tr("已确认回收 {done} / {total} 项").format(done=len(done), total=len(record["requested"])))
+            if show_paths:
+                lines.extend(tr("无回收回执") + " · " + path for path in record["requested"]
+                             if os.path.normcase(path) not in done)
+                lines.extend(tr("保留副本") + " · " + path for path in record.get("retained", []))
+        elif action in REGISTRY_CHANGES and record["state"] == "部分完成":
+            lines.append(tr("备份已保留，请核对原登记。"))
+        elif action in PERMANENT_ACTIONS:
+            lines.append(tr("此操作无法从恢复中心撤销。"))
+            if action == "recycle-bin-empty":
+                lines.append(tr("清空前确认 {count} 项").format(count=record.get("confirmedCount", 0)))
+        if show_paths and record.get("account"):
+            lines.append(tr("操作账户") + " · " + record["account"])
+        return "\n".join(lines)
     scope = record.get("reviewScope", [])
     if not scope:
         return ""
@@ -349,7 +369,8 @@ class Job(QRunnable):
                 result = native(self.action, **self.payload)
             self.signals.done.emit(self.action, result, "")
         except Exception as error:
-            self.signals.done.emit(self.action, None, str(error))
+            uncertain = self.action in ACTIVITY_ACTIONS and isinstance(error, UnverifiedResult)
+            self.signals.done.emit(self.action, {"unverified": True} if uncertain else None, str(error))
 
 
 class Backend(QObject):
@@ -1034,7 +1055,8 @@ class Backend(QObject):
     @Property("QVariantList", notify=historyRowsChanged)
     def historyRows(self):
         # Don't send every receipt, path and retry command to the list delegates.
-        return [{key: row[key] for key in ("id", "app", "label", "state", "time")} for row in self.history]
+        return [dict({key: row[key] for key in ("id", "app", "label", "state", "time")},
+                     activity=row["action"] in ACTIVITY_ACTIONS) for row in self.history]
 
     @Property(int, notify=historyRowsChanged)
     def historyTotal(self):
@@ -1093,7 +1115,11 @@ class Backend(QObject):
 
     @Property("QVariantMap", notify=changed)
     def selectedHistory(self):
-        return next((row for row in self.history if row["id"] == self._selected_history), {})
+        row = next((row for row in self.history if row["id"] == self._selected_history), {})
+        if row.get("action") in ACTIVITY_ACTIONS:
+            return dict(row, activity=True, spaceReceipt=row["action"] in SPACE_RECYCLES,
+                        irreversible=row["action"] in PERMANENT_ACTIONS)
+        return row
 
     @Slot(bool, str, result=str)
     def historyReviewDetails(self, show_paths, language):
@@ -1679,12 +1705,16 @@ class Backend(QObject):
                 self.operationFailed.emit(self.ui_text(self._status), self._last_error)
                 self.changed.emit()
                 return False
+            if action in ACTIVITY_ACTIONS:
+                payload["expectedAccount"] = record["account"]
             if action == "recycle":
                 payload.pop("reviewScope", None)
                 payload["receipts"] = True
                 if "fileBatch" in record:
                     payload["fileBatch"] = record["fileBatch"]
-            elif action in ("disable", "remove-registry"):
+            elif action in SPACE_RECYCLES:
+                payload["receipts"] = True
+            elif action in ("disable", "remove-registry") or action in REGISTRY_CHANGES:
                 payload["receipt"] = True
         self._busy = True
         if action in ('uninstall', 'msi-uninstall') and not queued:
@@ -1818,6 +1848,8 @@ class Backend(QObject):
         if action == "recycle-bin-empty":
             self._recovery_statuses = {}
             self.recoveryStatusesChanged.emit()
+        if action in ACTIVITY_ACTIONS and isinstance(data, dict):
+            error = error or data.get("error", "")
         if action == "recycle" and isinstance(data, dict):
             error = error or data["error"]
             paths = [item["path"] for item in data["items"]]
@@ -1846,6 +1878,10 @@ class Backend(QObject):
             self._history_write_warning = history_error
             if self._page == 5:
                 self._load_history()
+            if history_error and action in ACTIVITY_ACTIONS and not error:
+                self.information.emit(self.ui_text("操作历史"), review_text(history_error, self.ui_text))
+        if action in SPACE_RECYCLES | REGISTRY_CHANGES and not error and isinstance(data, dict):
+            data = data["message"]
         if action in LOCK_JOBS:
             self._lock_review.completed(action, data, error, getattr(finished, "payload", {}))
             if not self._busy:
@@ -1929,6 +1965,8 @@ class Backend(QObject):
             display_error = self.ui_text(error) if known_error else error
             if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
                 display_error = review_text(error, self.ui_text)
+            if history_error and action in ACTIVITY_ACTIONS:
+                display_error += "\n\n" + review_text(history_error, self.ui_text)
             self.operationFailed.emit(self.ui_text(title), display_error)
             self.changed.emit()
             return
@@ -3008,7 +3046,8 @@ class Backend(QObject):
             if kind == FILE_BACKUP_KIND:
                 probe.update(path=item["path"], batch=selected.get("fileBatch", ""), backupId=item.get("backupId", ""))
             elif kind == "注册表备份":
-                probe.update(path=item["path"], backupOnly=selected.get("action") == "backup-registry-group",
+                probe.update(path=item["path"], backupOnly=selected.get("action") == "backup-registry-group"
+                             or (selected.get("action") in REGISTRY_CHANGES and selected.get("state") == "部分完成"),
                              **{key: item.get(key, "") for key in ("view", "account", "digest")})
             items.append(probe)
         if any(item["kind"] for item in items):
@@ -3128,7 +3167,7 @@ class Backend(QObject):
             if show_paths:
                 message = row["message"] if language == "zh-CN" else review_text(row["message"], tr)
                 parts = [message, row["source"], row["location"]]
-                if not row.get("reviewScope"):
+                if not row.get("reviewScope") and row["action"] not in SPACE_RECYCLES:
                     parts.extend(row["requested"])
                 for item in row["items"]:
                     fields = (tr(item["kind"]), item["path"], item.get("view"), item["backup"], item.get("error"))
@@ -3137,7 +3176,8 @@ class Backend(QObject):
             scope = review_details(row, show_paths, tr)
             if scope:
                 detail = scope + "\n" + detail
-            rows.append((row["id"], row["time"], row["app"], tr(row["label"]), tr(row["state"]), detail))
+            target = tr(row["app"]) if row["action"] in ACTIVITY_ACTIONS else row["app"]
+            rows.append((row["id"], row["time"], target, tr(row["label"]), tr(row["state"]), detail))
         headings = ("操作编号", "时间", "目标", "操作", "结果", "详情")
         self._choose_html("卸载结果报告", "ClearSweep-report.html",
                           tuple(map(tr, headings)), rows, language=language)

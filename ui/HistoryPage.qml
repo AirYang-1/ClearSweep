@@ -26,6 +26,7 @@ ColumnLayout {
     Timer { id: copied; interval: 1300 }
 
     function label(key) { return appearance.localized(key, appearance.language) }
+    function target(row) { return row.activity ? label(row.app) : row.app }
     function summary(row) { return label(row.label) + " · " + label(row.state) }
     function updateFilter() {
         if (!switching && searchBox && backend.page === 5)
@@ -188,7 +189,7 @@ ColumnLayout {
                             anchors.verticalCenter: parent.verticalCenter; anchors.margins: 11; anchors.leftMargin: 19
                             spacing: 4
                             LabelText {
-                                text: recordRow.modelData.app
+                                text: page.target(recordRow.modelData)
                                 color: appearance.palette.text; font.weight: Font.DemiBold
                                 elide: Text.ElideRight; Layout.fillWidth: true
                             }
@@ -218,7 +219,7 @@ ColumnLayout {
                         activeFocusOnTab: true
                         Keys.onReturnPressed: backend.selectHistory(modelData.id)
                         Accessible.role: Accessible.Button
-                        Accessible.name: modelData.app + " · " + page.summary(modelData) + "\n" + modelData.time
+                        Accessible.name: page.target(modelData) + " · " + page.summary(modelData) + "\n" + modelData.time
                         Accessible.onPressAction: backend.selectHistory(modelData.id)
                         DarkTip { visible: hit.hovered; text: recordRow.Accessible.name }
                     }
@@ -274,7 +275,7 @@ ColumnLayout {
                     width: detailScroll.availableWidth
                     spacing: page.height < 590 ? 8 : 11
                     LabelText {
-                        text: page.detail.app || page.label(page.recovery ? "恢复中心" : "选择一条操作")
+                        text: page.target(page.detail) || page.label(page.recovery ? "恢复中心" : "选择一条操作")
                         color: appearance.palette.text
                         font.pixelSize: Math.round(20 * appearance.fontScale)
                         font.weight: Font.DemiBold
@@ -299,8 +300,10 @@ ColumnLayout {
                     LabelText {
                         objectName: "historyReviewDetails"
                         visible: !!text
-                        text: page.detail.reviewScope ? backend.historyReviewDetails(page.showPaths, appearance.language) : ""
-                        color: appearance.palette.text
+                        text: page.detail.reviewScope || page.detail.activity
+                              ? backend.historyReviewDetails(page.showPaths, appearance.language) : ""
+                        color: page.detail.irreversible || (page.detail.activity && page.detail.state !== "完成")
+                               ? appearance.palette.warning : appearance.palette.text
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                     }
                     RowLayout {
@@ -329,7 +332,8 @@ ColumnLayout {
                     }
                     LabelText {
                         visible: page.showPaths && !!text
-                        text: [page.detail.location, page.detail.source, ...(page.detail.reviewScope ? [] : page.detail.requested || [])].filter(Boolean).join("\n")
+                        text: [page.detail.location, page.detail.source,
+                               ...(page.detail.reviewScope || page.detail.spaceReceipt ? [] : page.detail.requested || [])].filter(Boolean).join("\n")
                         Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                     }
                     GlassButton {
