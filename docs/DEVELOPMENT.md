@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 多窗口设置保存
+
+[A15](QUALITY.md#a15) 让 `Appearance.save` 和软件视图复用 `operations.settings_lock`，各自锁定对应的设置文件。外观保存时在锁内重新读取、校验并迁移旧配置。用 `_saved` 记录本窗口上次成功保存的预览值，`_merge_preferences` 只合入本窗口之后改动的字段。颜色逐底色合并，独立壁纸逐主题和字段合并，窗口坐标和尺寸作为一组。恢复默认和导入主题显式替换各自范围内的值。原子写入成功后才更新基准，其他窗口继续显示自己的预览。
+
+定时保存不等待锁，显式保存最多等待 250 毫秒。锁被占用时每隔 300 毫秒重试，最多 3 次。解析或写入失败后保留原文件和待保存修改，重试时重新读取磁盘。详见[保存与冲突规则](USER_GUIDE.md#多窗口设置保存)。
+
+在临时配置下运行 `python -m unittest test_appearance test_qt.InventoryViewTests test_configuration.ConfigurationTests.test_failed_rule_write_and_busy_view_do_not_apply_changes`。用 `python verify_languages.py <截图目录> --preferences` 打开两个 Qt 测试窗口，检查主题与紧凑列表的交替保存、四语失败提示和重试、关闭前记住窗口位置。分别设置 `QT_SCALE_FACTOR=1` 和 `1.5` 复测窄窗布局。
+
 ### 软件清单导出
 
 [A14](QUALITY.md#a14) 在选择格式时按 `Backend._filtered` 的顺序提取各行的字段值。保存回调只使用已提取的行，避免等待文件选择或覆盖确认时受到刷新影响。`operations.py` 的 `inventory_csv_row` 和 `inventory_html_row` 共用列表日期及依据。CSV 保持前 15 列兼容，所有列经过公式前缀保护。HTML 只取摘要字段，不写入完整登记标识。桌面软件沿用引擎的登记 ID，商店应用沿用包全名。

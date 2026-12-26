@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 13 项本机验证通过，5 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 14 项本机验证通过，4 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -66,7 +66,7 @@
 
 ## S2 · P2 可靠性与数据准确性（11 项）
 
-A07、A08、A09、A10、A11、A12、A13、A14 已通过本机验证，其余 3 项待修复。下一项是 [A15 同时打开多个窗口的偏好保存](#a15)，核对多窗口设置合并和冲突处理。
+A07、A08、A09、A10、A11、A12、A13、A14、A15 已通过本机验证，其余 2 项待修复。下一项是 [A16 缓存统计覆盖范围](#a16)，核对统计上限、未测量项目和中断原因。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
@@ -78,7 +78,7 @@ A07、A08、A09、A10、A11、A12、A13、A14 已通过本机验证，其余 3 �
 | <a name="a12"></a>A12 · ~~进行中的操作和队列状态~~ | 本机已验证 | Qt 窗口与模拟回执 | 关闭窗口、保存失败及重开时明确显示未完成任务，避免重复执行。 | [F003](FEATURE_MATRIX.md#f003) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) | [24a90af](https://github.com/AirYang-1/ClearSweep/commit/24a90af89320e8a23a10bea246613d5326863a3d) · 未发布 |
 | <a name="a13"></a>A13 · ~~软件身份与发现时间~~ | 本机已验证 | 模拟清单与 Qt 界面 | 区分新产品、原软件升级及首次入库，保留日期来源。 | [F001](FEATURE_MATRIX.md#f001) [F011](FEATURE_MATRIX.md#f011) [F012](FEATURE_MATRIX.md#f012) | [0ab00cf](https://github.com/AirYang-1/ClearSweep/commit/0ab00cf276b0393d8323d133dce21c8aa3d6697f) · 未发布 |
 | <a name="a14"></a>A14 · ~~清单导出的日期和来源~~ | 本机已验证 | 模拟清单与真实文件 | 两种格式固定筛选顺序，日期与依据一致。CSV 区分视图和稳定标识，保留原始时间字段。 | [F001](FEATURE_MATRIX.md#f001) [F011](FEATURE_MATRIX.md#f011) [F017](FEATURE_MATRIX.md#f017) | [728d4ef](https://github.com/AirYang-1/ClearSweep/commit/728d4ef433c01202d3871e1bc20d1eca3b80ce26) · 未发布 |
-| <a name="a15"></a>A15 · 同时打开多个窗口的偏好保存 | 待修复 | 临时配置 | 分别修改的设置都能保留，同一设置发生冲突时有明确规则。 | [F018](FEATURE_MATRIX.md#f018) [F070](FEATURE_MATRIX.md#f070) [F085](FEATURE_MATRIX.md#f085) [F114](FEATURE_MATRIX.md#f114) | — |
+| <a name="a15"></a>A15 · ~~同时打开多个窗口的偏好保存~~ | 本机已验证 | 临时配置与独立进程 | 分别修改的设置都能保留，同一设置发生冲突时有明确规则。 | [F018](FEATURE_MATRIX.md#f018) [F070](FEATURE_MATRIX.md#f070) [F085](FEATURE_MATRIX.md#f085) [F114](FEATURE_MATRIX.md#f114) | [7eda541](https://github.com/AirYang-1/ClearSweep/commit/7eda541d6e3c23aa34fd0c53b3df3b836a90b02b) · 未发布 |
 | <a name="a16"></a>A16 · 缓存统计覆盖范围 | 待修复 | 隔离验证 | 标明统计上限、未统计项目和中断原因，区分零占用与尚未测量。 | [F052](FEATURE_MATRIX.md#f052) [F065](FEATURE_MATRIX.md#f065) [F073](FEATURE_MATRIX.md#f073) [F074](FEATURE_MATRIX.md#f074) [F086](FEATURE_MATRIX.md#f086) [F095](FEATURE_MATRIX.md#f095) | — |
 | <a name="a17"></a>A17 · 开发包与正式包的版本标识 | 待修复 | 版本核对 | 关于页标明渠道和构建标识。正式版比较、更新提示及官方文件校验保持正确。 | [F019](FEATURE_MATRIX.md#f019) [F063](FEATURE_MATRIX.md#f063) [F084](FEATURE_MATRIX.md#f084) | — |
 
@@ -129,6 +129,12 @@ A07、A08、A09、A10、A11、A12、A13、A14 已通过本机验证，其余 3 �
 - 复现同路径、不同视图的两条本机登记导出后完全相同，以及在保存框打开期间刷新导致 CSV 改用新清单。修复后，两条记录保留各自视图和标识。修改筛选条件、重新排序或等待覆盖确认不会改变已选的导出内容。
 - 核对用户共享登记、商店应用、空筛选、取消保存、写入失败、HTML 转义及摘要范围。用简中、繁中、英文和日文界面在 100% 和 150% 缩放下实际点击 Qt 导出菜单，通过保存框生成 CSV 和 HTML，核对两种格式的日期来源与条目。
 - 使用 Python CSV 读取器、Windows PowerShell 5.1 和 PowerShell 7.7 的 `Import-Csv` 核对 20 列、UTF-8 BOM、中文、逗号、引号、换行和公式前缀保护。本机未检测到桌面 Excel，未验证其打开文件后的自动格式转换。
+
+**2026-12-27 · A15 本机验证。** Windows 11 x64 通过 57 个定向测试。单文件开发包通过源码、资源和权限清单静态校验，未提权启动。详见[多窗口设置保存](USER_GUIDE.md#多窗口设置保存)。
+
+- 复现一个窗口选冰川蓝、另一个窗口启用紧凑列表后主题退回默认值。修复后，两项与后续语言修改均保留。两个独立进程并发保存 40 轮，共 80 次写入，逐轮检查合并结果和锁释放。
+- 核对同一项冲突、改回原值、主色与光效色、独立壁纸、默认外观重置和导入范围。重置后其他窗口只调整强度，不会恢复旧图片。验证锁占用、损坏的 JSON 和模拟写入失败后保留文件与待保存改动。
+- 两个 Qt 离屏窗口实际点击设置项与重试按钮，在 100% 和 150% 缩放下检查简中、繁中、英文和日文，覆盖窄窗和大字号。启动卡片的 Tcl 脚本在隐藏画布上读回合并的主色、光效色、光效强度与语言。使用临时配置，未改动个人设置。
 
 <a name="s3"></a>
 
