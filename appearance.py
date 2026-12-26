@@ -1,6 +1,7 @@
 """Validated, per-user appearance preferences and optional Windows backdrop."""
 from __future__ import annotations
 import ctypes
+from copy import deepcopy
 from functools import lru_cache
 import json
 import math
@@ -13,7 +14,7 @@ from PySide6.QtGui import QGuiApplication, QWindow, QCursor, QImageReader, QRegi
 
 
 from app_meta import THEMES
-from operations import write_atomic
+from operations import settings_lock, write_atomic
 from ui_strings import LANGUAGES, maintenance_text, review_text, space_text, status_text, translate
 
 THEME_BY_ID = {theme["id"]: theme for theme in THEMES}
@@ -119,8 +120,11 @@ class Appearance(QObject):
                               windowGeometry={}, maximized=False, fontScale=1.0,
                               buttonShape="rounded", buttonCornerStrength=0.42,
                               wallpaper="", wallpaperMode=0, wallpaperStrength=0.28, themeWallpapers={}, language="zh-CN")
-        self._values = dict(self._defaults)
+        self._values = deepcopy(self._defaults)
         self._dirty = False
+        self._replacements = set()
+        self._lock_retries = 0
+        self._save_error = self._error_detail = ""
         self._message = '设置会自动保存'
         self._backdrop_available = False
         self._wallpaper_file = self._wallpaper_url = self._wallpaper_issue = ""
@@ -137,22 +141,28 @@ class Appearance(QObject):
             self._values["language"] = transient_language
             return
         try:
-            raw = json.loads(self.path.read_text(encoding='utf-8'))
-            if not isinstance(raw, dict): raise ValueError('Invalid preferences')
-            saved = {}
-            for key, value in raw.items():
-                valid = self._validate(key, value)
-                if valid is not None:
-                    saved[key] = valid
-            if "customBaseTheme" not in raw and saved.get("themeId") != CUSTOM_THEME:
-                self._migrate_legacy_theme(saved)
-            saved.pop("accentColor", None)
-            self._values.update(saved)
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, TypeError):
+            self._values = self._read_preferences()
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
             self._message = '已使用默认外观；原设置文件未改动'
+        self._saved = deepcopy(self._values)
         self._sync_wallpaper()
+
+    def _read_preferences(self):
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return deepcopy(self._defaults)
+        if not isinstance(raw, dict):
+            raise ValueError("Invalid preferences")
+        saved = {}
+        for key, value in raw.items():
+            valid = self._validate(key, value)
+            if valid is not None:
+                saved[key] = valid
+        if "customBaseTheme" not in raw and saved.get("themeId") != CUSTOM_THEME:
+            self._migrate_legacy_theme(saved, self._defaults)
+        saved.pop("accentColor", None)
+        return {**deepcopy(self._defaults), **saved}
 
     @staticmethod
     def _validate(key, value):
@@ -222,15 +232,18 @@ class Appearance(QObject):
     def _theme(self):
         return THEME_BY_ID[self.baseThemeId]
 
-    def _migrate_legacy_theme(self, incoming):
+    def _migrate_legacy_theme(self, incoming, defaults=None):
+        defaults = self._values if defaults is None else defaults
         had_primary_colors = "primaryColors" in incoming
         had_glow = "accentColor" in incoming
         if not (had_primary_colors or had_glow or "themeId" in incoming):
             return
-        base = incoming.get("themeId", self.baseThemeId)
+        base = incoming.get("themeId", defaults["themeId"])
+        if base == CUSTOM_THEME:
+            base = defaults["customBaseTheme"]
         preset = THEME_BY_ID[base]["accent"]
         glow = incoming.pop("accentColor", preset)
-        colors = dict(incoming.get("primaryColors", self._values["primaryColors"]))
+        colors = dict(incoming.get("primaryColors", defaults["primaryColors"]))
         primary = colors.get(base, preset) if had_primary_colors else glow
         if had_glow and not had_primary_colors:
             # Before per-theme colors, the saved glow also supplied the primary color.
@@ -238,7 +251,7 @@ class Appearance(QObject):
                 colors.pop(base, None)
             else:
                 colors[base] = primary
-        manual = dict(self._values["manualGlowColors"])
+        manual = dict(defaults["manualGlowColors"])
         independent = glow not in (preset, primary)
         if independent:
             manual[base] = glow
@@ -388,7 +401,11 @@ class Appearance(QObject):
         return maintenance_text(message, lambda key: self.localized(key, language))
 
     @Property(str, notify=changed)
-    def saveMessage(self): return self._message
+    def saveMessage(self): return self._save_error or self._message
+    @Property(bool, notify=changed)
+    def saveFailed(self): return bool(self._save_error)
+    @Property(str, notify=changed)
+    def saveErrorDetail(self): return self._error_detail
     @Property(bool, notify=changed)
     def backdropAvailable(self): return self._backdrop_available
 
@@ -472,7 +489,8 @@ class Appearance(QObject):
     @Slot()
     def reset(self):
         preserved = {key: self._values[key] for key in ("windowGeometry", "maximized", "language", "compactRows")}
-        self._values = dict(self._defaults, **preserved)
+        self._values = dict(deepcopy(self._defaults), **preserved)
+        self._replacements.update(self._defaults.keys() - preserved.keys())
         self._schedule()
         self.backdropChanged.emit()
 
@@ -508,6 +526,7 @@ class Appearance(QObject):
                 if incoming.get("themeId") == CUSTOM_THEME or "customBaseTheme" in incoming or "manualGlowColors" in incoming:
                     raise ValueError("主题版本与配色格式不一致")
                 self._migrate_legacy_theme(incoming)
+            self._replacements.update(incoming)
             self._values.update(incoming);self._schedule();self.backdropChanged.emit();return True
         except (OSError,ValueError,TypeError) as error:
             self._message='导入失败：'+str(error);self.changed.emit();return False
@@ -641,21 +660,81 @@ class Appearance(QObject):
     def _schedule(self):
         self._sync_wallpaper()
         self._dirty = True
+        self._save_error = self._error_detail = ""
+        self._lock_retries = 0
         self._message = '正在保存设置…'
         self.changed.emit()
         self._timer.start()
+
+    def _merge_preferences(self, latest):
+        # Compare with this window's last successful save. Other windows' changes
+        # should neither interrupt its preview nor become edits on its next save.
+        for key, value in self._values.items():
+            old = self._saved[key]
+            if key in self._replacements:
+                latest[key] = value
+            elif old == value:
+                continue
+            elif key in ("primaryColors", "manualGlowColors"):
+                for base in old.keys() - value.keys():
+                    latest[key].pop(base, None)
+                for base, color in value.items():
+                    if old.get(base) != color:
+                        latest[key][base] = color
+            elif key == "themeWallpapers":
+                for theme, profile in value.items():
+                    if old.get(theme) == profile:
+                        continue
+                    if theme not in latest[key] and theme not in old:
+                        latest[key][theme] = dict(profile)
+                        continue
+                    if theme not in latest[key]:
+                        # Another window reset the profile. Keep only the local
+                        # edits, without reactivating the old private image.
+                        latest[key][theme] = dict({field: latest[field] for field in WALLPAPER_FIELDS},
+                                                  enabled=False)
+                    # Both windows can enable a new profile from the shared image.
+                    # A copied default must not undo the other window's edits.
+                    before = old.get(theme, self._saved)
+                    for field, setting in profile.items():
+                        if before.get(field) != setting:
+                            latest[key][theme][field] = setting
+            else:
+                latest[key] = value
+        if self.themeId == CUSTOM_THEME and self._saved["themeId"] != CUSTOM_THEME:
+            latest["customBaseTheme"] = self.customBaseTheme
+        return latest
 
     @Slot()
     def save(self):
         if not self._dirty or self.path is None: return
         self._timer.stop()
         try:
-            data = json.dumps(self._values, ensure_ascii=False, indent=2).encode('utf-8')
-            write_atomic(self.path, data, create_parent=True)
+            # A timer save must not block the UI while another instance writes.
+            timeout = 0 if self.sender() is self._timer else 250
+            with settings_lock(self.path, "另一窗口正在保存设置", timeout=timeout):
+                merged = self._merge_preferences(self._read_preferences())
+                data = json.dumps(merged, ensure_ascii=False, indent=2).encode('utf-8')
+                write_atomic(self.path, data)
+            self._saved = deepcopy(self._values)
+            self._replacements.clear()
             self._dirty = False
+            self._lock_retries = 0
+            self._save_error = self._error_detail = ""
             self._message = '设置已保存'
+        except BlockingIOError:
+            if self._lock_retries < 3:
+                self._lock_retries += 1
+                self._timer.start()
+                return
+            self._save_error = "保存失败：设置正在使用"
+            self._error_detail = ""
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            self._save_error = "保存失败：设置文件格式无效"
+            self._error_detail = ""
         except OSError as error:
-            self._message = '保存失败：' + str(error)
+            self._save_error = "保存失败：请检查文件权限和可用空间"
+            self._error_detail = str(error)
         self.changed.emit()
 
     def apply_window_mask(self, window):

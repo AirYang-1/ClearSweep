@@ -2,10 +2,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QRect, QUrl
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QCoreApplication, QLockFile, QRect, QUrl
+from PySide6.QtGui import QImage, QWindow
+from PySide6.QtTest import QTest
 from appearance import Appearance, THEMES, _luminance, fit_window
 
 
@@ -28,6 +29,205 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(self.settings.themeId,'smoke')
         self.assertEqual(len(self.settings.themes),9)
         self.assertFalse(self.file.exists())
+
+    def test_alternating_windows_merge_theme_density_language_and_geometry(self):
+        first, second = self.settings, Appearance(self.file)
+        first.selectTheme("ice")
+        first.save()
+        second.setOption("compactRows", True)
+        second.save()
+        self.assertEqual(second.themeId, "smoke")  # Keep the active preview stable.
+        restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.compactRows), ("ice", True))
+        first.setOption("language", "ja-JP")
+        first.save()
+        window = Mock()
+        window.visibility.return_value = QWindow.Windowed
+        window.x.return_value, window.y.return_value = -320, 140
+        window.width.return_value, window.height.return_value = 1300, 820
+        second.remember_window(window)
+        second.save()
+        first.setOption("motionStrength", .7)
+        first.save()
+        restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.compactRows, restored.language, restored.motionStrength),
+                         ("ice", True, "ja-JP", .7))
+        self.assertEqual(restored._values["windowGeometry"], dict(x=-320, y=140, width=1300, height=820))
+
+    def test_last_saved_edit_wins_without_replaying_unchanged_or_reverted_values(self):
+        first, second = self.settings, Appearance(self.file)
+        first.selectTheme("ice")
+        second.selectTheme("jade")
+        second.save()
+        first.save()
+        second.setOption("fontScale", 1.1)
+        second.save()
+        self.assertEqual(Appearance(self.file).themeId, "ice")
+        first.setOption("fontScale", .9)
+        first.setOption("fontScale", 1.0)
+        first.save()
+        self.assertEqual(Appearance(self.file).fontScale, 1.1)
+        second.selectTheme("sand")
+        second.save()
+        self.assertEqual(Appearance(self.file).themeId, "sand")
+
+    def test_concurrent_custom_bases_and_color_removal_survive_unrelated_edits(self):
+        first, second = self.settings, Appearance(self.file)
+        first.selectTheme("ice")
+        first.setPrimaryColor("#123456")
+        first.setGlowColor("#AA4400")
+        first.save()
+        second.setPrimaryColor("#223344")
+        second.save()
+        saved = Appearance(self.file)
+        self.assertEqual((saved.themeId, saved.customBaseTheme), ("custom", "smoke"))
+        self.assertEqual(saved.primaryColors, {"ice": "#123456", "smoke": "#223344"})
+        saved.selectCustomBase("ice")
+        self.assertEqual(saved.accentColor, "#AA4400")
+        saved.setPrimaryColor("#BBCCDD")
+        saved.save()
+        first.setGlowFollowsPrimary(True)
+        first.save()
+        result = Appearance(self.file)
+        self.assertTrue(result.glowFollowsPrimary)
+        self.assertEqual(result.accentColor, "#BBCCDD")
+        result.resetPrimaryColor()
+        result.save()
+        second.setGlowColor("#ABCDEF")
+        second.save()
+        self.assertEqual(Appearance(self.file).primaryColors, {"smoke": "#223344"})
+
+    def test_concurrent_profile_creation_and_nested_wallpaper_edits(self):
+        photo = self.image("独立.png")
+        first, second = self.settings, Appearance(self.file)
+        for settings in (first, second):
+            settings.setThemeWallpaperEnabled(True)
+        first.setOption("wallpaper", photo)
+        first.save()
+        second.setOption("wallpaperStrength", .51)
+        second.save()
+        saved = Appearance(self.file)
+        self.assertEqual((saved.wallpaperName, saved.wallpaperStrength), ("独立.png", .51))
+        a, b = Appearance(self.file), Appearance(self.file)
+        a.setOption("wallpaperMode", 2)
+        b.setOption("wallpaperStrength", .13)
+        a.save()
+        b.save()
+        second.selectTheme("ice")
+        second.setThemeWallpaperEnabled(True)
+        second.setOption("wallpaperStrength", .41)
+        second.save()
+        saved = Appearance(self.file)
+        self.assertEqual((saved.themeId, saved.wallpaperStrength), ("ice", .41))
+        saved.selectTheme("smoke")
+        self.assertEqual((saved.wallpaperName, saved.wallpaperMode, saved.wallpaperStrength), ("独立.png", 2, .13))
+        saved._timer.stop()
+
+    def test_strength_edit_does_not_restore_another_windows_reset_wallpaper(self):
+        first = self.settings
+        first.setThemeWallpaperEnabled(True)
+        first.setOption("wallpaper", self.image("原图.png"))
+        first.save()
+        second = Appearance(self.file)
+        first.reset()
+        first.save()
+        second.setOption("wallpaperStrength", .4)
+        second.save()
+        saved = Appearance(self.file)
+        self.assertFalse(saved.themeWallpaperEnabled)
+        saved.setThemeWallpaperEnabled(True)
+        self.assertEqual((saved.wallpaperName, saved.wallpaperStrength), ("", .4))
+        saved._timer.stop()
+
+    def test_reset_and_explicit_theme_import_keep_other_windows_general_preferences(self):
+        first, second = self.settings, Appearance(self.file)
+        first.setOption("compactRows", True)
+        first.setOption("language", "en-US")
+        first.selectTheme("ice")
+        first.setThemeWallpaperEnabled(True)
+        first.save()
+        second.reset()
+        second.save()
+        saved = Appearance(self.file)
+        self.assertEqual((saved.themeId, saved.language, saved.compactRows), ("smoke", "en-US", True))
+        self.assertEqual(saved._values["themeWallpapers"], {})
+        incoming = self.root / "theme.json"
+        incoming.write_text(json.dumps(dict(format="ClearSweep.Appearance", version=2,
+                                             appearance=dict(themeId="smoke", language="zh-TW"))), encoding="utf-8")
+        first.selectTheme("sand")
+        first.setOption("fontScale", 1.1)
+        first.save()
+        self.assertTrue(second.importFile(str(incoming)))
+        second.save()
+        saved = Appearance(self.file)
+        self.assertEqual((saved.themeId, saved.language, saved.fontScale), ("smoke", "en-US", 1.1))
+
+    def test_legacy_reread_does_not_use_stale_local_colors(self):
+        self.file.write_text(json.dumps(dict(themeId="smoke", accentColor="#123ABC")), encoding="utf-8")
+        a, b = Appearance(self.file), Appearance(self.file)
+        a.selectCustomBase("ice")
+        a.setPrimaryColor("#CCDDEE")
+        a.save()
+        b.setOption("compactRows", True)
+        b.save()
+        restored = Appearance(self.file)
+        self.assertEqual(restored.primaryColors, {"smoke": "#123ABC", "ice": "#CCDDEE"})
+        self.assertEqual((restored.customBaseTheme, restored.compactRows), ("ice", True))
+
+    def test_incomplete_or_failed_save_preserves_bytes_and_retries_only_local_edits(self):
+        first, second = self.settings, Appearance(self.file)
+        first.selectTheme("ice")
+        first.save()
+        previous = self.file.read_bytes()
+        second.setOption("compactRows", True)
+        with patch("appearance.write_atomic", side_effect=OSError("disk full")):
+            second.save()
+        self.assertTrue(second.saveFailed and second._dirty)
+        self.assertIn("disk full", second.saveErrorDetail)
+        self.assertEqual(self.file.read_bytes(), previous)
+        self.assertFalse(Path(str(self.file) + ".lock").exists())
+        self.file.write_bytes(b"{broken")
+        second.save()
+        self.assertTrue(second.saveFailed and second._dirty)
+        self.assertEqual(self.file.read_bytes(), b"{broken")
+        self.file.write_bytes(previous)
+        first.selectTheme("jade")
+        first.save()
+        second.save()
+        self.assertFalse(second.saveFailed or second._dirty or second.saveErrorDetail)
+        restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.compactRows), ("jade", True))
+
+    def test_automatic_retry_waits_for_lock_and_reads_latest_values(self):
+        lock = QLockFile(str(self.file) + ".lock")
+        self.assertTrue(lock.tryLock(0))
+        try:
+            self.settings.setOption("compactRows", True)
+            self.settings._timer.setInterval(60)
+            QTest.qWait(100)
+            self.assertTrue(self.settings._dirty and self.settings._timer.isActive())
+            self.assertFalse(self.file.exists())
+            self.file.write_text(json.dumps(dict(themeId="ice")), encoding="utf-8")
+        finally:
+            lock.unlock()
+        QTest.qWait(180)
+        self.assertFalse(self.settings._dirty or self.settings.saveFailed)
+        restored = Appearance(self.file)
+        self.assertEqual((restored.themeId, restored.compactRows), ("ice", True))
+
+    def test_persistent_lock_stops_automatic_attempts_and_keeps_changes_for_retry(self):
+        lock = QLockFile(str(self.file) + ".lock")
+        self.assertTrue(lock.tryLock(0))
+        try:
+            self.settings.selectTheme("ice")
+            self.settings._timer.setInterval(30)
+            QTest.qWait(350)
+            self.assertTrue(self.settings.saveFailed and self.settings._dirty)
+            self.assertFalse(self.settings._timer.isActive() or self.file.exists())
+        finally:
+            lock.unlock()
+        self.settings.save()
+        self.assertEqual(Appearance(self.file).themeId, "ice")
 
     def test_account_gate_does_not_read_personal_settings_or_save_while_unverified(self):
         from unittest.mock import patch

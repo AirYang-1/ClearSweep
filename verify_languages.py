@@ -977,6 +977,71 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def preferences_flow():
+        prefs.save()
+        other = Appearance(prefs.path)
+        peer = Backend()
+        peer.ui_text = other.ui_text
+        peer._submit = backend._submit
+        second_engine = QQmlApplicationEngine()
+        second_engine.rootContext().setContextProperty("backend", peer)
+        second_engine.rootContext().setContextProperty("appearance", other)
+        second_engine.warnings.connect(lambda items: warnings.extend(item.toString() for item in items))
+        second_engine.load(QUrl.fromLocalFile(str(root / "Main.qml")))
+        second = second_engine.rootObjects()[0]
+
+        def other_click(name):
+            item = next(i for i in visual_items(second.contentItem()) if i.isVisible() and i.objectName() == name)
+            position = item.mapToScene(QPointF(item.width()/2, item.height()/2)).toPoint()
+            QTest.mouseClick(second, Qt.LeftButton, Qt.NoModifier, position)
+            QTest.qWait(130)
+
+        try:
+            QTest.qWait(150)
+            click("navPage3")
+            other_click("navPage3")
+            other_click("settingsCategory-appearance")
+            other_click("theme-ice")
+            QTest.qWait(350)
+            assert Appearance(prefs.path).themeId == "ice"
+            click("compactRowsSwitch")
+            QTest.qWait(350)
+            restored = Appearance(prefs.path)
+            assert restored.themeId == "ice" and restored.compactRows
+            assert prefs.themeId == "smoke" and not other.compactRows
+            for language, width, section in (("zh-CN", 1280, "general"), ("zh-TW", 1120, "appearance"),
+                                             ("en-US", 840, "general"), ("ja-JP", 840, "appearance")):
+                window.resize(width, 720)
+                click("settingsCategory-" + section)
+                prefs.setOption("language", language)
+                prefs.setOption("fontScale", 1.15 if width == 840 else 1)
+                prefs.setOption("glowEnabled", not prefs.glowEnabled)
+                with patch("appearance.write_atomic", side_effect=OSError("Disk full")):
+                    prefs.save()
+                QTest.qWait(120)
+                assert prefs.saveFailed and prefs.saveErrorDetail == "Disk full"
+                status = find("appearanceSaveStatus")
+                assert status.property("text") == prefs.ui_text(prefs.saveMessage)
+                assert not status.property("truncated"), (language, status.width(), status.property("text"))
+                assert find("retryAppearanceSave").property("displayLabel") == prefs.ui_text("重试保存")
+                capture(language + "-preferences")
+                other.setOption("pressLightSpeed", 1.25 if other.pressLightSpeed == 1 else 1)
+                other.save()
+                click("retryAppearanceSave")
+                assert not prefs.saveFailed and not prefs._dirty
+                assert find("appearanceSaveStatus").property("text") == prefs.ui_text("设置已保存")
+                restored = Appearance(prefs.path)
+                assert restored.compactRows and restored.language == language and restored.themeId == "ice"
+                assert restored.glowEnabled == prefs.glowEnabled and restored.pressLightSpeed == other.pressLightSpeed
+            other.remember_window(second)
+            other.save()
+            assert Appearance(prefs.path).language == "ja-JP"
+            assert not requests
+        finally:
+            second.close()
+            second_engine.deleteLater()
+            QTest.qWait(100)
+
     def inventory_export_flow():
         today = date.today().isoformat()
         key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Sample"
@@ -1311,6 +1376,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--preferences":
+            preferences_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: two Qt windows, automatic saves, four-language recovery and retry, window placement")
+            return
         if mode == "--export":
             inventory_export_flow()
             assert not overflows, overflows
@@ -1461,4 +1532,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences")), ""))

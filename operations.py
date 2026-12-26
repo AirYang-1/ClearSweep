@@ -100,6 +100,22 @@ def write_atomic(path, data, *, create_parent=False):
         raise
 
 
+@contextmanager
+def settings_lock(path, busy_message, *, timeout=250):
+    """Serialize the read-modify-write cycle, not only the final file replacement."""
+    require_account()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(path) + ".lock")
+    if not lock.tryLock(timeout):
+        if lock.error() == QLockFile.LockFailedError:
+            raise BlockingIOError(busy_message)
+        raise OSError("无法创建设置锁文件")
+    try:
+        yield
+    finally:
+        lock.unlock()
+
+
 class HiddenListings:
     def __init__(self, path):
         self.path = path
@@ -179,15 +195,8 @@ class InventoryView:
 
     @contextmanager
     def locked_state(self):
-        require_account()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock = QLockFile(str(self.path) + ".lock")
-        if not lock.tryLock(250):
-            raise OSError("另一实例正在更新软件视图设置")
-        try:
+        with settings_lock(self.path, "另一实例正在更新软件视图设置"):
             yield self._read()
-        finally:
-            lock.unlock()
 
     def _update(self, edit):
         with self.locked_state() as state:

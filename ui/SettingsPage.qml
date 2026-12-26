@@ -196,13 +196,29 @@ Item {
                 Caption {
                     id: saveStatus
                     objectName: "appearanceSaveStatus"
-                    Layout.maximumWidth: page.compactNavigation ? 138 : 245
+                    Layout.maximumWidth: appearance.saveFailed ? (page.compactNavigation ? 212 : 265)
+                                                             : (page.compactNavigation ? 138 : 245)
+                    Layout.minimumWidth: 0
                     visible: page.section === "general" || page.section === "appearance"
                     text: appearance.localized(appearance.saveMessage, appearance.language)
+                    color: appearance.saveFailed ? appearance.palette.warning : appearance.palette.muted
                     elide: Text.ElideRight
-                    wrapMode: Text.NoWrap
+                    wrapMode: appearance.saveFailed ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: appearance.saveFailed ? 2 : 1
+                    horizontalAlignment: Text.AlignRight
                     HoverHandler { id: statusHover }
-                    DarkTip { visible: statusHover.hovered && saveStatus.truncated; text: saveStatus.text }
+                    DarkTip {
+                        visible: statusHover.hovered && (saveStatus.truncated || !!appearance.saveErrorDetail)
+                        text: saveStatus.text + (appearance.saveErrorDetail ? "\n" + appearance.saveErrorDetail : "")
+                    }
+                }
+                GlassButton {
+                    objectName: "retryAppearanceSave"
+                    visible: saveStatus.visible && appearance.saveFailed
+                    text: "重试保存"
+                    iconName: "refresh"
+                    implicitHeight: 34
+                    onClicked: appearance.save()
                 }
             }
             Loader {
