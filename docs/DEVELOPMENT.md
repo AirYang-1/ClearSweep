@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 软件清单导出
+
+[A14](QUALITY.md#a14) 在选择格式时按 `Backend._filtered` 的顺序提取各行的字段值。保存回调只使用已提取的行，避免等待文件选择或覆盖确认时受到刷新影响。`operations.py` 的 `inventory_csv_row` 和 `inventory_html_row` 共用列表日期及依据。CSV 保持前 15 列兼容，所有列经过公式前缀保护。HTML 只取摘要字段，不写入完整登记标识。桌面软件沿用引擎的登记 ID，商店应用沿用包全名。
+
+在临时配置下运行 `python -m unittest test_qt.InventoryExportTests test_qt.InventoryTimelineTests test_qt.FilterTests test_qt.InventoryViewTests`。用 `python verify_languages.py <截图目录> --export` 检查四种界面语言下的格式菜单、保存框与实际文件。另用 PowerShell 的 `Import-Csv -LiteralPath <文件路径>` 核对中文、引号、换行、同键不同视图及原始日期字段。
+
 ### 软件身份与发现时间
 
 [A13](QUALITY.md#a13) 将时间记录集中到 `inventory_timeline.py`。原生清单明确返回空警告列表才参与比较。登记 ID 区分账户范围、视图和卸载键，只有同一登记在相邻两次完整清单中都存在时才比较产品。两个 MSI 产品码都可用时优先核对产品码。其余情况比较名称、发布者和目录的规范化摘要。若显示名或末级目录包含明确的版本号，结合发布者等信息判断是否连续升级。仅用于日期归属，不改变卸载、收藏或清理的目标核验。
