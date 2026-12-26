@@ -1,4 +1,5 @@
 """Run the language switch, tool finder, settings and inventory with disposable data."""
+import csv
 import os
 from datetime import date, timedelta
 from pathlib import Path
@@ -976,6 +977,46 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def inventory_export_flow():
+        today = date.today().isoformat()
+        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Sample"
+        entries = [dict(fixture, name="清单示例", publisher="Example", hive="LocalMachine",
+                        view=view, key=key, id="LocalMachine / " + view + "/" + key,
+                        source="HKEY_LOCAL_MACHINE\\" + key, date="2018-01-01",
+                        dateSource="安装器登记 InstallDate", reportedDate="2018-01-01", registryUpdated=today)
+                   for view in ("Registry32", "Registry64")]
+        backend._all = entries + [dict(fixture, name="Excluded", date=today)]
+        backend.setCategory(3)
+        backend.picker.browse(str(temp))
+        for language, width in (("zh-CN", 1280), ("zh-TW", 1120), ("en-US", 1120), ("ja-JP", 1280)):
+            prefs.setOption("language", language)
+            window.resize(width, 720)
+            for action, extension in (("exportAction", ".csv"), ("exportHtmlAction", ".html")):
+                backend.search("清单")
+                QTest.qWait(100)
+                click("appExport")
+                click(action)
+                assert backend.picker.active and backend.picker.extension == extension
+                field = find("pickerFilename")
+                assert field.property("text") == "ClearSweep-apps" + extension
+                path = temp / (language + "-清单" + extension)
+                field.setProperty("text", str(path))
+                if extension == ".csv":
+                    capture(language + "-export")
+                backend.search("Excluded")
+                click("pickerAccept")
+                assert not backend.picker.active and path.is_file()
+                if extension == ".csv":
+                    with path.open(encoding="utf-8-sig", newline="") as stream:
+                        rows = list(csv.DictReader(stream))
+                    assert [row["稳定标识"] for row in rows] == [app["id"] for app in entries]
+                    assert all(row["列表日期"] == today + " *" and row["日期"] == "2018-01-01" for row in rows)
+                else:
+                    html = path.read_text(encoding="utf-8")
+                    assert all(s in html for s in ("本机 · 32 位", "本机 · 64 位", today + " *", "卸载登记更新时间（参考）"))
+                    assert all(s not in html for s in ("Excluded", "InstallDate", key, fixture["location"]))
+        assert not requests
+
     def dates_flow():
         today = date.today().isoformat()
         original = dict(fixture, name="Example Editor", publisher="Example", date="2018-01-01",
@@ -1270,6 +1311,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--export":
+            inventory_export_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four languages, CSV and HTML menus, file dialog, snapshot, dates and registration views")
+            return
         if mode == "--dates":
             dates_flow()
             assert not overflows, overflows
@@ -1414,4 +1461,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export")), ""))

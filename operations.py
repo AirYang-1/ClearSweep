@@ -573,6 +573,49 @@ class OperationJournal:
         return records, skipped
 
 
+# Keep the first 15 columns and their raw values compatible with existing CSV imports.
+INVENTORY_CSV_COLUMNS = (
+    "应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据",
+    "安装器申报日期", "登记更新时间", "首次发现", "发现类型", "最后一次观察到的版本变化", "条目状态",
+    "登记视图", "稳定标识", "用户共享登记", "列表日期", "列表日期依据",
+)
+
+
+def _list_date(app):
+    # Snapshot the date and evidence together. The category or day can change
+    # while the save dialog is open.
+    if "dateDisplay" in app and "dateDisplaySource" in app:
+        return app["dateDisplay"], app["dateDisplaySource"] or "未提供"
+    return app.get("date", "未提供"), app.get("dateSource") or "未提供"
+
+
+def inventory_csv_row(app):
+    store = app.get("category") == "store"
+    discovery = ("首次入库" if app.get("firstCatalog") else "新发现") if app.get("firstSeen") else ""
+    state = ("商店应用" if store else "受保护" if app.get("readOnly")
+             else "可调用原卸载器" if app.get("command") else "无卸载命令")
+    shared = "" if store else "是" if app.get("sharedUserRecord") else "否"
+    return (app.get("name", ""), app.get("publisher", ""), app.get("version", ""), app.get("size", ""),
+            app.get("date", ""), app.get("location", ""), app.get("command", ""), app.get("source", ""),
+            app.get("dateSource", "未提供"), app.get("reportedDate", ""), app.get("registryUpdated", ""),
+            app.get("firstSeen", ""), discovery, app.get("versionChanged", ""), state,
+            app.get("view", ""), app["id"], shared, *_list_date(app))
+
+
+def inventory_html_row(app):
+    # The summary can distinguish the registry views without exposing key paths,
+    # install directories, commands or account identifiers.
+    if app.get("category") == "store":
+        view = "商店应用 · Appx"
+    elif app.get("sharedUserRecord"):
+        view = "当前用户 · 32/64 位共享"
+    else:
+        scope = {"LocalMachine": "本机", "CurrentUser": "当前用户"}.get(app.get("hive"))
+        bits = {"Registry32": "32 位", "Registry64": "64 位"}.get(app.get("view"))
+        view = " · ".join(filter(None, (scope, bits))) or "未提供"
+    return (app["name"], app["publisher"], app.get("version", ""), app.get("size", ""), view, *_list_date(app))
+
+
 def html_table(title, headings, rows, *, language="zh"):
     def cells(tag, row):
         return "<tr>" + "".join(f"<{tag}>{escape(str(value))}</{tag}>" for value in row) + "</tr>"

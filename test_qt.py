@@ -835,6 +835,151 @@ class InventoryTimelineTests(unittest.TestCase):
         self.assertEqual(b._all[0]["registryUpdated"], self.day(2))
 
 
+class InventoryExportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.b = Backend()
+        self.b._inventory_view = InventoryView(self.folder / "view.json")
+        self.b._hidden_listings = HiddenListings(self.folder / "hidden.json")
+        self.today = date.today().isoformat()
+        self.item = dict(desktop_entry("ExportFixture", "中文示例"), size="8 MB", sizeMB=8,
+                         date="2018-01-02", reportedDate="2018-01-02", dateSource="安装器登记 InstallDate",
+                         registryUpdated=self.today, firstSeen="2025-01-01", firstCatalog=True,
+                         versionChanged="2025-04-13")
+
+    def registration(self, view, **changes):
+        key = self.item["key"]
+        row = dict(self.item, hive="LocalMachine", view=view, source="HKEY_LOCAL_MACHINE\\" + key,
+                   id="LocalMachine / " + view + "/" + key)
+        row.update(changes)
+        return row
+
+    def csv_rows(self, name="apps.csv"):
+        path = self.folder / name
+        self.b.export()
+        self.b.picker.accept(str(path))
+        self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.DictReader(stream))
+
+    def html(self):
+        path = self.folder / "apps.html"
+        self.b.exportAppsHtml()
+        self.b.picker.accept(str(path))
+        return path.read_text(encoding="utf-8")
+
+    def test_identical_hklm_keys_in_two_views_keep_raw_dates_and_distinct_ids(self):
+        self.b._all = [self.registration("Registry32"), self.registration("Registry64")]
+        self.b.setCategory(3)
+        rows = self.csv_rows()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(list(rows[0])[:15], [
+            "应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据",
+            "安装器申报日期", "登记更新时间", "首次发现", "发现类型", "最后一次观察到的版本变化", "条目状态"])
+        self.assertEqual([r["稳定标识"] for r in rows], [a["id"] for a in self.b.apps])
+        self.assertEqual([r["登记视图"] for r in rows], ["Registry32", "Registry64"])
+        self.assertEqual(rows[0]["注册表来源"], rows[1]["注册表来源"])
+        for row in rows:
+            self.assertEqual((row["日期"], row["日期依据"]), ("2018-01-02", "安装器登记 InstallDate"))
+            self.assertEqual((row["列表日期"], row["列表日期依据"]), (self.today + " *", "卸载登记更新时间（参考）"))
+            self.assertEqual((row["安装器申报日期"], row["登记更新时间"]), ("2018-01-02", self.today))
+            self.assertEqual((row["首次发现"], row["发现类型"], row["最后一次观察到的版本变化"]),
+                             ("2025-01-01", "首次入库", "2025-04-13"))
+        html = self.html()
+        for label in ("本机 · 32 位", "本机 · 64 位", self.today + " *", "卸载登记更新时间（参考）"):
+            self.assertIn(label, html)
+        for hidden in ("2018-01-02", "安装器登记 InstallDate", self.item["location"], self.item["key"], ".exe"):
+            self.assertNotIn(hidden, html)
+
+    def test_csv_and_html_capture_the_same_filtered_order_before_the_save_dialog(self):
+        for extension in ("csv", "html"):
+            with self.subTest(extension=extension):
+                self.b._all = [self.registration("Registry64", name="Sample A", registryUpdated="",
+                                                 firstCatalog=False, firstSeen=(date.today()-timedelta(days=2)).isoformat()),
+                               self.registration("Registry32", name="Sample B", registryUpdated="", versionChanged=self.today),
+                               self.registration("Registry32", name="Other", id="other")]
+                self.b.setCategory(3)
+                self.b.search("Sample")
+                self.assertEqual([a["name"] for a in self.b.apps], ["Sample B", "Sample A"])
+                path = self.folder / ("report." + extension)
+                path.write_text("original", encoding="utf-8")
+                (self.b.export if extension == "csv" else self.b.exportAppsHtml)()
+                self.b.picker.accept(str(path))
+                self.assertTrue(self.b.picker.overwriting)
+                self.b.setCategory(0)  # Mutate the displayed date on the original items.
+                self.b.search("Other")
+                self.b.picker.accept(str(path))
+                text = path.read_text(encoding="utf-8-sig")
+                self.assertLess(text.index("Sample B"), text.index("Sample A"))
+                self.assertNotIn("Other", text)
+                self.assertIn("观察到版本变化", text)
+                self.assertIn("首次发现", text)
+                if extension == "csv":
+                    self.assertEqual(self.b.status, "已导出 2 个应用")
+
+    def test_shared_user_registration_and_store_packages_keep_their_own_scope(self):
+        user = dict(self.item, sharedUserRecord=True, id="CurrentUser / Registry64/" + self.item["key"])
+        package = dict(entry("Sample_1.0.0.0_x64__fixture", "store", "Store App"), date="未提供",
+                       view="Appx", source="当前登录用户 Appx", storeAccount="private-user", command="")
+        self.b._all = [user, dict(self.item, id="other", name="Hidden", category="hidden")]
+        self.b._store_loaded = True
+        self.b._store = [package]
+        self.b.setCategory(ALL_APPS_CATEGORY)
+        rows = {r["稳定标识"]: r for r in self.csv_rows()}
+        self.assertEqual(set(rows), {user["id"], package["id"]})
+        self.assertEqual(rows[user["id"]]["用户共享登记"], "是")
+        self.assertEqual(rows[user["id"]]["登记视图"], "Registry64")
+        store = rows[package["id"]]
+        self.assertEqual((store["登记视图"], store["用户共享登记"], store["条目状态"]), ("Appx", "", "商店应用"))
+        self.assertEqual((store["列表日期"], store["列表日期依据"]), ("未提供", "未提供"))
+        html = self.html()
+        self.assertIn("当前用户 · 32/64 位共享", html)
+        self.assertIn("商店应用 · Appx", html)
+        self.assertNotIn("private-user", html)
+        self.assertNotIn("private-user", (self.folder / "apps.csv").read_text(encoding="utf-8-sig"))
+
+    def test_excel_prefix_protection_and_html_escaping_cover_new_fields(self):
+        name = ' \t=1+2,"中文"\n<example>'
+        self.b._all = [dict(self.item, name=name, version="+1", publisher="-2", id=" @record",
+                            dateSource="=source", command='"C:\\含空格 的目录\\uninst.exe" /confirm')]
+        self.b._filter()
+        row, = self.csv_rows()
+        for field, original in (("应用", name), ("版本", "+1"), ("发布者", "-2"),
+                                ("稳定标识", " @record"), ("列表日期依据", "=source")):
+            self.assertEqual(row[field], "'" + original)
+        self.assertEqual(row["卸载命令"], self.b._all[0]["command"])
+        html = self.html()
+        self.assertIn("&lt;example&gt;", html)
+        self.assertNotIn("<example>", html)
+
+    def test_empty_filter_and_cancelled_picker_never_fall_back_to_all_apps(self):
+        self.b._all = [self.item]
+        self.b.search("no results")
+        self.assertEqual(self.csv_rows(), [])
+        self.assertIn("<tbody></tbody>", self.html())
+        self.b.export()
+        self.b.picker.cancel()
+        self.b.picker.accept(str(self.folder / "cancelled.csv"))
+        self.assertFalse((self.folder / "cancelled.csv").exists())
+
+    def test_failed_save_warns_once_and_preserves_existing_file(self):
+        self.b._all = [self.item]
+        self.b._filter()
+        notices = []
+        self.b.operationFailed.connect(lambda title, detail: notices.append(detail))
+        path = self.folder / "existing.csv"
+        path.write_bytes(b"previous")
+        self.b.export()
+        self.b.picker.accept(str(path))
+        with patch("qt_app.write_atomic", side_effect=OSError("disk full")):
+            self.b.picker.accept(str(path))
+        self.assertEqual(notices, ["disk full"])
+        self.assertEqual(path.read_bytes(), b"previous")
+        self.assertFalse(self.b.picker.active)
+
+
 class InventoryDetailsTests(unittest.TestCase):
     def test_first_catalog_is_distinct_from_a_later_new_app_and_version_change(self):
         old = dict(entry("LocalMachine/Registry64/Example", "apps", "Example"), date="未提供", version="1")

@@ -41,6 +41,7 @@ from app_meta import VERSION
 from inventory_timeline import activity_date, display_date, observe_inventory
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
                         HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, TRACKED, has_recovery,
+                        INVENTORY_CSV_COLUMNS, inventory_csv_row, inventory_html_row,
                         html_table, msi_outcome, write_atomic)
 from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
@@ -3005,8 +3006,9 @@ class Backend(QObject):
 
     @Slot()
     def export(self):
-        if not self._busy:
-            self._picker.request("save", "导出应用清单", self._export_csv,
+        if not self._busy and not self._picker.active:
+            rows = [inventory_csv_row(app) for app in self._filtered]
+            self._picker.request("save", "导出应用清单", lambda path: self._export_csv(path, rows),
                                  extension=".csv", filename="ClearSweep-apps.csv")
 
     def _stop_history_load(self):
@@ -3285,12 +3287,10 @@ class Backend(QObject):
 
     @Slot()
     def exportAppsHtml(self):
-        if not self._busy:
-            rows = [(app["name"], app["publisher"], app.get("version", ""), app.get("size", ""),
-                     app.get("dateDisplay", app["date"]), app.get("dateDisplaySource", app.get("dateSource", "")))
-                    for app in self._filtered]
+        if not self._busy and not self._picker.active:
+            rows = [inventory_html_row(app) for app in self._filtered]
             self._choose_html("应用清单", "ClearSweep-apps.html",
-                              ("应用", "发布者", "版本", "估算大小", "日期", "日期依据"), rows)
+                              ("应用", "发布者", "版本", "估算大小", "登记视图", "日期", "日期依据"), rows)
 
     def _choose_html(self, title, filename, headings, rows, *, language="zh"):
         report_title = self.ui_text(title) if language != "zh" else title
@@ -3304,26 +3304,20 @@ class Backend(QObject):
             self.changed.emit()
         self._picker.request("save", "导出" + title, save, extension=".html", filename=filename)
 
-    def _export_csv(self, file):
+    def _export_csv(self, file, rows):
         try:
             stream = io.StringIO(newline="")
             writer = csv.writer(stream)
-            writer.writerow(["应用", "发布者", "版本", "估算大小", "日期", "安装位置", "卸载命令", "注册表来源", "日期依据",
-                             "安装器申报日期", "登记更新时间", "首次发现", "发现类型", "最后一次观察到的版本变化", "条目状态"])
-            for app in self._filtered:
-                keys = ("name", "publisher", "version", "size", "date", "location", "command", "source")
-                values = [app.get(key, "") for key in keys] + [app.get("dateSource", "未提供")]
-                values += [app.get("reportedDate", ""), app.get("registryUpdated", ""), app.get("firstSeen", ""),
-                           ("首次入库" if app.get("firstCatalog") else "新发现") if app.get("firstSeen") else "",
-                           app.get("versionChanged", ""),
-                           "商店应用" if app.get("category") == "store" else "受保护" if app.get("readOnly")
-                           else "可调用原卸载器" if app.get("command") else "无卸载命令"]
+            writer.writerow(INVENTORY_CSV_COLUMNS)
+            for values in rows:
                 writer.writerow(["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@"))
                                  else value for value in values])
             data = stream.getvalue().encode("utf-8-sig")
             write_atomic(file, data)
-            self._status = f"已导出 {len(self._filtered)} 个应用"
-        except Exception as error: self._status = str(error)
+            self._status = f"已导出 {len(rows)} 个应用"
+        except (OSError, csv.Error, UnicodeError) as error:
+            self._status = str(error)
+            self.operationFailed.emit(self.ui_text("导出未完成"), self._status)
         self.changed.emit()
 
 
