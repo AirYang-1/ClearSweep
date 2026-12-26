@@ -34,11 +34,12 @@ import desktop_account
 from lock_review import LOCK_JOBS, LockReview
 from bridge_client import invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
-from appearance import Appearance
+from appearance import Appearance, history_keywords
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
 from app_meta import VERSION
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
-                        OperationJournal, TRACKED, html_table, msi_outcome, records_for_groups, write_atomic)
+                        HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, TRACKED, has_recovery,
+                        html_table, msi_outcome, write_atomic)
 from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
                             remaining_rows, scan_batch, selected_roots)
@@ -324,14 +325,17 @@ class Job(QRunnable):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
-        self.stop = Event() if action in REVIEW_SCANS or action == "backup-registry-group" else None
+        self.stop = Event() if action in REVIEW_SCANS or action in ("backup-registry-group", "history-index") else None
         self.scope = None
 
     @Slot()
     def run(self):
         try:
             desktop_account.require_account()
-            if self.action in NATIVE_SCANS:
+            if self.action == "history-index":
+                records, skipped = self.journal.list_entries(self.stop)
+                result = HistoryIndex(records), skipped
+            elif self.action in NATIVE_SCANS:
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
             elif self.action == BATCH_RESIDUAL_ACTION:
                 result = scan_batch(self.payload["targets"], self.stop, invoke, self.signals.progress.emit)
@@ -357,6 +361,7 @@ class Backend(QObject):
     appsChanged = Signal()
     startupsChanged = Signal()
     residualsChanged = Signal()
+    historyRowsChanged = Signal()
     information = Signal(str, str)
     registryBackupSucceeded = Signal()
     maintenanceDetailRequested = Signal(str, str, bool, bool)
@@ -432,6 +437,12 @@ class Backend(QObject):
         self._batch_residuals = BatchResidualReview(self)
         self._queue_view = ""
         self._history, self._selected_history = [], ""
+        self._history_index = HistoryIndex(self._history)
+        self._history_filtered = None
+        self._history_page = 1
+        self._history_job = None
+        self._history_query = ""
+        self._recovery_only = False
         self._history_warning = ""
         self._history_write_warning = ""
         self._history_app = {}
@@ -1016,42 +1027,53 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=changed)
     def history(self):
-        if self._recovery_group:
-            return [row for row in records_for_groups(self._history, {self._recovery_group})
-                    if any(item["kind"] != "登记备份失败" for item in row["items"])]
-        app = self._history_app
-        if not app:
-            return self._history
-        groups = set()
-        for row in self._history:
-            app_id = row.get("appId")
-            if isinstance(app_id, str) and app_id:
-                matches = app_id.casefold() == app["id"].casefold()
-            else:
-                matches = (row["app"].casefold() == app["name"].casefold() and bool(row["source"])
-                           and row["source"].casefold() == app.get("source", "").casefold()
-                           and row["location"].casefold() == app.get("location", "").casefold())
-            if matches:
-                groups.add(row["group"])
-            for root in row.get("reviewScope", []):
-                groups.update(link["group"] for link in root["links"]
-                              if link["group"] and link["appId"].casefold() == app["id"].casefold())
-        return records_for_groups(self._history, groups)
+        start = (self._history_page - 1) * HISTORY_PAGE_SIZE
+        rows = self._history if self._history_filtered is None else self._history_filtered
+        return rows[start:start + HISTORY_PAGE_SIZE]
+
+    @Property("QVariantList", notify=historyRowsChanged)
+    def historyRows(self):
+        # Don't send every receipt, path and retry command to the list delegates.
+        return [{key: row[key] for key in ("id", "app", "label", "state", "time")} for row in self.history]
+
+    @Property(int, notify=historyRowsChanged)
+    def historyTotal(self):
+        return len(self._history if self._history_filtered is None else self._history_filtered)
+
+    @Property(int, notify=historyRowsChanged)
+    def historyPage(self):
+        return self._history_page
+
+    @Property(int, notify=historyRowsChanged)
+    def historyPages(self):
+        return max(1, (self.historyTotal + HISTORY_PAGE_SIZE - 1) // HISTORY_PAGE_SIZE)
+
+    @Property(bool, notify=historyRowsChanged)
+    def historyLoading(self):
+        return self._history_job is not None
+
+    @Slot(int)
+    def goToHistoryPage(self, page):
+        if 1 <= page <= self.historyPages and page != self._history_page:
+            self._history_page = page
+            self._show_history_page()
+
+    @Slot(str, bool, str)
+    def setHistoryView(self, query, recovery, group):
+        query = query.strip().casefold()
+        group = group if recovery else ""
+        if (query, recovery, group) != (self._history_query, self._recovery_only, self._recovery_group):
+            self._history_query, self._recovery_only, self._recovery_group = query, recovery, group
+            self._filter_history()
 
     @Property(bool, notify=changed)
     def hasRelatedRecovery(self):
         group = self.selectedHistory.get("group")
-        return bool(group and any(item["kind"] != "登记备份失败"
-                    for row in records_for_groups(self._history, {group}) for item in row["items"]))
+        return bool(group and any(has_recovery(row) for row in self._history_index.group(group)))
 
     @Slot(str)
     def setRecoveryGroup(self, group):
-        if group != self._recovery_group:
-            self._recovery_group = group
-            if not self._busy:
-                self._status = self._context_status()
-            self.refreshRecoveryStatuses()
-            self.changed.emit()
+        self.setHistoryView("", bool(group), group)
 
     @Property(str, notify=changed)
     def historyAppName(self):
@@ -1067,9 +1089,7 @@ class Backend(QObject):
     def clearHistoryApp(self):
         if self._history_app:
             self._history_app = {}
-            self._load_history()
-            self._status = self._context_status()
-            self.changed.emit()
+            self._filter_history()
 
     @Property("QVariantMap", notify=changed)
     def selectedHistory(self):
@@ -1380,7 +1400,7 @@ class Backend(QObject):
         if self._page == 6:
             return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
-            return f"操作与恢复 · 显示 {len(self.history)} 条操作"
+            return "正在读取操作历史…" if self.historyLoading else f"操作与恢复 · 显示 {self.historyTotal} 条操作"
         if self._page == 4:
             if self._space_section == 4:
                 return "回收站与剪贴板"
@@ -1509,14 +1529,18 @@ class Backend(QObject):
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
         if page != 5 or locks:
+            self._stop_history_load()
             self._recovery_group = ""
+            self._history_query = ""
+            self._recovery_only = False
+            self._history_page = 1
         self._page = page
         self._queue_view = queue_view
         self._msi_open = msi
         self._lock_open = locks
         if self._page != 2:
             self._startup_recovery_record = None
-        if self._page == 5:
+        if self._page == 5 and not locks:
             self._load_history()
         elif was_history:
             self.refreshRecoveryStatuses()
@@ -2897,18 +2921,67 @@ class Backend(QObject):
             self._picker.request("save", "导出应用清单", self._export_csv,
                                  extension=".csv", filename="ClearSweep-apps.csv")
 
+    def _stop_history_load(self):
+        if self._history_job is not None:
+            self._history_job.stop.set()
+            self._history_job = None
+
     def _load_history(self):
+        self._stop_history_load()
+        if self._page == 5 and self._journal.has_many_entries():
+            job = Job("history-index", {})
+            job.journal = self._journal
+            self._history_job = job
+            job.signals.done.connect(self._history_loaded)
+            self._install_history(HistoryIndex([]), 0)
+            QThreadPool.globalInstance().start(job)
+            return
         try:
-            self._history, skipped = self._journal.list_entries()
+            rows, skipped = self._journal.list_entries()
         except OSError as error:
-            self._history_warning = "无法读取操作历史：" + str(error)
-            self._history = []
+            self._install_history(HistoryIndex([]), 0, str(error))
         else:
-            self._history_warning = f"有 {skipped} 条记录无法读取，已保留原文件。" if skipped else ""
+            self._install_history(HistoryIndex(rows), skipped)
+
+    @Slot(str, object, str)
+    def _history_loaded(self, action, result, error):
+        if self._history_job is None or self.sender() is not self._history_job.signals:
+            return
+        self._history_job = None
+        index, skipped = result if not error else (HistoryIndex([]), 0)
+        self._install_history(index, skipped, error)
+        self.changed.emit()
+
+    def _install_history(self, index, skipped, error=""):
+        self._history_index = index
+        self._history = index.records
+        self._history_warning = ("无法读取操作历史：" + error if error else
+                                 f"有 {skipped} 条记录无法读取，已保留原文件。" if skipped else "")
+        self._filter_history(refresh=True)
+
+    def _filter_history(self, refresh=False):
+        rows = self._history_index.scope(self._history_app, self._recovery_only, self._recovery_group)
+        if self._history_query:
+            rows = [row for row in rows if HistoryIndex.matches(row, self._history_query, history_keywords)]
+        self._history_filtered = rows if rows is not self._history else None
+        self._history_page = 1
+        if refresh and self._selected_history:
+            for position, row in enumerate(rows):
+                if row["id"] == self._selected_history:
+                    self._history_page = position // HISTORY_PAGE_SIZE + 1
+                    break
+        self._show_history_page(notify=not refresh)
+
+    def _show_history_page(self, notify=True):
         rows = self.history
-        if not any(row["id"] == self._selected_history for row in rows):
+        if not self.historyLoading and not any(row["id"] == self._selected_history for row in rows):
             self._selected_history = rows[0]["id"] if rows else ""
+        if not self._busy and self._page == 5:
+            self._status = self._context_status()
         self.refreshRecoveryStatuses()
+        self.historyRowsChanged.emit()
+        if notify:
+            self.changed.emit()
 
     @Slot(str)
     def selectHistory(self, identity):
@@ -2916,6 +2989,13 @@ class Backend(QObject):
             self._selected_history = identity
             self.refreshRecoveryStatuses()
             self.changed.emit()
+
+    @Slot(str, result=bool)
+    def copyHistoryId(self, identity):
+        if not identity or identity != self.selectedHistory.get("id"):
+            return False
+        QGuiApplication.clipboard().setText(identity)
+        return True
 
     @Slot()
     def refreshRecoveryStatuses(self):
@@ -3040,7 +3120,7 @@ class Backend(QObject):
         selected = self.selectedHistory
         if self._busy or not selected:
             return
-        related = records_for_groups(self._history, {selected["group"]})
+        related = self._history_index.group(selected["group"])
         tr = self.ui_text
         rows = []
         for row in reversed(related):

@@ -276,6 +276,158 @@ class OperationJournalTests(unittest.TestCase):
             self.assertEqual(backend.recoveryStatuses, {})
 
 
+class PagedHistoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.backend = Backend()
+        self.root = Path(folder.name)
+        self.backend._journal = OperationJournal(self.root / "Operations")
+        self.backend._journal.root.mkdir()
+        probe = patch.object(self.backend, "_start_recovery_check")
+        probe.start()
+        self.addCleanup(probe.stop)
+
+    def put(self, number, **fields):
+        identity = f"record-{number:05}"
+        row = dict(id=identity, group=identity, action="uninstall", label="卸载软件", app="Other",
+                   appId="other", time="2026-12-27", message="done", state="完成", version="1",
+                   source="", location="", requested=[], items=[])
+        row.update(fields)
+        (self.backend._journal.root / (identity + ".json")).write_text(json.dumps(row), encoding="utf8")
+        return row
+
+    def test_boundaries_page_order_search_and_complete_group_from_both_ends(self):
+        b = self.backend
+        first = self.put(0, app="First", appId="first", location="private")
+        count = 1
+        for total in (249, 250, 251, 1000):
+            with self.subTest(total=total):
+                if count > 1:
+                    self.put(count - 1)
+                for n in range(count, total - 1):
+                    self.put(n)
+                last = self.put(total - 1, group=first["id"], action="disable", label="禁用启动入口",
+                                app="Last", appId="first", items=[dict(kind="启动项备份", path="secret",
+                                                                  backup=r"C:\Test\startup-unique.json")])
+                count = total
+                b._load_history()
+                self.assertEqual((b.historyTotal, b.historyPages), (total, (total + 249) // 250))
+                self.assertEqual(b.historyWarning, "")
+                self.assertEqual(len(b.historyRows), min(total, 250))
+                self.assertNotIn("items", b.historyRows[0])
+                seen = []
+                for page in range(1, b.historyPages + 1):
+                    b.goToHistoryPage(page)
+                    seen.extend(row["id"] for row in b.history)
+                self.assertEqual(seen, [f"record-{n:05}" for n in reversed(range(total))])
+                b.goToHistoryPage(0)
+                b.goToHistoryPage(b.historyPages + 1)
+                self.assertEqual(b.historyPage, b.historyPages)
+                for query in ("First", "Last"):
+                    b.setHistoryView(query, False, "")
+                    self.assertEqual((b.historyPage, b.historyTotal), (1, 1))
+                    self.assertTrue(b.hasRelatedRecovery)
+                    with patch.object(b, "_choose_html") as save:
+                        b.exportHistory(False)
+                        report = save.call_args.args[3]
+                        self.assertEqual([row[0] for row in report], [first["id"], last["id"]])
+                        self.assertNotIn("secret", str(report))
+                        self.assertNotIn("private", str(report))
+                b.setHistoryView("STARTUP-UNIQUE", True, "")
+                self.assertEqual(b.history, [last])
+                b.setHistoryView("", False, "")
+
+    def test_old_backups_use_independent_index_and_linked_receipts_stay_scoped(self):
+        b = self.backend
+        app = dict(id="other-target", name="Companion")
+        first = self.put(0, app=app["name"], appId=app["id"])
+        shared = self.put(1, action="recycle", label="回收残留", requested=["a", "b"],
+                          items=[dict(kind=FILE_BACKUP_KIND, path=key, backup="folder", backupId=key*32)
+                                 for key in ("a", "b")],
+                          reviewScope=[dict(path="a", bytes=5, included=[], links=[
+                              dict(group=first["id"], appId=app["id"], app=app["name"], path="a", relation="相同目录")]),
+                                       dict(path="b", bytes=3, included=[], links=[])])
+        self.put(2, items=[dict(kind="登记备份失败", path="bad", backup="")])
+        reg = self.put(3, action="remove-registry",
+                       items=[dict(kind="注册表备份", path="entry", backup=r"C:\Backup\unique.reg")])
+        for n in range(4, 255):
+            self.put(n)
+        b._load_history()
+        self.assertFalse(any(row["items"] for row in b.history))
+        b.setHistoryView("", True, "")
+        self.assertEqual(b.history, [reg, shared])
+        for query in ("unique.reg", reg["id"]):
+            b.setHistoryView(query, True, "")
+            self.assertEqual(b.history, [reg])
+        b.setHistoryView("Companion", True, "")
+        self.assertEqual(b.selectedHistory["id"], shared["id"])
+        b._history_app = app
+        b.setHistoryView("a"*32, True, "")
+        self.assertEqual(b.selectedHistory["requested"], ["a"])
+        b.setHistoryView("b"*32, True, "")
+        self.assertEqual(b.historyTotal, 0)
+        self.assertFalse(b.selectedHistory)
+        with patch.object(b, "_choose_html") as save:
+            b.exportHistory(True)
+            save.assert_not_called()
+        b.setRecoveryGroup(first["id"])
+        self.assertEqual(b.selectedHistory["items"], shared["items"][:1])
+        with patch.object(b, "_choose_html") as save:
+            b.exportHistory(True)
+            self.assertEqual([r[0] for r in save.call_args.args[3]], [first["id"], shared["id"]])
+
+    def test_unreadable_records_beyond_page_do_not_hide_older_receipts(self):
+        b = self.backend
+        backup = self.put(0, action="disable", items=[dict(kind="启动项备份", path="s", backup="old.json")])
+        self.put(1, items=[dict(kind=FILE_BACKUP_KIND, path="s", backup="", backupId=[])])
+        broken = b._journal.root / "record-00002.json"
+        broken.write_text("{", encoding="utf8")
+        for n in range(3, 253):
+            self.put(n)
+        b._load_history()
+        self.assertEqual((b.historyTotal, b.historyPages), (251, 2))
+        self.assertIn("2 条记录无法读取", b.historyWarning)
+        b.setHistoryView("old.json", True, "")
+        self.assertEqual(b.history, [backup])
+        self.assertEqual(broken.read_bytes(), b"{")
+        self.put(1)
+        self.put(2)
+        b._load_history()
+        self.assertFalse(b.historyWarning)
+        self.assertEqual(b.history, [backup])
+
+    def test_late_index_cannot_replace_current_search_or_reopen_after_navigation(self):
+        b = self.backend
+        self.put(0, app="Needle")
+        with patch.object(b._journal, "has_many_entries", return_value=True), patch.object(QThreadPool, "globalInstance") as pool:
+            b.navigate(5)
+            old = pool.return_value.start.call_args.args[0]
+            self.assertTrue(b.historyLoading)
+            b.refresh()
+            self.assertTrue(old.stop.is_set())
+            current = pool.return_value.start.call_args.args[0]
+            b.setHistoryView("Needle", False, "")
+            self.put(1)
+            current.run()
+            self.assertFalse(b.historyLoading)
+            self.assertEqual(b.selectedHistory["app"], "Needle")
+            old.signals.done.emit("history-index", None, "stale error")
+            self.assertFalse(b.historyWarning)
+            self.assertEqual(b.historyTotal, 1)
+            b.refresh()
+            closing = pool.return_value.start.call_args.args[0]
+            self.assertFalse(b.selectedHistory)
+            b.navigate(0)
+            self.assertTrue(closing.stop.is_set())
+            closing.signals.done.emit("history-index", None, "stale error")
+            self.assertFalse(b.historyWarning)
+
+
 class InventoryDetailsTests(unittest.TestCase):
     def test_first_catalog_is_distinct_from_a_later_new_app_and_version_change(self):
         old = dict(entry("LocalMachine/Registry64/Example", "apps", "Example"), date="未提供", version="1")

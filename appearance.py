@@ -96,6 +96,13 @@ def fit_window(saved, available):
     return QRect(x,y,width,height)
 
 
+@lru_cache(maxsize=128)
+def history_keywords(action, state):
+    def local(text, lang):
+        return traditional(text) if lang == "zh-TW" else translate(text, lang)
+    return "\n".join(local(action, lang) + " " + local(state, lang) for lang in LANGUAGES).lower()
+
+
 class Appearance(QObject):
     changed = Signal()
     backdropChanged = Signal()
@@ -365,10 +372,8 @@ class Appearance(QObject):
         return review_text(message, lambda key: self.localized(key, language))
 
     @Slot(str, str, result=str)
-    @lru_cache(maxsize=128)
     def historyKeywords(self, action, state):
-        return "\n".join(self.localized(action, lang) + " " + self.localized(state, lang)
-                         for lang in LANGUAGES).lower()
+        return history_keywords(action, state)
 
     @Slot(str, str, result=str)
     def localizedSpace(self, message, language):

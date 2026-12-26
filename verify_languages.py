@@ -5,7 +5,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import QEventLoop, QObject, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -399,7 +399,7 @@ def verify(root, temp, output, mode=""):
                 backend.showSelectedAppHistory()
                 QTest.qWait(160)
                 assert {row["id"] for row in backend.history} == {group, cleanup["id"], registry["id"]}
-                assert find("historySearch").property("placeholderText") == tr("搜索目标、操作或结果")
+                assert find("historySearch").property("placeholderText") == tr("软件、操作、结果或编号")
                 query(app["name"] + " Uninstall")
                 assert backend.selectedHistory["id"] == group
                 query("missing-query")
@@ -511,6 +511,87 @@ def verify(root, temp, output, mode=""):
                 backend.navigate(0)
                 QTest.qWait(100)
             assert not requests
+
+    def paged_history_flow():
+        import json
+        journal = backend._journal = OperationJournal(temp / "PagedOperations")
+        journal.root.mkdir()
+        old, recent = "20260101-010203-000000-" + "a"*32, "20261227-010203-000000-" + "b"*32
+        item_id = "f"*32
+        def save(identity, **changes):
+            row = dict(id=identity, group=identity, time="2026-12-27T01:02:03", action="uninstall",
+                       app="Example", label="卸载软件", appId="other", location="", source="", version="",
+                       state="完成", message="done", items=[], requested=[])
+            row.update(changes)
+            (journal.root / (identity + ".json")).write_text(json.dumps(row), encoding="utf8")
+        save(old, app="Archive Kit", appId="first", time="2026-01-01T01:02:03", action="recycle",
+             label="回收残留", fileBatch="a"*32, requested=["private-path"],
+             items=[dict(kind="独立文件备份", backupId=item_id, backup="backup-only", path="private-path")])
+        for i in range(249):
+            save(f"202606-{i:03}", app=f"Example {i}")
+        save(recent, app="Archive Kit", appId="first", group=old, action="restore-files", label="从备份恢复目录")
+        (journal.root / "202602-broken.json").write_text("{", encoding="utf8")
+        before = {p: p.read_bytes() for p in journal.root.iterdir()}
+
+        def wait_index():
+            # Run Qt's event loop so the Python I/O worker can acquire the GIL.
+            if backend.historyLoading:
+                loop = QEventLoop()
+                timer = QTimer()
+                timer.setSingleShot(True)
+                timer.timeout.connect(loop.quit)
+                backend.historyRowsChanged.connect(loop.quit)
+                timer.start(5000)
+                loop.exec()
+                timer.stop()
+                backend.historyRowsChanged.disconnect(loop.quit)
+            assert not backend.historyLoading, "History worker did not complete"
+            QTest.qWait(100)
+
+        with patch.object(backend, "_start_recovery_check"):
+            for language, width in (("zh-CN", 1280), ("zh-TW", 840), ("en-US", 840), ("ja-JP", 840)):
+                prefs.setOption("language", language)
+                prefs.setOption("fontScale", 1.15)
+                prefs.selectTheme("smoke" if language in ("zh-CN", "en-US") else "sand")
+                window.resize(width, 720)
+                backend.navigate(5)
+                assert backend.historyLoading and not backend.selectedHistory
+                wait_index()
+                assert backend.historyTotal == 251 and backend.historyPages == 2
+                assert "1" in find("historyReadWarning").property("text")
+                if backend.historyPage == 2:
+                    click("historyPrevious")
+                assert not find("historyPrevious").isEnabled()
+                click("historyNext")
+                assert backend.historyPage == 2 and backend.selectedHistory["id"] == old
+                assert not find("historyNext").isEnabled()
+                assert old in find("historyOperationId").property("text")
+                capture(language + "-history-page-2")
+                with patch("qt_app.QGuiApplication") as gui:
+                    click("historyCopyId")
+                    gui.clipboard.return_value.setText.assert_called_once_with(old)
+                    assert find("historyCopyId").property("iconName") == "check"
+                QTest.keyClick(window, Qt.Key_F5)
+                wait_index()
+                assert backend.historyPage == 2 and backend.selectedHistory["id"] == old
+                click("historyPrevious")
+                assert backend.historyPage == 1 and backend.selectedHistory["id"] == recent
+                click("historyRelatedRecovery")
+                assert backend.historyTotal == 1 and backend.selectedHistory["id"] == old
+                click("historyClearScope")
+                find("historySearch").setProperty("text", item_id)
+                QTest.qWait(80)
+                assert backend.historyTotal == 1 and backend.selectedHistory["id"] == old
+                click("historyExportAction")
+                report = temp / (language + "-cross-page.html")
+                backend.picker.accept(str(report))
+                QTest.qWait(90)
+                content = report.read_text(encoding="utf8")
+                assert content.index(old) < content.index(recent) and "Example" not in content
+                assert "private-path" not in content and "backup-only" not in content
+                backend.navigate(0)
+                QTest.qWait(90)
+        assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
     def rescue_flow():
         name = "设置 · 检查 %1 {code}"
@@ -991,9 +1072,10 @@ def verify(root, temp, output, mode=""):
             return
         if mode == "--history":
             history_flow()
+            paged_history_flow()
             assert not overflows, overflows
             assert not warnings, warnings
-            print("PASS: four-language history search, scoped backups, restore cancellation and HTML privacy")
+            print("PASS: four-language history, paging, refresh, unreadable records, backup IDs, scoped recovery, cancellation and cross-page HTML privacy")
             return
         if mode == "--rescue":
             rescue_flow()

@@ -32,6 +32,8 @@ Canvas {
         case "download": line([12,2,12,16,7,11]);line([12,16,17,11]);line([3,14,3,21,21,21,21,14]);break
         case "disk": box(3,5,18,14,3);line([4,13,20,13]);line([7,16,9,16]);break
         case "chevron": line([6,9,12,15,18,9]);break
+        case "previous": line([15,5,8,12,15,19]);break
+        case "next": line([9,5,16,12,9,19]);break
         case "close": line([6,6,18,18]);line([18,6,6,18]);break
         case "minimize": line([5,12,19,12]);break
         case "maximize": box(5,5,14,14,1);break

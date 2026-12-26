@@ -7,41 +7,46 @@ ColumnLayout {
     objectName: "operationHistoryPage"
     property bool recovery: false
     property string recoveryGroup: ""
-    onRecoveryGroupChanged: backend.setRecoveryGroup(recoveryGroup)
+    property bool switching: false
+    onRecoveryGroupChanged: updateFilter()
+    onRecoveryChanged: updateFilter()
     property bool showPaths: false
     readonly property string query: searchBox.text.trim().toLowerCase()
-    readonly property var visibleRows: backend.history.filter(row =>
-        (!recovery || row.items.some(item => item.kind !== "登记备份失败")) &&
-        (!query || page.matches(row)))
-    readonly property var selected: backend.selectedHistory
-    readonly property var detail: visibleRows.some(row => row.id === selected.id) ? selected : ({})
+    readonly property var visibleRows: backend.historyRows
+    readonly property var detail: backend.selectedHistory
     readonly property string detailId: detail.id || ""
     readonly property var recoveryStatuses: backend.recoveryStatuses.record === detail.id
                                             ? backend.recoveryStatuses.states || [] : []
     spacing: 12
-    onVisibleRowsChanged: Qt.callLater(page.selectVisibleRecord)
-    onDetailIdChanged: if (detailScroll.contentItem) detailScroll.contentItem.contentY = 0
+    onVisibleRowsChanged: Qt.callLater(page.showSelection)
+    onDetailIdChanged: {
+        copied.stop()
+        if (detailScroll.contentItem) detailScroll.contentItem.contentY = 0
+    }
+    Timer { id: copied; interval: 1300 }
 
     function label(key) { return appearance.localized(key, appearance.language) }
     function summary(row) { return label(row.label) + " · " + label(row.state) }
-    function matches(row) {
-        const name = row.app.toLowerCase()
-        if (name.includes(query)) return true
-        if ((row.reviewScope || []).some(root => root.links.some(link => link.app.toLowerCase().includes(query)))) return true
-        const keywords = appearance.historyKeywords(row.label, row.state)
-        return keywords.includes(query) || (query.includes(" ") &&
-            keywords.split("\n").some(pair => (name + " " + pair).includes(query)))
+    function updateFilter() {
+        if (!switching && searchBox && backend.page === 5)
+            backend.setHistoryView(query, recovery, recoveryGroup)
     }
+    onQueryChanged: updateFilter()
 
     function switchView(restore, group) {
+        switching = true
         recovery = restore
         recoveryGroup = restore && group ? group : ""
         if (recoveryGroup) searchBox.clear()
+        switching = false
+        updateFilter()
     }
 
-    function selectVisibleRecord() {
-        if (visibleRows.length && !detailId)
-            backend.selectHistory(visibleRows[0].id)
+    function showSelection() {
+        if (!records || !visibleRows.length) return
+        const index = visibleRows.findIndex(row => row.id === detailId)
+        if (index > 0) records.positionViewAtIndex(index, ListView.Contain)
+        else records.positionViewAtBeginning()
     }
 
     function recoveryText(kind, status) {
@@ -124,6 +129,7 @@ ColumnLayout {
         }
     }
     LabelText {
+        objectName: "historyReadWarning"
         visible: !!backend.historyWarning
         text: appearance.localizedReview(backend.historyWarning, appearance.language)
         color: appearance.palette.warning
@@ -143,14 +149,15 @@ ColumnLayout {
                 spacing: 9
                 LabelText {
                     objectName: "historyCount"
-                    text: page.label(page.recovery ? "备份与回收项" : "最近操作") + " · " + page.visibleRows.length
+                    text: backend.historyLoading ? page.label("正在读取操作历史…")
+                          : page.label(page.recovery ? "备份与回收项" : "操作历史") + " · " + backend.historyTotal
                     Layout.fillWidth: true; wrapMode: Text.Wrap
                 }
                 TextField {
                     id: searchBox
                     objectName: "historySearch"
                     Layout.fillWidth: true
-                    placeholderText: page.label("搜索目标、操作或结果")
+                    placeholderText: page.label("软件、操作、结果或编号")
                     Accessible.name: placeholderText
                     color: appearance.palette.text
                     placeholderTextColor: appearance.palette.muted
@@ -158,6 +165,7 @@ ColumnLayout {
                     background: Rectangle { radius: 9; color: Qt.alpha(appearance.palette.overlay, 0.094); border.color: searchBox.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.204) }
                 }
                 ListView {
+                    id: records
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
@@ -216,9 +224,38 @@ ColumnLayout {
                     }
                     LabelText {
                         anchors.centerIn: parent
-                        visible: !page.visibleRows.length
+                        visible: !backend.historyLoading && !page.visibleRows.length
                         text: page.label(page.query ? "没有匹配的记录" : page.recovery ? "暂无关联备份" : "暂无操作记录")
                         width: parent.width; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: backend.historyPages > 1
+                    GlassButton {
+                        objectName: "historyPrevious"
+                        Accessible.name: page.label("上一页")
+                        quiet: true; iconName: "previous"
+                        implicitWidth: 38; implicitHeight: 32
+                        enabled: backend.historyPage > 1
+                        onClicked: backend.goToHistoryPage(backend.historyPage - 1)
+                        DarkTip { visible: parent.hovered; text: page.label("上一页") }
+                    }
+                    LabelText {
+                        objectName: "historyPageNumber"
+                        Layout.fillWidth: true
+                        text: backend.historyPage + "  /  " + backend.historyPages
+                        color: appearance.palette.text
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+                    GlassButton {
+                        objectName: "historyNext"
+                        Accessible.name: page.label("下一页")
+                        quiet: true; iconName: "next"
+                        implicitWidth: 38; implicitHeight: 32
+                        enabled: backend.historyPage < backend.historyPages
+                        onClicked: backend.goToHistoryPage(backend.historyPage + 1)
+                        DarkTip { visible: parent.hovered; text: page.label("下一页") }
                     }
                 }
             }
@@ -247,7 +284,7 @@ ColumnLayout {
                     LabelText {
                         visible: !!page.detail.id
                         objectName: "historySummary"
-                        text: page.detailId ? page.summary(page.detail) + (width < 405 ? "\n" : " · ") +
+                        text: page.detailId ? page.summary(page.detail) + (page.width < 760 ? "\n" : " · ") +
                                               page.detail.time.replace("T", " ") : ""
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
@@ -265,6 +302,30 @@ ColumnLayout {
                         text: page.detail.reviewScope ? backend.historyReviewDetails(page.showPaths, appearance.language) : ""
                         color: appearance.palette.text
                         Layout.fillWidth: true; wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        visible: !!page.detailId
+                        Layout.fillWidth: true
+                        spacing: 8
+                        LabelText { text: page.label("操作编号") }
+                        LabelText {
+                            id: operationId
+                            objectName: "historyOperationId"
+                            text: page.detailId
+                            elide: Text.ElideMiddle
+                            Layout.fillWidth: true; Layout.preferredWidth: 0
+                            font.pixelSize: Math.round(11 * appearance.fontScale)
+                            HoverHandler { id: idHover }
+                            DarkTip { visible: idHover.hovered && operationId.truncated; text: page.detailId }
+                        }
+                        GlassButton {
+                            objectName: "historyCopyId"
+                            Accessible.name: page.label(copied.running ? "已复制" : "复制操作编号")
+                            quiet: true; implicitWidth: 32; implicitHeight: 30
+                            iconName: copied.running ? "check" : "copy"
+                            onClicked: if (backend.copyHistoryId(page.detailId)) copied.restart()
+                            DarkTip { visible: parent.hovered; text: page.label(copied.running ? "已复制" : "复制操作编号") }
+                        }
                     }
                     LabelText {
                         visible: page.showPaths && !!text

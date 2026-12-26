@@ -281,6 +281,72 @@ def records_for_groups(records, groups):
     return result
 
 
+HISTORY_PAGE_SIZE = 250
+
+
+def has_recovery(row):
+    return any(item["kind"] in {"回收站", "注册表备份", "启动项备份", FILE_BACKUP_KIND}
+               for item in row["items"])
+
+
+class HistoryIndex:
+    """One read-only snapshot. Page limits apply only after grouping and filtering."""
+    def __init__(self, records):
+        self.records = records
+        self.backups = []
+        self.by_group = {}
+        for row in records:
+            if has_recovery(row):
+                self.backups.append(row)
+            groups = {row["group"]}
+            groups.update(link["group"] for root in row.get("reviewScope", []) for link in root["links"]
+                          if link["group"])
+            for group in groups:
+                self.by_group.setdefault(group, []).append(row)
+
+    def group(self, group):
+        # Project shared receipts before exposing any directory or backup.
+        return records_for_groups(self.by_group.get(group, ()), {group})
+
+    def scope(self, app, recovery, group):
+        if group:
+            return [row for row in self.group(group) if has_recovery(row)]
+        if not app:
+            return self.backups if recovery else self.records
+        groups = set()
+        identity = app["id"].casefold()
+        for row in self.records:
+            app_id = row.get("appId")
+            if isinstance(app_id, str) and app_id:
+                matches = app_id.casefold() == identity
+            else:
+                matches = (row["app"].casefold() == app["name"].casefold() and bool(row["source"])
+                           and row["source"].casefold() == app.get("source", "").casefold()
+                           and row["location"].casefold() == app.get("location", "").casefold())
+            if matches:
+                groups.add(row["group"])
+            for root in row.get("reviewScope", []):
+                groups.update(link["group"] for link in root["links"]
+                              if link["group"] and link["appId"].casefold() == identity)
+        rows = records_for_groups(self.backups if recovery else self.records, groups)
+        return [row for row in rows if has_recovery(row)] if recovery else rows
+
+    @staticmethod
+    def matches(row, query, keywords):
+        name = row["app"].casefold()
+        if query in name or query in row["id"].casefold() or query in row["group"].casefold():
+            return True
+        if any(query in link["app"].casefold() for root in row.get("reviewScope", []) for link in root["links"]):
+            return True
+        for item in row["items"]:
+            if query in item.get("backupId", "").casefold():
+                return True
+            if item["kind"] in ("启动项备份", "注册表备份") and query in ntpath.basename(item["backup"]).casefold():
+                return True
+        terms = keywords(row["label"], row["state"]).casefold()
+        return query in terms or (" " in query and any(query in name + " " + pair for pair in terms.splitlines()))
+
+
 class OperationJournal:
     def __init__(self, directory=None, backup_root=None):
         self.root = directory or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "Operations"
@@ -412,19 +478,43 @@ class OperationJournal:
         self._save(record)
         return record
 
-    def list_entries(self):
+    def has_many_entries(self):
+        # Look only far enough to decide whether to hand I/O to the worker.
+        try:
+            with os.scandir(self.root) as files:
+                count = 0
+                for entry in files:
+                    if entry.name.lower().endswith(".json"):
+                        count += 1
+                        if count > HISTORY_PAGE_SIZE:
+                            return True
+        except OSError:
+            pass  # list_entries reports errors other than a missing journal.
+        return False
+
+    def list_entries(self, stop=None):
         records = []
         skipped = 0
-        for path in sorted(self.root.glob("*.json"), reverse=True):
+        try:
+            paths = sorted((p for p in self.root.iterdir() if p.suffix.lower() == ".json"), reverse=True)
+        except FileNotFoundError:
+            return [], 0
+        for path in paths:
+            if stop is not None and stop.is_set():
+                return [], 0
             try:
+                if path.is_symlink() or path.is_junction():
+                    raise ValueError("记录文件是链接")
                 record = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(record, dict) or not (
-                    record.get("id") == path.stem and all(isinstance(record.get(field), str) for field in
+                    record.get("id") == path.stem and record.get("group")
+                    and all(isinstance(record.get(field), str) for field in
                         ("group", "app", "action", "label", "time", "state", "message", "version", "source", "location"))
                     and isinstance(record.get("items"), list)
                     and isinstance(record.get("requested"), list)
                     and all(isinstance(item, dict) and all(isinstance(item.get(key), str)
-                            for key in ("kind", "path", "backup")) for item in record["items"])
+                            for key in ("kind", "path", "backup"))
+                            and isinstance(item.get("backupId", ""), str) for item in record["items"])
                     and all(isinstance(item, str) for item in record["requested"])
                     and _valid_review_scope(record)
                 ):
@@ -432,10 +522,8 @@ class OperationJournal:
                 if record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):
                     record["items"].extend(self._discover_backups(record))
                 records.append(record)
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 skipped += 1
-            if len(records) >= 250:
-                break
         return records, skipped
 
 
