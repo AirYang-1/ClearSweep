@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 关窗与队列状态
+
+[A12](QUALITY.md#a12) 由 `Backend.requestClose()` 区分未确认的操作、只读任务、进行中的写操作和运行中的队列。单项操作通过 `closingAction` 显示当前任务。队列在启动前写入「卸载中」并登记操作历史。写入失败时不得启动，已启动的操作无法保存结果时将当前行改为「待核对」并暂停。重开时把遗留的「卸载中」按同一规则显示。工作线程的回执需与当前任务的信号源、操作名称同时匹配。
+
+收到 [Qt 会话结束通知](https://doc.qt.io/qt-6/qguiapplication.html#commitDataRequest) 时直接请求暂停队列，不阻止系统结束会话。恢复判断依赖启动前保存的记录，不能假定退出前一定收到最后一次回执。
+
+在隔离的用户数据目录下运行 `python -m unittest test_qt.WindowCloseTests test_qt.UninstallQueueTests`。用 `python verify_languages.py <截图目录> --closing` 验证标题栏、关窗、最小化、暂停、模拟系统结束和重开提示。涉及软件管理工具栏、队列或历史时，分别补跑 `--uninstall`、`--review`、`--history`。使用模拟卸载回执，避免启动真实卸载器。
+
 ### 操作账户与启动项
 
 1. 运行 `.\BuildQt.ps1 -EngineOnly` 和 `.\VerifyInventory.ps1 -AccountOnly`。验证程序单独编译，用带随机标识的 HKCU 临时键代替 Run，用自建目录代替用户启动文件夹。测试同账户、不同 SID、系统服务身份、旧文件所有者、备份冲突与还原。正式引擎不包含这个临时键。

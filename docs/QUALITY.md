@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 10 项本机验证通过，8 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 11 项本机验证通过，7 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -66,7 +66,7 @@
 
 ## S2 · P2 可靠性与数据准确性（11 项）
 
-A07、A08、A09、A10、A11 已通过本机验证，其余 6 项待修复。下一项是 [A12 进行中的操作和队列状态](#a12)，核对中断、保存失败和重新打开时的提示及重复执行保护。
+A07、A08、A09、A10、A11、A12 已通过本机验证，其余 5 项待修复。下一项是 [A13 软件身份与发现时间](#a13)，区分首次入库、新产品和原软件升级，并保留日期来源。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
@@ -75,7 +75,7 @@ A07、A08、A09、A10、A11 已通过本机验证，其余 6 项待修复。下�
 | <a name="a09"></a>A09 · ~~历史报告和备份索引~~ | 本机已验证 | 临时记录与 Qt 后台读取 | 分页不影响可读的同组记录导出和旧备份检索。损坏记录单独提示。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F017](FEATURE_MATRIX.md#f017) [F038](FEATURE_MATRIX.md#f038) [F101](FEATURE_MATRIX.md#f101) | [977f8be](https://github.com/AirYang-1/ClearSweep/commit/977f8be69d3f5260828e081cb73592e21e8a0e90) · 未发布 |
 | <a name="a10"></a>A10 · ~~各类操作的统一记录~~ | 本机已验证 | 临时文件实测与模拟回执 | 空间回收和专项登记变更能查到处理结果、失败原因及可用的备份引用。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F038](FEATURE_MATRIX.md#f038) [F042](FEATURE_MATRIX.md#f042) [F052](FEATURE_MATRIX.md#f052) [F054](FEATURE_MATRIX.md#f054) [F055](FEATURE_MATRIX.md#f055) [F056](FEATURE_MATRIX.md#f056) [F057](FEATURE_MATRIX.md#f057) [F094](FEATURE_MATRIX.md#f094) [F100](FEATURE_MATRIX.md#f100) [F112](FEATURE_MATRIX.md#f112) | [5349931](https://github.com/AirYang-1/ClearSweep/commit/5349931135f512468c3f1823ba9224bb5008dbae) · 未发布 |
 | <a name="a11"></a>A11 · ~~恢复前的备份状态~~ | 本机已验证 | 临时副本与隔离启动项 | 区分完整、缺失、冲突与无法核验。有问题时说明原因，保留重新检查入口。 | [F004](FEATURE_MATRIX.md#f004) [F038](FEATURE_MATRIX.md#f038) [F039](FEATURE_MATRIX.md#f039) [F101](FEATURE_MATRIX.md#f101) | [f6f7c2f](https://github.com/AirYang-1/ClearSweep/commit/f6f7c2f9a5625c5813cea0632ede5421b6b2e56d) · 未发布 |
-| <a name="a12"></a>A12 · 进行中的操作和队列状态 | 待修复 | 模拟任务 | 关闭窗口、保存失败及重开时明确显示未完成任务，避免重复执行。 | [F003](FEATURE_MATRIX.md#f003) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) | — |
+| <a name="a12"></a>A12 · ~~进行中的操作和队列状态~~ | 本机已验证 | Qt 窗口与模拟回执 | 关闭窗口、保存失败及重开时明确显示未完成任务，避免重复执行。 | [F003](FEATURE_MATRIX.md#f003) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) | [24a90af](https://github.com/AirYang-1/ClearSweep/commit/24a90af89320e8a23a10bea246613d5326863a3d) · 未发布 |
 | <a name="a13"></a>A13 · 软件身份与发现时间 | 待修复 | 模拟清单 | 区分新产品、原软件升级及首次入库，保留日期来源。 | [F001](FEATURE_MATRIX.md#f001) [F011](FEATURE_MATRIX.md#f011) [F012](FEATURE_MATRIX.md#f012) | — |
 | <a name="a14"></a>A14 · 清单导出的日期和来源 | 待修复 | 模拟导出 | HTML 日期与依据一致，CSV 保留登记视图及原始时间字段。 | [F001](FEATURE_MATRIX.md#f001) [F011](FEATURE_MATRIX.md#f011) [F017](FEATURE_MATRIX.md#f017) | — |
 | <a name="a15"></a>A15 · 同时打开多个窗口的偏好保存 | 待修复 | 临时配置 | 分别修改的设置都能保留，同一设置发生冲突时有明确规则。 | [F018](FEATURE_MATRIX.md#f018) [F070](FEATURE_MATRIX.md#f070) [F085](FEATURE_MATRIX.md#f085) [F114](FEATURE_MATRIX.md#f114) | — |
@@ -111,6 +111,12 @@ A07、A08、A09、A10、A11 已通过本机验证，其余 6 项待修复。下�
 - 复现只有 XML、快捷方式缺失时仍报告可用，以及目录缺失仍能进入恢复确认。修复后，核验中、缺失、内容变化、目标冲突和无法核验均不能确认目录恢复。切换记录会停止旧检查，重新核对后旧确认失效。
 - 在隔离目录测试独立副本的清单与内容缺失、同长度改写、文件占用、账户不符、父目录丢失和目标冲突。实际还原后核对文件内容与保留的副本。用临时快捷方式样本和随机 HKCU 测试键验证缺件、同名冲突、旧备份提示、检查后的变化及恢复后的值类型。未写入真实 Run 键或用户启动目录。跨账户 UAC 仍见 [A06](#a06)。
 - 真实 Qt 后台引擎核对缺失备份。简中、繁中、英文、日文在 100% 和 150% 缩放下通过两页离屏交互验证，覆盖重查、同名定位、目录按钮、取消和状态提示。界面使用模拟记录。详见[恢复前的备份检查](USER_GUIDE.md#恢复前的备份检查)。
+
+**2026-12-27 · A12 本机验证。** Windows 11 x64 通过 77 个定向测试。另用 Qt 线程池连续处理两次模拟取消，核对回执尚未送达界面时仍会拦截关窗，且每项都只执行一次。单文件开发包通过源码、资源和权限清单静态校验。详见[关闭窗口与未完成任务](USER_GUIDE.md#关闭窗口与未完成任务)。
+
+- 复现单项卸载尚未返回就能关窗、队列结果写入失败后仍显示「卸载中」。修复后，单项操作允许等待或最小化。队列在当前步骤结束后暂停，核对清单时收到暂停请求不会再启动下一项。
+- 使用临时记录模拟写入失败、中断和重开。启动前写入失败不会执行卸载。启动后保存失败时，当前项和重开后的状态均为「待核对」。重复或延迟到达的回执不能结束下一项。目录恢复完成时若历史保存失败，结果和警告同时显示。
+- 简中、繁中、英文、日文在 100% 和 150% 缩放下验证 Qt 窗口关闭、最小化、暂停和卸载确认。另在 100% 下复查队列残留审阅和操作历史。使用离屏界面和模拟回执，模拟系统结束会话，未实际执行卸载、注销或关机。
 
 <a name="s3"></a>
 
