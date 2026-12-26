@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 7 项本机验证通过，11 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 8 项本机验证通过，10 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -66,13 +66,13 @@
 
 ## S2 · P2 可靠性与数据准确性（11 项）
 
-A07、A08 已通过本机验证，其余 9 项待修复。下一项是 [A09 历史报告和备份索引](#a09)，核对分页后的报告完整性和旧备份检索。
+A07、A08、A09 已通过本机验证，其余 8 项待修复。下一项是 [A10 各类操作的统一记录](#a10)，补齐空间回收和专项登记变更的结果、失败原因及备份引用。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
 | <a name="a07"></a>A07 · ~~刷新、取消和部分结果~~ | 本机已验证 | Qt 线程、临时目录与模拟时序 | 未完整核验的结果只能查看。重新扫描后仅允许操作当前范围。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F065](FEATURE_MATRIX.md#f065) [F100](FEATURE_MATRIX.md#f100) | [c3a9b29](https://github.com/AirYang-1/ClearSweep/commit/c3a9b29f29b1c03504632475e9ac16f1e489ae35) · 未发布 |
 | <a name="a08"></a>A08 · ~~MSI 卸载后的残留判断~~ | 本机已验证 | 真实只读查询与隔离验证 | 按产品、账户和安装范围核对移除状态，仅允许勾选已核验的原安装专属目录。 | [F005](FEATURE_MATRIX.md#f005) [F022](FEATURE_MATRIX.md#f022) [F024](FEATURE_MATRIX.md#f024) [F069](FEATURE_MATRIX.md#f069) [F100](FEATURE_MATRIX.md#f100) | [85309f9](https://github.com/AirYang-1/ClearSweep/commit/85309f98de783eddb8c736a81bb95a55c9bb1e58) · 未发布 |
-| <a name="a09"></a>A09 · 历史报告和备份索引 | 待修复 | 临时记录 | 列表分页不影响同组报告完整性或既有备份检索。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F017](FEATURE_MATRIX.md#f017) [F038](FEATURE_MATRIX.md#f038) [F101](FEATURE_MATRIX.md#f101) | — |
+| <a name="a09"></a>A09 · ~~历史报告和备份索引~~ | 本机已验证 | 临时记录与 Qt 后台读取 | 分页不影响可读的同组记录导出和旧备份检索。损坏记录单独提示。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F017](FEATURE_MATRIX.md#f017) [F038](FEATURE_MATRIX.md#f038) [F101](FEATURE_MATRIX.md#f101) | [977f8be](https://github.com/AirYang-1/ClearSweep/commit/977f8be69d3f5260828e081cb73592e21e8a0e90) · 未发布 |
 | <a name="a10"></a>A10 · 各类操作的统一记录 | 待修复 | 源码核对 | 空间回收和专项登记变更能查到处理结果、失败原因及可用的备份引用。 | [F003](FEATURE_MATRIX.md#f003) [F004](FEATURE_MATRIX.md#f004) [F038](FEATURE_MATRIX.md#f038) [F042](FEATURE_MATRIX.md#f042) [F052](FEATURE_MATRIX.md#f052) [F054](FEATURE_MATRIX.md#f054) [F055](FEATURE_MATRIX.md#f055) [F056](FEATURE_MATRIX.md#f056) [F057](FEATURE_MATRIX.md#f057) [F100](FEATURE_MATRIX.md#f100) [F112](FEATURE_MATRIX.md#f112) | — |
 | <a name="a11"></a>A11 · 恢复前的备份状态 | 待修复 | 隔离验证 | 区分完整、缺失、冲突与无法核验。有问题时说明原因，保留重新检查入口。 | [F004](FEATURE_MATRIX.md#f004) [F038](FEATURE_MATRIX.md#f038) [F039](FEATURE_MATRIX.md#f039) [F101](FEATURE_MATRIX.md#f101) | — |
 | <a name="a12"></a>A12 · 进行中的操作和队列状态 | 待修复 | 模拟任务 | 关闭窗口、保存失败及重开时明确显示未完成任务，避免重复执行。 | [F003](FEATURE_MATRIX.md#f003) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) | — |
@@ -93,6 +93,12 @@ A07、A08 已通过本机验证，其余 9 项待修复。下一项是 [A09 历�
 - 修复前，系统安装器的存在会影响卸载判断，其所在目录也出现在残留列表。修复后，原安装目录核验通过才可勾选。产品仍在、登记未移除、目录共用、同名替换、账户变化或枚举不完整时均受保护。刷新、重新打开队列和提交前复核沿用同一软件的证据。
 - 只读核对本机 3 个已安装产品的产品代码、状态和整机范围，另用随机产品码查询缺失状态。真实临时目录和 Windows DPAPI 用于核对目录身份及凭据。受管用户、普通用户、整机安装的移除结果及跨账户分支由测试编译模拟。
 - Qt 离屏检查简中、繁中、英文和日文在 100% 和 150% 缩放下的证据、只读原因及窄窗换行。常规卸载测试仅使用自建测试程序和临时用户登记。未卸载真实 MSI 产品，未实测提权后成功枚举全部账户。
+
+**2026-12-27 · A09 本机验证。** Windows 11 x64 通过 18 个定向测试。单文件开发包通过源码、资源和管理员权限清单静态校验。
+
+- 252 条临时记录中，同组操作分布在首尾，中间有 1 条损坏记录。修复前报告只含 1 条，旧备份和读取警告均缺失。修复后首屏仍为 250 条，报告包含 2 条，旧备份可定位，损坏记录有单独提示。
+- 核对 249、250、251、1000 条时的顺序、页数与总数，覆盖跨页报告、按软件和编号查询、共享目录范围、旧任务回复和刷新后重新定位。索引只包含可读取的历史，未收录的操作仍见 [A10](#a10)。
+- 简中、繁中、英文、日文在 100% 和 150% 缩放下通过 Qt 离屏检查，无界面警告。实际运行后台索引并导出到临时 HTML，核对原记录未改变。剪贴板和备份状态使用模拟数据，恢复在确认框取消，未操作用户备份。
 
 <a name="s3"></a>
 
