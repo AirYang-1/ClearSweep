@@ -869,6 +869,35 @@ class MsiFlowTests(unittest.TestCase):
             backend._completed("rescue", None, raw)
             self.assertEqual(errors[-1], (backend.ui_text("无法定位软件"), raw))
 
+    def test_receipt_reaches_refresh_and_recycle_but_not_retry_history(self):
+        b = self.backend
+        path = r"C:\Fixture"
+        outcome = dict(exitCode=0, recordPresent=False, canReview=True, msiRemoved=True,
+                       previousPaths=[path], msiProduct=self.product, msiReceipt="fixture-receipt")
+        for action in ("msi-uninstall", "uninstall"):
+            with self.subTest(action=action), patch.object(b, "_submit") as submit:
+                b._uninstall_target = desktop_entry(self.product, "Fixture")
+                b._completed(action, outcome, "")
+                target = submit.call_args.kwargs["app"]
+                self.assertEqual(target["msiReceipt"], "fixture-receipt")
+                self.assertEqual(target["msiProduct"], self.product)
+                b._completed("cleanup", dict(items=[dict(path=path, kind="文件夹", canClean=True,
+                                                           stamp="A"*64, bytes=1)]), "")
+                b._completed("inventory", dict(apps=[], warnings=[]), "")
+                b.accept()
+                self.assertFalse(b.cleanCount)
+                b.refresh()
+                submit.assert_called_with("cleanup", app=target)
+                b.toggleResidual(0, True)
+                b.recycle()
+                self.assertEqual(b._pending[1]["app"]["msiReceipt"], "fixture-receipt")
+                b.cancel()
+                with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+                    journal = OperationJournal(Path(folder))
+                    record = journal.start(action, {}, target, "")
+                    saved = journal.complete(record, outcome, "")
+                    self.assertNotIn("fixture-receipt", json.dumps(saved))
+
     def test_retry_on_unverifiable_record_clears_previous_file_and_blocks_actions(self):
         backend = self.backend
         backend._lock_error = dict(action="uninstall", app="设置", state="失败")
@@ -1623,6 +1652,29 @@ class UninstallQueueTests(unittest.TestCase):
         self.assertEqual(self.queue.rows[0]["state"], "登记已变化")
         self.assertEqual(self.backend._jobs, [])
         self.assertEqual(self.backend._journal.list_entries()[0], [])
+
+    def test_msi_receipt_survives_reopening_only_for_its_own_queue_group(self):
+        self.launch_first()
+        self.complete("uninstall", dict(exitCode=0, recordPresent=False, canReview=True, msiRemoved=True,
+                                        previousPaths=[r"C:\Fixture"], msiProduct=MsiFlowTests.product,
+                                        msiReceipt="fixture-receipt"))
+        self.complete("inventory", {"apps": [self.apps[1]], "warnings": []})
+        self.complete("uninstall", dict(exitCode=0, recordPresent=False, canReview=True))
+        self.complete("inventory", {"apps": [], "warnings": []})
+        self.queue._lock.unlock()
+        reopened = Backend()
+        reopened._journal = self.backend._journal
+        queue = reopened.uninstallQueue
+        self.assertTrue(queue.open())
+        try:
+            first, second = queue.residual_targets()
+            self.assertEqual(first["app"]["msiProduct"], MsiFlowTests.product)
+            self.assertEqual(first["app"]["msiReceipt"], "fixture-receipt")
+            self.assertNotIn("msiReceipt", second["app"])
+            queue.review("one")
+            self.assertEqual(reopened._scan_job.payload["app"], first["app"])
+        finally:
+            queue._lock.unlock()
 
     def test_reopened_queue_does_not_repeat_an_interrupted_operation(self):
         self.launch_first()

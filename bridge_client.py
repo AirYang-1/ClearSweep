@@ -248,6 +248,13 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             or type(data.get('exitCode')) is not int
             or not all(type(data.get(key)) is bool for key in ('recordPresent', 'msiRemoved', 'canReview'))):
         raise RuntimeError(label+'结束后未能核验结果，请刷新软件清单。')
+    if action in ("uninstall", "msi-uninstall") and (action == "msi-uninstall" or data.get("msiProduct") or data.get("msiReceipt")):
+        if (not isinstance(data.get("msiProduct"), str) or not data["msiProduct"]
+                or not isinstance(data.get("msiReceipt"), str) or len(data["msiReceipt"]) > 4096
+                or type(data.get("msiRemoved")) is not bool or type(data.get("recordPresent")) is not bool
+                or (data["msiReceipt"] and not data["canReview"])
+                or (data["canReview"] and (data["exitCode"] != 0 or not data["msiRemoved"] or data["recordPresent"]))):
+            raise RuntimeError("MSI 卸载结束后未能核验结果，请刷新软件清单。")
     if action == 'msi-inspect' and (not isinstance(data, dict) or not isinstance(data.get('features'), list)
             or not all(isinstance(data.get(key), str) for key in ('product', 'scope', 'state', 'token', 'cache', 'source', 'installedName', 'message', 'featureStatus'))
             or not all(type(data.get(key)) is bool for key in ('canModify', 'canRepair', 'canUninstall'))):

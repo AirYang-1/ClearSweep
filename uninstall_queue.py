@@ -43,6 +43,18 @@ def matches_confirmation(current, target):
     return desktop_ready(current) and all(current[key] == target.get(key) for key in APP_FIELDS)
 
 
+def review_metadata(result):
+    """Pass original paths and a native removal receipt only to residual reviews."""
+    paths = result.get("previousPaths")
+    metadata = {"previousPaths": [p for p in paths if isinstance(p, str)]} if isinstance(paths, list) else {}
+    if result.get("msiProduct"):
+        metadata["msiProduct"] = result["msiProduct"]
+        if (result.get("exitCode") == 0 and result.get("msiRemoved") is True
+                and result.get("recordPresent") is False and result.get("canReview") is True):
+            metadata["msiReceipt"] = result.get("msiReceipt", "")
+    return metadata
+
+
 class UninstallQueue(QObject):
     changed = Signal()
 
@@ -331,10 +343,8 @@ class UninstallQueue(QObject):
             detail += "可打开此软件的残留审阅。"
         elif state == VERIFY and not error:
             detail += "尚未确认软件移除，请核对登记。"
-        paths = result.get("previousPaths") or []
-        paths = [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
         if not self._update_row(self._active_id, state=state, message=detail,
-                                operationId=record["id"] if record else "", previousPaths=paths):
+                                operationId=record["id"] if record else "", **review_metadata(result)):
             self._finish(self._feedback)
             return
         self._active_id = ""
@@ -344,9 +354,16 @@ class UninstallQueue(QObject):
         self._refresh()
 
     def residual_targets(self):
-        return [dict(app=dict(row["app"], previousPaths=list(row.get("previousPaths", []))),
-                     group=row.get("operationId", ""))
-                for row in self._rows if row["state"] == REVIEW]
+        targets = []
+        for row in self._rows:
+            if row["state"] != REVIEW:
+                continue
+            app = dict(row["app"], previousPaths=list(row.get("previousPaths", [])))
+            for field in ("msiProduct", "msiReceipt"):
+                if isinstance(row.get(field), str):
+                    app[field] = row[field]
+            targets.append(dict(app=app, group=row.get("operationId", "")))
+        return targets
 
     @Slot(str)
     def review(self, identity):

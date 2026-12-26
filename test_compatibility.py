@@ -78,6 +78,17 @@ class BridgeFailureTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
                     invoke("cleanup", scan_stop=Event())
 
+    def test_inconsistent_msi_receipts_never_reach_review(self):
+        good = dict(exitCode=0, msiRemoved=True, canReview=True, recordPresent=False,
+                    msiProduct="{187662FB-1669-49E6-A00D-66659BF0B486}", msiReceipt="fixture")
+        for action in ("uninstall", "msi-uninstall"):
+            for changes in (dict(recordPresent=True), dict(exitCode=3010), dict(canReview=False),
+                            dict(msiRemoved=False), dict(msiReceipt=123), dict(msiProduct="")):
+                result = self.result(json.dumps(dict(ok=True, data=dict(good, **changes))))
+                with self.subTest(action=action, changes=changes), patch("bridge_client.subprocess.run", return_value=result):
+                    with self.assertRaisesRegex(RuntimeError, "未能核验结果"):
+                        invoke(action)
+
     def test_recycle_receipts_must_match_confirmed_roots(self):
         root = r"C:\Example"
         item = dict(path=root, recycledPath="bin")
@@ -165,6 +176,20 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_generic_installer_is_never_a_residual_or_removal_proof(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            product = "{" + str(uuid.uuid4()).upper() + "}"
+            app = self.app(Path(folder) / "missing.exe", "")
+            app.update(key="SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + product,
+                       registryRevision="42", previousPaths=[folder], msiProduct=product, msiReceipt="invalid")
+            for command in ("MsiExec.exe /X" + product, '"%WINDIR%\\System32\\msiexec.exe" /I ' + product):
+                data = invoke("cleanup", app=dict(app, command=command))
+                paths = [row["path"] for row in data["items"] if row["kind"] == "文件夹"]
+                self.assertIn(folder, paths)
+                self.assertNotIn(os.path.normcase(os.path.join(os.environ["WINDIR"], "System32")), map(os.path.normcase, paths))
+                self.assertFalse(any(row["canClean"] or row.get("stamp") for row in data["items"]))
+                self.assertIn("MSI", next(row for row in data["items"] if row["path"] == folder)["risk"])
+
     def test_nested_recheck_cannot_expand_scope_or_ignore_a_stale_child(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             parent = Path(folder) / "App"

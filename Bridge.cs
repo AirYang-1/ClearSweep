@@ -63,7 +63,9 @@ namespace ClearSweep
         }
         static AppEntry App(Dictionary<string,object> d) {
             var previous=d.ContainsKey("previousPaths")?d["previousPaths"] as System.Collections.IEnumerable:null;
-            return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
+            return new AppEntry{Name=S(d,"name"),Publisher=S(d,"publisher"),Version=S(d,"version"),Location=S(d,"location"),Command=S(d,"command"),Key=S(d,"key"),Category=S(d,"category"),ReadOnly=d.ContainsKey("readOnly")&&(bool)d["readOnly"],Hive=(Microsoft.Win32.RegistryHive)Enum.Parse(typeof(Microsoft.Win32.RegistryHive),S(d,"hive")),View=(Microsoft.Win32.RegistryView)Enum.Parse(typeof(Microsoft.Win32.RegistryView),S(d,"view")),RegistryRevision=S(d,"registryRevision"),
+                MsiProduct=S(d,"msiProduct"),MsiReceipt=S(d,"msiReceipt"),
+                PreviousPaths=previous==null?null:previous.OfType<string>().Take(16).ToArray()};
         }
         static string SaveIcon(AppEntry a) {
             string root=Path.Combine(Util.DataRoot,"IconCache");
@@ -378,6 +380,8 @@ namespace ClearSweep
                     var app=App((Dictionary<string,object>)input["app"]);
                     RequireRetry(input,app,true);
                     var package=MsiDiagnostics.RequireOperation(app,DesktopAccount.VerifiedSid(),action,S(input,"token"));
+                    app.MsiProduct=package.Product;
+                    var before=action=="msi-uninstall" ? MsiDiagnostics.BeforeUninstall(app,package) : null;
                     var previousPaths=action=="msi-uninstall" ? Cleanup.CapturePaths(app) : new string[0];
                     int exitCode;
                     using(var process=MsiDiagnostics.Launch(package,action)) {
@@ -388,7 +392,9 @@ namespace ClearSweep
                     bool present;
                     using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
                     using(var key=root.OpenSubKey(app.Key))present=key!=null;
-                    data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed,previousPaths,account=CurrentAccount()};
+                    data=new {exitCode,recordPresent=present,msiRemoved=removed,canReview=action=="msi-uninstall"&&removed&&!present,
+                        msiProduct=package.Product,msiReceipt=removed?MsiDiagnostics.RemovalReceipt(app,before,exitCode,present):"",
+                        previousPaths,account=CurrentAccount()};
                 } else if(action=="uninstall") {
                     var request=(Dictionary<string,object>)input["app"];
                     var app=App(request);
@@ -402,6 +408,7 @@ namespace ClearSweep
                     }
                     RequireRetry(input,app,false);
                     app=Cleanup.ResolveUninstallTarget(app,Flag(input,"fromQueue")||Flag(input,"fromRetry"));
+                    var before=MsiDiagnostics.BeforeUninstall(app);
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
                     using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
@@ -412,8 +419,10 @@ namespace ClearSweep
                         if(!present||exitCode!=0)break;
                         System.Threading.Thread.Sleep(500);
                     }
-                    bool canReview=exitCode==0&&(!present||Cleanup.IsOrphan(app));
-                    data=new{exitCode=exitCode,recordPresent=present,canReview=canReview,name=app.Name,previousPaths=previousPaths,account=CurrentAccount()};
+                    bool removed=exitCode==0&&!present&&MsiDiagnostics.IsRemoved(before);
+                    bool canReview=MsiDiagnostics.IsMsi(app) ? removed : exitCode==0&&(!present||Cleanup.IsOrphan(app));
+                    data=new{exitCode,recordPresent=present,canReview,name=app.Name,previousPaths,account=CurrentAccount(),
+                        msiRemoved=removed,msiProduct=app.MsiProduct,msiReceipt=removed?MsiDiagnostics.RemovalReceipt(app,before,exitCode,present):""};
                 } else if(action=="recycle") {
                     var all=Inventory.Scan(warnings,true,false);var app=CleanupTarget(input,all,warnings);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");

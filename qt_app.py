@@ -39,7 +39,7 @@ from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
 from app_meta import VERSION
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
                         OperationJournal, TRACKED, html_table, msi_outcome, records_for_groups, write_atomic)
-from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index
+from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
                             remaining_rows, scan_batch, selected_roots)
 from updates import Updates, verify_download
@@ -2172,8 +2172,7 @@ class Backend(QObject):
             if action in MSI_OPERATIONS:
                 self._msi_result = {}
             if action in ('uninstall', 'msi-uninstall') and code == 0 and data.get('canReview'):
-                if data.get("previousPaths"):
-                    self._uninstall_target["previousPaths"] = data["previousPaths"]
+                self._uninstall_target.update(review_metadata(data))
                 self._set_cleanup_target(self._uninstall_target)
                 self._cleanup_group = record.get("group", record["id"]) if record else ""
                 self._post_uninstall_stage = 'scanning'

@@ -845,6 +845,41 @@ def verify(root, temp, output, mode=""):
                 assert not backend.cleanupNeedsRescan and backend.registryBackupCount == 1
             assert pool.return_value.start.call_count == 12 and not prompts
 
+    def msi_review_flow():
+        product = "{187662FB-1669-49E6-A00D-66659BF0B486}"
+        path = r"C:\Program Files\Example\MSI Demo"
+        backend._set_cleanup_target(dict(fixture, name="MSI Demo", location=path, msiProduct=product))
+        backend.navigate(1)
+        prefs.setOption("fontScale", 1.15)
+        evidence = "卸载登记的安装目录；卸载前已记录该目录"
+        checked = "已核实 MSI 产品移除和原安装目录"
+        denied = "MSI 产品仍有登记或无法核对全部账户，仅供查看"
+        unknown = "无法核实 MSI 产品已移除且目录属于原安装，请保留此项"
+        for language, width in (("zh-CN", 1280), ("en-US", 840), ("ja-JP", 840), ("zh-TW", 980)):
+            prefs.setOption("language", language)
+            window.resize(width, 700)
+            for index, reason in enumerate((unknown, denied, "可由你审阅后移入回收站")):
+                allowed = index == 2
+                row = dict(kind="文件夹", path=path, bytes=2048, size="2 KB", canClean=allowed, risk=reason,
+                           stamp="A"*64 if allowed else "", evidence=evidence + ("；" + checked if allowed else ""))
+                backend._completed("cleanup", dict(items=[row]), "")
+                QTest.qWait(100)
+                assert find("residualRisk").property("text") == prefs.ui_text(reason)
+                assert find("residualCheckbox").isEnabled() == allowed
+                assert not find("recycleResidualAction").isEnabled()
+                if allowed:
+                    assert prefs.ui_text(checked) in find("residualEvidence").property("text")
+                    click("residualCheckbox")
+                    assert find("recycleResidualAction").isEnabled()
+                    click("recycleResidualAction")
+                    assert backend._pending[1]["paths"] == [path]
+                    click("confirmCancel")
+                    assert backend._pending is None
+                capture(language + "-msi-review-" + str(index))
+        assert not requests
+        backend._set_cleanup_target({})
+        backend.navigate(0)
+
     def review_flow():
         queue = backend.uninstallQueue
         assert queue.open()
@@ -979,10 +1014,11 @@ def verify(root, temp, output, mode=""):
             print("PASS: four languages, F5, failed refresh, late stop, retry, no confirmation or QML warnings")
             return
         if mode == "--review":
+            msi_review_flow()
             review_flow()
             assert not overflows, overflows
             assert not warnings, warnings
-            print("PASS: queue, shared paths, evidence, 4 languages, canceled actions, no native writes or QML warnings")
+            print("PASS: MSI evidence and read-only results, queue, shared paths, 4 languages, canceled actions, no native writes or QML warnings")
             return
         search("language", "常规设置")
         click("languageTraditional")

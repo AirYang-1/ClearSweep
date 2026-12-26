@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $f=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $w=Join-Path $f 'WPF'
-$refs=@('System.dll','System.Core.dll','System.Xaml.dll','System.Xml.dll','System.Xml.Linq.dll','System.Web.Extensions.dll','System.Drawing.dll','System.IO.Compression.dll','Microsoft.VisualBasic.dll')|ForEach-Object{'/reference:'+(Join-Path $f $_)}
+$refs=@('System.dll','System.Core.dll','System.Security.dll','System.Xaml.dll','System.Xml.dll','System.Xml.Linq.dll','System.Web.Extensions.dll','System.Drawing.dll','System.IO.Compression.dll','Microsoft.VisualBasic.dll')|ForEach-Object{'/reference:'+(Join-Path $f $_)}
 $refs+=@('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll')|ForEach-Object{'/reference:'+(Join-Path $w $_)}
 $engine=Join-Path $PSScriptRoot 'ClearSweep.Engine.exe'
 $shellReview=Join-Path $PSScriptRoot 'ShellReview.cs'

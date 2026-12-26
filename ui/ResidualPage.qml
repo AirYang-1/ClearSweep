@@ -166,7 +166,8 @@ ColumnLayout {
                     DetailText { text: page.label("证据详情"); color: appearance.palette.text; font.weight: Font.DemiBold }
                     DetailText { visible: !page.item.path; Layout.fillWidth: true; text: page.label("选择一项查看路径、依据和可用操作。"); wrapMode: Text.Wrap }
                     DetailText {
-                        visible: !!page.item.path; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                        visible: !!page.item.path; Layout.fillWidth: true; Layout.minimumWidth: 0
+                        wrapMode: Text.Wrap
                         text: page.item.path || ""; color: appearance.palette.text
                     }
                     DetailText {
@@ -181,6 +182,8 @@ ColumnLayout {
                     DetailText {
                         objectName: "residualRisk"
                         visible: !!page.item.risk; Layout.fillWidth: true; wrapMode: Text.Wrap
+                        color: page.item.kind === "文件夹" && !page.item.canClean
+                               ? appearance.palette.warning : appearance.palette.muted
                         text: appearance.localizedReview(page.item.risk || "", appearance.language)
                     }
                     GlassButton {

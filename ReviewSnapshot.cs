@@ -41,6 +41,23 @@ namespace ClearSweep
 
         static readonly int IdSize=Marshal.SizeOf(typeof(FileIdInfo)), BasicSize=Marshal.SizeOf(typeof(BasicInfo));
 
+        // An uninstall changes the tree. Only the identity of the root must
+        // survive it. The normal full-tree stamp still applies after review.
+        internal static string DirectoryIdentity(string path)
+        {
+            using(var handle=CreateFile(path,ReadAttributes,FileShare.ReadWrite|FileShare.Delete,
+                IntPtr.Zero,FileMode.Open,OpenReparsePoint|BackupSemantics,IntPtr.Zero)) {
+                FileIdInfo id;
+                BasicInfo info;
+                if(handle.IsInvalid || !ReadIdentity(handle,18,out id,IdSize) || (id.Low==0 && id.High==0)
+                    || !ReadBasic(handle,0,out info,BasicSize) || info.Created<=0
+                    || (info.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Directory))!=FileAttributes.Directory)
+                    return "";
+                return String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "{0:X16}:{1:X16}:{2:X16}:{3:X16}",id.Volume,id.High,id.Low,info.Created);
+            }
+        }
+
         // Use the same handle for identity, size and NTFS change time. Reading
         // metadata avoids loading model weights or private file contents.
         static void WriteEntry(BinaryWriter writer,string path,int rootLength,bool? expectDirectory,

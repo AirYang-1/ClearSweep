@@ -22,6 +22,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--msi-residual") {
+            try { VerifyMsiResiduals(); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--account") {
             try { VerifyAccount(); VerifyShortcutBackup(); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -138,6 +143,121 @@ internal static class InventoryVerification
         return new Maintenance.Record { Id=app.Id, Hive=app.Hive, View=app.View, Key=app.Key,
             Name=name, Publisher="Fixture", Location=path, Seen=DateTime.UtcNow.Ticks,
             Command=Util.Quote(Path.Combine(path,"removed.exe")) };
+    }
+
+    static void VerifyMsiResiduals()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.MSI."+Guid.NewGuid().ToString("N"));
+        string path=Path.Combine(root,"Product"), old=path+".previous";
+        string product=Guid.NewGuid().ToString("B").ToUpperInvariant(), account=DesktopAccount.Require();
+        Directory.CreateDirectory(path);
+        Maintenance.TestHistoryFile=Path.Combine(root,"history.json");
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        try {
+            var app=Record(RegistryHive.CurrentUser,RegistryView.Registry64,Inventory.UninstallKey+"\\"+product);
+            app.Command="MsiExec.exe /X"+product;
+            app.MsiProduct=product;
+            app.Location=path;
+            app.RegistryRevision="42";
+            app.Name=Path.GetFileName(root);
+            app.PreviousPaths=Cleanup.CapturePaths(app);
+            var empty=new AppEntry[0];
+            Func<Candidate> review=()=>Cleanup.Scan(app,empty).Single(row=>row.Path==path);
+            var package=new MsiDiagnostics.Snapshot {Account=account,Context=2,Sid=account,Product=product,
+                State="已安装",CanUninstall=true,Revision="42"};
+            Check(!review().CanClean && !Cleanup.IsOrphan(app),"a missing random product without removal evidence stays read-only");
+            Check(!Cleanup.Scan(app,empty).Any(row=>row.Path.Equals(Environment.SystemDirectory,StringComparison.OrdinalIgnoreCase)),
+                "the system installer directory is never a candidate");
+            Check(MsiDiagnostics.IsRemoved(package),"Windows Installer reports the random user product as unknown");
+            // Only the verification build can substitute Windows Installer statuses.
+            uint state=1605, enumeration=259;
+            MsiDiagnostics.TestState=(code,sid,context)=>code==product && context==package.Context &&
+                sid==(context==4 ? null : account) ? state : 87;
+            MsiDiagnostics.TestEnumeration=(code,sid,contexts)=>code==product && sid=="S-1-1-0" && contexts==7 ? enumeration : 87;
+            Func<string> receipt=()=>MsiDiagnostics.RemovalReceipt(app,package,0,false);
+            app.Command="msiexec /X "+Guid.NewGuid().ToString("B");
+            Check(MsiDiagnostics.BeforeUninstall(app,package)!=null && receipt()=="","another product in the command cannot authorize the directory");
+            app.Command="MsiExec.exe /X"+product;
+            package.InstallLocation=old;
+            Check(MsiDiagnostics.BeforeUninstall(app,package)!=null && receipt()=="","conflicting Installer location prevents directory approval");
+            package.InstallLocation=path;
+            Check(MsiDiagnostics.BeforeUninstall(app,package)!=null && !String.IsNullOrEmpty(package.DirectoryId),
+                "verified current-user instance binds the original directory");
+            File.WriteAllText(Path.Combine(path,"left.txt"),"left");
+            Check(new[]{1602,1603,1641,3010}.All(code=>MsiDiagnostics.RemovalReceipt(app,package,code,false)=="")
+                && MsiDiagnostics.RemovalReceipt(app,package,0,true)=="","cancel, failure, reboot and retained registration cannot issue a receipt");
+            state=0;
+            Check(receipt()=="","installed product cannot issue removal evidence");
+            state=1605;
+            app.MsiReceipt=receipt();
+            var accepted=review();
+            Check(accepted.CanClean && !accepted.Selected && accepted.Stamp.Length==64 && accepted.Bytes==4 &&
+                accepted.Evidence.Contains("已核实 MSI"),"removed user product allows review of the original folder only");
+            accepted.Selected=true;
+            Action confirm=()=>Cleanup.ConfirmRecyclePaths(app,empty,new[]{accepted});
+            confirm();
+            Cleanup.RequireReviewedFolder(app,path,accepted.Stamp);
+            Check(true,"review and final verification agree without moving files");
+            Check(!Cleanup.Scan(app,empty,false).Any(row=>row.CanClean),"incomplete inventory stays read-only");
+            Check(!Cleanup.Scan(app,new[]{app}).Any(row=>row.CanClean),"a remaining registration blocks file and registry cleanup");
+            var other=Record(RegistryHive.LocalMachine,RegistryView.Registry32);
+            other.Location=Path.Combine(path,"Shared");
+            Check(!Cleanup.Scan(app,new[]{other}).Any(row=>row.CanClean),"a nested install owned by another app blocks the parent");
+            foreach(uint value in new uint[]{0,5,1610}) {
+                state=value;
+                Check(!review().CanClean,"installed, inaccessible or corrupt product state "+value+" blocks review");
+            }
+            MustBlock(confirm,"loss of product evidence invalidates confirmation");
+            state=1605;
+            foreach(uint value in new uint[]{0,5,234}) {
+                enumeration=value;
+                Check(!review().CanClean,"other account, access denied or incomplete enumeration "+value+" blocks review");
+            }
+            MustBlock(()=>Cleanup.RequireReviewedFolder(app,path,accepted.Stamp),"final callback rejects an unverified product");
+            enumeration=259;
+            package.Sid="S-1-5-21-0-0-0-99";
+            Check(MsiDiagnostics.BeforeUninstall(app,package)==null && receipt()=="","different user instance blocked");
+            package.Sid=account;
+            package.Context=4;
+            package.Sid=null;
+            Check(MsiDiagnostics.BeforeUninstall(app,package)==null,"machine context cannot back a user registration");
+            app.Hive=RegistryHive.LocalMachine;
+            Check(!review().CanClean,"a user receipt cannot be reused for a machine install");
+            Check(MsiDiagnostics.BeforeUninstall(app,package)!=null,"matching machine context accepted");
+            app.MsiReceipt=receipt();
+            Check(review().CanClean,"verified machine product uses a null user SID");
+            app.Hive=RegistryHive.CurrentUser;
+            package.Context=1; package.Sid=account;
+            Check(MsiDiagnostics.BeforeUninstall(app,package)!=null,"managed-user context accepted");
+            app.MsiReceipt=receipt();
+            Check(review().CanClean,"verified managed user uses the original account");
+            app.RegistryRevision="43";
+            Check(!review().CanClean,"changed registration revision blocked");
+            app.RegistryRevision="42";
+            app.MsiProduct=Guid.NewGuid().ToString("B");
+            Check(!review().CanClean,"another product code cannot reuse removal evidence");
+            app.MsiProduct=product;
+            app.MsiReceipt="broken";
+            Check(!review().CanClean,"malformed receipt blocked");
+            app.MsiReceipt=receipt();
+            app.PreviousPaths=new string[0];
+            Check(!review().CanClean,"missing pre-uninstall path blocked");
+            app.PreviousPaths=new[]{path};
+            Directory.Move(path,old);
+            Directory.CreateDirectory(path);
+            Check(!review().CanClean,"a replacement directory at the same path cannot inherit the receipt");
+            Check(File.ReadAllText(Path.Combine(old,"left.txt"))=="left","fixture contents remain intact");
+        } finally {
+            MsiDiagnostics.TestState=null;
+            MsiDiagnostics.TestEnumeration=null;
+            Maintenance.TestHistoryFile=null;
+            ScanExclusions.TestFile=null;
+            foreach(string folder in new[]{path,old})if(Directory.Exists(folder)) {
+                File.Delete(Path.Combine(folder,"left.txt"));
+                Directory.Delete(folder);
+            }
+            Directory.Delete(root);
+        }
     }
 
     static void VerifyReviewSnapshots()

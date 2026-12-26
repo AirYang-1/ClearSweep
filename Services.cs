@@ -78,6 +78,7 @@ namespace ClearSweep
         internal bool Historical { get; set; }
         internal string RegistryRevision { get; set; }
         internal string MsiProduct { get; set; }
+        internal string MsiReceipt { get; set; }
         public bool SharedUserRecord { get; set; }
         public string Details { get { return Name+"\n"+Location+"\n"+NativeKey; } }
         public RegistryHive Hive;
@@ -442,7 +443,7 @@ namespace ClearSweep
         public static bool IsOrphan(AppEntry app)
         {
             string exe,args; Util.SplitCommand(app.Command,out exe,out args);
-            if(app.ReadOnly||!IsUninstallRecord(app))return false;
+            if(app.ReadOnly||!IsUninstallRecord(app)||MsiDiagnostics.IsMsi(app))return false;
             try {
                 if(!Util.LocalPath(exe)||!Path.GetExtension(exe).Equals(".exe",StringComparison.OrdinalIgnoreCase)
                     ||String.Equals(Path.GetFileName(exe),"msiexec.exe",StringComparison.OrdinalIgnoreCase)
@@ -633,7 +634,7 @@ namespace ClearSweep
                 } else bytes+=new FileInfo(p).Length;
             }return bytes;
         }
-        static bool Shared(string path, AppEntry app, IEnumerable<AppEntry> all)
+        internal static bool Shared(string path, AppEntry app, IEnumerable<AppEntry> all)
         {
             return all.Any(other=>!String.Equals(other.Id,app.Id,StringComparison.OrdinalIgnoreCase)
                 && ReferencesPath(other,path));
@@ -657,6 +658,7 @@ namespace ClearSweep
 
         static string CommandDirectory(string command)
         {
+            if(MsiDiagnostics.InstallerCommand(command))return "";
             string exe,args;
             Util.SplitCommand(command,out exe,out args);
             if(!Util.LocalPath(exe))return "";
@@ -717,6 +719,7 @@ namespace ClearSweep
 
         static string ReviewScope(AppEntry app)
         {
+            if(!String.IsNullOrEmpty(app.MsiReceipt))return "msi\0"+app.Id+"\0"+app.MsiReceipt;
             return (app.Historical?"history\0":"residual\0")+app.Id;
         }
 
@@ -725,6 +728,12 @@ namespace ClearSweep
             long bytes;
             string current=ReviewSnapshot.Capture(path,true,ReviewScope(app),ScanExclusions.Load(),null,out bytes);
             ReviewSnapshot.Require(path,expected,current);
+            if(MsiDiagnostics.IsMsi(app)) {
+                var warnings=new List<string>();
+                var installed=Inventory.Scan(warnings,true,false);
+                if(warnings.Count!=0 || Shared(path,app,installed) || MsiDiagnostics.ReviewBlock(app,path).Length!=0)
+                    throw ReviewSnapshot.Changed(path);
+            }
         }
 
         public static List<Candidate> Scan(AppEntry app,IEnumerable<AppEntry> all,bool inventoryComplete=true,ScanControl scan=null,ScanExclusions exclusions=null)
@@ -735,6 +744,7 @@ namespace ClearSweep
             var previous=new HashSet<string>(app.PreviousPaths??new string[0],StringComparer.OrdinalIgnoreCase);
             string exe,args;Util.SplitCommand(app.Command,out exe,out args);
             bool executableExists=Util.LocalPath(exe)&&File.Exists(exe);
+            bool msi=MsiDiagnostics.IsMsi(app);
             bool orphan=IsOrphan(app);
             var current=all.FirstOrDefault(other=>String.Equals(other.Id,app.Id,StringComparison.OrdinalIgnoreCase));
             bool confirmedGone=current==null || (orphan&&!current.ReadOnly
@@ -759,17 +769,20 @@ namespace ClearSweep
                     else {
                         if(!inventoryComplete)reason="软件清单读取不完整";
                         else if(app.ReadOnly)reason="系统或隐藏条目";
-                        else if(executableExists||!confirmedGone)reason="应用可能仍在使用，或卸载登记已变化";
+                        else if(msi && !confirmedGone)reason=MsiDiagnostics.Unverified;
+                        else if(!msi && (executableExists||!confirmedGone))reason="应用可能仍在使用，或卸载登记已变化";
                         else if(Shared(path,app,all))reason="与其他已安装软件的安装或卸载路径重叠";
                         else if(!knownPath)reason="仅按目录名称发现，归属待确认";
                         else {
                             // Manual/history targets already required a unique owner.
                             // Ordinary and queued reviews must respect the same conflicts.
-                            reason=app.Historical ? "" : history.Value.OwnershipConflict(path,app.Id);
+                            reason=msi ? MsiDiagnostics.ReviewBlock(app,path) : "";
+                            if(reason.Length==0 && !app.Historical)reason=history.Value.OwnershipConflict(path,app.Id);
                             if(scan!=null&&scan.Cancelled)break;
                             if(reason.Length==0) {
                                 stamp=ReviewSnapshot.Capture(path,true,ReviewScope(app),exclusions,scan,out bytes);
                                 measured=allowed=true;
+                                if(msi)evidence+="；已核实 MSI 产品移除和原安装目录";
                                 reason="可由你审阅后移入回收站";
                             }
                         }
