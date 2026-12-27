@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 厂商卸载工具与版本核对
+
+[F032](FEATURE_MATRIX.md#f032) 新增 `vendor_guides.py` 与 `ui/VendorGuides.qml`。仅接受本地目录中的短标识，打开时重新查表。匹配依据为规范化的发布者、产品全名和已核实的版本系列。Office 共享主版本号，须另行核对产品年份。文档更新、链接复核及工具发布的时间分别保存。录入新规则时检查正式支持页、适用范围、例外、数据影响与来源日期，再运行 `test_qt.VendorGuideTests` 和 `verify_languages.py 输出目录 --guides`。
+
+本批资料包括 [Office](https://support.microsoft.com/en-us/office/lifecycle/officeinstall/uninstall-microsoft-365-or-office-from-a-pc)、[Visual Studio](https://learn.microsoft.com/en-us/visualstudio/install/uninstall-visual-studio?view=vs-2022)、[.NET](https://learn.microsoft.com/en-us/dotnet/core/additional-tools/uninstall-tool-overview)、[Creative Cloud](https://helpx.adobe.com/download-install/apps/troubleshoot/download-failure/cc-cleaner-tool-installation-problems.html)、[AMD](https://www.amd.com/en/resources/support-articles/faqs/gpu-601.html)、[Zoom](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0065146)、[Java](https://www.java.com/en/download/help/uninstaller_toolfaq.html) 和 [Docker Desktop](https://docs.docker.com/desktop/uninstall)。
+
 ### 从窗口、文件和剪贴板定位软件
 
 [F029](FEATURE_MATRIX.md#f029) 新增 `rescue_inputs.py`，仅对用户松开鼠标时命中的外部窗口使用 [WindowFromPoint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-windowfrompoint) 和 [QueryFullProcessImageNameW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)。读取前后复核顶层窗口、线程及进程，关闭查询句柄。窗口、[Qt 拖放](https://doc.qt.io/qt-6/qml-qtquick-droparea.html)与剪贴板共用既有原生定位。回执须与请求路径一致，部分清单不得返回可执行操作。未更改 Windows 消息过滤。复验 `test_qt.RescueInputTests`、`test_compatibility.NativeCompatibilityTests.test_target_window_belongs_to_owned_hidden_child`、`test_compatibility.NativeCompatibilityTests.test_qt_rescue_local_directory_exe_and_shortcut_never_select_an_action`，以及 `verify_languages.py 输出目录 --target` 和 `--rescue`。
