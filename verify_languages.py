@@ -3266,6 +3266,110 @@ def verify(root, temp, output, mode=""):
             assert website.call_count==4 and launch.call_count==4
             assert not prompts and not requests,(prompts,requests)
 
+    def packages_flow():
+        import package_source as source
+        import time
+        backend._journal=OperationJournal(temp/"ClearSweep"/"Operations")
+        service=backend.sources
+        view=service.packages
+        prefs.setOption("fontScale",1.15)
+        pkg=source.Package("notepad","v8.8.2","8.8.2","npp.8.8.2.Installer.x64.exe",7812106,"c"*64,time.monotonic())
+        receipt=source.Receipt(pkg,(9,9,9),"e"*64)
+        with (patch("package_review.QThreadPool.globalInstance") as pool,
+              patch("package_source.lookup",return_value=pkg) as lookup,
+              patch("package_source.compatible",return_value=True),
+              patch("package_source.launch") as launch,patch("package_source.download",return_value=receipt) as grab,
+              patch("source_review.QDesktopServices.openUrl",return_value=True) as site,
+              patch("package_source.open_folder") as folder):
+            def complete():
+                pool.return_value.start.call_args.args[0].run()
+                QTest.qWait(120)
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                prefs.save()
+                view._checked.clear()
+                view._sent.clear()
+                window.resize(840,700)
+                click("navPage0")
+                click("softwareSourcesTab")
+                click("sourceToggle")
+                find("catalogSearch").setProperty("text","notepad++")
+                QTest.qWait(110)
+                click("sourceToggle")
+                assert service.plan==["zip","notepad"]
+                capture(language+"-catalog")
+                click("sourceSetup")
+                click("setupBatch")
+                assert view.active and view.info["batch"] and not view.info["supported"],view.info
+                capture(language+"-website")
+                click("packageWebsite")
+                click("packageNext")
+                assert view.info["key"]=="notepad" and view.info["supported"]
+                click("packagePause")
+                assert not view.active and view.resumable
+                click("setupBatch")
+                assert view.info["key"]=="notepad"
+                QTest.keyClick(window,Qt.Key_K,Qt.ControlModifier)
+                QTest.keyClick(window,Qt.Key_F,Qt.ControlModifier)
+                assert view.active and backend.page==9
+                capture(language+"-check")
+                click("packageCheck")
+                assert view.info["busy"] and not backend.requestClose()
+                complete()
+                capture(language+"-preview")
+                assert view.info["mode"]=="preview",view.info
+                click("packageDownload")
+                job=pool.return_value.start.call_args.args[0]
+                job.signals.progress.emit(job.token,source.TRANSFER,3214505)
+                capture(language+"-transfer")
+                assert view.info["count"]==3214505
+                click("packageStop")
+                assert job.stop.is_set()
+                with patch("package_source.download",side_effect=source.Problem(source.CANCELLED)):
+                    complete()
+                capture(language+"-paused")
+                assert view.info["mode"]=="paused",view.info
+                click("packageCheck")
+                complete()
+                click("packageDownload")
+                complete()
+                capture(language+"-ready")
+                assert view.info["mode"]=="verified"
+                click("packageFolder")
+                click("packagePrepare")
+                capture(language+"-confirm")
+                click("packageNo")
+                assert launch.call_count==n
+                click("packagePrepare")
+                click("packageYes")
+                complete()
+                capture(language+"-sent")
+                assert view.info["mode"]=="sent" and launch.call_count==n+1
+                click("packagePause")
+                click("sourceProduct_notepad")
+                click("sourceToggle")
+                click("sourceToggle")
+                assert not service.plan and not view.resumable
+                click("sourceLibrary")
+                window.resize(1280,720)
+                find("catalogSearch").setProperty("text","notepad++")
+                QTest.qWait(110)
+                click("sourcePackage")
+                assert view.info["mode"]=="sent" and not view.info["batch"]
+                click("packageCheck")
+                with patch("package_source.lookup",side_effect=source.Problem(source.BAD_RELEASE)):
+                    complete()
+                capture(language+"-failed")
+                QTest.keyClick(window,Qt.Key_Escape)
+                QTest.qWait(140)
+                assert not view.active
+                click("installedAppsTab")
+            assert site.call_count==4 and folder.call_count==4 and launch.call_count==4 and grab.call_count==4
+            assert not prompts and not requests,(prompts,requests)
+            rows,skipped=backend._journal.list_entries()
+            assert len(rows)==12 and not skipped and sum(row["state"]=="已取消" for row in rows)==4
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4473,6 +4577,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Software sources, ordered setup lists, import review and local extension matches at both widths")
             return
+        if mode == "--packages":
+            packages_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Reviewed official package, pause and resume, transfer, cancellation, handoff, and failure states")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4790,4 +4900,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

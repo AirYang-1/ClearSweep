@@ -1634,6 +1634,8 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def closingAction(self):
+        if self._sources.packages.running:
+            return self.ui_text(self._sources.packages.running)
         for job in self._jobs:
             label = TRACKED.get(job.action) or EXTRA_WRITES.get(job.action)
             if label:
@@ -1649,6 +1651,7 @@ class Backend(QObject):
     def sessionEnding(self):
         # Windows may terminate the process without another event-loop iteration.
         # The initial journal entry and queue marker were saved before dispatch.
+        self._sources.packages.shutdown()
         self._tracking.stop()
         self._tracking.endWatch()
         self._uninstall_queue.pause()
@@ -2145,6 +2148,8 @@ class Backend(QObject):
         self._navigate(page)
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
+        if self._sources.packages.active:
+            return
         self.dismissExplanation()
         if page!=3:
             self._portable.cancel()

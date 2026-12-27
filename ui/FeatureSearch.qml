@@ -25,7 +25,7 @@ GlassDialog {
         {title:"驱动包", area:"系统工具", aliases:"driver backup pnputil rollback oem inf ドライバ", terms:"驱动设备 驱动备份 核对备份 恢复驱动 同类旧版 设备管理器", mode:3},
         {title:"软件清单", area:"软件管理", aliases:"installed apps list favorites group columns export ソフト 一覧 お気に入り", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},
         {title:"软件来源",area:"软件管理",aliases:"software catalog official sources vendor pages ソフトウェア 公式",terms:"软件库 官网 下载目录 官方来源",sources:"library"},
-        {title:"装机清单",area:"软件管理 · 软件来源",aliases:"setup list new PC installation plan セットアップ",terms:"装机列表 新机 导入导出清单",sources:"setup"},
+        {title:"装机清单",area:"软件管理 · 软件来源",aliases:"setup list new PC installation plan package download セットアップ",terms:"装机列表 新机 导入导出清单 分批装机 安装包下载 核对安装包",sources:"setup"},
         {title:"打开方式",area:"软件管理 · 软件来源",aliases:"openwith file association extension default handler 関連付け",terms:"扩展名 文件关联 默认程序 推荐应用",sources:"opener"},
         {title:"低频使用", area:"软件管理", aliases:"low use usage observation inactive usagehistory 使用頻度 観測", terms:"本机使用观察 活跃天数 前台样本 使用情况 低频使用 观察设置", usage:true},
         {title:"命令行用法", area:"软件管理", aliases:"CLI powershell command line --list json csv html コマンドライン", terms:"命令行只读清单 导出", cli:true},

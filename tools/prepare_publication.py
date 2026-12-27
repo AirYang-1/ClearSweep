@@ -57,6 +57,7 @@ PUBLIC_FILES = (
     "rescue_inputs.py", "ui/RescueDrop.qml",
     "vendor_guides.py", "ui/VendorGuides.qml",
     "source_catalog.py", "source_review.py", "test_source_review.py", "ui/SoftwareSources.qml",
+    "package_source.py", "package_review.py", "test_package_review.py", "ui/PackageReview.qml",
     "scan_explanation.py", "ui/ScanExplanation.qml",
     "cache_rules.py",
     "backup_catalog.py", "ui/BackupFilesPane.qml",

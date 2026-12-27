@@ -64,6 +64,9 @@
 !/source_catalog.py
 !/source_review.py
 !/test_source_review.py
+!/package_source.py
+!/package_review.py
+!/test_package_review.py
 !/driver_packages.py
 !/driver_backups.py
 !/driver_review.py

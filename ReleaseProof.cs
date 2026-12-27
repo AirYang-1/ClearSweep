@@ -149,7 +149,7 @@ namespace ClearSweep
 
         internal static Evidence Inspect(string filename,string manifest,string signature)
         {
-            string path=Rescue.RequireExecutable(filename);
+            string path=Rescue.RequireProofFile(filename);
             var output=new Evidence();
             using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
                 using(var hash=SHA256.Create())output.digest=Hex(hash.ComputeHash(stream));

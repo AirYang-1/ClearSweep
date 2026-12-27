@@ -6,11 +6,12 @@ from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, QUrl, Sign
 from PySide6.QtGui import QDesktopServices
 
 import desktop_account
+from package_review import PackageReview
 import source_catalog as catalog
 import windows_tools
 
 PAGE=9
-IDLE="软件来源 · 目录在本机，点击官网才打开浏览器"
+IDLE="软件来源 · 本机目录，点击后才联网核对或打开官网"
 EXPORTED="装机清单已导出。仅包含所选目录编号与顺序。"
 MERGED="已按原顺序加入新项目。已有项目保持原位。"
 FAILED="无法读写装机清单，请检查位置、权限或文件内容。"
@@ -64,8 +65,16 @@ class SourceReview(QObject):
         self._keys=[]
         self._mode="library"
         self.clear_session()
+        self._packages=PackageReview(self)
+
+    @Property(QObject,constant=True)
+    def packages(self):
+        return self._packages
 
     def _ready(self):
+        return not self._packages.active and self.allowed()
+
+    def allowed(self):
         b=self.backend
         return (b.page==PAGE and not b.busy and not b._pending and not b._picker.active
                 and not b._uninstall_queue.running and b._account_ok("source-review",{}))
@@ -127,6 +136,8 @@ class SourceReview(QObject):
         self.resetSearch.emit()
 
     def refresh(self):
+        if not self._ready():
+            return
         if self._mode=="opener" and self._extension:
             self.check(self._extension)
         elif self._mode=="library":
@@ -217,10 +228,13 @@ class SourceReview(QObject):
     @Slot(str)
     def openOfficial(self,key):
         if self._ready() and self.accessible(key):
-            # No file name, path, search term, installed version or custom command goes into a URL.
-            url=QUrl(catalog.BY_ID[key].website,QUrl.StrictMode)
-            if url.scheme()!="https" or not url.host() or url.userInfo() or not QDesktopServices.openUrl(url):
+            if not self.visit(key):
                 self.status(catalog.NO_OPEN,True)
+
+    def visit(self,key):
+        # No file name, path, search term, installed version or custom command goes into a URL.
+        url=QUrl(catalog.BY_ID[key].website,QUrl.StrictMode)
+        return bool(url.scheme()=="https" and url.host() and not url.userInfo() and QDesktopServices.openUrl(url))
 
     @Slot(str)
     def toggle(self,key):
@@ -230,6 +244,7 @@ class SourceReview(QObject):
             self._keys.remove(key)
         else:
             self._keys.append(key)
+        self._packages.plan_changed()
         self.status()
 
     @Slot(str,int)
@@ -240,6 +255,7 @@ class SourceReview(QObject):
         index=self._keys.index(key)
         if 0<=index+step<len(self._keys):
             self._keys.insert(index+step,self._keys.pop(index))
+            self._packages.plan_changed()
             self.status()
 
     def _plan_error(self,error):
@@ -286,6 +302,7 @@ class SourceReview(QObject):
             if (preview.raw!=raw or preview.keys!=items or preview.base!=tuple(self._keys)):
                 raise ValueError(catalog.CHANGED)
             self._keys.extend(k for k in items if k not in self._keys)
+            self._packages.plan_changed()
             self.status(MERGED)
         except (ValueError,OSError) as error:
             self._plan_error(error)

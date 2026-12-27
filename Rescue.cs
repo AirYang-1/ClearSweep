@@ -176,6 +176,15 @@ namespace ClearSweep
             return path;
         }
 
+        // An unfinished download can be inspected, never used by launch or elevation paths.
+        internal static string RequireProofFile(string input)
+        {
+            string path=LocalPath(input);
+            if(path.EndsWith(".exe.clearsweep-part",StringComparison.OrdinalIgnoreCase)&&
+               (ExistingAttributes(path)&FileAttributes.Directory)==0)return path;
+            return RequireExecutable(input);
+        }
+
         static string Signature(string path)
         {
             switch(ReleaseProof.Windows(path,IntPtr.Zero,null)) {

@@ -6,6 +6,7 @@ ColumnLayout {
     id: page
     objectName: "softwareSourcesPage"
     readonly property var service: backend.sources
+    readonly property var packages: service.packages
     readonly property var info: service.info
     readonly property var answer: info.answer || ({})
     readonly property bool setup: service.mode==="setup"
@@ -386,7 +387,20 @@ ColumnLayout {
                 Flow {
                     Layout.fillWidth:true; Layout.preferredHeight:implicitHeight;spacing:7
                     Action {
-                        objectName:"sourceWebsite";text:"打开官网";iconName:page.compact?"":"external";primary:true
+                        objectName:"sourcePackage"
+                        visible:!!page.selected.key&&page.packages.supported.includes(page.selected.key)
+                        text:"核对安装包";iconName:page.compact?"":"download";primary:true
+                        onClicked:page.packages.present(page.selected.key)
+                    }
+                    Action {
+                        objectName:"setupBatch";visible:page.setup
+                        text:page.packages.resumable?"继续装机":"分批装机"
+                        iconName:page.compact?"":"layers";primary:!page.packages.supported.includes(page.selected.key||"")
+                        onClicked:page.packages.present("")
+                    }
+                    Action {
+                        objectName:"sourceWebsite";text:"打开官网";iconName:page.compact?"":"external"
+                        primary:!page.setup&&!page.packages.supported.includes(page.selected.key||"")
                         onClicked:page.service.openOfficial(page.selected.key)
                     }
                     Action {

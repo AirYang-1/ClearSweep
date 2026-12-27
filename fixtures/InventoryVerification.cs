@@ -1595,6 +1595,15 @@ internal static class InventoryVerification
         string path=System.Reflection.Assembly.GetExecutingAssembly().Location;
         var local=ReleaseProof.Inspect(path,"","");
         Check(local.windows=="absent"&&local.publisher==""&&local.digest.Length==64,"unsigned fixture has no publisher claim");
+        string part=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".exe.clearsweep-part");
+        File.Copy(path,part,false);
+        try {
+            var staged=ReleaseProof.Inspect(part,"","");
+            Check(staged.digest==local.digest&&staged.windows=="absent","staging supports proof with no trust claim");
+            bool rejected=false;
+            try { Rescue.RequireExecutable(part); } catch(IOException) { rejected=true; }
+            Check(rejected,"staging path cannot pass executable validation");
+        } finally { File.Delete(part); }
         // Disposable key and certificate in memory only. No store or trust settings are changed.
         using(var key=new System.Security.Cryptography.RSACng(2048)) {
             var request=new System.Security.Cryptography.X509Certificates.CertificateRequest(

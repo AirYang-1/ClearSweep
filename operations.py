@@ -18,6 +18,8 @@ from desktop_account import require_account
 
 
 TRACKED = {
+    "package-download": "获取并核对安装包",
+    "package-open": "打开已核验的安装程序",
     protection.CREATE: "创建还原点",
     "enable-menu": "启用右键定位",
     "disable-menu": "撤回右键定位",
@@ -551,6 +553,8 @@ class OperationJournal:
             error = error or result.get("error", "")
         state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
+        if action in ("package-download","package-open") and result.get("cancelled"):
+            state="已取消"
         if action==protection.CREATE:
             state = protection.history_state(result,error)
             if state=="完成":

@@ -27,7 +27,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!backend.sources.packages.active)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -46,7 +46,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||familyDialog.visible||verificationDialog.visible||serviceDetailOpen||usageDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||familyDialog.visible||verificationDialog.visible||serviceDetailOpen||usageDialog.visible||vendorDialog.visible||backend.sources.packages.active?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -357,7 +357,9 @@ ApplicationWindow {
                         GlassButton {
                             objectName:"installTrackingTab"
                             sideInset:softwareHeader.narrow?8:16
-                            text:win.uiText("安装跟踪")+(backend.tracking.active?" ·":"")
+                            text:win.uiText(softwareHeader.narrow?"跟踪":"安装跟踪")+(backend.tracking.active?" ·":"")
+                            Accessible.name:win.uiText("安装跟踪")
+                            DarkTip {visible:parent.hovered&&softwareHeader.narrow;text:win.uiText("安装跟踪")}
                             iconName:softwareHeader.compact?"":"layers";selected:backend.page===8
                             quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(8)
                         }
@@ -1102,7 +1104,7 @@ ApplicationWindow {
                     sourceComponent:RescueDrop {
                         onGuidesRequested:selectedApp=>vendorDialog.present(selectedApp ? "rescue" : "all")
                         blocked:confirmDialog.visible || informationDialog.visible || errorDialog.visible ||
-                                updateDialog.visible || assistantDialog.visible || featureDialog.visible || closeGuard.visible || vendorDialog.visible
+                                updateDialog.visible || assistantDialog.visible || featureDialog.visible || closeGuard.visible || vendorDialog.visible||backend.sources.packages.active
                     }
                 }
                 Loader {
@@ -1372,6 +1374,7 @@ ApplicationWindow {
     ModelFamilyDialog { id:familyDialog }
     UsageDialog { id:usageDialog }
     VendorGuides { id:vendorDialog }
+    PackageReview { id:packageDialog }
     FeatureSearch {
         id:featureDialog
         onRouteSelected:route=>{
@@ -1431,7 +1434,7 @@ ApplicationWindow {
         interval:0
         running:!!backend.updates.version&&backend.updates.version!==updateDialog.shownVersion
             &&win.active&&win.visibility!==Window.Minimized&&!backend.busy
-            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible
+            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!backend.sources.packages.active
         onTriggered:{
             updateDialog.shownVersion=backend.updates.version
             updateDialog.open()
@@ -1477,7 +1480,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequences:[StandardKey.Find]
-        enabled:!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible&&!backend.picker.active&&!confirmDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!backend.sources.packages.active&&!assistantDialog.visible&&!backend.picker.active&&!confirmDialog.visible
         onActivated:{
             if (backend.page===9 && sourcesLoader.item) {
                 if (!backend.sources.info.pending) sourcesLoader.item.focusSearch()
@@ -1489,7 +1492,7 @@ ApplicationWindow {
     }
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
-        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!backend.sources.packages.active&&!assistantDialog.visible
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
@@ -1506,7 +1509,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
-        enabled:!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!backend.sources.packages.active&&!assistantDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){
