@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 桌面右键入口、运行别名与终端
+
+[F103](FEATURE_MATRIX.md#f103) 和 [F104](FEATURE_MATRIX.md#f104) 共用应用选择、账户与文件核验。桌面入口使用 [Shell 静态菜单](https://learn.microsoft.com/en-us/windows/win32/shell/fa-verbs)，运行别名只写当前用户的 [App Paths](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration)，保留 cs- 前缀，分别检查本机搜索目录、32 位和 64 位登记。[终端](https://learn.microsoft.com/en-us/windows/terminal/faq)仅通过固定的[应用标识](https://learn.microsoft.com/en-us/windows/configuration/store/find-aumid)打开，不传入命令。
+
+[注册表事务](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regcreatekeytransactedw)中逐级检查路径，识别当前账户的 Classes 链接和系统共享的 App Paths。确认时重读原始登记，创建后回读账户保护标记、名称、目标与子项，撤回时比较同一登记和时间戳。只移除匹配的值与空键，提交后[通知外壳](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotify)。无法确认回读时提示重新核对。
+
+定向运行 `test_desktop_entries`、`test_entry_review`、历史、关闭和语言目录测试。原生登记验证限定在临时专用前缀，拦截提交和外壳通知，最终回滚。运行 `verify_languages.py <输出目录>` 的 `--desktop-entries`、`--entries` 和 `--shell`。
+
 ### 登录启动快捷方式与备注
 
 [F102](FEATURE_MATRIX.md#f102) 从[系统定义的目录](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)定位固定应用，复用签名验证并固定路径和文件身份。仅在当前桌面账户、普通权限下操作，重新读取已有启动项、备份和 Windows 状态，预览与提交必须一致。创建时先在数据目录临时生成无参数的 [Shell 链接](https://learn.microsoft.com/en-us/windows/win32/shell/links)，文件数据流中的[当前账户保护记录](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)包含程序编号、路径和链接摘要。编辑仅允许改备注。提交与安装包下载共用[按句柄改名](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle)，不替换已有文件。
