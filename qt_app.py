@@ -34,6 +34,7 @@ IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 from file_dialogs import FilePicker
 import desktop_account
 from lock_review import LOCK_JOBS, LockReview
+from shell_catalog import ShellCatalog
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
@@ -520,6 +521,7 @@ class Backend(QObject):
         self._maintenance_rows = []
         self._maintenance_message = ""
         self._maintenance_mode = 0
+        self._shell_catalog = ShellCatalog(self)
         self._last_maintenance_mode = {1: 0, 7: 4}
         self._keyword_request = {}
         self._maintenance_notice = ""
@@ -540,6 +542,10 @@ class Backend(QObject):
     @Property(int, notify=cachesChanged)
     def spaceSection(self):
         return self._space_section
+
+    @Property(QObject, constant=True)
+    def shellCatalog(self):
+        return self._shell_catalog
 
     @Property(QObject, constant=True)
     def uninstallQueue(self):
@@ -1451,6 +1457,7 @@ class Backend(QObject):
 
     def _refresh_exclusion_results(self):
         self._invalidate_review()
+        self._shell_catalog.reset()
         self._residuals = []
         self._registry_anchor = None
         self._residuals_scanned = False
@@ -1851,7 +1858,7 @@ class Backend(QObject):
         if self._pending and self._pending[0] in (
                 "recycle", "remove-registry", "backup-registry-group", "hide-listing", "show-cleanup",
                 "cache-recycle", "installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle",
-                "space-recycle", "remove-reference", "shell-change"):
+                "space-recycle", "remove-reference", "shell-change", "shell-backup"):
             self._pending = None
 
     def _scan_scope(self, action):
@@ -1886,6 +1893,8 @@ class Backend(QObject):
             return False
         if action == "startup-origins":
             self._set_origins()
+        if action == "shell-catalog":
+            self._shell_catalog.reset()
         if action == "cleanup":
             self._freeze_cleanup()
             if self._cleanup_from_rescue:
@@ -1931,6 +1940,7 @@ class Backend(QObject):
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
                         "startup-origins": "正在核对启动来源…",
+                        "shell-catalog": "正在核对桌面集成…", "shell-backup": "正在备份桌面集成…",
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
@@ -2163,6 +2173,8 @@ class Backend(QObject):
                 self.startupsChanged.emit()
             if action == "startup-origins":
                 self._set_origins({"items": [], "gaps": ["failed"]})
+            if action in ("shell-catalog","shell-backup"):
+                self._shell_catalog.reset(["failed"])
             self._last_error=error
             self._lock_error = record if record and action in ("uninstall", "msi-uninstall", "recycle") else {}
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
@@ -2201,7 +2213,7 @@ class Backend(QObject):
             if action == "space-recycle":
                 title = "移入回收站未完成"
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
-                action in ("disable", "restore") or
+                action in ("disable", "restore","shell-catalog","shell-backup") or
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
@@ -2226,6 +2238,8 @@ class Backend(QObject):
             reason = scan.get("reason") or "已取消"
         elif action == "cleanup" and not data.get("inventoryComplete", True):
             reason = "清单读取不完整"
+        elif action == "shell-catalog" and data.get("gaps"):
+            reason = "部分记录未能读取"
         elif action in ("maintenance", "shell-review", "drivers") and data.get("warnings"):
             reason = "部分记录未能读取"
         elif action == "keyword-search" and data.get("limit"):
@@ -2405,6 +2419,12 @@ class Backend(QObject):
                 "" if self._maintenance_rows else "当前没有命中结果")
             self._maintenance_message = " · ".join(details)
             self._status = self._maintenance_message
+        elif action == "shell-catalog":
+            self._shell_catalog.receive(data, reason)
+            self._maintenance_message = self._status = interruption or "已核对桌面集成"
+        elif action == "shell-backup":
+            self._maintenance_message = self._status = "已保存桌面集成备份"
+            self.information.emit(self.ui_text("已保存桌面集成备份"), data["archive"])
         elif action in ("maintenance", "shell-review", "drivers"):
             self._maintenance_rows = data["items"]
             self._maintenance_message = (f"可处理 {self.maintenanceActionCount} 项"
@@ -2599,6 +2619,9 @@ class Backend(QObject):
     def accept(self):
         pending, self._pending = self._pending, None
         if pending and not self._account_ok(*pending):
+            return
+        if pending and pending[0] == "shell-backup" and not self._shell_catalog.reviewed(pending[1]):
+            self.information.emit(self.ui_text("桌面集成"), self.ui_text("核验结果已变化，请重新核对。"))
             return
         if pending and pending[0] == "restore-files":
             checked = pending[1].pop("_checked", None)
@@ -2949,7 +2972,9 @@ class Backend(QObject):
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
             self._maintenance_message = ""
-            if self._maintenance_mode in (1, 2):
+            if self._maintenance_mode == 7:
+                self._submit("shell-catalog")
+            elif self._maintenance_mode in (1, 2):
                 self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
             elif self._maintenance_mode == 3:
                 self._submit("drivers")
@@ -2976,9 +3001,9 @@ class Backend(QObject):
 
     @Slot(int)
     def openMaintenance(self, mode):
-        if self._busy or not 0 <= mode <= 6:
+        if self._busy or self._pending or not 0 <= mode <= 7:
             return
-        page = 7 if 1 <= mode <= 4 else 1
+        page = 7 if mode in (1,2,3,4,7) else 1
         if page == 1:
             self._maintenance_view = True
         self.setMaintenanceMode(mode)
@@ -2986,8 +3011,10 @@ class Backend(QObject):
 
     @Slot(int)
     def setMaintenanceMode(self, mode):
-        if not self._busy and 0 <= mode <= 6 and mode != self._maintenance_mode:
-            self._last_maintenance_mode[7 if 1 <= mode <= 4 else 1] = mode
+        if not self._busy and 0 <= mode <= 7 and mode != self._maintenance_mode:
+            self._last_maintenance_mode[7 if mode in (1,2,3,4,7) else 1] = mode
+            if mode == 7 or self._maintenance_mode == 7:
+                self._shell_catalog.reset()
             self._maintenance_mode = mode
             self._maintenance_notice = ""
             self._maintenance_rows = []
@@ -3416,6 +3443,8 @@ class Backend(QObject):
         root = self._journal.root.parent
         if index == -1:
             folders = [root / "DisabledStartupV2"]
+        elif index == -2:
+            folders = [root / "Backups", root / "Backups" / "DesktopIntegration"]
         else:
             selected = self.selectedHistory
             items = selected.get("items", [])
@@ -3437,7 +3466,7 @@ class Backend(QObject):
                 if not folder.is_dir() or linked(folder.lstat()):
                     break
                 location = folder
-            if location and location != root:
+            if location and location != root and (index != -2 or location == folders[-1]):
                 self._open_recovery_location(str(location))
                 return
         except OSError:

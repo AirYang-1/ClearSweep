@@ -29,8 +29,8 @@ RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete',
 LABELS['keyword-search']='按关键词查找文件和登记'
 LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
 LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
-LABELS["startup-origins"] = "核对启动来源"
-NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins"))
+LABELS.update({"startup-origins": "核对启动来源", "shell-catalog": "核对桌面集成", "shell-backup": "备份桌面集成"})
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle"))
 REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))
@@ -90,7 +90,7 @@ def lock_scan_rows(rows):
     for row in rows:
         if row.get("kind") and (row.get("canClean") or row.get("registryBackup") or row.get("parent")):
             row["risk"] = "重新扫描后可核对处理条件"
-        for flag in ("canClean", "canRemove", "canReview", "canExport", "selected"):
+        for flag in ("canClean", "canRemove", "canReview", "canExport", "canBackup", "selected"):
             if flag in row:
                 row[flag] = False
         row.pop("registryBackup", None)
@@ -191,7 +191,7 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if action == 'recovery-status':
             # Reading a directory tree and its file contents can take longer than metadata probes.
             timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
-        if action in ('rescue', 'startup-origins'):
+        if action in ('rescue', 'startup-origins', 'shell-catalog'):
             timeout = 25
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
@@ -283,6 +283,25 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     collection='apps' if action=='inventory' else 'items' if action == 'startup' or action in NATIVE_SCANS else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
+    if action == "shell-catalog":
+        strings = {"name", "path", "kind", "scope", "target", "state", "handler", "clsid", "ownerName",
+                   "ownerId", "proof", "evidence", "revision", "limit"}
+        if (not isinstance(data.get("gaps"), list)
+                or not all(g in ("registry", "inventory", "send", "limit") for g in data["gaps"])
+                or len(data["items"]) > 4096 or not all(
+                    row.keys() == strings | {"canBackup"} and all(isinstance(row[k],str) for k in strings)
+                    and row["kind"] in ("send", "verb", "extension") and row["scope"] in ("user", "machine")
+                    and row["state"] in ("unknown","present","missing","disabled","system")
+                    and row["limit"] in ("", "excluded", "unknown", "size", "type")
+                    and type(row["canBackup"]) is bool and row["path"]
+                    and (not row["canBackup"] or (not row["limit"] and re.fullmatch("[A-F0-9]{64}",row["revision"])))
+                    for row in data["items"])):
+            raise RuntimeError("桌面集成数据不完整，请重新扫描。")
+    if action == "shell-backup":
+        if (not isinstance(data, dict) or not isinstance(data.get("archive"), str) or not re.fullmatch(
+                r"[A-Za-z]:\\(?:[^\\:]+\\)*ClearSweep\\Backups\\DesktopIntegration\\Shell-\d{8}-\d{6}-[a-f0-9]{32}\.zip",
+                data["archive"], re.I)):
+            raise UnverifiedResult("未能核对备份回执，请查看桌面集成备份目录。")
     if action == "startup-origins":
         fields = {"kind", "name", "source", "target", "scope", "account", "trigger", "state",
                   "owner", "publisher", "proof", "evidence"}

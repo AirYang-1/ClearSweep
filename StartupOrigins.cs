@@ -18,6 +18,7 @@ namespace ClearSweep
         const int MaxRows=4096, MaxTasks=4096, MaxFolders=512;
         internal sealed class Row
         {
+            internal string OwnerId="";
             public string kind="", name="", source="", target="", scope="", account="", trigger="",
                 state="", owner="", publisher="", proof="", evidence="";
         }
@@ -52,7 +53,7 @@ namespace ClearSweep
             });
         }
 
-        internal static void Target(Row row, string value, bool command, bool currentUser=false)
+        internal static void Target(Row row, string value, bool command, bool currentUser=false, bool allowLibrary=false)
         {
             string text=Expand(value,currentUser).Trim();
             string exe=text;
@@ -74,7 +75,8 @@ namespace ClearSweep
             if(exe.StartsWith(@"\SystemRoot\",StringComparison.OrdinalIgnoreCase))
                 exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),exe.Substring(12));
             row.target=Local(exe);
-            if(!row.target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))row.proof="unresolved";
+            if(!row.target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&
+                !(allowLibrary&&row.target.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)))row.proof="unresolved";
             else if(Hosts.Contains(Path.GetFileName(row.target)))row.proof="host";
         }
 
@@ -127,6 +129,7 @@ namespace ClearSweep
                 }
                 if(matches.Count!=1){row.proof=matches.Count==0?"none":"shared";return;}
                 var owner=matches.First();
+                row.OwnerId=owner.Id;
                 row.owner=owner.Name;row.publisher=owner.Publisher??"";
                 row.proof=direct?"program":"directory";
                 row.evidence=direct?row.target:Local(owner.Location);

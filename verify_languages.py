@@ -1038,6 +1038,84 @@ def verify(root, temp, output, mode=""):
             click("confirmCancel")
             assert not backend._pending and not requests
 
+    def shell_flow():
+        dialog = window.findChild(QObject, "informationDialog")
+        base = dict(name="Example.lnk",kind="send",scope="user",path=r"C:\Fixture\SendTo\Example.lnk",
+                    target=r"C:\Fixture\Example.exe",state="present",handler="",clsid="",ownerName="Example Studio",
+                    ownerId="fixture",proof="directory",evidence=r"C:\Fixture",revision="A"*64,canBackup=True,limit="")
+        ext = dict(base, name="Example Context", kind="extension", handler="ContextMenuHandlers",
+                   path=r"HKEY_LOCAL_MACHINE\Software\Classes\Directory\shellex\ContextMenuHandlers\Example",
+                   clsid="{12345678-1234-5678-8888-123456789ABC}", scope="machine", state="missing",
+                   target=r"C:\Fixture\Extension.dll", revision="B"*64)
+        rows = [base, ext, dict(base, name="Protected", state="unknown", canBackup=False, limit="excluded",
+                                path=r"C:\Fixture\SendTo\Protected.lnk",target="",ownerName="",ownerId="",revision="")]
+        rows += [dict(base,kind="verb", name="Menu "+str(n), path="HKEY_CURRENT_USER\\Software\\Classes\\*\\shell\\item"+str(n),
+                      state="unknown",target="",ownerName="",ownerId="",proof="ambiguous",evidence="") for n in range(101)]
+        prefs.setOption("fontScale",1.15)
+        for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language",language)
+            window.resize(width,700)
+            if language == "zh-CN":
+                search("sendto",prefs.ui_text("发送到与扩展"))
+            else:
+                click("shellToolsTab")
+                click("shellSourcesTab")
+            QTest.qWait(150)
+            assert backend.maintenanceMode==7 and backend.page==7 and find("shellToolsTab").property("selected")
+            assert not find("shellArchive").isEnabled()
+            capture(language+"-catalog-empty")
+            click("maintenanceScan")
+            assert requests.pop()=="shell-catalog"
+            backend._completed("shell-catalog",dict(items=[dict(r) for r in rows],gaps=[]),"")
+            QTest.qWait(140)
+            assert find("shellCatalogList").property("count")==100
+            click("shellNext")
+            assert find("shellCatalogList").property("count")==4
+            click("shellPrevious")
+            click("shellSource_2")
+            assert not find("shellArchive").isEnabled()
+            click("shellSource_1")
+            assert not find("shellCategory_1").property("truncated")
+            capture(language+"-catalog")
+            click("shellCatalogDetails")
+            assert ext["clsid"] in dialog.property("message") and ext["path"] in dialog.property("message")
+            capture(language+"-shell-detail")
+            click("informationClose")
+            click("shellArchive")
+            assert backend._pending==("shell-backup",dict(path=ext["path"],revision=ext["revision"]))
+            assert prefs.ui_text("仅导出所选登记及其子项，不包含指向的程序或 DLL。") in prompts[-1][1]
+            capture(language+"-shell-confirm")
+            click("confirmCancel")
+            click("shellMissingOnly")
+            assert find("shellCatalogList").property("count")==1
+            click("shellReset")
+            click("shellSourceSearch")
+            for key in (Qt.Key_1,Qt.Key_0,Qt.Key_0):
+                QTest.keyClick(window,key)
+            QTest.qWait(90)
+            assert backend.shellCatalog.view["count"]==1 and backend.shellCatalog.view["rows"][0]["name"]=="Menu 100"
+            click("shellReset")
+            click("shellKindFilter")
+            capture(language+"-shell-filter")
+            click("shellKind_1")
+            assert find("shellCatalogList").property("count")==2
+            click("shellSource_0")
+            click("shellArchive")
+            assert prefs.ui_text("仅保存所选发送到入口，不包含它指向的文件。") in prompts[-1][1]
+            click("confirmCancel")
+            click("shellReset")
+            QTest.keyClick(window, Qt.Key_F5)
+            QTest.qWait(120)
+            assert requests.pop()=="shell-catalog"
+            backend._completed("shell-catalog",dict(items=[dict(base)],gaps=["registry"],scan={"cancelled":True}),"")
+            QTest.qWait(100)
+            assert not find("shellArchive").isEnabled() and find("shellCatalogDetails").isEnabled()
+            capture(language+"-shell-partial")
+            click("computerIconsTab")
+            assert not backend._pending and not requests
+            click("windowsToolsTab")
+
     def tools_flow():
         dialog = window.findChild(QObject, "informationDialog")
         query = "设置 · 文件。测试 %1"
@@ -1931,6 +2009,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: localized rescue, MSI, retry, report and lock confirmations with simulated operations")
             return
+        if mode == "--shell":
+            shell_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Shell source paging, filtering, diagnostic details and two cancelled archive previews in 4 languages")
+            return
         if mode == "--tools":
             tools_flow()
             assert not overflows, overflows
@@ -2031,4 +2115,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

@@ -80,7 +80,8 @@ namespace ClearSweep
             return path.Length == Path.GetPathRoot(path).Length ? path : path.TrimEnd('\\');
         }
 
-        internal static string NormalizeKey(string input)
+        internal static string NormalizeKey(string input){return NormalizeKey(input,false);}
+        static string NormalizeKey(string input, bool registered)
         {
             string value = (input ?? "").Trim();
             value = Regex.Replace(value, @"\s+\[Registry(?:32|64)\]$", "", RegexOptions.IgnoreCase);
@@ -90,9 +91,14 @@ namespace ClearSweep
             if (hive == "HKCU") hive = "HKEY_CURRENT_USER";
             if (hive == "HKLM") hive = "HKEY_LOCAL_MACHINE";
             string key = value.Substring(separator + 1).TrimEnd('\\');
+            // The literal * class is a real file-association key. Accept it in
+            // discovered registry paths only, never as a wildcard in user rules.
+            const string allFiles=@"Software\Classes\*";
+            bool literal=registered&&(key.Equals(allFiles,StringComparison.OrdinalIgnoreCase)||
+                key.StartsWith(allFiles+@"\",StringComparison.OrdinalIgnoreCase));
             if ((hive != "HKEY_CURRENT_USER" && hive != "HKEY_LOCAL_MACHINE") ||
                 key.Split('\\').Any(String.IsNullOrEmpty) || key.Any(Char.IsControl) ||
-                key.IndexOfAny(new[]{'*', '?', '/', '"'}) >= 0)
+                key.IndexOfAny(new[]{'?', '/', '"'}) >= 0 || key.IndexOf('*',literal?allFiles.Length:0)>=0)
                 throw new ArgumentException("请输入 HKCU 或 HKLM 开头的完整登记路径。");
             const string redirected = @"SOFTWARE\WOW6432Node";
             if (hive == "HKEY_LOCAL_MACHINE") {
@@ -115,7 +121,7 @@ namespace ClearSweep
 
         public bool BlocksKey(string key)
         {
-            return keys.Count != 0 && Overlaps(keys, NormalizeKey(key));
+            return keys.Count != 0 && Overlaps(keys, NormalizeKey(key,true));
         }
 
         internal bool SkipsSearchPath(string path)

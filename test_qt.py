@@ -3073,6 +3073,105 @@ class ScanLifecycleTests(unittest.TestCase):
         self.assertFalse(b.scanActive or b.busy)
 
 
+class ShellCatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.pool = self.enterContext(patch("qt_app.QThreadPool"))
+        self.backend = b = Backend()
+        b.openMaintenance(7)
+        self.catalog = b.shellCatalog
+        self.base = dict(kind="send", name="Example", path=r"C:\SendTo\Example.lnk",
+                         scope="user", target=r"C:\Example\tool.exe", state="present",
+                         handler="", clsid="", ownerName="Example", ownerId="example", proof="directory",
+                         evidence=r"C:\Example", limit="", revision="A"*64, canBackup=True)
+
+    def respond(self, rows, gaps=None):
+        b = self.backend
+        b.scanMaintenance()
+        self.assertEqual(b._scan_job.action,"shell-catalog")
+        self.assertFalse(self.catalog.view["ready"])
+        b._scan_job.signals.done.emit("shell-catalog", dict(items=rows, gaps=gaps or []), "")
+
+    def test_paging_and_filtering_precede_scoped_backup_confirmation(self):
+        b, c = self.backend, self.catalog
+        rows = [dict(self.base, path=r"C:\Fixture\Link%d.lnk"%i) for i in range(201)]
+        rows[164].update(kind="extension",scope="machine",clsid="Fixture-ID",state="missing",revision="B"*64)
+        self.respond(rows)
+        self.assertEqual(c.view["pages"],3)
+        c.turn(-1)
+        self.assertEqual(c.view["page"],1)
+        c.turn(1)
+        self.assertEqual(c.selected(64)["path"], rows[164]["path"])
+        c.filter("extension", "Example FixtuRE-ID", True)
+        self.assertEqual((c.view["count"],c.view["page"]),(1,1))
+        c.details(0)
+        self.assertIn("Fixture-ID",b._maintenance_detail_text)
+        self.assertIn(rows[164]["path"],b._maintenance_detail_text)
+        c.backup(1)
+        self.assertIsNone(b._pending)
+        c.backup(0)
+        self.assertEqual(b._pending,("shell-backup",dict(path=rows[164]["path"],revision="B"*64)))
+        c.filter("send","",False)
+        self.assertEqual(c.view["count"],1)
+        with patch.object(b,"_submit") as submit:
+            b.accept()
+            submit.assert_called_once_with("shell-backup",path=rows[164]["path"],revision="B"*64)
+
+    def test_stopped_incomplete_and_excluded_catalogs_are_inspectable_only(self):
+        b, c = self.backend, self.catalog
+        self.respond([dict(self.base)], ["registry"])
+        self.assertFalse(c.selected(0)["canBackup"])
+        c.backup(0)
+        self.assertIsNone(b._pending)
+        self.respond([dict(self.base, canBackup=False, revision="", limit="excluded")])
+        c.backup(0)
+        self.assertIsNone(b._pending)
+        b.refresh()
+        job = b._scan_job
+        b.cancelScan()
+        job.signals.done.emit("shell-catalog", dict(items=[dict(self.base)],gaps=[]), "")
+        self.assertTrue(c.view["stopped"])
+        c.details(0)
+        self.assertIn(self.base["target"], b._maintenance_detail_text)
+        c.backup(0)
+        self.assertIsNone(b._pending)
+        b.refresh()
+        job.signals.done.emit("shell-catalog",dict(items=[dict(self.base)],gaps=[]),"")
+        self.assertFalse(c.view["ready"])
+        b._scan_job.signals.done.emit("shell-catalog", None, "failed")
+        self.assertFalse(c.view["ready"])
+        self.assertEqual(c.view["gaps"],["failed"])
+
+    def test_pending_backup_cannot_survive_rule_or_item_changes(self):
+        b, c = self.backend, self.catalog
+        self.respond([dict(self.base)])
+        c.backup(0)
+        b._refresh_exclusion_results()
+        self.assertIsNone(b._pending)
+        self.assertIsNone(c.selected(0))
+        self.respond([dict(self.base)])
+        c.backup(0)
+        c.receive(dict(items=[dict(self.base, revision="C"*64)]), "")
+        with patch.object(b, "_submit") as submit:
+            b.accept()
+            submit.assert_not_called()
+        b.openMaintenance(1)
+        self.assertFalse(c.view["ready"])
+        self.assertIsNone(c.selected(0))
+
+    def test_archive_folder_never_falls_back_to_an_unrelated_directory(self):
+        b = self.backend
+        with tempfile.TemporaryDirectory() as temp,patch.object(b,"_open_recovery_location") as open_local:
+            b._journal = OperationJournal(Path(temp)/"Operations")
+            root = Path(temp)/"Backups"
+            root.mkdir()
+            b.openBackupFolder(-2)
+            open_local.assert_not_called()
+            actual = root/"DesktopIntegration"
+            actual.mkdir()
+            b.openBackupFolder(-2)
+            open_local.assert_called_once_with(str(actual))
+
+
 class MaintenanceFlowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

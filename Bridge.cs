@@ -233,7 +233,7 @@ namespace ClearSweep
                 if(action!="store-account")DesktopAccount.Require(S(input,"desktopSid"));
                 ScanControl scan=null;
                 if(streaming) {
-                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins")
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog")
                         throw new InvalidOperationException("此操作不支持扫描控制。");
                     scan=new ScanControl((stage,count)=>{
                         Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
@@ -340,6 +340,11 @@ namespace ClearSweep
                         id=r.Path,name=r.Name,path=r.Path,target=r.Target,scope=r.Scope,canReview=false,
                         canRemove=!cancelled&&r.CanRemove,revision=r.Revision,reason=r.Reason}).ToArray(),
                         ignored=findings.Count(r=>r.Registered),warnings=warnings.ToArray()};
+                } else if(action=="shell-catalog") {
+                    data=ShellCatalog.Scan(scan);
+                    if(scan!=null)scan.Finish();
+                } else if(action=="shell-backup") {
+                    data=new{archive=ShellCatalog.Backup(S(input,"path"),S(input,"revision"))};
                 } else if(action=="shell-change") {
                     data=ChangeRegistration(input,saved=>ShellReview.Change(S(input,"mode")=="icons",S(input,"path"),S(input,"revision"),saved));
                 } else if(action=="keyword-search") {

@@ -797,7 +797,7 @@ ApplicationWindow {
                             objectName:"windowsToolTabs"
                             Layout.fillWidth:true;spacing:6;visible:backend.page===7
                             GlassButton {objectName:"windowsToolsTab";text:"Windows 工具";iconName:"apps";selected:backend.maintenanceMode===4;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(4)}
-                            GlassButton {objectName:"shellToolsTab";text:"桌面集成";iconName:"layers";selected:backend.maintenanceMode===1||backend.maintenanceMode===2;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(1)}
+                            GlassButton {objectName:"shellToolsTab";text:"桌面集成";iconName:"layers";selected:[1,2,7].includes(backend.maintenanceMode);quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance([1,2,7].includes(backend.maintenanceMode)?backend.maintenanceMode:1)}
                             GlassButton {objectName:"driverToolsTab";text:"驱动包";iconName:"chip";selected:backend.maintenanceMode===3;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(3)}
                             Item {Layout.fillWidth:true}
                         }

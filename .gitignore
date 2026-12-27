@@ -21,6 +21,7 @@
 !/verify_languages.py
 !/app_meta.py
 !/bridge_client.py
+!/shell_catalog.py
 !/file_dialogs.py
 !/updates.py
 !/space_analysis.py
@@ -49,6 +50,7 @@
 !/KeywordSearch.cs
 !/ScanExclusions.cs
 !/ShellReview.cs
+!/ShellCatalog.cs
 !/Main.qml
 !/ClearSweepQt.spec
 !/make_icon.py

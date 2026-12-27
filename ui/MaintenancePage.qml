@@ -6,6 +6,9 @@ ColumnLayout {
     id:page
     spacing:13
     readonly property bool keywordMode: backend.maintenanceMode===5
+    readonly property bool catalogMode: backend.maintenanceMode===7
+    readonly property bool desktopMode: catalogMode || backend.maintenanceMode===1 || backend.maintenanceMode===2
+    readonly property bool compactShell: desktopMode && width < 690 * appearance.fontScale
     property bool registrySearch: backend.keywordRequest.kind==="registry"
     property string fileScope: backend.keywordRequest.kind==="file" ? backend.keywordRequest.scope : ""
     property string registryScope: backend.keywordRequest.kind==="registry" ? backend.keywordRequest.scope : "HKCU\\Software"
@@ -66,20 +69,26 @@ ColumnLayout {
         Layout.fillWidth:true
         visible:backend.maintenanceMode!==4
         spacing:8
-        GlassButton {objectName:"shellMenuScanTab";visible:backend.maintenanceMode===1||backend.maintenanceMode===2;text:"右键菜单";selected:backend.maintenanceMode===1;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(1)}
-        GlassButton {objectName:"computerIconsTab";visible:backend.maintenanceMode===1||backend.maintenanceMode===2;text:"此电脑图标";selected:backend.maintenanceMode===2;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(2)}
+        GlassButton {objectName:"shellMenuScanTab";visible:page.desktopMode;text:page.compactShell?"菜单":"右键菜单";selected:backend.maintenanceMode===1;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(1)}
+        GlassButton {objectName:"computerIconsTab";visible:page.desktopMode;text:page.compactShell?"图标":"此电脑图标";selected:backend.maintenanceMode===2;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(2)}
+        GlassButton {objectName:"shellSourcesTab";visible:page.desktopMode;text:"发送到与扩展";selected:page.catalogMode;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(7)}
         Text {
-            visible:backend.maintenanceMode!==1&&backend.maintenanceMode!==2
-            text:page.label(["核对卸载后留下的历史安装目录","","","查看设备关联并备份选定驱动包","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记"][backend.maintenanceMode])
+            visible:!page.desktopMode
+            text:page.label(["核对卸载后留下的历史安装目录","","","查看设备关联并备份选定驱动包","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记",""][backend.maintenanceMode])
             color:appearance.palette.muted;font.pixelSize:Math.round(13 * appearance.fontScale);wrapMode:Text.Wrap
             Layout.fillWidth:true
         }
-        Item {visible:backend.maintenanceMode===1||backend.maintenanceMode===2;Layout.fillWidth:true}
+        Item {visible:page.desktopMode;Layout.fillWidth:true}
         GlassButton {
             objectName:"maintenanceScan";visible:!page.keywordMode
-            text:appearance.localized("开始扫描", appearance.language);iconName:"search";primary:true
+            text:appearance.localized("开始扫描", appearance.language);iconName:page.compactShell?"":"search";primary:true
             enabled:!backend.busy;onClicked:backend.scanMaintenance()
         }
+    }
+    Loader {
+        active:page.catalogMode; visible:active
+        Layout.fillWidth:true; Layout.fillHeight:true
+        sourceComponent:ShellCatalogPage {}
     }
     GlassPanel {
         visible:page.keywordMode
@@ -153,7 +162,7 @@ ColumnLayout {
     }
     GlassTabBar {
         objectName:"maintenanceFilters"
-        visible:backend.maintenanceMode!==4&&!page.keywordMode&&backend.maintenanceDiagnosticCount>0
+        visible:backend.maintenanceMode!==4&&!page.keywordMode&&!page.catalogMode&&backend.maintenanceDiagnosticCount>0
         Layout.fillWidth:true
         spacing:7
         GlassButton {
@@ -172,7 +181,7 @@ ColumnLayout {
     }
 
     GlassPanel {
-        visible:backend.maintenanceMode!==4
+        visible:backend.maintenanceMode!==4&&!page.catalogMode
         Layout.fillWidth:true
         Layout.fillHeight:true
         ListView {
@@ -272,7 +281,7 @@ ColumnLayout {
         wrapMode:Text.Wrap
     }
     Text {
-        visible:backend.maintenanceMode!==4&&(!page.keywordMode||(!backend.maintenanceMessage&&!backend.busy))
+        visible:backend.maintenanceMode!==4&&!page.catalogMode&&(!page.keywordMode||(!backend.maintenanceMessage&&!backend.busy))
         Layout.fillWidth:true
         color:appearance.palette.muted
         font.pixelSize:Math.round(12 * appearance.fontScale)

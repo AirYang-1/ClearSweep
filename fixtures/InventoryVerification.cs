@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Principal;
 using System.Xml.Linq;
@@ -22,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--shell") {
+            try {VerifyShellCatalog();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1 && args[0]=="--origins") {
             try { VerifyStartupOrigins(); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -746,6 +752,90 @@ internal static class InventoryVerification
                     foreach(string file in Directory.GetFiles(folder,"*.xml"))File.Delete(file);
                     Directory.Delete(folder);
                 }
+            }
+        }
+    }
+
+    static void VerifyShellCatalog()
+    {
+        string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Shell."+Guid.NewGuid().ToString("N"));
+        ShellCatalog.SendFolder=Path.Combine(folder,"SendTo");
+        ShellCatalog.BackupFolder=Path.Combine(folder,"Archive");
+        ScanExclusions.TestFile=Path.Combine(folder,"ScanExclusions.json");
+        string key=ShellCatalog.Classes;
+        if(!key.StartsWith(@"Software\ClearSweep.Test."))throw new Exception("Unisolated shell key");
+        string branch=key.Substring(0,key.LastIndexOf('\\'));
+        using(var user=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64)) {
+            if(user.OpenSubKey(branch)!=null||Directory.Exists(folder))throw new Exception("Existing fixture");
+            Directory.CreateDirectory(ShellCatalog.SendFolder);
+            try {
+                string target=Path.Combine(folder,"Fixture.dll");
+                File.WriteAllText(target,"plain text fixture, not a module");
+                string link=Path.Combine(ShellCatalog.SendFolder,"Fixture.DeskLink");
+                File.WriteAllText(link,"local fixture");
+                File.WriteAllText(Path.Combine(ShellCatalog.SendFolder,"Private.txt"),"unsupported");
+                File.WriteAllText(Path.Combine(ShellCatalog.SendFolder,"desktop.ini"),"ignored");
+                string clsid=Guid.NewGuid().ToString("B").ToUpperInvariant();
+                string ext=key+@"\Example\shellex\ContextMenuHandlers\Fixture";
+                string verb=key+@"\Directory\Background\shell\Example";
+                string program=Path.Combine(folder,"Absent.exe");
+                using(var container=user.CreateSubKey(ext))container.SetValue("",clsid);
+                using(var container=user.CreateSubKey(key+@"\CLSID\"+clsid+@"\InprocServer32"))container.SetValue("",target);
+                using(var container=user.CreateSubKey(verb+@"\command"))container.SetValue("","\""+program+"\" /private");
+                using(var container=user.CreateSubKey(key+@"\.sample\shellex\IconHandler"))container.SetValue("",Guid.NewGuid().ToString("B"));
+                string[] gaps;
+                var data=ShellCatalog.CollectRows(null,out gaps);
+                Check(!gaps.Contains("registry")&&data.Length==5,"scan only isolated verbs, extensions and Send To entries");
+                var item=data.Single(i=>i.path==link);
+                var menu=data.Single(i=>i.kind=="verb");
+                var handler=data.Single(i=>i.clsid==clsid);
+                Check(handler.target==target&&handler.state=="present"&&handler.canBackup,"resolve in-process handler without loading the DLL");
+                Check(data.Single(i=>i.handler=="IconHandler").state=="unknown","unresolved COM server not declared missing");
+                Check(menu.target==program&&menu.state=="missing"&&!menu.target.Contains("private"),"missing local menu executable without arguments");
+                Check(ShellCatalog.State(@"\\server\share\never-query.dll")=="unknown","no remote access or missing verdict");
+                Check(item.canBackup&&item.state=="system"&&data.Single(i=>i.name=="Private.txt").limit=="type",
+                    "only recognized Send To types have backup controls");
+                string archive=ShellCatalog.Backup(item.path,item.revision);
+                using(var input=File.OpenRead(archive))using(var zip=new ZipArchive(input,ZipArchiveMode.Read)) {
+                    Check(zip.Entries.Count==2&&zip.GetEntry("source.json")!=null,"ZIP contains a source receipt and exactly one payload");
+                    using(var reader=new StreamReader(zip.GetEntry("Fixture.DeskLink").Open()))
+                        Check(reader.ReadToEnd()=="local fixture","archived exact Send To bytes");
+                }
+                Check(File.Exists(link),"backup leaves Send To original untouched");
+                File.WriteAllText(link,"changed");
+                Rejected(()=>ShellCatalog.Backup(item.path,item.revision),"changed Send To source rejected");
+                Rejected(()=>ShellCatalog.Backup(target,item.revision),"arbitrary path rejected");
+                archive=ShellCatalog.Backup(handler.path,handler.revision);
+                using(var input=File.OpenRead(archive))using(var zip=new ZipArchive(input,ZipArchiveMode.Read))
+                using(var reader=new StreamReader(zip.GetEntry("registration.reg").Open())) {
+                    string text=reader.ReadToEnd();
+                    Check(text.Contains(handler.path)&&text.Contains(clsid)&&!text.Contains(target),
+                        "backup contains only the selected registration, not its referenced server");
+                }
+                using(var container=user.OpenSubKey(ext))Check((string)container.GetValue("")==clsid,"original registration unchanged");
+                ScanExclusions.Change("registry",@"HKCU\Software\Unrelated",true);
+                Check(!ScanExclusions.Load().BlocksKey(@"HKEY_CURRENT_USER\Software\Classes\*\shell\Test"),
+                    "literal all-files class can be checked alongside unrelated exclusions");
+                ScanExclusions.Change("registry",@"HKCU\Software\Classes",true);
+                Check(ScanExclusions.Load().BlocksKey(@"HKEY_CURRENT_USER\Software\Classes\*\shell\Test"),
+                    "class exclusion includes the literal all-files class");
+                bool invalid=false;
+                try {ScanExclusions.NormalizeKey(@"HKCU\Software\Classes\*\shell\Test");}catch(ArgumentException){invalid=true;}
+                Check(invalid,"user rules still reject wildcard input");
+                ScanExclusions.Change("registry",handler.path,true);
+                Rejected(()=>ShellCatalog.Backup(handler.path,handler.revision),"a new exclusion blocks backup");
+                using(var container=user.OpenSubKey(verb+@"\command",true))container.SetValue("","\""+program+"\" /changed");
+                Rejected(()=>ShellCatalog.Backup(menu.path,menu.revision),"changed command argument invalidates earlier review");
+                Check(Directory.GetFiles(ShellCatalog.BackupFolder,"*.zip").Length==2&&
+                      Directory.GetFiles(ShellCatalog.BackupFolder,"*.tmp").Length==0,"no extra archives or temporary files");
+            } finally {
+                user.DeleteSubKeyTree(branch,false);
+                foreach(string child in new[]{ShellCatalog.BackupFolder,ShellCatalog.SendFolder,folder})
+                    if(Directory.Exists(child)) {
+                        foreach(string file in Directory.GetFiles(child))File.Delete(file);
+                        Directory.Delete(child);
+                    }
+                ScanExclusions.TestFile=null;
             }
         }
     }

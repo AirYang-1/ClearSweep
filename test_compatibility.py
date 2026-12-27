@@ -18,6 +18,24 @@ from qt_app import Backend, native
 
 
 class BridgeFailureTests(unittest.TestCase):
+    def test_shell_catalog_does_not_accept_removal_or_unverified_archives(self):
+        row = dict(kind="send",name="Example",path=r"C:\Fixture\SendTo\Example.lnk",scope="user",target="",
+                   state="unknown",handler="",clsid="",ownerName="",ownerId="",proof="unresolved",evidence="",
+                   revision="A"*64,canBackup=True,limit="")
+        def read(action, data):
+            response=self.result(json.dumps(dict(ok=True,data=data)))
+            with patch("bridge_client.subprocess.run",return_value=response):
+                return invoke(action)
+        self.assertEqual(read("shell-catalog",dict(items=[row],gaps=[]))["items"],[row])
+        for invalid in [dict(row,canRemove=True),dict(row,revision=""),dict(row,limit="excluded"),dict(row,scope="")]:
+            with self.assertRaisesRegex(RuntimeError,"桌面集成数据不完整"):
+                read("shell-catalog",dict(items=[invalid],gaps=[]))
+        valid="C:\\Fixture\\ClearSweep\\Backups\\DesktopIntegration\\Shell-20261227-101010-"+"a"*32+".zip"
+        self.assertEqual(read("shell-backup",dict(archive=valid))["archive"],valid)
+        for path in [None, valid+".exe",valid.replace("DesktopIntegration","Other"),r"\\server\backup.zip"]:
+            with self.assertRaisesRegex(RuntimeError,"未能核对备份回执"):
+                read("shell-backup",dict(archive=path))
+
     def test_origins_accept_only_read_only_evidence(self):
         row = dict(name="Example", source="Run", kind="run", scope="current", account="", trigger="",
                    target=r"C:\Example\tool.exe", owner="Example", publisher="Example Ltd.",
