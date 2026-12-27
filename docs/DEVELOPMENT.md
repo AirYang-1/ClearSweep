@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 休眠文件、快速启动与 Windows 选项
+
+[F080](FEATURE_MATRIX.md#f080) 与 [F110](FEATURE_MATRIX.md#f110) 共用只读卡片和系统检查的请求、账户校验。以系统目录推导磁盘根，读取账户可用空间和三个指定文件的元数据。优先复用 StorageMetadata 的文件句柄检查。遇到共享或权限限制时，只接受非链接、非离线的指定文件目录项长度，不补算分配量。
+
+[电源能力](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_power_capabilities)使用 Windows 10+ 的系统定义。与 [快速启动策略](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-wininit)和本机偏好分别显示，策略为关闭时由本机选项决定。界面效果来自 [SystemParametersInfoW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow)。查询[OneDrive 限制](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#disableonedrivefilesync)与游戏录制只读指定的二值配置。打开[系统设置](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)或[控制面板](https://learn.microsoft.com/en-us/windows/win32/shell/controlpanel-canonical-names)前会按当前卡片核对目标。
+
+定向验证用 `VerifyInventory.ps1 -SystemOptionsOnly` 和 `python -m unittest test_system_options test_update_review test_component_review test_qt.WindowsToolsTests test_search_index.IndexReports`。界面检查用 `python verify_languages.py <输出目录> --system-options`，共享视图另跑 `--components` 和 `--update-status`。
+
 ### 系统补丁、更新历史与防护摘要
 
 [F047](FEATURE_MATRIX.md#f047) 和 [F111](FEATURE_MATRIX.md#f111) 复用系统检查的账户与请求核对。基础查询限定 [Win32_QuickFixEngineering](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-quickfixengineering) 和 [Defender 状态](https://learn.microsoft.com/en-us/powershell/module/defender/get-mpcomputerstatus?view=windowsserver2025-ps) 的指定字段。只记录[自动更新](https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings)和[实时保护策略](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-settings)的指定计算机值名有无命中，不读取服务器、规则正文或排除内容。未知状态保留为空缺。
