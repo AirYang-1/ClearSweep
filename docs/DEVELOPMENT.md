@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 登录启动快捷方式与备注
+
+[F102](FEATURE_MATRIX.md#f102) 从[系统定义的目录](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)定位固定应用，复用签名验证并固定路径和文件身份。仅在当前桌面账户、普通权限下操作，重新读取已有启动项、备份和 Windows 状态，预览与提交必须一致。创建时先在数据目录临时生成无参数的 [Shell 链接](https://learn.microsoft.com/en-us/windows/win32/shell/links)，文件数据流中的[当前账户保护记录](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)包含程序编号、路径和链接摘要。编辑仅允许改备注。提交与安装包下载共用[按句柄改名](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle)，不替换已有文件。
+
+定向运行 `test_entry_review`、启动项批次与账户核对、目录锁、安装包、关闭及语言测试。运行 `verify_languages.py <输出目录>` 的 `--entries`、`--startup-state`、`--batches`。仅在临时目录使用不可执行样本验证真实链接，真实启动目录只读。
+
 ### 官方安装包核验与逐项装机
 
 [F097](FEATURE_MATRIX.md#f097) 和 [F098](FEATURE_MATRIX.md#f098) 仅从固定厂商仓库读取 [正式发布](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 与 [资产摘要](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)。本批范围取 [Git for Windows](https://gitforwindows.org/requirements.html)、[PowerToys](https://learn.microsoft.com/en-us/windows/powertoys/install) 和 Notepad++ 的 x64 交集，额外限制为 Windows 10 版本 2004 起。核对版本与文件名、仓库、下载 URL、唯一文件、大小和摘要。只允许一次与仓库编号匹配的 GitHub 发布资源跳转，安装包上限 512 MiB，预览有效期 15 分钟。新增来源时需实测命名、签名者及重定向，不能从清单取得可执行参数。
