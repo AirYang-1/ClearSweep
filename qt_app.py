@@ -45,6 +45,8 @@ from diagnostic_report import DiagnosticReport
 import windows_tools
 import rescue_inputs
 import vendor_guides
+import scan_explanation
+from scan_explanation import ask_local_model
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
@@ -156,39 +158,6 @@ def export_driver(inf, folder):
     if process.returncode:
         raise RuntimeError(f"Windows 未能备份 {inf}（退出代码 {process.returncode}）。")
     return "已备份驱动包 "+inf
-
-
-def ask_local_model(model, question, context):
-    from http.client import HTTPConnection
-
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,95}", model):
-        raise ValueError("请输入有效的 Ollama 模型名称。")
-    if not 1 <= len(question) <= 600:
-        raise ValueError("请输入 1 到 600 个字的问题。")
-    prompt = dict(model=model, stream=False, messages=[
-        dict(role="system", content="用中文解释 Windows 清理候选的用途、删除影响和核对方法。"
-             "根据给定信息回答，无法确认时说明原因。你只提供解释，不能执行系统操作。"),
-        dict(role="user", content=f"候选类型和说明：{context}\n我的问题：{question}")])
-    connection = HTTPConnection("127.0.0.1", 11434, timeout=45)
-    try:
-        connection.request("POST", "/api/chat", body=json.dumps(prompt,ensure_ascii=False).encode("utf-8"),
-                           headers={"Content-Type": "application/json"})
-        response = connection.getresponse()
-        if response.status != 200:
-            raise RuntimeError(f"Ollama 返回 {response.status}。请确认指定模型已安装。")
-        body = response.read(262145)
-        if len(body) > 262144:
-            raise RuntimeError("本机模型的回复超过长度限制。")
-        reply = json.loads(body)["message"]["content"]
-        if not isinstance(reply, str) or not reply.strip():
-            raise ValueError("本机模型未返回答复。")
-        return reply.strip()
-    except TimeoutError as error:
-        raise RuntimeError("等待本机模型超时，请稍后重试或使用较小的模型。") from error
-    except OSError as error:
-        raise RuntimeError("无法连接本机 Ollama，请确认服务正在运行。") from error
-    finally:
-        connection.close()
 
 
 def product_url(value):
@@ -354,8 +323,8 @@ class Backend(QObject):
     keywordDirectoryChosen = Signal(str)
     keywordRefreshRequested = Signal()
     pathRefreshRequested = Signal()
-    explanation = Signal(str)
-    assistantReply = Signal(str)
+    explanation = Signal("QVariantMap")
+    assistantReply = Signal(str, bool)
     cachesChanged = Signal()
     cacheSectionChanged = Signal()
     exclusionAdded = Signal()
@@ -493,7 +462,9 @@ class Backend(QObject):
         self._maintenance_diagnostics = False
         self._maintenance_detail = {}
         self._maintenance_detail_text = ""
-        self._explanation_context = ""
+        self._explanation_context = None
+        self._assistant_request = None
+        self._maintenance_detail_row = None
         self._space_section = 0
         self._clear_cache_results()
         self._cache_roots = {}
@@ -654,6 +625,7 @@ class Backend(QObject):
             self.scanCaches()
 
     def _clear_cache_results(self):
+        self._cache_locked = False
         self._caches = []
         self._caches_scanned = False
         self._cache_interruption = ""
@@ -1712,6 +1684,7 @@ class Backend(QObject):
         self._navigate(page)
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
+        self.dismissExplanation()
         page = max(0, min(7, page))
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
@@ -1923,6 +1896,8 @@ class Backend(QObject):
             self._status = "正在复核下载文件并移入回收站…"
         if action == "verify-download":
             self._verification_status = self._status = "正在核对所选 EXE 的构建渠道和官方校验值…"
+        if action == "ask-local-model":
+            self._status = "等待回复…"
         if action in ("recycle-bin-summary", "recycle-bin-empty"):
             self._bin_status = self._status = ("正在读取逐盘占用…" if action == "recycle-bin-summary"
                                                else "正在复核并清空所选磁盘的回收站…")
@@ -2036,6 +2011,15 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action == "ask-local-model":
+            # Do not log prompts, replies or details from an untrusted HTTP response.
+            self._status = "未取得模型答复" if error else "本机模型已回复"
+            if self._explanation_context:
+                reason = error if error in scan_explanation.MODEL_ERRORS else scan_explanation.INVALID_REPLY
+                self.assistantReply.emit(self.ui_text(reason) if error else str(data), bool(error))
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action == "inventory":
             self._inventory_incomplete = bool(error) or data.get("warnings") != []
         if action == "verify-download" and error == DEVELOPMENT_FILE:
@@ -2393,6 +2377,7 @@ class Backend(QObject):
             self.information.emit(self.ui_text("已保存桌面集成备份"), data["archive"])
         elif action in ("maintenance", "shell-review", "drivers"):
             self._maintenance_rows = data["items"]
+            self._maintenance_notice = interruption
             self._maintenance_message = (f"可处理 {self.maintenanceActionCount} 项"
                                          if self.maintenanceActionCount else "没有可处理的项目")
             if self.maintenanceDiagnosticCount:
@@ -2445,11 +2430,9 @@ class Backend(QObject):
         elif action == "clipboard-clear":
             self._clipboard_status = self._status = ("已清除当前剪贴板。" if data["cleared"]
                                                      else "当前剪贴板没有内容。")
-        elif action == "ask-local-model":
-            self._status = "本机模型已回复"
-            self.assistantReply.emit(str(data))
         elif action == "cache-scan":
             self._caches = data["items"]
+            self._cache_locked = bool(interruption)
             rules = CACHE_RULES.get(self._cache_section(), ())
             if rules:
                 labels = {key: label for key, label, _ in rules}
@@ -3124,6 +3107,7 @@ class Backend(QObject):
         rows = self.maintenanceRows
         if not 0 <= index < len(rows):
             return
+        self._maintenance_detail_row = rows[index]
         row = self._maintenance_detail = dict(rows[index])
         tr = self.ui_text
         facts = [tr(row["kind"]) + " · " + maintenance_text(row["scope"], tr)]
@@ -3145,9 +3129,11 @@ class Backend(QObject):
 
     @Slot()
     def explainMaintenanceDetails(self):
-        row = self._maintenance_detail
-        if row:
-            self.explainResult(self.ui_text(row["kind"]), maintenance_text(row["scope"], self.ui_text))
+        for index, row in enumerate(self.maintenanceRows):
+            if row is self._maintenance_detail_row and row == self._maintenance_detail:
+                self.explainScanItem("maintenance",index,row["path"])
+                return
+        self.information.emit(self.ui_text("结果说明"), self.ui_text(scan_explanation.STALE))
 
     @Slot()
     def openMaintenanceFolder(self):
@@ -3168,16 +3154,77 @@ class Backend(QObject):
         self.select(owner["id"])
         self.maintenanceOwnerSearch.emit(owner["name"])
 
-    @Slot(str, str)
-    def explainResult(self, kind, reason):
-        self._explanation_context = (kind+" · "+reason)[:600]
-        self.explanation.emit(self._explanation_context)
+    def _explanation_row(self, source, index):
+        if self._busy or self._pending or self._picker.active or self._uninstall_queue.running:
+            return None, True
+        if source == "batch" and self.batchResidualPage:
+            return self._batch_residuals.explanation_row(index)
+        if source == "residual" and self._page == 1 and not self._maintenance_view:
+            rows, restricted = self._residuals, bool(self._residual_interruption)
+        elif source == "maintenance" and (self._page == 7 or (self._page == 1 and self._maintenance_view)):
+            rows, restricted = self.maintenanceRows, bool(self._maintenance_notice)
+        elif source == "disk" and self._page == 4 and self._space_section == 0 and not self._space.busy:
+            rows, restricted = self._space.files, not self._space.canRecycle
+        elif source == "cache" and self._page == 4 and self._space_section not in (0,4):
+            rows, restricted = self._caches, self._cache_locked
+        else:
+            return None, True
+        return (rows[index],restricted) if 0 <= index < len(rows) else (None,True)
 
-    @Slot(str, str)
-    def askAssistant(self, model, question):
-        if self._explanation_context and model.strip() and question.strip():
-            self._submit("ask-local-model", model=model.strip(), question=question.strip(),
-                         context=self._explanation_context)
+    @Slot(str, int, str)
+    def explainScanItem(self, source, index, expected_path):
+        self.dismissExplanation()
+        row, restricted = self._explanation_row(source,index)
+        if row is None or not expected_path or expected_path != row.get("path"):
+            return
+        section = self._cache_section() if source == "cache" else source
+        facts, summary = scan_explanation.describe(section,row,restricted,self.ui_text)
+        self._explanation_context = (source,index,row,dict(row),restricted,self._scan_revision,summary)
+        self.explanation.emit(facts)
+
+    def _current_explanation(self):
+        if not self._explanation_context:
+            return ""
+        source,index,original,snapshot,restricted,revision,summary = self._explanation_context
+        row, locked = self._explanation_row(source,index)
+        if row is original and row == snapshot and restricted == locked and revision == self._scan_revision:
+            return summary
+        return ""
+
+    @Slot(str, str, result="QVariantMap")
+    def previewAssistant(self, model, question):
+        self._assistant_request = None
+        summary = self._current_explanation()
+        if not summary:
+            return dict(error=self.ui_text(scan_explanation.STALE))
+        request = dict(model=model.strip(),question=question.strip(),context=summary,
+                       instruction=self.ui_text(scan_explanation.SYSTEM))
+        try:
+            probe, chat = scan_explanation.request_bodies(**request)
+        except ValueError as error:
+            return dict(error=self.ui_text(str(error)))
+        self._assistant_request = request
+        return dict(endpoint=scan_explanation.ENDPOINT, model=request["model"], summary=summary,
+                    instruction=request["instruction"], question=request["question"],
+                    preview="POST /api/show\n"+probe+"\n\nPOST /api/chat\n"+chat)
+
+    @Slot(result=str)
+    def sendAssistant(self):
+        request, self._assistant_request = self._assistant_request, None
+        if not request or request["context"] != self._current_explanation():
+            return self.ui_text(scan_explanation.STALE)
+        if not self._submit("ask-local-model", **request):
+            return self.ui_text("无法提交，请核对当前账户与操作状态。")
+        return ""
+
+    @Slot()
+    def cancelAssistantPreview(self):
+        self._assistant_request = None
+
+    @Slot()
+    def dismissExplanation(self):
+        self._explanation_context = None
+        self._assistant_request = None
 
     @Slot()
     def verifyDownload(self):

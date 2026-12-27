@@ -2036,6 +2036,139 @@ foreach ($scenario in @('wrong-account', 'stale-package', 'protected', 'backgrou
                                                      "allowed", "family-present"])
 
 
+class ExplanationBindingTests(unittest.TestCase):
+    def test_all_sources_keep_identity_and_arbitrary_diagnostic_strings_local(self):
+        import scan_explanation as exp
+        from ui_strings import LABELS
+        row = dict(kind="注册表数值", path=r"HKCU\Software\Private", name="Private Name", scope="PrivateScope",
+                   app="PrivateApp", target="PrivateTarget", ownerName="PrivateOwner", risk="PrivateRisk",
+                   group="PrivateGroup",type="PrivateType",rule="PrivateRule", reason="PrivateReason",
+                   evidence="卸载登记的安装目录；PrivateEvidence", bytes=17,size="PrivateSize",canClean=True)
+        for source,title in exp.SOURCES.items():
+            facts,summary=exp.describe(source,row,False,str)
+            self.assertEqual(facts["path"],row["path"])
+            self.assertIn(title,summary)
+            self.assertIn("17 B",summary)
+            self.assertNotIn("Private",summary)
+            self.assertNotIn("HKCU",summary)
+            locked,limited=exp.describe(source,dict(row,measured=False),True,str)
+            self.assertIn("重新扫描",locked["action"])
+            self.assertNotIn("17 B",limited)
+        for label in {*exp.SOURCES.values(),*exp.ADVICE.values(),*exp.EVIDENCE,*exp.RULES.values(),
+                      *exp.MODEL_ERRORS, exp.STALE, exp.SYSTEM}:
+            self.assertIn(label,LABELS)
+
+    def test_preview_requires_the_same_live_row_and_is_single_use(self):
+        path=r"C:\Fixture"
+        b=Backend()
+        b._page=1
+        facts=[]
+        b.explanation.connect(facts.append)
+        item = dict(kind="文件夹",path=path,risk="仅按目录名称发现，归属待确认",canClean=False)
+        with patch.object(b,"_submit",return_value=True) as submit:
+            for invalid in ((-1,path),(0,""),(1,path),(0,r"C:\Old")):
+                b._residuals=[item]
+                b.explainScanItem("residual",*invalid)
+                self.assertTrue(b.previewAssistant("demo","test").get("error"))
+            self.assertFalse(facts)
+            for event in ("change","replace","rescan","cancel","close","switch","reject"):
+                b._page=1
+                b._residuals=[dict(item)]
+                b.explainScanItem("residual",0,path)
+                self.assertIn("preview",b.previewAssistant("demo","test"))
+                if event=="change": b._residuals[0]["canClean"]=True
+                if event=="replace": b._residuals=[dict(item)]
+                if event=="rescan": b._invalidate_review()
+                if event=="cancel": b.cancelAssistantPreview()
+                if event=="close": b.dismissExplanation()
+                if event=="switch": b.navigate(0)
+                if event=="reject": self.assertIn("error",b.previewAssistant("demo:cloud","test"))
+                self.assertTrue(b.sendAssistant(),event)
+                submit.assert_not_called()
+
+    def test_maintenance_uses_selected_entry_and_discards_late_reply(self):
+        b=Backend()
+        b._page=7
+        b._maintenance_mode=2
+        b._maintenance_rows=[dict(path=r"HKCU\Fixture",name="Private",scope="PrivateSource",
+                                  kind="App Paths",reason="登记指向的 EXE 不存在",canRemove=True)]
+        shown=[]
+        b.explanation.connect(shown.append)
+        b.showMaintenanceDetails(0)
+        b._maintenance_rows=[dict(b._maintenance_rows[0])]
+        b.explainMaintenanceDetails()
+        self.assertFalse(shown)
+        b.showMaintenanceDetails(0)
+        b.explainMaintenanceDetails()
+        self.assertIn("PrivateSource",shown[0]["evidence"])
+        preview=b.previewAssistant("demo","test")["preview"]
+        self.assertNotIn("Private",preview)
+        self.assertIn("登记指向的 EXE 不存在",preview)
+        replies=[]
+        b.assistantReply.connect(lambda *args:replies.append(args))
+        b._completed("ask-local-model",None,"Private service failure")
+        self.assertTrue(replies[0][1])
+        self.assertNotIn("Private",replies[0][0])
+        b.dismissExplanation()
+        b._completed("ask-local-model","late","")
+        self.assertEqual(len(replies),1)
+
+    def test_readonly_file_batches_and_protected_space(self):
+        b=Backend()
+        facts=[]
+        b.explanation.connect(facts.append)
+        path=r"D:\Private\Cache"
+        row = dict(kind="文件夹",path=path,canClean=False,bytes=3,size="3 B")
+        b._page=0
+        b._queue_view="residuals"
+        b._batch_residuals._active="sample"
+        b._batch_residuals._groups={"sample":dict(rows=[dict(row)],state="扫描中断")}
+        b.explainScanItem("batch",0,path)
+        self.assertIn("重新扫描",facts[-1]["action"])
+        b._page=4
+        b._space._files=[dict(row, protectedData=True)]
+        b.explainScanItem("disk",0,path)
+        self.assertIn("个人数据",facts[-1]["action"])
+        b._space._cancelled=True
+        self.assertTrue(b.previewAssistant("demo","test").get("error"))
+        b._space_section=1
+        b._caches=[dict(row,rule="browser",measured=False,app="Private")]
+        b._cache_locked=True
+        b.explainScanItem("cache",0,path)
+        self.assertIn("重新扫描",facts[-1]["action"])
+        preview=b.previewAssistant("demo","test")["preview"]
+        self.assertIn("浏览器缓存",preview)
+        self.assertNotIn("3 B",preview)
+        self.assertNotIn("Private",preview)
+
+    def test_preview_through_real_qt_worker_only_shows_the_current_reply(self):
+        qt=QCoreApplication.instance() or QCoreApplication([])
+        b=Backend()
+        b._page=1
+        b._residuals=[dict(kind="文件夹",path=r"C:\Fixture",canClean=True)]
+        replies=[]
+        b.assistantReply.connect(lambda *args:replies.append(args))
+        with patch("http.client.HTTPConnection") as connection:
+            api=connection.return_value
+            api.getresponse.return_value.status=200
+            api.getresponse.return_value.read.side_effect=[
+                b'{"model_info":{"general.architecture":"sample"}}', b'{"message":{"content":"sample"}}',
+                b'{"model_info":{"general.architecture":"sample"}}', b'{"message":{"content":"old"}}']
+            for closed in (False,True):
+                b.explainScanItem("residual",0,r"C:\Fixture")
+                self.assertIn("preview",b.previewAssistant("fixture","explain"))
+                self.assertFalse(b.sendAssistant())
+                self.assertTrue(b.busy)
+                if closed:
+                    b.dismissExplanation()
+                self.assertTrue(QThreadPool.globalInstance().waitForDone(5000))
+                qt.processEvents()
+                self.assertFalse(b.busy)
+                self.assertFalse(b._jobs)
+            self.assertEqual(replies,[("sample",False)])
+            self.assertEqual(api.request.call_count,4)
+
+
 class VendorGuideTests(unittest.TestCase):
     def test_edition_and_release_must_be_explicit(self):
         import vendor_guides as v

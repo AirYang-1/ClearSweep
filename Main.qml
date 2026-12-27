@@ -872,12 +872,16 @@ ApplicationWindow {
                             GlassButton {objectName:"modelStorageTab";text:"AI 模型";iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
                         }
-                        GlassTabBar {
+                        Item {
                             id: cacheTabs
                             objectName:"cacheTabs"
                             readonly property bool compact: width < 840 * appearance.fontScale
                             visible:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8
-                            Layout.fillWidth:true;spacing:6
+                            Layout.fillWidth:true;implicitHeight:cacheFlow.implicitHeight
+                            SelectionRail {
+                                objectName:"cacheTabsSelection";track:cacheFlow
+                                selectedItem:cacheFlow.children.find(child=>child.selected&&child.visible)||null
+                            }
                             component CacheTab: GlassButton {
                                 required property int sectionId
                                 required property string glyph
@@ -889,12 +893,14 @@ ApplicationWindow {
                                 enabled: !backend.busy
                                 onClicked: backend.setSpaceSection(sectionId)
                             }
-                            CacheTab {objectName:"appCacheTab";text:"应用缓存";glyph:"apps";sectionId:1}
-                            CacheTab {objectName:"tempCacheTab";text:"临时文件";glyph:"file";sectionId:2}
-                            CacheTab {objectName:"installerReviewTab";text:"遗留安装包";glyph:"file";sectionId:5}
-                            CacheTab {objectName:"downloadReviewTab";text:"下载文件";glyph:"download";sectionId:8}
-                            CacheTab {objectName:"desktopCleanupTab";text:"回收站与剪贴板";glyph:"folder";sectionId:4}
-                            Item {Layout.fillWidth:true}
+                            Flow {
+                                id:cacheFlow; x:10; width:Math.max(0,parent.width-10);spacing:11
+                                CacheTab {objectName:"appCacheTab";text:"应用缓存";glyph:"apps";sectionId:1}
+                                CacheTab {objectName:"tempCacheTab";text:"临时文件";glyph:"file";sectionId:2}
+                                CacheTab {objectName:"installerReviewTab";text:"遗留安装包";glyph:"file";sectionId:5}
+                                CacheTab {objectName:"downloadReviewTab";text:"下载文件";glyph:"download";sectionId:8}
+                                CacheTab {objectName:"desktopCleanupTab";text:"回收站与剪贴板";glyph:"folder";sectionId:4}
+                            }
                         }
                         GlassTabBar {
                             objectName:"fileReviewTabs"
@@ -1140,7 +1146,7 @@ ApplicationWindow {
             GlassButton {objectName:"informationClose";text:appearance.localized("关闭", appearance.language);onClicked:informationDialog.close()}
             GlassButton {visible:informationDialog.backupSuccess;text:"查看操作记录";iconName:"clock";primary:true;onClicked:{informationDialog.close();win.openRecords(false,false)}}
             GlassButton {objectName:"copyMaintenanceDetails";visible:informationDialog.diagnostic;quiet:true;text:informationDialog.copied?"已复制":"复制诊断";onClicked:{backend.copyMaintenanceDetails();informationDialog.copied=true}}
-            GlassButton {visible:informationDialog.diagnostic;quiet:true;text:"AI 解释";onClicked:{informationDialog.close();backend.explainMaintenanceDetails()}}
+            GlassButton {objectName:"explainDiagnostic";visible:informationDialog.diagnostic;quiet:true;text:"解释此项";onClicked:{informationDialog.close();backend.explainMaintenanceDetails()}}
             GlassButton {objectName:"openMaintenanceFolder";visible:informationDialog.openFolder;quiet:true;text:"打开目录";onClicked:backend.openMaintenanceFolder()}
             GlassButton {objectName:"locateMaintenanceOwner";visible:informationDialog.locateOwner;primary:true;text:"定位关联软件";onClicked:{informationDialog.close();backend.locateMaintenanceOwner()}}
         }
@@ -1187,39 +1193,7 @@ ApplicationWindow {
             })
         }
     }
-    GlassDialog {
-        id:assistantDialog
-        property string contextText:""
-        property string reply:""
-        modal:true;focus:true;anchors.centerIn:parent;width:Math.min(530,win.width-40);padding:22
-        header:Text {text:appearance.localized("结果说明", appearance.language);color:win.ink;font.pixelSize:Math.round(18*appearance.fontScale);padding:22;bottomPadding:0}
-        contentItem:ColumnLayout {
-            spacing:10
-            SmallText {text:assistantDialog.contextText;wrapMode:Text.Wrap;Layout.fillWidth:true}
-            SmallText {text:appearance.localized("可选用本机 Ollama 解释。填写模型和问题后，只会发送上方说明及你输入的问题。", appearance.language);wrapMode:Text.Wrap;Layout.fillWidth:true}
-            TextField {
-                id:assistantModel
-                Layout.fillWidth:true;placeholderText:appearance.localized("已安装的 Ollama 模型名称", appearance.language);maximumLength:96;selectByMouse:true
-                color:win.ink;background:Rectangle {color:Qt.alpha(appearance.palette.overlay, 0.114);radius:6}
-            }
-            TextField {
-                id:assistantQuestion
-                Layout.fillWidth:true;placeholderText:appearance.localized("例如：这个项目删了会有什么影响？", appearance.language);maximumLength:600;selectByMouse:true
-                color:win.ink;background:Rectangle {color:Qt.alpha(appearance.palette.overlay, 0.114);radius:6}
-            }
-            ScrollView {
-                visible:!!assistantDialog.reply
-                Layout.fillWidth:true;implicitHeight:140
-                TextArea {text:assistantDialog.reply;readOnly:true;selectByMouse:true;textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap;color:win.muted;background:Item {}}
-            }
-        }
-        footer:Row {
-            spacing:8;layoutDirection:Qt.RightToLeft;rightPadding:22;bottomPadding:18
-            GlassButton {text:backend.busy?"等待回复…":"询问本机模型";primary:true;enabled:!backend.busy&&!!assistantModel.text.trim()&&!!assistantQuestion.text.trim();onClicked:backend.askAssistant(assistantModel.text,assistantQuestion.text)}
-            GlassButton {text:appearance.localized("关闭", appearance.language);quiet:true;onClicked:assistantDialog.close()}
-        }
-        Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
-    }
+    ScanExplanation { id:assistantDialog }
     Connections {
         target:backend
         function onInformation(title,message) {
@@ -1233,8 +1207,6 @@ ApplicationWindow {
             informationDialog.title=title;informationDialog.message=message;informationDialog.copied=false;informationDialog.open()
         }
         function onMaintenanceOwnerSearch(name){searchBox.text=name}
-        function onExplanation(message){assistantDialog.contextText=message;assistantDialog.reply="";assistantQuestion.clear();assistantDialog.open()}
-        function onAssistantReply(message){assistantDialog.reply=message}
     }
     Timer {
         interval:0
@@ -1284,10 +1256,10 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
-        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!vendorDialog.visible
+        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
@@ -1299,7 +1271,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
-        enabled:!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){

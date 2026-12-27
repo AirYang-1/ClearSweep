@@ -163,7 +163,20 @@ ColumnLayout {
                 transform: MotionOffset { id: evidenceMotion; horizontal: false; distance: 6 }
                 ColumnLayout {
                     width: detailScroll.availableWidth; spacing: page.width < 720 ? 5 : 9
-                    DetailText { text: page.label("证据详情"); color: appearance.palette.text; font.weight: Font.DemiBold }
+                    RowLayout {
+                        Layout.fillWidth:true
+                        DetailText {
+                            Layout.fillWidth:true;wrapMode:Text.Wrap
+                            text: page.label("证据详情"); color: appearance.palette.text; font.weight: Font.DemiBold
+                        }
+                        GlassButton {
+                            objectName:"explainResidual"; visible:!!page.item.path;enabled:!backend.busy
+                            iconName:"info"; quiet:true;implicitWidth:34;implicitHeight:30
+                            Accessible.name:page.label("解释此项")
+                            DarkTip {visible:parent.hovered;text:page.label("解释此项")}
+                            onClicked:backend.explainScanItem("residual",page.chosen.index,page.item.path)
+                        }
+                    }
                     DetailText { visible: !page.item.path; Layout.fillWidth: true; text: page.label("选择一项查看路径、依据和可用操作。"); wrapMode: Text.Wrap }
                     DetailText {
                         visible: !!page.item.path; Layout.fillWidth: true; Layout.minimumWidth: 0

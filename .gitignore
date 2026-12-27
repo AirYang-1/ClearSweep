@@ -48,6 +48,7 @@
 !/Rescue.cs
 !/rescue_inputs.py
 !/vendor_guides.py
+!/scan_explanation.py
 !/MsiDiagnostics.cs
 !/WindowsFileLocks.cs
 !/UninstallRetry.cs

@@ -491,9 +491,8 @@ ColumnLayout {
                         objectName: "cacheExplain_" + entry.index
                         iconName:"info";implicitWidth:29;quiet:true
                         Accessible.name: page.label("解释此项")
-                        onClicked:backend.explainResult(page.label(page.downloadMode ? "下载文件" : page.duplicateMode ? "重复文件" : page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项"), page.folderReviewMode || page.rulesMode
-                            ? page.message(entry.modelData.reason) : page.label(entry.modelData.canClean
-                            ?"该项目已通过候选规则，仍需确认是否需要保留。":"该项目可以查看占用，当前不可清理。"))
+                        enabled:!backend.busy
+                        onClicked:backend.explainScanItem("cache",entry.index,entry.modelData.path)
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
                     }
                     GlassButton {

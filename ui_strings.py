@@ -1929,6 +1929,68 @@ LABELS.update({
     "卸载可能删除本机容器、镜像和数据卷。先按官网指引备份所需数据。": ("Removal can delete local containers, images and volumes. Back up required data first.", "コンテナ、イメージ、ボリュームが削除される場合があります。事前にバックアップしてください。"),
 })
 
+# Offline explanations and explicit Ollama previews
+LABELS.update({
+    "只解释这条 Windows 扫描记录的用途、风险和核对方法。资料不足时明确说明。不要要求执行命令或授权清理。用与摘要相同的语言和文字作答。": ("Explain only the purpose, risks and verification of this Windows scan item. State what is unknown. Do not request commands or authorize cleanup. Reply in English.", "この Windows スキャン項目の用途、リスク、確認方法だけを説明してください。不明な点を明示し、コマンド実行や削除の許可は求めないでください。日本語で回答してください。"),
+    "对照卸载登记与实际目录。存在共用目录、配置或存档时请保留。": ("Compare the uninstall entry with the actual folder. Keep shared files, settings and saved data.", "アンインストール登録と実際のフォルダーを照合し、共有ファイル、設定、保存データを残してください。"),
+    "核对来源和引用目标。目标暂时无法访问不代表登记已经失效。": ("Check the source and target. A temporarily unavailable target may still be valid.", "参照元と参照先を確認してください。一時的にアクセスできなくても登録は有効な場合があります。"),
+    "关闭相关应用，核对能否重建。聊天记录、登录数据和个人文件请保留。": ("Close the related app and check whether the data can be rebuilt. Keep chat history, sign-in data and personal files.", "関連アプリを閉じ、再生成できるか確認してください。チャット履歴、ログイン情報、個人ファイルは残してください。"),
+    "先确认没有安装、更新或保存任务。系统管理的内容请在 Windows 设置中处理。": ("Check for active installs, updates or saves. Use Windows Settings for system-managed content.", "インストール、更新、保存中でないことを確認してください。システム管理項目は Windows 設定で扱います。"),
+    "模型文件可能被多个工具共用。先在原工具中核对引用和重新下载成本。": ("Several tools may share these models. Check dependencies and download size in the original tool.", "複数のツールがモデルを共有する場合があります。元のツールで参照と再ダウンロード容量を確認してください。"),
+    "确认不再需要重新安装、修复或回退，再决定是否保留安装包。": ("Keep the installer if you might need it to reinstall, repair or roll back.", "再インストール、修復、復元に必要な場合はインストーラーを残してください。"),
+    "快捷方式可能指向暂未连接的设备。空目录也可能是程序需要的工作目录。": ("Shortcuts may point to disconnected devices. Apps can depend on empty working folders.", "ショートカットが未接続の機器を指すことがあります。空の作業フォルダーもアプリに必要な場合があります。"),
+    "内容一致不代表用途相同。每组至少保留一份，并核对其他程序的引用。": ("Identical files may serve different purposes. Keep at least one copy per group and check dependencies.", "同じ内容でも用途が異なる場合があります。各グループに最低 1 つ残し、参照元も確認してください。"),
+    "修改时间不等于最后使用时间。先核对用途和备份。": ("Modified and last-used dates may differ. Check the purpose and backups.", "更新日と最終使用日は異なる場合があります。用途とバックアップを確認してください。"),
+    "体积大不能证明文件无用。请核对所属应用、个人数据和备份。": ("Size alone cannot determine usefulness. Check the owning app, personal data and backups.", "サイズだけでは不要か判断できません。関連アプリ、個人データ、バックアップを確認してください。"),
+    "扫描项已变化，请关闭后重新选择。": ("The scan item changed. Close and select it again.", "スキャン項目が変更されました。閉じて選び直してください。"),
+    "无法确认模型在本机运行，未提交扫描摘要和问题。": ("Local execution unverified. No summary or question was sent.", "ローカル実行を確認できないため、要約と質問は送信していません。"),
+    "请输入有效的 Ollama 模型名称。": ("Enter a valid Ollama model name.", "正しい Ollama モデル名を入力してください。"),
+    "请输入 1 到 600 个字的问题。": ("Enter a question of 1 to 600 characters.", "質問を 1～600 文字で入力してください。"),
+    "无法连接本机 Ollama，请确认服务正在运行。": ("Cannot connect to local Ollama. Check that it is running.", "ローカルの Ollama に接続できません。起動状態を確認してください。"),
+    "本机模型的回复无效。": ("Invalid local model response.", "ローカルモデルの応答が無効です。"),
+    "等待本机模型超时，请稍后重试或使用较小的模型。": ("Local model timed out. Retry later or try a smaller model.", "タイムアウトしました。再試行するか、軽いモデルをお試しください。"),
+    "本机模型的回复超过长度限制。": ("Local model response too large.", "ローカルモデルの応答が長すぎます。"),
+    "无法查询本机模型，请核对名称和安装状态。": ("Check the local model name and installation.", "ローカルモデル名とインストール状態を確認してください。"),
+    "当前仅供查看，请重新扫描核对。": ("View only. Scan again to verify.", "現在は表示のみです。再スキャンしてください。"),
+    "个人数据受保护，仅供查看。": ("Personal data is protected. View only.", "個人データは保護されています。表示のみです。"),
+    "可以单独备份，解释不会修改登记。": ("Separate backup available. Explanation leaves entries unchanged.", "個別バックアップが可能です。説明では登録を変更しません。"),
+    "登记操作需单独核实和备份。": ("Registry changes require separate verification and backup.", "登録を変更するには別途確認とバックアップが必要です。"),
+    "可以继续审阅，尚未确认清理。": ("Further review is available. No cleanup approved.", "引き続き確認できます。削除は未承認です。"),
+    "可进入回收确认，仍需核对归属。": ("Eligible for Recycle Bin review. Check ownership first.", "ごみ箱への移動を確認できます。先に所有元を確認してください。"),
+    "没有更多可核对的依据。": ("No further evidence available.", "追加の根拠はありません。"),
+    "未取得模型答复": ("No model reply", "モデルの回答なし"),
+    "无法提交，请核对当前账户与操作状态。": ("Could not send. Check the active account and task.", "送信できません。現在のアカウントとタスクを確認してください。"),
+    "核对提交内容": ("Review request", "送信内容を確認"),
+    "模型答复": ("Model reply", "モデルの回答"),
+    "先只发送模型名。确认是本机模型后，才提交下方摘要和你的问题原文。": ("The first request sends only the model name. Only after a local model check will the summary and your full question be sent.", "最初はモデル名のみ送信します。ローカルモデルと確認できた場合のみ要約と質問の全文を送信します。"),
+    "回答仅供参考，不能改变扫描结果或执行操作。": ("The reply is advisory. It cannot change scan results or perform actions.", "回答は参考用です。スキャン結果の変更や操作の実行はできません。"),
+    "请求已提交。关闭窗口会忽略后续答复。": ("Request sent. Closing discards any later reply.", "送信済みです。閉じると以降の回答は破棄されます。"),
+    "本机说明无需模型。下方原始路径和诊断不会自动加入问题。": ("No model is needed for this explanation. Original paths and diagnostics stay out of the generated summary.", "この説明にモデルは不要です。元のパスと診断情報は自動生成した要約に含めません。"),
+    "操作限制": ("Available actions", "操作の制限"),
+    "风险与核对建议": ("Risks and checks", "リスクと確認事項"),
+    "可选 · 询问本机 Ollama": ("Optional · Ask local Ollama", "任意 · ローカルの Ollama に質問"),
+    "返回修改": ("Back to edit", "編集に戻る"),
+    "确认提交": ("Confirm and send", "確認して送信"),
+    "继续提问": ("Ask another question", "もう一度質問"),
+    "预览提交内容": ("Preview request", "送信内容を表示"),
+})
+
+# Scan item types
+LABELS.update({
+    "专项扫描": ("Special scans", "個別スキャン"),
+    "注册表项": ("Registry key", "レジストリキー"),
+})
+
+# Review before submission
+LABELS.update({
+    "提交模型": ("Model", "モデル"),
+    "扫描摘要": ("Scan summary", "スキャン要約"),
+    "你的问题": ("Your question", "質問"),
+    "对模型的要求": ("Instructions to the model", "モデルへの指示"),
+    "原始请求": ("Raw request", "リクエスト原文"),
+    "易读预览": ("Summary", "要約表示"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

@@ -519,6 +519,9 @@ def verify(root, temp, output, mode=""):
             assert not backend._pending
             assert find("spaceItemDetail").property("text") == str(file)
             capture(language + "-disk-files")
+            click("spaceExplainAction")
+            assert str(file) in find("explanationPath").property("text")
+            click("closeExplanation")
             click("spaceRecycleAction")
             assert backend._pending[0] == "space-recycle" and backend._pending[1]["path"] == str(file)
             assert prompts[-1] == (tr("将此文件移入回收站？"), "2.0 KiB\n\n" + str(file))
@@ -916,6 +919,76 @@ def verify(root, temp, output, mode=""):
                 backend.navigate(0)
                 QTest.qWait(80)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
+
+    def explanation_flow():
+        import scan_explanation
+        prefs.setOption("fontScale",1.15)
+        path=r"C:\Users\PrivateID\Account <b>PrivateFolder</b>\Data"
+        row=dict(app="PrivateID", type="Cache", rule="social", source="手选位置",
+                 risk="personal", selected=False, reason="PrivateDiagnostic "+path, path=path,
+                 bytes=12288,size="12.0 KiB",canClean=False,canBrowse=True,measured=True)
+        with patch("http.client.HTTPConnection") as network:
+            for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("language",language)
+                window.resize(width,700)
+                backend.navigate(4)
+                backend.setSpaceSection(1)
+                backend._completed("cache-scan",dict(items=[dict(row)],note=""),"")
+                QTest.qWait(160)
+                click("cacheExplain_0")
+                tr=prefs.ui_text
+                local="\n".join(find("explanation"+part).property("text") for part in ("Path","Evidence","Action"))
+                assert path in local and "PrivateDiagnostic" in local and tr("个人数据受保护，仅供查看。") in local,local
+                capture(language+"-local")
+                find("explanationQuestion").setProperty("text","My question 1")
+                find("explanationModel").setProperty("text","fixture:cloud")
+                click("explanationNext")
+                assert find("assistantProblem").property("text")==tr(scan_explanation.NOT_LOCAL)
+                find("explanationModel").setProperty("text","fixture:1")
+                click("explanationNext")
+                assert "Private" not in find("explanationSummary").property("text")
+                assert find("explanationPreviewQuestion").property("text")=="My question 1"
+                click("explanationRaw")
+                preview=find("explanationText").property("text")
+                assert "Private" not in preview and "My question 1" in preview and "POST /api/chat" in preview,preview
+                assert tr("社交软件") in preview
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.keyClick(window,Qt.Key_F,Qt.ControlModifier)
+                QTest.qWait(60)
+                assert not requests and backend.page==4
+                click("explanationBack")
+                assert backend._assistant_request is None
+                find("explanationQuestion").setProperty("text","My question 2")
+                click("explanationNext")
+                assert "My question 2" in find("explanationPreviewQuestion").property("text")
+                capture(language+"-preview")
+                with patch.object(backend,"_submit",return_value=True) as submit:
+                    submit.assert_not_called()
+                    click("explanationNext")
+                    assert submit.call_count==1 and submit.call_args.args[0]=="ask-local-model"
+                    assert "Private" not in str(submit.call_args)
+                    assert not find("explanationNext").isEnabled()
+                    answer="<b>sample</b> file:///fixture"
+                    backend._completed("ask-local-model",answer,"")
+                    QTest.qWait(70)
+                    assert find("explanationText").property("text")==answer
+                    click("explanationNext")
+                    click("explanationNext")
+                    backend._caches=[dict(backend._caches[0])]
+                    click("explanationNext")
+                    assert find("assistantProblem").property("text")==tr(scan_explanation.STALE)
+                    assert submit.call_count==1
+                click("closeExplanation")
+                click("cacheExplain_0")
+                assert not find("explanationQuestion").property("text")
+                find("explanationQuestion").setProperty("text","Cancel me")
+                click("explanationNext")
+                QTest.keyClick(window,Qt.Key_Escape)
+                QTest.qWait(100)
+                assert backend._assistant_request is None and not backend._explanation_context
+                assert not requests and not prompts
+                network.assert_not_called()
 
     def guides_flow():
         prefs.setOption("fontScale",1.15)
@@ -1360,7 +1433,9 @@ def verify(root, temp, output, mode=""):
             click("maintenanceDetails")
             assert query in dialog.property("message") and location in dialog.property("message")
             assert prefs.ui_text("位置") in dialog.property("message")
-            click("informationClose")
+            click("explainDiagnostic")
+            assert location in find("explanationPath").property("text")
+            click("closeExplanation")
             results = find("maintenanceResults")
             find("keywordQuery").setProperty("text", "")
             QTest.keyClick(window, Qt.Key_F5)
@@ -2185,6 +2260,9 @@ def verify(root, temp, output, mode=""):
             capture(language + "-batch")
             assert "设置 · 文件" in find("batchResidualFocusTitle").property("text")
             choice = find("batchApp-fixture")
+            click("batchExplain-0")
+            assert path in find("explanationPath").property("text")
+            click("closeExplanation")
             assert choice.property("displayLabel") == choice.property("text")
             assert choice.property("displayLabel").startswith("设置")
             if not backend.batchResiduals.rows[0]["selected"]:
@@ -2198,6 +2276,9 @@ def verify(root, temp, output, mode=""):
             assert requests.pop() == "cleanup"
             backend._completed("cleanup", dict(items=[dict(item) for item in rows], registryAnchor=app), "")
             capture(language + "-review")
+            click("explainResidual")
+            assert path in find("explanationPath").property("text")
+            click("closeExplanation")
             window.resize(840 if width == 1120 else 1120, 700)
             capture(language + "-review-alt")
             window.resize(width, 700)
@@ -2324,6 +2405,12 @@ def verify(root, temp, output, mode=""):
             assert not overflows, overflows
             assert not warnings, warnings
             print("PASS: four-language history, paging, refresh, recovery, partial receipts, permanent actions and HTML privacy")
+            return
+        if mode == "--explanation":
+            explanation_flow()
+            assert not overflows,overflows
+            assert not warnings,warnings
+            print("PASS: 4 languages, local-only evidence, exact preview, edit, stale row, Esc and reply")
             return
         if mode == "--guides":
             guides_flow()
@@ -2467,4 +2554,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--target", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

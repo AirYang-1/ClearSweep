@@ -191,6 +191,7 @@ ColumnLayout {
             delegate: Rectangle {
                 id: row
                 required property var modelData
+                required property int index
                 width: ListView.view.width - 8
                 height: Math.max(66, rowContent.implicitHeight + 18)
                 radius: 10
@@ -258,7 +259,8 @@ ColumnLayout {
                             objectName:"spaceExplainAction"
                             iconName:"info";implicitWidth:36;quiet:true
                             Accessible.name:page.label("解释此项")
-                            onClicked:backend.explainResult(page.label("磁盘大文件"),page.label("文件大小 %1。用途和能否移除取决于文件归属。").arg(row.modelData.size))
+                            enabled:!page.analysis.busy && !backend.busy
+                            onClicked:backend.explainScanItem("disk",row.index,row.modelData.path)
                             DarkTip {visible:parent.hovered;text:page.label("解释此项")}
                         }
                         GlassButton {

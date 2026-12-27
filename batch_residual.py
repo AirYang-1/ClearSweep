@@ -124,6 +124,12 @@ class BatchResidualReview(QObject):
         group = self._groups.get(self._active)
         return marked_rows(group["rows"]) if group else []
 
+    def explanation_row(self, index):
+        group = self._groups.get(self._active)
+        if group and 0 <= index < len(group["rows"]):
+            return group["rows"][index], group["state"] not in ("已扫描","预览部分内容")
+        return None, True
+
     @Property("QVariantList", notify=changed)
     def shared(self):
         return self._shared

@@ -214,6 +214,14 @@ ColumnLayout {
                                 }
                             }
                             GlassButton {
+                                objectName:"batchExplain-"+evidenceCard.index
+                                visible:!page.showShared; enabled:!backend.busy
+                                iconName:"info";quiet:true;implicitWidth:32;implicitHeight:32
+                                Accessible.name:page.label("解释此项")
+                                DarkTip {visible:parent.hovered;text:page.label("解释此项")}
+                                onClicked:backend.explainScanItem("batch",evidenceCard.index,evidenceCard.modelData.path)
+                            }
+                            GlassButton {
                                 objectName: "batchOwner-" + (evidenceCard.modelData.id || "")
                                 visible: page.showShared
                                 text: "查看该软件"; quiet: true; implicitHeight: 32

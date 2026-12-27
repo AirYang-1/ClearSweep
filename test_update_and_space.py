@@ -258,7 +258,7 @@ class MaintenanceTests(unittest.TestCase):
             client=connection.return_value
             response=client.getresponse.return_value
             response.status=200
-            response.read.return_value=b'{"message":{"content":"fixture answer"}}'
+            response.read.side_effect=[b'{"model_info":{"general.architecture":"fixture"}}',b'{"message":{"content":"fixture answer"}}']
             self.assertEqual(ask_local_model("fixture:1","what is this","cache"),"fixture answer")
             connection.assert_called_once_with("127.0.0.1",11434,timeout=45)
             self.assertEqual(client.request.call_args.args[:2],("POST","/api/chat"))
@@ -267,6 +267,98 @@ class MaintenanceTests(unittest.TestCase):
             client.getresponse.side_effect=TimeoutError()
             with self.assertRaisesRegex(RuntimeError,"模型超时"):
                 ask_local_model("fixture:1","what is this","cache")
+
+
+class ScanExplanationTests(unittest.TestCase):
+    def test_preview_is_identical_to_both_requests_on_an_owned_loopback_server(self):
+        from http.client import HTTPConnection
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        from qt_app import Backend, native
+        seen = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):
+                pass
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")
+                seen.append((self.path,raw))
+                data = ({"model_info":{"general.architecture":"local"}} if self.path == "/api/show"
+                        else {"message":{"content":"<b>local fixture</b> 设置"}})
+                body = json.dumps(data).encode()
+                self.send_response(200)
+                self.send_header("Content-Length",str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        b=Backend()
+        b._page=1
+        path = r"C:\Users\PrivateUser\private.txt"
+        b._residuals=[dict(kind="文件夹",path=path,bytes=1089,size="1 KiB",
+                           evidence="卸载程序所在目录；"+path,risk="PrivateUser",canClean=True)]
+        facts=[]
+        b.explanation.connect(facts.append)
+        with HTTPServer(("127.0.0.1",0),Handler) as server:
+            thread=Thread(target=server.serve_forever,kwargs={"poll_interval":.02},daemon=True)
+            thread.start()
+            try:
+                def test_connection(host,port,timeout):
+                    self.assertEqual((host,port),("127.0.0.1",11434))
+                    return HTTPConnection(host,server.server_port,timeout=3)
+                with patch("http.client.HTTPConnection",side_effect=test_connection),patch.object(b,"_submit",return_value=True) as submit:
+                    b.explainScanItem("residual",0,path)
+                    self.assertEqual(facts[0]["path"],path)
+                    report=b.previewAssistant("fixture:1","解释引号 \" 和换行\n会丢失什么？")
+                    self.assertNotIn("PrivateUser",report["preview"])
+                    self.assertIn("卸载程序所在目录",report["preview"])
+                    self.assertFalse(seen)
+                    submit.assert_not_called()
+                    self.assertEqual(b.sendAssistant(),"")
+                    result=native(*submit.call_args.args,**submit.call_args.kwargs)
+                    self.assertIn("<b>local fixture</b>",result)
+                    self.assertEqual([item[0] for item in seen],["/api/show","/api/chat"])
+                    self.assertEqual(json.loads(seen[0][1]),{"model":"fixture:1"})
+                    self.assertEqual(report["preview"],"\n\n".join("POST "+path+"\n"+raw for path,raw in seen))
+                    self.assertTrue(b.sendAssistant())
+                    self.assertEqual(submit.call_count,1)
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
+
+    def test_cloud_metadata_or_unknown_model_never_receives_question(self):
+        import scan_explanation as exp
+        for info in ({"remote_host":"host","model_info":{"general.architecture":"local"}}, {"remote_model":"remote"},
+                     {"model_info":{"general.architecture":"local","remote_host":"host"}}, {}, {"model_info":{}},
+                     {"model_info":{"general.architecture":" "}}, {"model_info":{"value":1}}, {"error":"private details"}):
+            with patch("http.client.HTTPConnection") as connection:
+                api=connection.return_value
+                api.getresponse.return_value.status=200
+                api.getresponse.return_value.read.return_value=json.dumps(info).encode()
+                with self.assertRaises(RuntimeError) as failure:
+                    exp.ask_local_model("fixture", "private question","private scan")
+                self.assertNotIn("private",str(failure.exception))
+                self.assertEqual(api.request.call_count,1)
+                self.assertEqual(json.loads(api.request.call_args.kwargs["body"]),{"model":"fixture"})
+                api.close.assert_called_once()
+        with patch("http.client.HTTPConnection") as connection:
+            for model in ("demo:cloud","model-Cloud:10b", "cloud/vendor",":bad/", "name with space"):
+                with self.assertRaises(ValueError):
+                    exp.ask_local_model(model,"question","context")
+            for question in ("", " ", "x"*601):
+                with self.assertRaises(ValueError):
+                    exp.ask_local_model("demo",question,"context")
+            connection.assert_not_called()
+
+    def test_redirect_truncated_or_oversized_reply_is_not_a_model_answer(self):
+        for code, raw in ((302,b""),(200,b'{"done":false,"message":{"content":"partial"}}'),
+                          (200,b'x'*262145),(200,b'bad'),(200,b'[]'),(200,b'{"message":{"content":1}}')):
+            with patch("http.client.HTTPConnection") as connection:
+                api = connection.return_value
+                api.getresponse.side_effect=[
+                    Mock(status=200,read=Mock(return_value=b'{"model_info":{"general.architecture":"local"}}')),
+                    Mock(status=code,read=Mock(return_value=raw))]
+                with self.assertRaises(RuntimeError):
+                    ask_local_model("fixture","question","context")
+                self.assertEqual(api.request.call_count,2)
+                api.close.assert_called_once()
 
 
 class InstallerReviewTests(unittest.TestCase):
