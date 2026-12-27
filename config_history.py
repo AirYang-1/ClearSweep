@@ -25,7 +25,7 @@ class _Blob(c.Structure):
     _fields_ = [("size", w.DWORD), ("data", c.c_void_p)]
 
 
-def _local_data(value, opening=False):
+def _local_data(value, opening=False, *, purpose=b"ClearSweep.ConfigurationReceipt.v1"):
     """Use Windows current-user DPAPI, with no credential or recovery prompts."""
     library = c.WinDLL("crypt32", use_last_error=True)
     convert = library.CryptUnprotectData if opening else library.CryptProtectData
@@ -34,18 +34,21 @@ def _local_data(value, opening=False):
     release = c.WinDLL("kernel32", use_last_error=True).LocalFree
     release.argtypes, release.restype = [c.c_void_p], c.c_void_p
     buffer = c.create_string_buffer(value)
-    context = c.create_string_buffer(b"ClearSweep.ConfigurationReceipt.v1")
+    context = c.create_string_buffer(purpose)
     source = _Blob(len(value), c.addressof(buffer))
     extra = _Blob(len(context)-1, c.addressof(context))
     result = _Blob()
-    if not convert(c.byref(source), None, c.byref(extra), None, None, 1, c.byref(result)):
-        raise OSError(INVALID)
     try:
+        if not convert(c.byref(source), None, c.byref(extra), None, None, 1, c.byref(result)):
+            raise OSError(INVALID)
         if not 0 < result.size <= LIMIT:
             raise ValueError(INVALID)
         return c.string_at(result.data, result.size)
     finally:
-        release(result.data)
+        c.memset(buffer,0,len(buffer))
+        if result.data:
+            c.memset(result.data,0,result.size)
+            release(result.data)
 
 
 def require_local(path):

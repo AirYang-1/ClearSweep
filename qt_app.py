@@ -59,6 +59,7 @@ import windows_tools
 import rescue_inputs
 import vendor_guides
 import scan_explanation
+import model_service
 import cache_rules
 import model_families
 from backup_catalog import BackupCatalog
@@ -309,6 +310,8 @@ class Job(QRunnable):
                 result=reminders.collect(self.payload["scopes"],self.payload["sid"],self.stop,invoke,self.signals.progress.emit)
             elif self.action in disk_events.ACTIONS:
                 result=folder_activity.run(self.action,self.payload["request"],sid,self.stop,invoke,self.signals.snapshot.emit)
+            elif self.action==model_service.ACTION:
+                result=model_service.ask(self.payload["ticket"])
             elif self.action == "drivers":
                 result = driver_inventory(self.stop, self.signals.progress.emit)
             elif self.action == "backup-registry-group":
@@ -319,6 +322,10 @@ class Job(QRunnable):
                 result = native(self.action, **self.payload)
             self.signals.done.emit(self.action, result, "")
         except Exception as error:
+            if self.action==model_service.ACTION:
+                reason=str(error)
+                self.signals.done.emit(self.action,None,reason if reason in model_service.ERRORS else model_service.INVALID)
+                return
             uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS | explorer.WRITES | {"remove-registry"} and isinstance(error, UnverifiedResult)
             if self.action==protection.CREATE:
                 uncertain=True
@@ -523,6 +530,8 @@ class Backend(QObject):
         self._maintenance_detail_text = ""
         self._explanation_context = None
         self._assistant_request = None
+        self._service=model_service.Profile(self._journal.root.parent/"AssistantService.dat")
+        self._service_approval=None
         self._maintenance_detail_row = None
         self._space_section = 0
         self._privacy_source="edge"
@@ -2337,6 +2346,11 @@ class Backend(QObject):
             return False
         if action in disk_events.ACTIONS and not self._folder_activity.valid_job(action,payload):
             return False
+        if action==model_service.ACTION:
+            approved,self._service_approval=self._service_approval,None
+            if (self._pending or not approved or set(payload)!={"ticket"} or payload["ticket"] is not approved
+                    or approved.summary!=self._current_explanation() or approved.service is not self._service.active):
+                return False
         if action==privacy.ACTION:
             if (self._pending or self._page!=4 or self._space_section!=10
                     or payload!=dict(source=self._privacy_source,category=self._privacy_category,request=self._privacy_request)
@@ -2450,7 +2464,7 @@ class Backend(QObject):
         if action == "verify-download":
             self._verification_report = {}
             self._verification_status = self._status = "正在核对所选 EXE 的构建渠道和官方校验值…"
-        if action == "ask-local-model":
+        if action in ("ask-local-model",model_service.ACTION):
             self._status = "等待回复…"
         if action in ("recycle-bin-summary", "recycle-bin-empty"):
             self._bin_status = self._status = ("正在读取逐盘占用…" if action == "recycle-bin-summary"
@@ -2516,6 +2530,8 @@ class Backend(QObject):
         job.queued = queued
         job.record = record
         job.journal = self._journal
+        if action in ("ask-local-model",model_service.ACTION):
+            job.explanation=self._explanation_context
         self._jobs.append(job)
         if job.stop is not None:
             self._scan_job = job
@@ -2620,12 +2636,18 @@ class Backend(QObject):
             self.changed.emit()
             self._load_startup_if_needed()
             return
-        if action == "ask-local-model":
+        if action in ("ask-local-model",model_service.ACTION):
             # Do not log prompts, replies or details from an untrusted HTTP response.
-            self._status = "未取得模型答复" if error else "本机模型已回复"
-            if self._explanation_context:
-                reason = error if error in scan_explanation.MODEL_ERRORS else scan_explanation.INVALID_REPLY
-                self.assistantReply.emit(self.ui_text(reason) if error else str(data), bool(error))
+            remote=action==model_service.ACTION
+            self._status=self._context_status()
+            if self._explanation_context and (not finished or finished.explanation is self._explanation_context):
+                if not self._current_explanation():
+                    self.assistantReply.emit(self.ui_text(scan_explanation.STALE),True)
+                else:
+                    self._status="未取得模型答复" if error else model_service.SENT if remote else "本机模型已回复"
+                    allowed=model_service.ERRORS if remote else scan_explanation.MODEL_ERRORS
+                    reason=error if error in allowed else model_service.INVALID if remote else scan_explanation.INVALID_REPLY
+                    self.assistantReply.emit(self.ui_text(reason) if error else str(data), bool(error))
             self.changed.emit()
             self._load_startup_if_needed()
             return
@@ -4067,9 +4089,64 @@ class Backend(QObject):
                     instruction=request["instruction"], question=request["question"],
                     preview="POST /api/show\n"+probe+"\n\nPOST /api/chat\n"+chat)
 
+    def _service_ready(self):
+        self._assistant_request=None
+        return not self._busy and not self._pending and self._current_explanation()
+
+    @Slot(result="QVariantMap")
+    def loadModelService(self):
+        if not self._service_ready():
+            return dict(error=scan_explanation.STALE)
+        return self._service.load(self._session.process)
+
+    @Slot(str,str,str,bool,result="QVariantMap")
+    def configureModelService(self,url,model,key,save):
+        if not self._service_ready():
+            return dict(error=scan_explanation.STALE)
+        try:
+            return self._service.configure(self._session.process,url,model,key,save)
+        except (ValueError,OSError) as error:
+            return self._service.public(str(error) if str(error) in model_service.ERRORS else model_service.UNSAVED)
+
+    @Slot(result="QVariantMap")
+    def removeModelService(self):
+        if not self._service_ready():
+            return dict(error=scan_explanation.STALE)
+        try:
+            return self._service.forget(self._session.process)
+        except (ValueError,OSError) as error:
+            return self._service.public(str(error) if str(error) in model_service.ERRORS else model_service.UNSAVED)
+
+    @Slot(str,result="QVariantMap")
+    def previewModelService(self,question):
+        summary=self._service_ready()
+        if not summary:
+            return dict(error=self.ui_text(scan_explanation.STALE))
+        try:
+            ticket,preview=self._service.preview(self._session.process,question,summary,
+                                                  self.ui_text(scan_explanation.SYSTEM))
+        except (ValueError,OSError) as error:
+            return dict(error=self.ui_text(str(error) if str(error) in model_service.ERRORS else model_service.UNREADABLE))
+        self._assistant_request=ticket
+        return preview
+
     @Slot(result=str)
     def sendAssistant(self):
         request, self._assistant_request = self._assistant_request, None
+        if isinstance(request,model_service.Ticket):
+            if (request.summary!=self._current_explanation() or request.service is not self._service.active
+                    or self._pending or self._busy):
+                return self.ui_text(model_service.STALE)
+            try:
+                request.valid()
+                self._service_approval=request
+                if not self._submit(model_service.ACTION,ticket=request):
+                    return self.ui_text("无法提交，请核对当前账户与操作状态。")
+            except (ValueError,OSError):
+                return self.ui_text(model_service.CONFLICT)
+            finally:
+                self._service_approval=None
+            return ""
         if not request or request["context"] != self._current_explanation():
             return self.ui_text(scan_explanation.STALE)
         if not self._submit("ask-local-model", **request):
@@ -4084,6 +4161,11 @@ class Backend(QObject):
     def dismissExplanation(self):
         self._explanation_context = None
         self._assistant_request = None
+        self._service_approval=None
+        self._service.reset()
+        for job in self._jobs:
+            if job.action==model_service.ACTION:
+                job.payload["ticket"].closed.set()
 
     @Slot()
     def verifyDownload(self):

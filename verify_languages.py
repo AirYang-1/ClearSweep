@@ -1528,6 +1528,94 @@ def verify(root, temp, output, mode=""):
     def cache_scope():
         return dict(section=backend._cache_section(),rules=backend.cacheRuleSelection,version="2026.12.27.1")
 
+    def model_service_flow():
+        import model_service as model
+        prefs.setOption("fontScale",1.15)
+        secret="TEST-KEY-123456"
+        value=r"D:\private\Local example"
+        service="https://model.example.org/compatible-mode/v1"
+        row=dict(app="PrivateID",type="Cache",rule="social",source="手选位置",risk="personal",
+                 selected=False,reason="PrivateDiagnostic "+value,path=value,bytes=12288,size="12.0 KiB",
+                 canClean=False,canBrowse=True,measured=True)
+        with patch("socket.getaddrinfo",side_effect=AssertionError("No DNS during UI tests")),\
+                patch("model_service._Connection",side_effect=AssertionError("No external client")):
+            for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("language",language)
+                file=temp/(language+"-AssistantService.dat")
+                backend._service.path=file
+                window.resize(width,700)
+                backend.navigate(4)
+                backend.setSpaceSection(1)
+                backend._completed("cache-scan",dict(items=[dict(row)],note="",ruleSet=cache_scope()),"")
+                QTest.qWait(150)
+                click("cacheExplain_0")
+                assert find("modelServiceLocal").property("selected")
+                find("explanationQuestion").setProperty("text","local only")
+                click("modelServiceExternal")
+                assert not file.exists()
+                assert not find("modelServiceRemember").property("checked")
+                find("modelServiceUrl").setProperty("text","http://localhost")
+                find("modelServiceName").setProperty("text","fixture")
+                find("modelServiceKey").setProperty("text",secret)
+                click("explanationNext")
+                assert find("assistantProblem").property("text")==prefs.ui_text(model.BAD_ENDPOINT)
+                find("modelServiceUrl").setProperty("text",service)
+                find("modelServiceUrl").forceActiveFocus()
+                QTest.keyClick(window,Qt.Key_Slash)
+                QTest.keyClick(window,Qt.Key_Backspace)
+                click("modelServiceRemember")
+                assert not any(i.objectName()=="assistantProblem" and i.isVisible() for i in visual_items(window.contentItem()))
+                capture(language+"-setup")
+                click("explanationNext")
+                assert file.exists() and secret.encode() not in file.read_bytes()
+                assert not find("explanationQuestion").property("text")
+                find("explanationQuestion").setProperty("text",value)
+                click("explanationNext")
+                assert find("assistantProblem").property("text")==prefs.ui_text(model.PRIVATE)
+                find("explanationQuestion").setProperty("text","Explain the selected row")
+                click("explanationNext")
+                assert find("explanationEndpoint").property("text")==service+"/chat/completions"
+                assert "Private" not in find("explanationSummary").property("text")
+                capture(language+"-preview")
+                click("explanationRaw")
+                preview=find("explanationText").property("text")
+                assert secret not in preview and "Private" not in preview and "Bearer" in preview and "Explain the selected row" in preview
+                capture(language+"-payload")
+                click("explanationBack")
+                assert backend._assistant_request is None
+                click("explanationNext")
+                with patch.object(backend,"_submit",return_value=True) as submit:
+                    click("explanationNext")
+                    submit.assert_called_once()
+                    assert submit.call_args.args[0]==model.ACTION and secret not in str(submit.call_args)
+                    backend._completed(model.ACTION,"<b>plain text</b>","")
+                    QTest.qWait(100)
+                    assert find("explanationText").property("text")=="<b>plain text</b>"
+                click("closeExplanation")
+                assert backend._service.active is None
+                click("cacheExplain_0")
+                assert find("modelServiceLocal").property("selected")
+                click("modelServiceExternal")
+                assert "model.example.org" in find("modelServiceTarget").property("text")
+                capture(language+"-service")
+                click("modelServiceEdit")
+                assert not find("modelServiceKey").property("text")
+                click("modelServiceRemove")
+                click("modelServiceBack")
+                assert file.exists()
+                click("modelServiceRemove")
+                click("explanationNext")
+                assert not file.exists()
+                find("modelServiceName").setProperty("text","fixture")
+                find("modelServiceUrl").setProperty("text",service)
+                click("explanationNext")
+                assert not file.exists()
+                click("modelServiceLocal")
+                assert find("modelServiceLocal").property("selected")
+                click("closeExplanation")
+                assert not requests
+
     def explanation_flow():
         import scan_explanation
         prefs.setOption("fontScale",1.15)
@@ -3734,6 +3822,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--model-service":
+            model_service_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4-language opt-in HTTPS setup, redacted preview, clear, local default and single confirmation")
+            return
         if mode=="--folder-activity":
             folder_activity_flow()
             assert not overflows, overflows
@@ -4075,4 +4169,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
