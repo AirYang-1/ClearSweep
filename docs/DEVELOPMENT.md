@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Windows 系统存储与诊断数据审阅
+
+[F077](FEATURE_MATRIX.md#f077) 与 [F078](FEATURE_MATRIX.md#f078)、[F093](FEATURE_MATRIX.md#f093) 共用 `WindowsStorage.cs` 的 15 个固定来源。只读 `cache-scan/managed` 不接受自选目录或清理规则。`system` 使用其中两项，规则版本为 `2026.12.27.3`。复用索引文件元数据和服务状态读取，DoSvc 运行时只查 `MSFT_DOCurrentStatus.CacheSizeBytes`，与[性能快照](https://learn.microsoft.com/en-us/powershell/module/deliveryoptimization/get-deliveryoptimizationperfsnap)的缓存总量口径一致。服务状态只查询，不主动启动。
+
+Python 验证来源、顺序、状态、文件数、零值与只读约束，允许停止后的前缀。更新统计不重置选择。系统按钮只允许固定[设置页面](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app)和无参数的系统磁盘清理。查重在读取内容前排除受保护路径。缓存快照遇到嵌套诊断文件时拒绝生成回收凭据。
+
+定向复核可用 `VerifyInventory.ps1 -WindowsStorageOnly`、`python -m unittest test_windows_storage` 与 `python verify_languages.py <输出目录> --managed`，使用本项目的 Qt 环境。
+
 ### Windows 搜索索引占用与重建提示
 
 [F079](FEATURE_MATRIX.md#f079) `SearchIndex.cs` 只查询 WSearch 状态，从本机 64 位 Windows Search 登记读取数据位置，缺省时使用[默认索引目录](https://learn.microsoft.com/zh-cn/troubleshoot/windows-client/shell-experience/windows-search-performance-issues)。`StorageMetadata.cs` 核验固定盘和父目录，不跟随重解析点。以属性权限读取[文件长度和分配量](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_standard_info)，压缩或稀疏文件另读[压缩信息](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_compression_info)。实测与 [GetCompressedFileSizeW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getcompressedfilesizew) 对照。

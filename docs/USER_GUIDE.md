@@ -863,6 +863,23 @@ v2.2.0 的官方 EXE 只有第一项可核对。当前项目尚未配置独立�
 
 「AI 模型」可查看 Ollama 和 Hugging Face 模型库占用。ComfyUI 可选择本机 `models` 目录，在关闭相关程序后审阅指定分类中的 `.safetensors` 文件。共享模型库仍由其所属工具管理。
 
+### 核对系统存储
+
+**主分支。** 打开「空间管理 → 缓存与临时文件 → 系统存储」，或在「系统工具 → Windows 工具」的「存储设置」旁点击分层图标。按 `Ctrl+K` 搜索 `Windows.old`、`DoSvc`、`WER`、`FontCache` 或 `memory.dmp` 可直达对应类别。
+
+1. 先选分类看用途，再点「扫描系统存储」或按 F5。支持用方向键选行。若从「临时文件」中点 Windows 项目的「系统存储」，页面会带入该次 Windows 更新缓存与临时目录的结果。其余类别显示「未读取」，可再扫全页。
+2. **看实际占用。** 文件长度与磁盘占用分列，不能相加。横线表示缺少测量值，`0.0 B` 才是已核实的零值。部分结果只包含成功读取的项目。没有权限、服务不可用、未找到、被排除和取消均有标记。不同类别可能重叠，页面不把各项相加当成可释放空间。
+3. **看影响并选择系统入口。** ClearSweep 只核对这些位置。页面可打开 Windows 存储、更新、恢复、字体或疑难解答。磁盘清理按钮只打开系统对话框，请在 Windows 中逐项确认可处理内容。
+
+| 类别 | 先核对什么 |
+| --- | --- |
+| 缓存与临时文件 | Windows 临时目录可能仍在使用。传递优化只显示服务报告的缓存总量，移除后可能再次下载，见[微软传递优化说明](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/delivery-optimization-in-windows)。两处字体缓存重建时可能影响文字显示速度。 |
+| 更新与回退 | 更新下载目录不能说明已安装哪些补丁。等待重启时保留。先检查旧个人文件和恢复选项，[移除以前的 Windows](https://support.microsoft.com/en-us/windows/deployment/install-upgrade/delete-your-previous-version-of-windows) 会失去依赖 Windows.old 的版本回退能力。 |
+| 报告与日志 | [Windows 错误报告](https://learn.microsoft.com/windows-server/failover-clustering/troubleshooting-using-wer-reports)按当前用户与系统分别核对待处理和存档目录。CBS、DISM 日志在排查更新和系统修复问题时有用。 |
+| 崩溃转储 | 分开查看[应用转储](https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps)、小型转储和[系统内存转储](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/configure-system-failure-and-recovery-options)。转储可能含私人信息，不宜直接分享。 |
+
+仅查默认位置。日志、应用及小型转储、字体目录只查第一层指定扩展名，系统内存转储和系统字体缓存只查固定文件。每类目录最多检查 12,000 项、12 层子目录，并在遍历中检查 2.2 秒的预算。链接、脱机文件、共享硬链接或未读到的子项可能导致部分结果。路径排除规则命中目录或其子项时跳过该类别。服务总量不按文件路径拆分。
+
 ### 查看模型族和共享文件
 
 **主分支。** 打开「空间管理 → AI 模型」，或按 `Ctrl+K` 搜索 `LoRA`、`Embedding` 或「分片」。点击「扫描模型」。用「另选目录」可指定本机 ComfyUI 的 `models` 目录。扫描不会调用模型推理或上传文件。
