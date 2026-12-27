@@ -1,5 +1,6 @@
 """Read public release metadata and open a verified ClearSweep Release page."""
 import ctypes
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -15,6 +16,10 @@ LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 MAX_RESPONSE = 256 * 1024
 MAX_MANIFEST = 4096
+MAX_SIGNATURE = 128 * 1024
+INVALID_MANIFEST = "官方校验文件格式无效，请稍后重试。"
+INVALID_SIGNATURE = "发布签名文件格式无效。"
+FILE_CHANGED = "校验期间文件已变化，请重新选择。"
 DEVELOPMENT_FILE = "所选 EXE 标记为开发版，未进行官方校验。请选择从 GitHub Releases 下载的正式版。"
 VERSION_TAG = re.compile(r"v?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
 
@@ -51,48 +56,150 @@ def executable_version(filename):
     return f"{words[2] >> 16}.{words[2] & 65535}.{words[3] >> 16}"
 
 
-def verify_download(filename):
-    from hashlib import file_digest
+def _asset(version, *, signature=False):
     from http.client import HTTPException
     from urllib.error import HTTPError, URLError
+    from urllib.parse import urlsplit
     from urllib.request import Request, urlopen
 
-    path = Path(filename)
-    if not path.is_file():
-        raise ValueError("无法找到所选 EXE，请重新选择文件。")
-    version = executable_version(path)
-    url = f"{RELEASES_URL}/download/v{version}/SHA256SUMS.txt"
-    request = Request(url, headers={"User-Agent": "ClearSweep"})
+    name = "SHA256SUMS.txt.p7s" if signature else "SHA256SUMS.txt"
+    if not VERSION_TAG.fullmatch(version):
+        raise ValueError("EXE 版本信息无效。")
+    url = f"{RELEASES_URL}/download/v{version}/{name}"
+    request = Request(url, headers={"User-Agent":"ClearSweep"})
+    limit = MAX_SIGNATURE if signature else MAX_MANIFEST
     try:
-        with urlopen(request, timeout=15) as response:
-            if not response.geturl().startswith("https://"):
+        with urlopen(request,timeout=12) as response:
+            final = urlsplit(response.geturl())
+            if (final.scheme!="https" or final.hostname not in {
+                    "github.com","release-assets.githubusercontent.com","objects.githubusercontent.com",
+                    "github-releases.githubusercontent.com"}):
                 raise ValueError("校验文件地址无效。")
-            manifest = response.read(MAX_MANIFEST + 1)
+            content = response.read(limit+1)
     except HTTPError as error:
         if error.code == 404:
+            if signature:
+                return None
             raise ValueError(f"v{version} 暂无公开校验文件。可核对一个已经发布的版本。") from error
-        remaining = error.headers.get("X-RateLimit-Remaining", "") if error.headers is not None else ""
+        remaining = error.headers.get("X-RateLimit-Remaining","") if error.headers is not None else ""
         raise ValueError(github_http_failure(error.code, remaining)) from error
     except TimeoutError as error:
         raise ValueError("获取官方校验文件超时，请稍后重试。") from error
     except URLError as error:
-        if isinstance(error.reason, TimeoutError):
+        if isinstance(error.reason,TimeoutError):
             raise ValueError("获取官方校验文件超时，请稍后重试。") from error
         raise ValueError("无法连接 GitHub，请检查网络后重新校验。") from error
-    except (OSError, HTTPException) as error:
+    except (OSError,HTTPException) as error:
         raise ValueError("官方校验文件下载中断，请检查网络后重试。") from error
-    match = re.fullmatch(rb"([0-9a-f]{64})  ClearSweep\.exe\s*", manifest)
-    if len(manifest) > MAX_MANIFEST or not match:
-        raise ValueError("官方校验文件格式无效，请稍后重试。")
+    if not content or len(content)>limit:
+        raise ValueError(INVALID_SIGNATURE if signature else INVALID_MANIFEST)
+    return content
+
+
+def _manifest(version):
+    content = _asset(version)
+    match = re.fullmatch(rb"([0-9a-f]{64})  ClearSweep\.exe(?:\r?\n)?",content)
+    if not match:
+        raise ValueError(INVALID_MANIFEST)
+    return content,match[1].decode("ascii")
+
+
+def _identity(path):
+    import stat
+    if (not path.is_absolute() or len(path.drive)!=2 or ":" in str(path)[2:]
+            or path.suffix.lower()!=".exe" or ".." in path.parts
+            or ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in (2,3)):
+        raise ValueError("请选择本机的 EXE 文件。")
     try:
-        with path.open("rb") as stream:
-            actual = file_digest(stream, "sha256").hexdigest().encode("ascii")
+        for part in (*reversed(path.parents),path):
+            info = part.lstat()
+            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError("路径包含链接或重解析点，请直接选择实际文件或目录。")
+    except FileNotFoundError as error:
+        raise ValueError("无法找到所选 EXE，请重新选择文件。") from error
     except OSError as error:
         raise ValueError("无法读取所选 EXE，请检查文件位置和读取权限后重试。") from error
-    if actual != match.group(1):
-        raise ValueError(f"该文件与官方 v{version} 的 SHA-256 不一致。自行构建的文件可能不同。请从官方发布页重新下载后校验。")
-    return f"SHA-256 与官方 v{version} 发布文件一致。"
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("请选择本机的 EXE 文件。")
+    return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_birthtime_ns
 
+
+def _hash_message(version, valid):
+    return (f"SHA-256 与官方 v{version} 发布文件一致。" if valid else
+            f"该文件与官方 v{version} 的 SHA-256 不一致。自行构建的文件可能不同。请从官方发布页重新下载后校验。")
+
+
+def verify_download(filename):
+    """Keep the original checksum-only helper for existing callers."""
+    from hashlib import file_digest
+    path = Path(filename)
+    original = _identity(path)
+    version = executable_version(path)
+    _, expected = _manifest(version)
+    try:
+        with path.open("rb") as stream:
+            actual = file_digest(stream,"sha256").hexdigest()
+    except OSError as error:
+        raise ValueError("无法读取所选 EXE，请检查文件位置和读取权限后重试。") from error
+    if _identity(path)!=original:
+        raise ValueError(FILE_CHANGED)
+    if actual!=expected:
+        raise ValueError(_hash_message(version,False))
+    return _hash_message(version,True)
+
+
+def local_evidence(path, manifest=b"", signature=b""):
+    from base64 import b64encode
+    from bridge_client import invoke
+    return invoke("release-evidence",filename=str(path),
+                  manifest=b64encode(manifest).decode("ascii"),signature=b64encode(signature).decode("ascii"))
+
+
+def verification_report(filename):
+    """Keep checksum, detached manifest proof and embedded trust independent."""
+    path = Path(filename)
+    original = _identity(path)
+    manifest, signature = b"", b""
+    checksum, proof = "unavailable","unchecked"
+    version, expected = "", ""
+    try:
+        version = executable_version(path)
+        manifest,expected = _manifest(version)
+    except ValueError as error:
+        message = str(error)
+        if message==DEVELOPMENT_FILE:
+            checksum = "development"
+        elif message==INVALID_MANIFEST:
+            checksum = "invalid"
+    else:
+        try:
+            signature = _asset(version,signature=True) or b""
+            if not signature:
+                proof = "absent"
+        except ValueError as error:
+            proof = "invalid" if str(error)==INVALID_SIGNATURE else "unavailable"
+    if _identity(path)!=original:
+        raise ValueError(FILE_CHANGED)
+    # The native engine hashes and verifies the embedded signature under
+    # the same read handle. No file contents, paths or user data are uploaded.
+    evidence = local_evidence(path,manifest,signature)
+    if _identity(path)!=original:
+        raise ValueError(FILE_CHANGED)
+    if expected:
+        valid = evidence["digest"]==expected
+        checksum = "match" if valid else "mismatch"
+        message = _hash_message(version,valid)
+    if signature:
+        proof = evidence["signature"]
+    if checksum=="match" and (proof in ("invalid","unrecognized") or evidence["windows"] in ("mismatch","untrusted")):
+        status = "哈希一致，但签名存在疑问。请查看校验详情。"
+    elif checksum=="match" and (proof!="verified" or evidence["windows"]!="trusted"):
+        status = "哈希一致，部分签名未核实。"
+    else:
+        status = message
+    return dict(evidence,filename=path.name,path=str(path),checkedAt=datetime.now().isoformat(" ",timespec="seconds"),
+                version=version,expected=expected,checksum=checksum,
+                message=message,signature=proof,status=status)
 
 def newest_release(payload, installed=VERSION):
     if not isinstance(payload, dict):

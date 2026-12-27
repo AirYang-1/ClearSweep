@@ -167,45 +167,23 @@ namespace ClearSweep
             finally { Marshal.ReleaseComObject(link); }
         }
 
-        [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
-        struct TrustFile
+        internal static string RequireExecutable(string input)
         {
-            public uint Size;
-            [MarshalAs(UnmanagedType.LPWStr)] public string Path;
-            public IntPtr Handle, Subject;
+            string path=LocalPath(input);
+            if(!String.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase)||
+               (ExistingAttributes(path)&FileAttributes.Directory)!=0)
+                throw new IOException("请选择本机的 EXE 文件。");
+            return path;
         }
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct TrustData
-        {
-            public uint Size;
-            public IntPtr Policy, Client;
-            public uint UI, Revocation, Choice;
-            public IntPtr File;
-            public uint StateAction;
-            public IntPtr State, Url;
-            public uint Flags, Context;
-            public IntPtr SignatureSettings;
-        }
-
-        [DllImport("wintrust.dll", ExactSpelling=true)]
-        static extern int WinVerifyTrust(IntPtr window, [In] ref Guid action, [In] ref TrustData data);
 
         static string Signature(string path)
         {
-            var file = new TrustFile {Size=(uint)Marshal.SizeOf(typeof(TrustFile)), Path=path};
-            IntPtr pointer = Marshal.AllocHGlobal((int)file.Size);
-            Marshal.StructureToPtr(file,pointer,false);
-            try {
-                // No UI, file trust, cached verification only. No publisher claim for an unverified chain.
-                var data = new TrustData {Size=(uint)Marshal.SizeOf(typeof(TrustData)), UI=2, Choice=1, File=pointer, Flags=0x1000};
-                var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
-                int status = WinVerifyTrust(new IntPtr(-1),ref action,ref data);
-                if (status==0) return "签名通过本地信任校验";
-                if (status==unchecked((int)0x800B0100)) return "未检测到可校验的内嵌签名";
-                if (status==unchecked((int)0x80096010)) return "签名与文件内容不符";
-                return "签名无法通过本地信任校验";
-            } finally { Marshal.DestroyStructure(pointer,typeof(TrustFile)); Marshal.FreeHGlobal(pointer); }
+            switch(ReleaseProof.Windows(path,IntPtr.Zero,null)) {
+                case "trusted":return "签名通过本地信任校验";
+                case "absent":return "未检测到可校验的内嵌签名";
+                case "mismatch":return "签名与文件内容不符";
+                default:return "签名无法通过本地信任校验";
+            }
         }
     }
 }

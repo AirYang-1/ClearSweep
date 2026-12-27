@@ -521,7 +521,14 @@ Item {
                     SettingRow {
                         title: "校验官方 EXE"
                         objectName: "officialVerification"
-                        detail: appearance.localizedStatus(backend.verificationStatus || "请选择 GitHub Releases 的正式版文件。开发版不参与官方 SHA-256 校验。", appearance.language)
+                        detail: appearance.localizedStatus(backend.verificationStatus || "核对发布哈希、独立签名和 Windows 发布者。只读取所选文件。", appearance.language)
+                        GlassButton {
+                            objectName:"reviewVerification";visible:!!backend.verificationReport.digest
+                            iconName:"info";implicitHeight:34;implicitWidth:34;quiet:true
+                            enabled:!backend.busy;onClicked:backend.reviewDownload()
+                            Accessible.name:appearance.localized("校验详情",appearance.language)
+                            DarkTip { visible:parent.hovered;text:appearance.localized("查看上次结果。文件变化后请重新选择校验。",appearance.language) }
+                        }
                         GlassButton { objectName: "settingsVerifyAction"; text: "选择 EXE…"; iconName: "check"; implicitHeight: 34; enabled: !backend.busy; onClicked: backend.verifyDownload() }
                     }
                     Divider {}

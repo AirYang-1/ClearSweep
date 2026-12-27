@@ -10,6 +10,7 @@ from app_meta import VERSION
 
 REPOSITORY = "AirYang-1/ClearSweep"
 ASSETS = ("ClearSweep.exe", "SHA256SUMS.txt", "ThirdPartyNotices.txt", "LICENSE")
+DETACHED = "SHA256SUMS.txt.p7s"
 LICENSE_FILES = (
     "licenses/GPL-3.0.txt", "licenses/LGPL-3.0.txt", "licenses/OpenSSL-Apache-2.0.txt",
     "licenses/PyInstaller-COPYING.txt", "licenses/Python-LICENSE.txt",
@@ -63,6 +64,7 @@ PUBLIC_FILES = (
     "usage_observation.py", "test_usage_observation.py", "ui/UsageDialog.qml",
     "ServiceTasks.cs", "ui/ServiceTaskDetails.qml",
     "AdvancedEvidence.cs", "ui/AdvancedEvidencePage.qml",
+    "ReleaseProof.cs", "ui/VerificationDialog.qml",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )
@@ -81,6 +83,27 @@ def require_release_verification(root, digest):
         raise RuntimeError("Build the release with BuildQt.ps1 -ReleaseBuild and verify_package.py --release first")
 
 
+def optional_signature(root, digest):
+    """Never upload an unverified sidecar or allow it to supply its own trust anchor."""
+    path = root / DETACHED
+    if path.is_symlink() or path.is_junction():
+        raise RuntimeError("Release signature must be a regular file")
+    if not path.exists():
+        return ""
+    from updates import MAX_SIGNATURE, local_evidence
+    manifest = (root / ASSETS[1]).read_bytes()
+    if not path.is_file() or manifest!=f"{digest}  {ASSETS[0]}\n".encode("ascii"):
+        raise RuntimeError("Unexpected release manifest or signature")
+    with path.open("rb") as stream:
+        signature = stream.read(MAX_SIGNATURE+1)
+    if not 0<len(signature)<=MAX_SIGNATURE:
+        raise RuntimeError("Unexpected release signature size")
+    result = local_evidence(root/ASSETS[0],manifest,signature)
+    if result["digest"]!=digest or result["signature"]!="verified":
+        raise RuntimeError("Release signature is not verified with an approved project certificate")
+    return hashlib.sha256(signature).hexdigest()
+
+
 def prepare():
     for name in sorted(set(PUBLIC_FILES) - {"SHA256SUMS.txt", "ThirdPartyNotices.txt"}):
         if not (ROOT / name).is_file():
@@ -97,7 +120,8 @@ def prepare():
         notices.append(f"{separator}\n{path.name}\n{separator}\n{path.read_text(encoding='utf-8-sig').rstrip()}")
     (ROOT / ASSETS[2]).write_bytes(("\n\n".join(notices) + "\n").encode("utf-8"))
 
-    plan = dict(version=VERSION, repository=REPOSITORY, sha256=digest, publicFiles=sorted(PUBLIC_FILES))
+    plan = dict(version=VERSION, repository=REPOSITORY, sha256=digest, publicFiles=sorted(PUBLIC_FILES),
+                detachedSignature=optional_signature(ROOT,digest))
     (ROOT / "publication-plan.json").write_text(
         json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

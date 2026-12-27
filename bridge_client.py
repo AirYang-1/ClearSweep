@@ -33,6 +33,7 @@ LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI �
 LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
 LABELS.update({"startup-origins": "核对启动来源", "shell-catalog": "核对桌面集成", "shell-backup": "备份桌面集成"})
 LABELS["advanced-evidence"] = "核对高级残留证据"
+LABELS["release-evidence"] = "核对本机 EXE 与发布签名"
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle", "tracking-recycle"))
@@ -296,6 +297,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             timeout = 12
         if action == "advanced-evidence":
             timeout = 45
+        if action == "release-evidence":
+            timeout = 45
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
         if scan_stop is not None and (action in ('recovery-status','tracking-snapshot','tracking-proof','tracking-inspect') or action in DIAGNOSTIC_QUERIES):
@@ -326,6 +329,20 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action=="release-evidence":
+        fields = {"digest","windows","publisher","publisherId","signature","signerId"}
+        def digest(value):
+            return bool(re.fullmatch(r"[0-9a-f]{64}",value))
+        if (not isinstance(data,dict) or data.keys()!=fields or not all(isinstance(v,str) for v in data.values())
+                or not digest(data["digest"]) or data["windows"] not in ("trusted","absent","mismatch","untrusted","unknown")
+                or (data["windows"]!="trusted" and (data["publisher"] or data["publisherId"]))
+                or ((data["publisher"] or data["publisherId"]) and not digest(data["publisherId"]))
+                or len(data["publisher"])>256 or (data["publisher"] and not data["publisher"].isprintable())
+                or data["signature"] not in ("none","verified","invalid","unrecognized")
+                or bool(payload.get("signature"))!=(data["signature"]!="none")
+                or (data["signature"] in ("verified","unrecognized") and not digest(data["signerId"]))
+                or (data["signature"] in ("none","invalid") and data["signerId"])):
+            raise RuntimeError("文件校验回执不完整，请重新选择。")
     if action == "tracking-launch":
         if (not isinstance(data,dict) or not isinstance(data.get("stamp"),str)
                 or not re.fullmatch(r"[0-9A-F]{64}",data["stamp"]) or data["stamp"]!=payload.get("stamp")

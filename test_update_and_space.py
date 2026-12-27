@@ -143,6 +143,102 @@ for index in range(20):
                                 timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_separate_checksum_release_signature_and_windows_trust(self):
+        from updates import verification_report
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent/"fixtures") as folder:
+            path=Path(folder)/"fixture.exe"
+            path.write_bytes(b"example")
+            expected=sha256(path.read_bytes()).hexdigest()
+            manifest=(expected+"  ClearSweep.exe\n").encode("ascii")
+            native=dict(digest=expected,windows="absent",publisher="",publisherId="",signature="none",signerId="")
+            with patch("updates.executable_version",return_value="1.2.3"), patch("updates._asset") as assets, \
+                    patch("updates.local_evidence") as evidence:
+                assets.side_effect=[manifest,None]
+                evidence.return_value=native
+                report=verification_report(path)
+                self.assertEqual((report["checksum"],report["signature"],report["windows"]),("match","absent","absent"))
+                self.assertEqual(report["path"],str(path))
+                self.assertRegex(report["checkedAt"],r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+                self.assertIn("未核实",report["status"])
+                assets.side_effect=[manifest,ValueError("network")]
+                self.assertEqual(verification_report(path)["signature"],"unavailable")
+                assets.side_effect=[manifest,b"sample"]
+                evidence.return_value=dict(native,signature="unrecognized",signerId="a"*64,windows="trusted")
+                report=verification_report(path)
+                self.assertIn("签名存在疑问",report["status"])
+                assets.side_effect=[manifest,b"sample"]
+                evidence.return_value=dict(native,digest="3"*64,signature="verified",signerId="b"*64,windows="trusted")
+                report=verification_report(path)
+                self.assertEqual(report["checksum"],"mismatch")
+                self.assertIn("不一致",report["status"])
+                self.assertEqual(report["expected"],expected)
+                assets.side_effect=[ValueError("offline")]
+                report=verification_report(path)
+                self.assertEqual((report["checksum"],report["signature"],report["windows"]),("unavailable","unchecked","trusted"))
+
+    def test_native_proof_only_requests_fixed_assets_and_rejects_changed_selection(self):
+        from updates import verification_report,MAX_SIGNATURE,FILE_CHANGED
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent/"fixtures") as folder:
+            path=Path(folder)/"personal file.exe"
+            path.write_bytes(b"data")
+            expected=sha256(path.read_bytes()).hexdigest()
+            manifest=(expected+"  ClearSweep.exe\n").encode()
+            with patch("updates.executable_version",return_value="2.0.0"), patch("urllib.request.urlopen") as opener, \
+                    patch("updates.local_evidence",return_value=dict(digest=expected,signature="none",windows="absent")) as evidence:
+                response=opener.return_value.__enter__.return_value
+                response.geturl.return_value="https://release-assets.githubusercontent.com/download"
+                response.read.side_effect=[manifest,b"x"*(MAX_SIGNATURE+1)]
+                report=verification_report(path)
+                self.assertEqual(report["signature"],"invalid")
+                self.assertEqual([call.args[0].full_url for call in opener.call_args_list],
+                    ["https://github.com/AirYang-1/ClearSweep/releases/download/v2.0.0/"+name
+                     for name in ("SHA256SUMS.txt","SHA256SUMS.txt.p7s")])
+                self.assertTrue(all(call.args[0].data is None for call in opener.call_args_list))
+                response.geturl.return_value="https://example.com/manifest"
+                self.assertEqual(verification_report(path)["checksum"],"unavailable")
+                evidence.reset_mock()
+                def changed(limit):
+                    path.write_bytes(b"replacement of file")
+                    return manifest if limit<MAX_SIGNATURE else b"x"
+                response.geturl.return_value="https://github.com/download"
+                response.read.side_effect=changed
+                with self.assertRaisesRegex(ValueError,FILE_CHANGED):
+                    verification_report(path)
+                evidence.assert_not_called()
+                with self.assertRaisesRegex(ValueError,"本机"):
+                    verification_report(Path(r"\\server\drive\unknown.exe"))
+
+    def test_dev_file_skips_github_but_still_checks_local_publisher(self):
+        from updates import verification_report
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent/"fixtures") as folder:
+            path=Path(folder)/"local.exe"
+            path.write_bytes(b"demo")
+            with patch("updates.executable_version",side_effect=ValueError(DEVELOPMENT_FILE)), \
+                 patch("urllib.request.urlopen") as fetch,patch("updates.local_evidence",
+                     return_value=dict(digest="a"*64,windows="trusted",signature="none")) as local:
+                report=verification_report(path)
+                self.assertEqual((report["checksum"],report["signature"],report["windows"]),("development","unchecked","trusted"))
+                fetch.assert_not_called()
+                local.assert_called_once_with(path,b"",b"")
+
+    def test_publisher_allows_only_an_explicitly_verified_optional_signature(self):
+        from tools.prepare_publication import optional_signature, DETACHED
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent/"fixtures") as folder:
+            root=Path(folder)
+            digest="1"*64
+            self.assertEqual(optional_signature(root,digest),"")
+            (root/"SHA256SUMS.txt").write_bytes((digest+"  ClearSweep.exe\n").encode())
+            (root/DETACHED).write_bytes(b"abc")
+            with patch("updates.local_evidence") as evidence:
+                for outcome in ("none","invalid","unrecognized"):
+                    evidence.return_value=dict(digest=digest,signature=outcome)
+                    with self.assertRaises(RuntimeError):
+                        optional_signature(root,digest)
+                evidence.return_value=dict(digest=digest,signature="verified")
+                self.assertEqual(optional_signature(root,digest),sha256(b"abc").hexdigest())
+                with self.assertRaises(RuntimeError):
+                    optional_signature(root,"3"*64)
+
     def test_download_verifier_matches_only_expected_file_hash(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             filename=Path(folder)/"ClearSweep.exe"

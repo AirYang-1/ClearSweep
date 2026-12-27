@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-from prepare_publication import ASSETS, REPOSITORY, ROOT, VERSION, prepare, sha256
+from prepare_publication import ASSETS, DETACHED, REPOSITORY, ROOT, VERSION, prepare, sha256
 
 OWNER = REPOSITORY.partition("/")[0]
 REPO_API = f"repos/{REPOSITORY}"
@@ -96,6 +96,10 @@ def main():
     commit = run("git", "rev-parse", "HEAD")
     tag = f"v{VERSION}"
     notes = release_notes(tag, plan["sha256"])
+    names = ASSETS
+    if plan["detachedSignature"]:
+        names += (DETACHED,)
+        notes += "\n本版另附 SHA256SUMS.txt.p7s，用于核对校验清单的独立发布签名。\n"
     if api(gh, "user")["login"].casefold() != OWNER.casefold():
         raise RuntimeError("Unexpected authenticated GitHub account")
     repository = api(gh, REPO_API)
@@ -111,7 +115,11 @@ def main():
     if release and not release["draft"]:
         raise RuntimeError(f"{tag} is published; its assets are immutable in this workflow")
 
-    expected = {name: ((ROOT / name).stat().st_size, sha256(ROOT / name)) for name in ASSETS}
+    expected = {name: ((ROOT / name).stat().st_size, sha256(ROOT / name)) for name in names}
+    if DETACHED in expected and expected[DETACHED][1]!=plan["detachedSignature"]:
+        raise RuntimeError("The signature changed after preparation")
+    if (ROOT / ASSETS[1]).read_bytes()!=f"{plan['sha256']}  {ASSETS[0]}\n".encode("ascii"):
+        raise RuntimeError("The manifest changed after preparation")
     if expected[ASSETS[0]][1] != plan["sha256"]:
         raise RuntimeError("The EXE changed after preparation")
     present = verify_assets(release["assets"], expected) if release else set()
@@ -132,14 +140,14 @@ def main():
         else:
             run(gh, "release", "create", tag, "--repo", REPOSITORY, "--verify-tag",
                 "--title", f"ClearSweep {tag}", "--draft", "--notes-file", str(notes_path))
-    missing = [str(ROOT / name) for name in ASSETS if name not in present]
+    missing = [str(ROOT / name) for name in names if name not in present]
     if missing:
         run(gh, "release", "upload", tag, *missing, "--repo", REPOSITORY)
 
     uploaded = tag_releases(gh, tag)
     if len(uploaded) != 1 or not uploaded[0]["draft"]:
         raise RuntimeError("Expected exactly one draft release")
-    if verify_assets(uploaded[0]["assets"], expected) != set(ASSETS):
+    if verify_assets(uploaded[0]["assets"], expected) != set(names):
         raise RuntimeError("Incomplete draft assets")
     run(gh, "release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest")
 
@@ -147,7 +155,7 @@ def main():
         public = json.load(response)
     if public["tag_name"] != tag or public["draft"] or public["prerelease"]:
         raise RuntimeError("The latest public Release does not match the published version")
-    if verify_assets(public["assets"], expected) != set(ASSETS):
+    if verify_assets(public["assets"], expected) != set(names):
         raise RuntimeError("Incomplete public release assets")
     binary = next(asset for asset in public["assets"] if asset["name"] == ASSETS[0])
     digest = hashlib.sha256()

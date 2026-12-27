@@ -2267,19 +2267,51 @@ def verify(root, temp, output, mode=""):
             assert title in dialog.property("message") and dialog.property("visible")
             capture(language + "-channel-diagnostics")
             click("informationClose")
-            backend._completed("verify-download", None, DEVELOPMENT_FILE)
+            base = dict(digest="1"*64,expected="",version="",filename="ClearSweep.exe",windows="absent",
+                        path=r"C:\Downloads\ClearSweep.exe",checkedAt="2026-12-27 09:30:10",
+                        publisher="",publisherId="",signerId="",signature="unchecked",checksum="development",
+                        status=DEVELOPMENT_FILE,message=DEVELOPMENT_FILE)
+            backend._completed("verify-download",base,"")
             QTest.qWait(120)
-            assert dialog.property("message") == prefs.ui_text(DEVELOPMENT_FILE)
-            assert dialog.property("title") == prefs.ui_text("未进行官方校验")
-            click("informationClose")
+            assert find("hashDetail").property("text")==prefs.ui_text(DEVELOPMENT_FILE)
+            assert find("releaseState").property("text")==prefs.ui_text("未核验")
+            click("closeVerification")
             assert find("officialVerification").property("detail") == prefs.ui_text(DEVELOPMENT_FILE)
             capture(language + "-channel")
-            backend._completed("verify-download", f"SHA-256 与官方 v{VERSION} 发布文件一致。", "")
+            public = dict(base,version=VERSION,checksum="match",signature="absent",expected=base["digest"],
+                          status="哈希一致，部分签名未核实。",message=f"SHA-256 与官方 v{VERSION} 发布文件一致。")
+            backend._completed("verify-download",public,"")
             QTest.qWait(100)
             expected = prefs.ui_text("SHA-256 与官方 v{version} 发布文件一致。").format(version=VERSION)
-            assert dialog.property("message") == expected
-            click("informationClose")
-            assert find("officialVerification").property("detail") == expected
+            assert find("hashDetail").property("text")==expected
+            assert find("releaseState").property("text")==prefs.ui_text("未提供")
+            assert find("windowsState").property("text")==prefs.ui_text("未检出")
+            capture(language+"-hash-only")
+            with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+                click("copyCheckedDigest")
+                clipboard.return_value.setText.assert_called_once_with(base["digest"])
+            click("closeVerification")
+            assert find("officialVerification").property("detail")==prefs.ui_text(public["status"])
+            click("reviewVerification")
+            assert find("hashDetail").property("text")==expected
+            assert base["path"] in find("checkedFilename").property("text")
+            assert find("checkedTime").property("text").endswith(base["checkedAt"])
+            click("closeVerification")
+            window.resize(840,700)
+            QTest.qWait(100)
+            mismatch=dict(public,checksum="mismatch",expected="2"*64,signature="invalid",windows="trusted",
+                          publisher="Example Publisher",publisherId="a"*64,
+                          message=f"该文件与官方 v{VERSION} 的 SHA-256 不一致。自行构建的文件可能不同。请从官方发布页重新下载后校验。")
+            backend._completed("verify-download",dict(mismatch,status=mismatch["message"]),"")
+            QTest.qWait(100)
+            assert find("hashState").property("text")==prefs.ui_text("不一致")
+            assert find("windowsDetail").property("text")=="Example Publisher"
+            assert find("releaseState").property("text")==prefs.ui_text("签名无效")
+            capture(language+"-mismatch")
+            click("verifyAnother")
+            assert backend.picker.active
+            backend.picker.cancel()
+            QTest.qWait(110)
         assert not requests
 
     def storage_flow():

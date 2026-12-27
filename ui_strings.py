@@ -2488,6 +2488,51 @@ LABELS.update({
     "全部操作记录": ("All activity", "すべての操作履歴"),
 })
 
+# Independent release verification
+LABELS.update({
+    "核对发布哈希、独立签名和 Windows 发布者。只读取所选文件。": ("Check the hash, release signature and Windows publisher without running the file.", "ファイルを実行せず、ハッシュ、リリース署名、Windows 発行元を確認します。"),
+    "校验详情": ("Verification details", "検証の詳細"),
+    "官方 SHA-256": ("Official SHA-256", "公式 SHA-256"),
+    "Windows 发布者": ("Windows publisher", "Windows 発行元"),
+    "一致": ("Matches", "一致"),
+    "不一致": ("Mismatch", "不一致"),
+    "不受本机信任": ("Not trusted locally", "ローカルで信頼されていません"),
+    "哈希仅比较文件内容。Windows 校验使用本机信任信息，不能代替项目签名。": ("A hash compares file content. Windows checks local trust separately from the project signature.", "ハッシュはファイルの内容を比較します。Windows のローカル信頼判定とプロジェクト署名は別々に確認します。"),
+    "复制 SHA-256": ("Copy SHA-256", "SHA-256 をコピー"),
+    "无法读取签名附件，请稍后重试。": ("Could not fetch the signature. Try again later.", "署名を取得できません。後で再試行してください。"),
+    "未核实": ("Not verified", "未確認"),
+    "未检出": ("Not detected", "未検出"),
+    "未知签名者": ("Unknown signer", "署名者不明"),
+    "未能获取": ("Unavailable", "取得不可"),
+    "本地信任通过": ("Trusted locally", "ローカルで信頼済み"),
+    "校验清单与项目认可的签名证书匹配。": ("The manifest signature matches a certificate pinned by this project.", "ハッシュ一覧の署名がプロジェクト指定の証明書と一致しました。"),
+    "此版本没有公开独立签名，无法确认清单签名者。": ("No detached signature was published for this version. The manifest signer cannot be verified.", "このバージョンには独立署名がなく、一覧の署名者を確認できません。"),
+    "没有可核对的官方清单，跳过独立签名检查。": ("No official manifest to verify. Release signature check skipped.", "公式の一覧がないため、独立署名の検証を省略しました。"),
+    "清单有签名，但签名证书未列入项目认可名单。": ("The manifest is signed, but the project does not recognize this certificate.", "一覧に署名はありますが、プロジェクトが認めた証明書ではありません。"),
+    "清单格式无效": ("Invalid manifest", "一覧の形式が無効"),
+    "独立发布签名": ("Detached release signature", "独立リリース署名"),
+    "签名不符": ("Bad file digest", "署名不一致"),
+    "签名已核实": ("Verified", "署名確認済み"),
+    "签名文件无效或与本次下载的清单不符。": ("The signature is invalid or does not match the downloaded manifest.", "署名が無効か、取得した一覧と一致しません。"),
+    "签名无效": ("Invalid signature", "無効な署名"),
+    "证书指纹": ("Certificate SHA-256", "証明書 SHA-256"),
+    "请暂缓运行此文件，核对下载来源和签名。": ("Check the download source and signatures before running this file.", "ダウンロード元と署名を確認するまでは実行しないでください。"),
+    "重新选择…": ("Select again…", "選び直す…"),
+    "预期值": ("Expected", "期待値"),
+    "哈希一致，但签名存在疑问。请查看校验详情。": ("Hash matches. Check the signature warnings in Details.", "ハッシュは一致しました。署名の警告を詳細で確認してください。"),
+    "哈希一致，部分签名未核实。": ("Hash matches. Some signatures are unverified.", "ハッシュは一致しましたが、未確認の署名があります。"),
+    "请选择本机的 EXE 文件。": ("Choose a local EXE file.", "ローカルの EXE を選択してください。"),
+    "校验期间文件已变化，请重新选择。": ("The file changed during verification. Select it again.", "検証中にファイルが変更されました。選び直してください。"),
+    "文件校验回执不完整，请重新选择。": ("The verification response was incomplete. Select the file again.", "検証結果が不完全です。選び直してください。"),
+    "发布签名文件格式无效。": ("Invalid release signature file.", "リリース署名の形式が無効です。"),
+})
+
+# Release verification snapshot
+LABELS.update({
+    "上次校验": ("Last checked", "前回の検証"),
+    "查看上次结果。文件变化后请重新选择校验。": ("View the last check. Select the file again if it has changed.", "前回の結果を表示します。変更後はファイルを再選択して検証してください。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

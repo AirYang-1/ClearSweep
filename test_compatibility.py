@@ -18,6 +18,22 @@ from qt_app import Backend, native
 
 
 class BridgeFailureTests(unittest.TestCase):
+    def test_release_evidence_never_infers_trust_from_a_name_or_a_missing_signature(self):
+        result = dict(digest="a"*64,windows="absent",publisher="",publisherId="",signature="none",signerId="")
+        def check(row,signature=""):
+            with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=row)))):
+                return invoke("release-evidence",filename="sample.exe",signature=signature)
+        self.assertEqual(check(result),result)
+        for invalid in [dict(result,digest=""),dict(result,publisher="Publisher"),dict(result,files=[]),
+                        dict(result,windows="trusted",publisher="No fingerprint"),dict(result,signature="verified"),
+                        dict(result,windows="maybe"),dict(result,signerId="b"*64)]:
+            with self.assertRaisesRegex(RuntimeError,"回执不完整"):
+                check(invalid)
+        with self.assertRaisesRegex(RuntimeError,"回执不完整"):
+            check(result,"submitted")
+        signed = dict(result,windows="trusted",publisher="Example",publisherId="a"*64,signature="verified",signerId="b"*64)
+        self.assertEqual(check(signed,"signature"),signed)
+
     def test_rule_reversal_rejects_incoherent_counts_and_unverifiable_changes(self):
         rules=dict(version=1,paths=[],keys=[])
         def call(action,data):

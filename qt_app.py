@@ -70,7 +70,7 @@ from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListi
 from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
                             remaining_rows, scan_batch, selected_roots)
-from updates import DEVELOPMENT_FILE, Updates, verify_download
+from updates import Updates, verification_report
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 from store_apps import store_inventory, uninstall_store
 IMPORTS_READY = perf_counter()
@@ -190,7 +190,7 @@ def native(action: str, **payload):
                 "excluded": result["excluded"], "reason": result["reason"]}
     if action == "drivers": return driver_inventory()
     if action == "export-driver": return export_driver(**payload)
-    if action == "verify-download": return verify_download(**payload)
+    if action == "verify-download": return verification_report(**payload)
     if action == "ask-local-model": return ask_local_model(**payload)
     return invoke(action,**payload)
 
@@ -317,6 +317,7 @@ class Backend(QObject):
     originsChanged = Signal()
     advancedChanged = Signal()
     configReviewChanged = Signal()
+    verificationReady = Signal()
     rescueInputChanged = Signal(str)
     residualsChanged = Signal()
     historyRowsChanged = Signal()
@@ -445,6 +446,7 @@ class Backend(QObject):
         self._page = 0
         self._busy = False
         self._verification_status = ""
+        self._verification_report = {}
         self._status = "准备读取应用…"
         self._startup_timings = {}
         self._diagnostics = DiagnosticReport(self)
@@ -1687,6 +1689,23 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def verificationStatus(self): return self._verification_status
+
+    @Property("QVariantMap",notify=changed)
+    def verificationReport(self): return self._verification_report
+
+    @Slot()
+    def reviewDownload(self):
+        if self._verification_report and not self._busy:
+            self.verificationReady.emit()
+
+    @Slot(result=bool)
+    def copyDownloadDigest(self):
+        digest = self._verification_report.get("digest")
+        if not self._busy and digest:
+            QGuiApplication.clipboard().setText(digest)
+            return True
+        return False
+
     @Property(int, notify=changed)
     def cleanCount(self): return len(selected_roots(self._residuals))
     @Property(str, notify=changed)
@@ -2115,6 +2134,7 @@ class Backend(QObject):
         if action == "download-recycle":
             self._status = "正在复核下载文件并移入回收站…"
         if action == "verify-download":
+            self._verification_report = {}
             self._verification_status = self._status = "正在核对所选 EXE 的构建渠道和官方校验值…"
         if action == "ask-local-model":
             self._status = "等待回复…"
@@ -2246,11 +2266,6 @@ class Backend(QObject):
                 self._usage_inventory()
                 if self._category==USAGE_CATEGORY:
                     self._filter()
-        if action == "verify-download" and error == DEVELOPMENT_FILE:
-            self._verification_status = self._status = DEVELOPMENT_FILE
-            self.information.emit(self.ui_text("未进行官方校验"), self.ui_text(DEVELOPMENT_FILE))
-            self.changed.emit()
-            return
         if action == "recycle-bin-empty":
             self._recovery_statuses = {}
             self.recoveryStatusesChanged.emit()
@@ -2356,6 +2371,7 @@ class Backend(QObject):
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
             title={'recycle':'移入回收站未完成','restore-files':'恢复目录未完成','uninstall':'卸载未完成','uninstall-store':'商店应用卸载未完成','inventory':'应用清单读取失败','startup':'启动项读取失败','store':'商店应用读取失败','rescue':'无法定位软件'}.get(action,'操作未完成')
             if action == "verify-download":
+                self._verification_report = {}
                 self._verification_status = error
                 title = "官方 EXE 校验未通过"
             if action in ("recycle-bin-summary", "recycle-bin-empty"):
@@ -2662,8 +2678,10 @@ class Backend(QObject):
             self._status = str(data)
             self._space.scan(self._space.path)
         elif action == "verify-download":
-            self._verification_status = self._status = str(data)
-            self.information.emit(self.ui_text("官方文件校验"), verification_text(self._status, self.ui_text))
+            self._verification_report = data
+            self._verification_status = self._status = data["status"]
+            self.changed.emit()
+            self.verificationReady.emit()
         elif action == "recycle-bin-summary":
             self._recycle_account = data["account"]
             self._recycle_bins = data["items"]

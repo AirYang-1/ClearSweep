@@ -28,6 +28,11 @@ internal static class InventoryVerification
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
             return;
         }
+        if(args.Length==1&&args[0]=="--signature") {
+            try {VerifySignature();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--evidence") {
             try {VerifyAdvanced();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -762,6 +767,50 @@ internal static class InventoryVerification
                     foreach(string file in Directory.GetFiles(folder,"*.xml"))File.Delete(file);
                     Directory.Delete(folder);
                 }
+            }
+        }
+    }
+
+    static void VerifySignature()
+    {
+        var bytes=System.Text.Encoding.ASCII.GetBytes(new string('a',64)+"  ClearSweep.exe\n");
+        var change=System.Text.Encoding.ASCII.GetBytes(new string('b',64)+"  ClearSweep.exe\n");
+        var proof=new ReleaseProof.Evidence();
+        var empty=new string[0];
+        Check(ReleaseProof.CheckManifest(bytes,new byte[]{1,2,3},empty,proof)=="invalid","damaged release signature");
+        Check(ReleaseProof.CheckManifest(bytes,new byte[131073],empty,proof)=="invalid","limit detached signature size");
+        string path=System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var local=ReleaseProof.Inspect(path,"","");
+        Check(local.windows=="absent"&&local.publisher==""&&local.digest.Length==64,"unsigned fixture has no publisher claim");
+        // Disposable key and certificate in memory only. No store or trust settings are changed.
+        using(var key=new System.Security.Cryptography.RSACng(2048)) {
+            var request=new System.Security.Cryptography.X509Certificates.CertificateRequest(
+                "CN=ClearSweep ephemeral fixture",key,System.Security.Cryptography.HashAlgorithmName.SHA256,
+                System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+            using(var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddDays(1))) {
+                var signer=new System.Security.Cryptography.Pkcs.CmsSigner(cert);
+                signer.IncludeOption=System.Security.Cryptography.X509Certificates.X509IncludeOption.EndCertOnly;
+                signer.DigestAlgorithm=new System.Security.Cryptography.Oid("2.16.840.1.101.3.4.2.1");
+                var content=new System.Security.Cryptography.Pkcs.ContentInfo(bytes);
+                var detached=new System.Security.Cryptography.Pkcs.SignedCms(content,true);
+                detached.ComputeSignature(signer,true);
+                var signature=detached.Encode();
+                string fingerprint;
+                using(var sha=System.Security.Cryptography.SHA256.Create())
+                    fingerprint=BitConverter.ToString(sha.ComputeHash(cert.RawData)).Replace("-","").ToLowerInvariant();
+                var allow=new[]{fingerprint};
+                Check(ReleaseProof.CheckManifest(bytes,signature,allow,proof)=="verified"&&proof.signerId==fingerprint,
+                      "verified detached CMS over the exact bytes using the explicit fixture pin");
+                Check(ReleaseProof.CheckManifest(bytes,signature,empty,new ReleaseProof.Evidence())=="unrecognized",
+                      "unknown signer cannot establish project identity");
+                Check(ReleaseProof.CheckManifest(change,signature,allow,new ReleaseProof.Evidence())=="invalid",
+                      "signature does not apply to changed manifest");
+                Check(ReleaseProof.Inspect(path,Convert.ToBase64String(bytes),Convert.ToBase64String(signature)).signature=="unrecognized",
+                      "fixture pin not accepted by the live verification path");
+                var embedded=new System.Security.Cryptography.Pkcs.SignedCms(content,false);
+                embedded.ComputeSignature(signer,true);
+                Check(ReleaseProof.CheckManifest(bytes,embedded.Encode(),allow,new ReleaseProof.Evidence())=="invalid",
+                      "embedded content cannot replace the selected manifest");
             }
         }
     }

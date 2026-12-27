@@ -27,7 +27,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -46,7 +46,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||serviceDetailOpen||usageDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||verificationDialog.visible||serviceDetailOpen||usageDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -1274,6 +1274,8 @@ ApplicationWindow {
         }
     }
     DiagnosticsDialog { id:reportDialog }
+    VerificationDialog { id:verificationDialog }
+    Connections {target:backend;function onVerificationReady(){verificationDialog.open()}}
     InventoryCliDialog { id:cliDialog }
     UsageDialog { id:usageDialog }
     VendorGuides { id:vendorDialog }
@@ -1331,7 +1333,7 @@ ApplicationWindow {
         interval:0
         running:!!backend.updates.version&&backend.updates.version!==updateDialog.shownVersion
             &&win.active&&win.visibility!==Window.Minimized&&!backend.busy
-            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible
+            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible
         onTriggered:{
             updateDialog.shownVersion=backend.updates.version
             updateDialog.open()
@@ -1375,10 +1377,10 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
-        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
@@ -1390,7 +1392,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
-        enabled:!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){
