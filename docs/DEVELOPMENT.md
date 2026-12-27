@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 卸载队列预检与单项运行
+
+[F031](FEATURE_MATRIX.md#f031) 在 `QueueAssessment.cs` 以无图标、无安装历史写入的方式重新读取清单。检查请求只接受有登记标识的当前队列。按顺序比对软件身份和修订，再检查本机路径、链接、文件属性及可选的 `QuietUninstallString`。复用有长度上限的 UTF-16 登记读取，响应限定为软件 ID、原修订、文件状态和声明类别。静默值留在原生进程中，不传给界面、队列文件或日志。微软的 [Windows Installer 卸载登记说明](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key) 列出标准卸载入口，[安装器选项](https://learn.microsoft.com/en-us/windows/win32/msi/standard-installer-command-line-options) 对静默交互和重启另有约定，检查不据此推断可执行参数。
+
+`uninstall_queue.py` 将会话选项与确认清单一起固定。每次一项时只确认和调度队首。本批已确认移除的登记在刷新后重新出现时停止自动跳转。只在仍处于队列、没有暂停或未决操作时打开批量审阅页。所有写入仍使用原卸载流程。预检数据不授权执行，队列变更、离页、取消和旧回复都不能沿用检查结果。
+
+定向验证使用 `VerifyInventory.ps1 -QueueAssessmentOnly`、`-BrokenReferencesOnly`、`python -m unittest test_qt.UninstallQueueTests` 以及 `verify_languages.py --queue-options`、`--review`。原生测试只检查样本元数据，模拟回执覆盖单次调度、暂停、待重启、登记重现与离页。
+
 ### 失效程序路径、应用图标和打开方式
 
 [F051](FEATURE_MATRIX.md#f051) 把程序引用审阅独立到 `BrokenReferences.cs`。依据微软的[应用注册](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration)、[图标登记](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-assign-a-custom-icon-to-a-file-type)和 [WOW64 共享键](https://learn.microsoft.com/en-us/windows/win32/winprog64/shared-registry-keys)分别枚举 HKCU 与 HKLM 原生视图。先识别 App Paths、Applications 下的 DefaultIcon 和 open 命令，再检查固定盘、路径保护、归属、同名项及扩展名引用。只解析目标文件，界面不接收命令参数。链接、格式不明和访问不完整时不推断失效。
