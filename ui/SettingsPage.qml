@@ -566,8 +566,8 @@ Item {
                     SettingRow {
                         title: "按操作申请管理员权限"
                         detail: integration.trLabel(backend.machineActionsAvailable?
-                            "浏览、查询和当前用户操作无需提权。移除系统级孤立登记时逐项授权。":
-                            "管理系统级登记需要使用单文件 EXE。")
+                            "浏览软件无需提权。移除系统登记、查看受限还原点或创建还原点时单独授权。":
+                            "系统登记与还原点的单项授权需要使用单文件 EXE。")
                         Caption {
                             objectName:"currentPrivilegeLevel"
                             text:integration.trLabel(backend.elevatedSession?"管理员权限":"普通权限")
