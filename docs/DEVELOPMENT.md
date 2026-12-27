@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 官方安装包核验与逐项装机
+
+[F097](FEATURE_MATRIX.md#f097) 和 [F098](FEATURE_MATRIX.md#f098) 仅从固定厂商仓库读取 [正式发布](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 与 [资产摘要](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)。本批范围取 [Git for Windows](https://gitforwindows.org/requirements.html)、[PowerToys](https://learn.microsoft.com/en-us/windows/powertoys/install) 和 Notepad++ 的 x64 交集，额外限制为 Windows 10 版本 2004 起。核对版本与文件名、仓库、下载 URL、唯一文件、大小和摘要。只允许一次与仓库编号匹配的 GitHub 发布资源跳转，安装包上限 512 MiB，预览有效期 15 分钟。新增来源时需实测命名、签名者及重定向，不能从清单取得可执行参数。
+
+临时文件保留 [Windows 下载区域](https://learn.microsoft.com/en-us/previous-versions/windows/internet-explorer/ie-developer/platform-apis/ms537029(v=vs.85))，交给原生引擎执行同句柄 SHA-256 和 [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust) 检查。临时后缀仅供校验。持有本地目录句柄，独占复核文件身份和哈希后[按句柄提交](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle)，不替换已有文件。打开时再查当前账户、普通权限、目录、标记、内容及签名证书。交给 Windows 时不添加参数。取消不会触发后一项。
+
+定向运行 `test_package_review`、`test_source_review`、关闭、历史、更新核验及语言目录测试。运行 `.\VerifyInventory.ps1 -SignatureOnly` 和 `verify_languages.py <输出目录>` 的 `--packages`、`--sources`、`--closing`。自动化测试的网络及安装器调用均使用替身。
+
 ### 软件来源、装机清单与本机打开方式
 
 [F097](FEATURE_MATRIX.md#f097) 与 [F098](FEATURE_MATRIX.md#f098)、[F099](FEATURE_MATRIX.md#f099) 共用 [固定来源目录](../source_catalog.py)，核对官网地址与支持格式，例如 [7-Zip](https://www.7-zip.org/download.html) 和 [SumatraPDF](https://www.sumatrapdfreader.org/download-free-pdf-viewer)。每项使用稳定 ID。导出以新建方式写本地 JSON，导入先检查结构、账户、最终目录和文件身份，确认时复读清单并核对预览时的原始字节与当前清单。

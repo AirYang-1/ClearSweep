@@ -186,6 +186,17 @@ JSON 含格式版本 `schema`、数量 `count` 和 `apps` 列表，包括软件�
 
 目录不会联网检查已安装软件更新。清单导入不会打开网站、运行安装程序或改变默认应用。
 
+### 核对安装包与分批装机
+
+**主分支新增。** 第一批支持 [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/latest)、[Git for Windows](https://github.com/git-for-windows/git/releases/latest) 和 [PowerToys 当前用户版](https://github.com/microsoft/PowerToys/releases/latest) 的 x64 安装包。此入口要求 Windows 10 版本 2004 或更新的 x64 系统。其他项目或平台使用「打开官网」。
+
+1. 选中软件点「核对安装包」，或在装机清单中点「分批装机」。点「查询官方发布」才会联网获取当前项目的正式发布信息。仅查询该项目，不发送本机软件清单。
+2. 检查发布仓库、版本、预期发布者、保存位置、摘要和地址，点「确认下载」。文件保存在 `%LocalAppData%\ClearSweep\Packages` 下的独立目录。已有同名文件先重新核验，不覆盖。文件大小、SHA-256、本地签名、签名者或 Windows 下载标记不符时停止。签名核验仅使用 Windows 本机信任缓存，不能据此断定软件绝对安全。
+3. 点「打开目录」可自行查看文件。要运行安装程序，点「打开安装程序」并再次「确认打开」。ClearSweep 会重新核验文件和目录，再请求 Windows 打开，保留原安装界面。安装程序可能请求管理员权限。请检查系统弹窗、安装选项及结果。操作历史分别记录获取文件和交给 Windows 的结果，不判定实际安装是否成功。
+4. 上一项和下一项只切换当前软件。完成一项后，再决定是否继续。点「停止」放弃当前传输的未完成部分。点「暂停并返回」保留当前位置，回到同一份清单点「继续装机」。更改清单或关闭窗口会重置位置，已核验的安装包仍可复用。清单导出不包含文件、授权或进度。
+
+发布信息 15 分钟后需重新核对。目录出现额外文件、校验失败或遇到权限问题时，先检查提示与目录内容。请勿自行运行未完成的文件。需要释放空间时，确认安装程序已退出，仅移除自己不再需要的安装包。
+
 ## 3. 卸载软件
 
 1. 选中目标软件，检查右侧的软件名、版本和安装位置。
@@ -799,6 +810,7 @@ F5 重新核对。离开系统检查会清空结果。程序不会更改权限�
 | 磁盘基线 | `%LocalAppData%\ClearSweep\DiskSnapshots`，按扫描目录保存 |
 | 安装历史 | `%LocalAppData%\ClearSweep\InstallHistory.json`，用于识别先前记录的软件 |
 | 清单时间记录 | `%LocalAppData%\ClearSweep\InventoryTimeline.json`，记录首次发现和版本变化。主分支另存产品识别摘要，已退出清单的记录按最后出现日期保留 180 天 |
+| [已下载的安装包](#核对安装包与分批装机)（主分支） | `%LocalAppData%\ClearSweep\Packages`，按目录编号和文件摘要前缀区分 |
 | 操作记录 | `%LocalAppData%\ClearSweep\Operations`，用于关联卸载结果、回收记录和备份 |
 | 独立文件备份 | `%LocalAppData%\ClearSweep\FileBackups`，保留已选择备份的残留目录及校验清单 |
 | 清单隐藏设置 | `%LocalAppData%\ClearSweep\HiddenListings.json`，保存仅在 ClearSweep 内隐藏的登记身份 |
