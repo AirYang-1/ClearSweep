@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 16 项本机验证通过，2 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 17 项本机验证通过，1 项待修复、1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -152,15 +152,20 @@ A07 至 A17 共 11 项均已通过本机验证，尚未发布。下一项是 [A1
 
 ## S3 · P3 界面与使用说明（5 项）
 
-文档修正可先合入。语言布局及快照行为继续单独跟踪，列表排序保留决策。
+快照比较和两项文档已核对。继续检查四语空间管理布局，列表版本排序单列跟踪。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
-| <a name="a18"></a>A18 · 磁盘快照中的文件名变化 | 待修复 | 隔离验证 | 遵循目录的大小写规则，区分改名、真实增减与不同文件。 | [F057](FEATURE_MATRIX.md#f057) [F058](FEATURE_MATRIX.md#f058) [F083](FEATURE_MATRIX.md#f083) | — |
+| <a name="a18"></a>A18 · ~~磁盘快照中的文件名变化~~ | 本机已验证 | 隔离验证 | 遵循目录的大小写规则，区分改名、真实增减与不同文件。 | [F057](FEATURE_MATRIX.md#f057) [F058](FEATURE_MATRIX.md#f058) [F083](FEATURE_MATRIX.md#f083) | [05b447f](https://github.com/AirYang-1/ClearSweep/commit/05b447f00905db74e24ce6bb70976b6a5a494c8f) · 未发布 |
 | <a name="a19"></a>A19 · 空间管理的语言和布局 | 待修复 | 主分支界面 | 补齐英日文预览，核对四语在窄窗口、大字号与不同缩放下的按钮、状态及确认框。 | [F018](FEATURE_MATRIX.md#f018) [F052](FEATURE_MATRIX.md#f052) [F055](FEATURE_MATRIX.md#f055) [F056](FEATURE_MATRIX.md#f056) [F059](FEATURE_MATRIX.md#f059) [F085](FEATURE_MATRIX.md#f085) [F086](FEATURE_MATRIX.md#f086) [F094](FEATURE_MATRIX.md#f094) | — |
 | <a name="a20"></a>A20 · ~~商店应用与队列的使用说明~~ | 文档已核对 | 文档核对 | 路线图与指南明确商店应用单独确认，结果进入操作历史，不加入桌面队列。 | [F006](FEATURE_MATRIX.md#f006) [F007](FEATURE_MATRIX.md#f007) | 仅文档 |
 | <a name="a21"></a>A21 · ~~每项功能的交付状态和适用版本~~ | 文档已核对 | 文档核对 | 区分下载版和主分支，在功能表保留编号、入口及交付边界，拆分跨阶段验收。 | [F004](FEATURE_MATRIX.md#f004) [F008](FEATURE_MATRIX.md#f008) [F010](FEATURE_MATRIX.md#f010) [F015](FEATURE_MATRIX.md#f015) [F042](FEATURE_MATRIX.md#f042) [F052](FEATURE_MATRIX.md#f052) [F053](FEATURE_MATRIX.md#f053) [F070](FEATURE_MATRIX.md#f070) [F087](FEATURE_MATRIX.md#f087) [F089](FEATURE_MATRIX.md#f089) [F095](FEATURE_MATRIX.md#f095) [F101](FEATURE_MATRIX.md#f101) | 仅文档 |
 | <a name="a22"></a>A22 · 软件列表的版本排序 | 待决定 | 需求核对 | 现有排序方式已在指南列明。若补充版本排序，需单独验收数字分段、缺失值和非标准版本。 | [F011](FEATURE_MATRIX.md#f011) [F012](FEATURE_MATRIX.md#f012) | — |
+
+**2026-12-27 · A18 本机验证。** Windows 11 x64 通过 17 项定向测试。
+
+- 临时目录中 7 字节的文件只改名称大小写，结果从两条反向变化变为零条。增至 9 字节时只报告 +2 B。另测目录更名、不同对象、硬链接、同路径换目录、未读项、部分覆盖、旧基线与无效标识。显式区分大小写的目录采用模拟快照，未修改系统设置。
+- Qt 离屏四语切换、100%／150% 缩放与 115% 字号通过。保存至重扫之间改变目录名大小写，核对新的显示路径、105 条变化与前 100 条明细，取消后保留旧快照。
 
 ## 验证范围
 
