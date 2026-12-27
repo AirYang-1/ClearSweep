@@ -2036,6 +2036,88 @@ foreach ($scenario in @('wrong-account', 'stale-package', 'protected', 'backgrou
                                                      "allowed", "family-present"])
 
 
+class VendorGuideTests(unittest.TestCase):
+    def test_edition_and_release_must_be_explicit(self):
+        import vendor_guides as v
+        def status(name, version, publisher="Microsoft Corporation"):
+            info = v.catalog(dict(name=name,version=version,publisher=publisher))
+            return info["guides"][0]["status"]
+        matched = "产品与版本系列匹配"
+        unknown = "产品相关，需核对版本与安装来源"
+        for name in ("Microsoft 365 Apps for enterprise - en-us", "Microsoft Office 家庭和学生版 2019 - zh-cn",
+                     "Microsoft Office LTSC Professional Plus 2021", "Microsoft Office 2016"):
+            self.assertEqual(status(name, "16.0.1234.1"), matched)
+            self.assertEqual(status(name, "16.1.1"), unknown)
+            self.assertEqual(status(name, "16.0", "Microsoft Corporation Inc"), "")
+        self.assertEqual(status("Microsoft Office Professional Plus 2024","16.0"), "疑难解答不适用")
+        vs="Visual Studio Community 2022"
+        self.assertEqual(status(vs,"17.12.43"),matched)
+        for version in ("", "17", "17.0-preview", "18.1", None):
+            self.assertEqual(status(vs,version),unknown)
+        for name in ("Microsoft Office Language Pack 2016", "Microsoft Office", "Microsoft Office 16.0",
+                     "Visual Studio Code", "Visual Studio Installer", "Visual Studio Community 2019",
+                     "Microsoft .NET Framework 4.8", "Microsoft 365 Copilot", "Not "+vs, vs+" helper"):
+            self.assertFalse(status(name, "16.0"))
+
+    def test_matching_scopes_exclude_other_products_and_untrusted_fields(self):
+        import vendor_guides as v
+        for name, publisher, key in (("Zoom Workplace (64-bit)", "Zoom Video Communications, Inc.", "zoom"),
+                                    ("AMD Software: Adrenalin Edition","Advanced Micro Devices, Inc.","amd"),
+                                    ("Java 8 Update 441 (64-bit)","Oracle Corporation","java"),
+                                    ("Adobe Creative Cloud","Adobe Inc.","adobe"),
+                                    ("Microsoft Windows Desktop Runtime - 8.0.13 (x64)", "Microsoft Corporation","dotnet"),
+                                    ("Docker Desktop","Docker Inc.", "docker")):
+            app = dict(name=name, publisher=publisher, version="1.0", website="file:///C:/run.exe")
+            report = v.catalog(app)
+            self.assertTrue(report["matched"])
+            self.assertEqual(report["guides"][0]["id"],key)
+            self.assertNotIn("file:",str(report))
+            self.assertFalse(v.catalog(dict(app, category="store"))["matched"])
+            self.assertFalse(v.catalog(dict(app, publisher=""))["matched"])
+            self.assertFalse(v.catalog(dict(app, name=name+" SDK Addon"))["matched"])
+        self.assertFalse(v.catalog(dict(name="AMD Chipset Software",publisher="Advanced Micro Devices, Inc."))["matched"])
+        self.assertFalse(v.catalog(dict(name="Zoom Outlook Plugin",publisher="Zoom Communications, Inc."))["matched"])
+
+    def test_catalog_has_dated_official_pages_and_translation_coverage(self):
+        from urllib.parse import urlsplit
+        import vendor_guides as v
+        from ui_strings import LABELS
+        guides = v.catalog()["guides"]
+        self.assertEqual(len(guides),len({item["id"] for item in guides}))
+        for item in guides:
+            url = urlsplit(v.official_page(item["id"]))
+            self.assertEqual(url.scheme,"https")
+            self.assertIn(url.netloc,{"support.microsoft.com","learn.microsoft.com","www.amd.com",
+                                     "helpx.adobe.com","support.zoom.com","www.java.com","docs.docker.com"})
+            self.assertFalse(url.path.lower().endswith((".exe",".msi",".zip")))
+            if item["updated"]:
+                self.assertLessEqual(date.fromisoformat(item["updated"]), date.fromisoformat(v.REVIEWED))
+            if item["published"]:
+                self.assertTrue(item["release"])
+                self.assertEqual(urlsplit(item["releaseSource"]).hostname,"github.com")
+                self.assertLessEqual(date.fromisoformat(item["published"]), date.fromisoformat(v.REVIEWED))
+            for key in ("scope","note","tool"):
+                if not item[key].isascii():
+                    self.assertIn(item[key],LABELS)
+
+    def test_browser_accepts_only_catalog_ids_on_request(self):
+        b = Backend()
+        b._selected = dict(name="Docker Desktop", publisher="Docker Inc.", website="file:///C:/run.exe")
+        with patch("qt_app.QDesktopServices.openUrl",return_value=True) as browser:
+            rows = b.vendorGuides("details")
+            self.assertTrue(rows["matched"])
+            rows["guides"][0]["source"]="https://example.invalid"
+            for key in ("not-a-product", "docker/a", "https://example.invalid", "", "Docker"):
+                self.assertFalse(b.openVendorGuide(key))
+            with patch.object(b,"_pending",("uninstall",{})):
+                self.assertFalse(b.openVendorGuide("docker"))
+            browser.assert_not_called()
+            self.assertTrue(b.openVendorGuide("docker"))
+            self.assertEqual(browser.call_args.args[0].toString(),"https://docs.docker.com/desktop/uninstall")
+            browser.return_value=False
+            self.assertFalse(b.openVendorGuide("zoom"))
+
+
 class RescueInputTests(unittest.TestCase):
     def test_single_local_url_and_quoted_path(self):
         from PySide6.QtCore import QUrl

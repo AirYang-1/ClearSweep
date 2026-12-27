@@ -24,6 +24,7 @@ GlassDialog {
         {title:"卸载队列", area:"软件管理", aliases:"uninstall batch remove queue アンインストール 一括", terms:"多选 批量 串行 软件卸载", queue:true},
         {title:"卸载救援", area:"软件管理", aliases:"uninstall rescue path locate shortcut exe drop window picker ウィンドウ ドロップ アンインストール 救済", terms:"定位软件 安装路径 EXE 快捷方式 拖入 定位窗口 拖到窗口 取点 粘贴定位", page:6},
         {title:"MSI 诊断", area:"软件管理 · 卸载救援", aliases:"repair modify 修復 変更", terms:"组件 Windows Installer 修复 修改 产品代码", msi:true},
+        {title:"厂商工具", area:"软件管理 · 卸载救援", aliases:"vendor tools official cleaner Office Zoom Adobe AMD Docker Visual Studio Java .NET メーカー 公式", terms:"厂商清除器 厂商工具 官方卸载指南 卸载疑难解答", guides:true},
         {title:"占用与重试", area:"操作与恢复", aliases:"process locks retry プロセス", terms:"文件占用 进程 关闭 重启 卸载失败", locks:true},
         {title:"按软件审阅", area:"残留审阅", aliases:"leftover scan 残留 スキャン", terms:"指定目录 卸载残留 关联登记", page:1, related:true},
         {title:"历史残留", area:"残留审阅", aliases:"old remnants 履歴 残留", terms:"旧残留 历史目录", mode:0},

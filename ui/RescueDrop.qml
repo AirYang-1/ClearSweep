@@ -3,6 +3,7 @@ import QtQuick
 DropArea {
     id: dropTarget
     objectName: "rescueDropArea"
+    signal guidesRequested(bool selectedApp)
     required property bool blocked
     readonly property bool available: !blocked && !backend.busy && !backend.picker.active
     onEntered: drag => {
@@ -19,7 +20,10 @@ DropArea {
             && backend.dropRescuePaths(drop.urls)
         if (drop.accepted) drop.action = Qt.CopyAction
     }
-    RescuePage { anchors.fill:parent }
+    RescuePage {
+        anchors.fill:parent
+        onGuidesRequested:selectedApp=>dropTarget.guidesRequested(selectedApp)
+    }
     Rectangle {
         anchors.fill:parent; radius:16; z:5
         color:Qt.alpha(appearance.palette.panel,.97)

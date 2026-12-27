@@ -917,6 +917,73 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(80)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def guides_flow():
+        prefs.setOption("fontScale",1.15)
+        target = dict(fixture,name="Microsoft Office LTSC Professional Plus 2024 - zh-cn",
+                      publisher="Microsoft Corporation",version="16.0.19902.0",website="https://example.invalid/")
+        backend._all=[target]
+        backend._filter()
+        backend.select(target["id"])
+        for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language",language)
+            window.resize(width,700)
+            with patch("qt_app.QDesktopServices.openUrl",return_value=False) as browser:
+                search("vendor tools",prefs.ui_text("厂商工具"))
+                assert find("vendorStatus").property("text")==prefs.ui_text("手动查阅")
+                field=find("vendorSearch")
+                field.setProperty("text","no result please")
+                QTest.qWait(60)
+                assert not find("openGuide").isEnabled()
+                field.setProperty("text","zoom")
+                QTest.qWait(90)
+                assert find("vendorSource").property("text")=="support.zoom.com"
+                browser.assert_not_called()
+                click("openGuide")
+                assert browser.call_args.args[0].host()=="support.zoom.com"
+                assert find("vendorNotice").property("text")==prefs.ui_text("无法打开官网。请检查默认浏览器。")
+                field.setProperty("text","")
+                QTest.qWait(60)
+                click("vendor-dotnet")
+                rail=find("vendorSelectionRail")
+                picked=find("vendor-dotnet")
+                assert abs(rail.mapToScene(QPointF()).y()-picked.mapToScene(QPointF()).y())<1
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.keyClick(window,Qt.Key_K,Qt.ControlModifier)
+                QTest.qWait(60)
+                assert not requests
+                assert find("vendorSource").property("text")=="learn.microsoft.com"
+                assert "1.7.756201" in find("vendorRelease").property("text")
+                capture(language+"-guide")
+                click("closeGuides")
+                path=r"C:\Test\Fixture.exe"
+                backend._completed("rescue",dict(input=path,target=path,kind="EXE",signature="",complete=True,
+                                    items=[dict(app=target,evidence=["路径与登记的显示图标文件一致"],canReview=True,canUninstall=True)]),"")
+                QTest.qWait(90)
+                click("rescueMatchRow")
+                click("rescueGuidesAction")
+                assert find("vendorStatus").property("text")==prefs.ui_text("疑难解答不适用")
+                assert find("vendorSelectionRail").width()>0
+                assert target["name"] in find("vendorTarget").property("text")
+                capture(language+"-edition")
+                browser.return_value=True
+                click("openGuide")
+                assert browser.call_args.args[0].host()=="support.microsoft.com"
+                click("closeGuides")
+                find("rescuePathField").setProperty("text",r"C:\Other.exe")
+                click("rescueGuidesAction")
+                assert find("vendorStatus").property("text")==prefs.ui_text("手动查阅")
+                QTest.keyClick(window, Qt.Key_Escape)
+                QTest.qWait(120)
+                backend.navigate(0)
+                window.setProperty("appDetailsOpen",True)
+                QTest.qWait(145)
+                click("moreAppActions")
+                click("detailGuidesAction")
+                assert find("vendorStatus").property("text")==prefs.ui_text("疑难解答不适用")
+                click("closeGuides")
+                assert browser.call_count == 2 and not requests and not prompts
+
     def target_flow():
         from PySide6.QtCore import QMimeData
         from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDragLeaveEvent, QDropEvent
@@ -2258,6 +2325,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language history, paging, refresh, recovery, partial receipts, permanent actions and HTML privacy")
             return
+        if mode == "--guides":
+            guides_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four-language vendor guides, matching, stale target, search, fixed page and browser errors")
+            return
         if mode == "--target":
             target_flow()
             assert not overflows, overflows
@@ -2394,4 +2467,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--target", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--target", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

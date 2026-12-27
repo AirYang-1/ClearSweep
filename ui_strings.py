@@ -1892,6 +1892,43 @@ LABELS.update({
     "松开以查找关联软件，不会运行或移动文件。": ("Release to find matching apps. The file will not run or move.", "離すと関連するアプリを検索します。ファイルの実行や移動は行いません。"),
 })
 
+# Vendor documentation and edition checks
+LABELS.update({
+    "厂商工具": ("Vendor tools", "メーカーのツール"),
+    "搜索产品、工具或官网域名": ("Find a product, tool or website", "製品・ツール・サイトを検索"),
+    "没有可靠匹配，请手动核对。": ("No reliable match. Check the guide manually.", "一致を確認できません。手動でご確認ください。"),
+    "手动查阅": ("Browse manually", "手動で確認"),
+    "产品与版本系列匹配": ("Product and version family match", "製品とバージョン系列が一致"),
+    "产品相关，需核对版本与安装来源": ("Related product. Check version and installer.", "関連製品。バージョンと入手元を要確認"),
+    "疑难解答不适用": ("Troubleshooter not supported", "トラブルシューティングの対象外"),
+    "没有符合条件的指南": ("No matching guides", "該当するガイドはありません"),
+    "文档更新": ("Page updated", "文書の更新"),
+    "链接核对": ("Link checked", "リンク確認"),
+    "工具发布日期未核实。": ("Tool release date unverified.", "ツールの公開日は未確認です。"),
+    "无法打开官网。请检查默认浏览器。": ("Could not open the site. Check your default browser.", "開けません。既定のブラウザーをご確認ください。"),
+    "仅打开官方说明页，不会下载或运行清除器。": ("Only opens the official guide. No automatic download or cleanup.", "公式の説明ページのみ開きます。ダウンロードや実行はしません。"),
+    "工具发布": ("Tool release", "ツール公開"),
+    "查看官网说明": ("Open official guide", "公式ガイドを開く"),
+    "Office 卸载疑难解答": ("Office uninstall troubleshooter", "Office アンインストールのトラブルシューティング"),
+    "Docker Desktop 卸载指南": ("Uninstall Docker Desktop", "Docker Desktop のアンインストール"),
+    "Windows 10 及以上的 Microsoft 365、Office 2016、2019 和 2021。": ("Microsoft 365 and Office 2016, 2019 or 2021 on Windows 10 or later.", "Windows 10 以降の Microsoft 365、Office 2016、2019、2021。"),
+    "疑难解答不支持 Office 2024。请先按官网区分即点即用、MSI 和商店安装。": ("The troubleshooter excludes Office 2024. Check whether you have Click-to-Run, MSI or Store software first.", "Office 2024 は対象外です。クイック実行、MSI、ストア版のどれかを先に確認してください。"),
+    "Visual Studio 2022（17.x）的社区版、专业版和企业版。": ("Visual Studio 2022 (17.x) Community, Professional and Enterprise.", "Visual Studio 2022（17.x）の Community、Professional、Enterprise。"),
+    "先尝试修复或普通卸载。清除工具可能影响其他实例和产品共用的组件。": ("Try repair or normal uninstall first. Cleanup can affect shared components of other installations.", "まず修復か通常のアンインストールを試してください。他の製品の共有コンポーネントにも影響する場合があります。"),
+    "独立安装的 .NET SDK 和运行时，或 Visual Studio 2019 16.3 及更早版本安装的副本。": ("Standalone .NET SDKs and runtimes, or copies installed by Visual Studio 2019 16.3 or earlier.", "単体または Visual Studio 2019 16.3 以前でインストールした .NET SDK とランタイム。"),
+    "安装来源决定能否使用此工具。其他软件可能仍需这些运行时，不适用于 .NET Framework。": ("Check the original installer and other apps’ runtime dependencies. Excludes .NET Framework.", "インストール元と他のアプリの依存関係を確認してください。.NET Framework は対象外です。"),
+    "Windows 上的 Adobe Creative Cloud 桌面应用及旧版安装故障。": ("Adobe Creative Cloud desktop and previous installation issues on Windows.", "Windows 版 Adobe Creative Cloud デスクトップと旧版のインストール不具合。"),
+    "先备份本地素材和自定义配置，确认同步结束。工具可能涉及多个 Adobe 产品。": ("Back up local assets and settings and let sync finish. Multiple Adobe products may be affected.", "素材や設定をバックアップして同期を完了してください。複数の Adobe 製品に影響する場合があります。"),
+    "Windows 7 及以上的 AMD 显示和音频驱动软件。": ("AMD graphics and audio driver software on Windows 7 or later.", "Windows 7 以降の AMD グラフィックスとオーディオのドライバー。"),
+    "会影响本机 AMD 显示和音频驱动。不处理芯片组驱动，操作前请核对恢复方案。": ("Affects AMD graphics and audio drivers. Chipset drivers are excluded. Check recovery options first.", "AMD の映像と音声のドライバーに影響します。チップセットは対象外です。復旧方法を確認してください。"),
+    "Windows 版 Zoom 或 Zoom Workplace 桌面客户端。": ("Zoom or Zoom Workplace for Windows.", "Windows 版 Zoom または Zoom Workplace。"),
+    "深度清除会移除配置和本地密钥，可能无法再读取加密邮件和语音留言。先确认恢复方式。": ("Removing local settings and keys may make encrypted email and voicemail unreadable. Check recovery options first.", "設定とローカルキーの削除で暗号化メールや留守番電話を開けなくなる場合があります。復旧方法を確認してください。"),
+    "Oracle 网站列出的 Windows 版本和工具能识别的独立 Java 安装。": ("Standalone Java installations detected on the Windows versions listed by Oracle.", "Oracle が記載した Windows でツールが認識する単体の Java。"),
+    "官网系统清单未列出 Windows 11。应用自带的 Java 可能无法识别，先核对其他软件的依赖。": ("Windows 11 is not listed. Bundled Java may be missed. Check app dependencies first.", "Windows 11 は一覧にありません。同梱の Java は検出されない場合があります。依存関係を確認してください。"),
+    "Windows 版 Docker Desktop 的官方卸载流程。": ("Official removal steps for Docker Desktop on Windows.", "Windows 版 Docker Desktop の公式アンインストール手順。"),
+    "卸载可能删除本机容器、镜像和数据卷。先按官网指引备份所需数据。": ("Removal can delete local containers, images and volumes. Back up required data first.", "コンテナ、イメージ、ボリュームが削除される場合があります。事前にバックアップしてください。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

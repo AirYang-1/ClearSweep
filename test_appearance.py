@@ -329,7 +329,7 @@ class AppearanceTests(unittest.TestCase):
         self.assertFalse((TERMINAL | {RUNNING, WAITING}) - LABELS.keys())
         self.assertFalse(set(TRACKED.values()) - LABELS.keys())
         for page in ("UninstallQueuePage", "BatchResidualPage", "ResidualPage", "MaintenancePage",
-                     "RescuePage", "RescueDrop", "MsiPage", "LockReviewPage", "HistoryPage", "SpaceAnalysisPage"):
+                     "RescuePage", "RescueDrop", "VendorGuides", "MsiPage", "LockReviewPage", "HistoryPage", "SpaceAnalysisPage"):
             source = (Path(__file__).parent / "ui" / (page + ".qml")).read_text(encoding="utf-8")
             strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"', source)
             self.assertEqual(set(strings) - LABELS.keys(), set(), page)

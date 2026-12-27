@@ -51,6 +51,7 @@ PUBLIC_FILES = (
     "diagnostic_report.py", "SystemSnapshot.cs", "ui/DiagnosticsDialog.qml",
     "inventory_cli.py", "inventory_listing.py", "test_inventory_cli.py", "ui/InventoryCliDialog.qml",
     "rescue_inputs.py", "ui/RescueDrop.qml",
+    "vendor_guides.py", "ui/VendorGuides.qml",
     *LICENSE_FILES,
 )
 

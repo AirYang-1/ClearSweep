@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     objectName: "rescuePage"
+    signal guidesRequested(bool selectedApp)
     spacing: 12
     readonly property string checkedPath: backend.rescuePath
     readonly property bool pathMatches: pathField.text.trim().replace(/^"+|"+$/g, "") === checkedPath
@@ -75,7 +76,7 @@ ColumnLayout {
         }
     }
     RowLayout {
-        Layout.fillWidth:true; spacing:8
+        Layout.fillWidth:true; spacing:page.narrow ? 5 : 8
         GlassButton {
             id:windowPick
             objectName:"rescueWindowAction"; text:"拖到窗口"; iconName:"target"
@@ -94,13 +95,18 @@ ColumnLayout {
             DarkTip {visible:windowPick.hovered && !aim.pressed; text:windowPick.Accessible.description}
         }
         GlassButton {
-            objectName:"rescuePasteAction"; text:"粘贴定位"; iconName:"copy"; implicitHeight:35
+            objectName:"rescuePasteAction"; text:"粘贴定位"; iconName:page.narrow ? "" : "copy"; implicitHeight:35
             enabled:!backend.busy; onClicked:backend.pasteRescuePath(false)
             DarkTip {visible:parent.hovered;text:page.label("先复制一个本机文件、文件夹或完整路径。")}
         }
         Item {Layout.fillWidth:true}
         GlassButton {
-            objectName: "rescueMsiOverview"; text: "MSI 诊断"; iconName: "settings"; quiet: true
+            objectName: "rescueGuidesAction"; text: "厂商工具"; iconName: page.narrow ? "" : "external"
+            implicitHeight:35; enabled: !backend.busy
+            onClicked: page.guidesRequested(!!page.application.id)
+        }
+        GlassButton {
+            objectName: "rescueMsiOverview"; text: "MSI 诊断"; iconName: page.narrow ? "" : "settings"; quiet: true
             implicitHeight:35; enabled: !backend.busy; onClicked: backend.openMsi("list")
         }
     }

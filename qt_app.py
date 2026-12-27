@@ -44,6 +44,7 @@ from shell_catalog import ShellCatalog
 from diagnostic_report import DiagnosticReport
 import windows_tools
 import rescue_inputs
+import vendor_guides
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
@@ -2738,6 +2739,22 @@ class Backend(QObject):
     @Slot()
     def openProductWebsite(self):
         self._open_product_website(self._selected.get("website", ""))
+
+    @Slot(str, result="QVariantMap")
+    def vendorGuides(self, origin):
+        app = None
+        if origin == "details" and self._page == 0:
+            app = self._selected
+        elif origin == "rescue" and self._can_locate():
+            app = self.rescueSelected.get("app")
+        return vendor_guides.catalog(app)
+
+    @Slot(str, result=bool)
+    def openVendorGuide(self, key):
+        website = vendor_guides.official_page(key)
+        if not website or self._busy or self._pending or self._picker.active or self._uninstall_queue.running:
+            return False
+        return QDesktopServices.openUrl(QUrl(website, QUrl.StrictMode))
 
     def _open_product_website(self, website):
         url = product_url(website)
