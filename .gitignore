@@ -67,6 +67,10 @@
 !/package_source.py
 !/package_review.py
 !/test_package_review.py
+!/entry_targets.py
+!/startup_entries.py
+!/entry_review.py
+!/test_entry_review.py
 !/driver_packages.py
 !/driver_backups.py
 !/driver_review.py

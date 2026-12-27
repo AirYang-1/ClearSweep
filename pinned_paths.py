@@ -21,13 +21,39 @@ _open=_bind("CreateFileW",w.HANDLE,w.LPCWSTR,w.DWORD,w.DWORD,w.LPVOID,w.DWORD,w.
 _query=_bind("GetFileInformationByHandleEx",w.BOOL,w.HANDLE,ct.c_int,w.LPVOID,w.DWORD)
 _final=_bind("GetFinalPathNameByHandleW",w.DWORD,w.HANDLE,w.LPWSTR,w.DWORD,w.DWORD)
 _close=_bind("CloseHandle",w.BOOL,w.HANDLE)
+_set=_bind("SetFileInformationByHandle",w.BOOL,w.HANDLE,ct.c_int,w.LPVOID,w.DWORD)
+
+
+class _Rename(ct.Structure):
+    _fields_=[("flags",w.DWORD),("dir",w.HANDLE),("length",w.DWORD),("first",w.WCHAR)]
+
+
+def rename_new(stream,target,*,error):
+    """No replace. Caller holds both ancestor chains and checked the open source."""
+    name=str(target).encode("utf-16-le")
+    data=ct.create_string_buffer(ct.sizeof(_Rename)+len(name))
+    info=_Rename.from_buffer(data)
+    info.length=len(name)
+    ct.memmove(ct.addressof(data)+_Rename.first.offset,name,len(name))
+    if not _set(msvcrt.get_osfhandle(stream.fileno()),3,ct.byref(data),ct.sizeof(data)):
+        raise OSError(error)
+
+
+def discard_staged(stream,*,error):
+    """Remove only a caller-verified staging file held with exclusive move access."""
+    data=w.BYTE(1)
+    if not _set(msvcrt.get_osfhandle(stream.fileno()),4,ct.byref(data),ct.sizeof(data)):
+        raise OSError(error)
 
 
 @contextmanager
-def pin(path,folder,*,invalid='Invalid local path',missing='Could not open path'):
+def pin(path,folder,*,invalid='Invalid local path',missing='Could not open path',for_move=False):
     # Do not follow the final component. Directory handles deny rename and deletion.
     flags=0x00200000|(0x02000000 if folder else 0)
-    handle=_open(str(path),0x80 if folder else 0x80000000,3 if folder else 1,None,3,flags,None)
+    if for_move and folder:
+        raise ValueError(invalid)
+    access,share=(0x80,3) if folder else (0x80010000,0) if for_move else (0x80000000,1)
+    handle=_open(str(path),access,share,None,3,flags,None)
     if handle==w.HANDLE(-1).value:
         raise OSError(missing)
     try:

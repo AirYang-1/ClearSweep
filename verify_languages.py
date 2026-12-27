@@ -3370,6 +3370,88 @@ def verify(root, temp, output, mode=""):
             rows,skipped=backend._journal.list_entries()
             assert len(rows)==12 and not skipped and sum(row["state"]=="已取消" for row in rows)==4
 
+    def entries_flow():
+        import entry_targets as targets
+        import startup_entries as links
+        backend._journal=OperationJournal(temp/"ClearSweep"/"Operations")
+        service=backend.entryReview
+        prefs.setOption("fontScale",1.15)
+        backend.navigate(2)
+        sandbox=temp/"EntryFixtures"
+        sandbox.mkdir()
+        shared=sandbox/"Shared"
+        shared.mkdir()
+        for key in ("edge","vscode","notepad"):
+            path=sandbox/targets.PROGRAMS[key].relative
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b"Inert demo data")
+        (shared/"Visual Studio Code.lnk").write_bytes(b"Other user")
+        evidence=dict(windows="trusted",publisher="Microsoft Corporation",publisherId="a"*64,digest="c"*64)
+        with (patch("entry_review._current",return_value=()),
+              patch.object(targets,"_roots",return_value=(sandbox,)),
+              patch.object(targets,"guard",side_effect=desktop_account.require_account),
+              patch.object(links,"_windows_mark",return_value=False),
+              patch.object(targets,"local_evidence",return_value=evidence),
+              patch("windows_tools.launch") as launch,
+              patch("entry_review.QThreadPool.globalInstance") as pool):
+            pool.return_value.start.side_effect=lambda job:job.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                user=sandbox/language
+                user.mkdir()
+                with patch.object(links,"folders",return_value=(user,shared)):
+                    prefs.setOption("language",language)
+                    prefs.selectTheme("sand" if n%2 else "smoke")
+                    window.resize(840,700)
+                    backend._completed("startup",dict(items=[]),"")
+                    QTest.qWait(130)
+                    capture(language+"-entry")
+                    click("startupEditEntries")
+                    assert service.active and service.info["key"]=="edge",service.info
+                    click("entryApp_vscode")
+                    assert service.info["reason"]==links.CONFLICT and not find("entryPreview").isEnabled()
+                    capture(language+"-conflict")
+                    click("entryWindows")
+                    launch.assert_called_with(3)
+                    click("entryApp_edge")
+                    click("entryNote")
+                    QTest.keyClick(window,Qt.Key_A)
+                    assert service.info["note"]=="a"
+                    capture(language+"-create")
+                    click("entryPreview")
+                    assert service.info["review"] and not list(user.iterdir()),service.info
+                    capture(language+"-preview")
+                    click("entryCancel")
+                    assert not list(user.iterdir())
+                    click("entryPreview")
+                    click("entryConfirm")
+                    assert service.info["saved"] and len(list(user.iterdir()))==1,service.info
+                    capture(language+"-saved")
+                    saved=Path(service.info["destination"])
+                    click("entryFinish")
+                    assert not service.active
+                    row=dict(name=saved.name,path=str(saved),command=str(saved),scope="当前用户",account=session.process,
+                             source="启动文件夹",approval="registered",state="已注册",disabled=False,manage=True,kind="File")
+                    backend._completed("startup",dict(items=[row]),"")
+                    QTest.qWait(160)
+                    assert backend.startupSelected==row and find("startupChange").isEnabled()
+                    capture(language+"-selected")
+                    window.resize(1280,720)
+                    search("create startup shortcut",prefs.ui_text("创建与编辑"))
+                    assert service.info["edit"] and service.info["note"]=="a",service.info
+                    click("entryNote")
+                    QTest.keyClick(window,Qt.Key_A,Qt.ControlModifier)
+                    QTest.keyClick(window,Qt.Key_B)
+                    click("entryPreview")
+                    assert service.info["review"] and service.info["note"]=="b"
+                    capture(language+"-rename")
+                    click("entryConfirm")
+                    assert service.info["saved"] and not saved.exists(),service.info
+                    assert len(list(user.iterdir()))==1
+                    click("entryFinish")
+            assert launch.call_count==4 and not prompts and set(requests)=={"startup"}
+            rows,skipped=backend._journal.list_entries()
+            assert len(rows)==8 and all(r["state"]=="完成" for r in rows) and not skipped
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4583,6 +4665,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Reviewed official package, pause and resume, transfer, cancellation, handoff, and failure states")
             return
+        if mode == "--entries":
+            entries_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Isolated startup shortcut, account scope, conflicts, explicit preview and cancellation, rename and selected row")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4900,4 +4988,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

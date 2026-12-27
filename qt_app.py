@@ -65,6 +65,7 @@ from portable_profile import PortableProfile
 import rescue_inputs
 import vendor_guides
 import source_review
+from entry_review import EntryReview
 import scan_explanation
 import model_service
 import cache_rules
@@ -494,6 +495,11 @@ class Backend(QObject):
         self._system_review=system_review.SystemReview(self)
         self._portable=PortableProfile(self)
         self._sources=source_review.SourceReview(self)
+        self._entry_review=EntryReview(self)
+
+    @Property(QObject,constant=True)
+    def entryReview(self):
+        return self._entry_review
 
     @Property(QObject,constant=True)
     def sources(self):
@@ -1634,6 +1640,8 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def closingAction(self):
+        if self._entry_review.writing:
+            return self.ui_text(self._entry_review.writing)
         if self._sources.packages.running:
             return self.ui_text(self._sources.packages.running)
         for job in self._jobs:
@@ -2148,7 +2156,7 @@ class Backend(QObject):
         self._navigate(page)
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
-        if self._sources.packages.active:
+        if self._sources.packages.active or self._entry_review.active:
             return
         self.dismissExplanation()
         if page!=3:
@@ -3064,6 +3072,9 @@ class Backend(QObject):
                            and all(item.get(key) == previous.get(key) for key in fields)]
                 if len(matches) == 1:
                     self._startup_index = matches[0]
+            focus=self._entry_review.focus(self._startup)
+            if focus is not None:
+                self._startup_index=focus
             self.startupsChanged.emit()
             self._status = self._context_status()
         elif action=="advanced-evidence":

@@ -18,6 +18,8 @@ from desktop_account import require_account
 
 
 TRACKED = {
+    "create-startup-link": "创建登录启动快捷方式",
+    "edit-startup-link": "编辑登录启动备注",
     "package-download": "获取并核对安装包",
     "package-open": "打开已核验的安装程序",
     protection.CREATE: "创建还原点",

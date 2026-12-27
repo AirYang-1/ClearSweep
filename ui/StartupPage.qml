@@ -49,6 +49,10 @@ ColumnLayout {
         return row.approval === "registered" ? appearance.primaryForeground : appearance.palette.muted
     }
     onBackupsChanged: stateIndex = 0
+    Connections {
+        target:backend.entryReview
+        function onFocused(){page.stateIndex=0}
+    }
 
     component Caption: Text {
         color: appearance.palette.muted
@@ -74,6 +78,12 @@ ColumnLayout {
             elide: Text.ElideMiddle
             HoverHandler { id: accountHover }
             DarkTip { visible: accountHover.hovered && parent.truncated; text: backend.accountLabel }
+        }
+        GlassButton {
+            objectName:"startupEditEntries";text:"创建与编辑";iconName:"apps";implicitHeight:34
+            sideInset:page.compact?9:13;enabled:!backend.busy&&!backend.uninstallQueue.running
+            onClicked:backend.entryReview.show()
+            DarkTip {visible:parent.hovered;text:page.label("管理当前账户的登录启动快捷方式")}
         }
     }
     GlassTabBar {

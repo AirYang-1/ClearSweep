@@ -9,7 +9,6 @@ from ctypes import wintypes as w
 from dataclasses import dataclass
 from http.client import HTTPException
 import json
-import msvcrt
 import os
 from pathlib import Path
 import re
@@ -21,7 +20,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from desktop_account import require_account
-from pinned_paths import directory, pin
+from pinned_paths import directory, discard_staged, pin, rename_new
 from updates import local_evidence
 
 DOWNLOAD="package-download"
@@ -265,21 +264,6 @@ def lookup(key,sid,stop):
     return parse(key,raw)
 
 
-# Reopen with DELETE access only for the final same-directory commit or for
-# discarding our own unfinished file. Both operations bind to the verified handle.
-_kernel=ct.WinDLL("kernel32",use_last_error=True)
-_open=_kernel.CreateFileW
-_open.restype=w.HANDLE
-_open.argtypes=(w.LPCWSTR,w.DWORD,w.DWORD,w.LPVOID,w.DWORD,w.DWORD,w.HANDLE)
-_set=_kernel.SetFileInformationByHandle
-_set.restype=w.BOOL
-_set.argtypes=(w.HANDLE,ct.c_int,w.LPVOID,w.DWORD)
-
-
-class _Rename(ct.Structure):
-    _fields_=[("flags",w.DWORD),("dir",w.HANDLE),("length",w.DWORD),("first",w.WCHAR)]
-
-
 def _identity(stream):
     st=os.fstat(stream.fileno())
     if st.st_nlink!=1 or not st.st_ino or st.st_file_attributes&0x400:
@@ -291,34 +275,18 @@ def _move(part,identity,final=None,digest=None,stop=None,sid=None):
     if (not part.name.endswith(".exe.clearsweep-part") or (final is not None and
             (final.parent!=part.parent or part.name!=final.name+".clearsweep-part" or not digest))):
         raise Problem(CHANGED)
-    handle=_open(str(part),0x80010000,0,None,3,0x00200000,None)
-    if handle==w.HANDLE(-1).value:
-        raise Problem(LOCATION)
-    try:
-        fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
-    except OSError:
-        ct.windll.kernel32.CloseHandle(w.HANDLE(handle))
-        raise
-    with os.fdopen(fd,"rb") as stream:
+    with pin(part,False,for_move=True,invalid=CHANGED,missing=LOCATION) as stream:
         if _identity(stream)!=identity:
             raise Problem(CHANGED)
         if final is None:
-            data=w.BYTE(1)
-            kind=4  # FileDispositionInfo, used only for our own partial download.
+            discard_staged(stream,error=LOCATION)
         else:
             import hashlib
             if hashlib.file_digest(stream,"sha256").hexdigest()!=digest:
                 raise Problem(MISMATCH)
-            name=str(final).encode("utf-16-le")
-            data=ct.create_string_buffer(ct.sizeof(_Rename)+len(name))
-            info=_Rename.from_buffer(data)
-            info.length=len(name)  # zero flags: fail if the target already exists
-            ct.memmove(ct.addressof(data)+_Rename.first.offset,name,len(name))
-            kind=3  # FileRenameInfo
             require_account(sid)
             _stop(stop)
-        if not _set(handle,kind,ct.byref(data),ct.sizeof(data)):
-            raise Problem(LOCATION)
+            rename_new(stream,final,error=LOCATION)
 
 
 def _zone(file):
