@@ -14,6 +14,9 @@ ColumnLayout {
     readonly property var batchLabels: [label("全部批次")].concat(backupView.batches.map(group =>
         (group.latest ? group.latest.slice(0,16) + " · " + group.key.slice(0,6) : label("未分批")) + "  (" + group.count + ")"))
     readonly property bool origins: backend.startupOriginsPage
+    readonly property bool detailed: backend.servicesPage
+    readonly property bool detailOpen: !!originView.item && originView.item.detailOpen
+    readonly property bool shortTabs: width < 930 * appearance.fontScale
     readonly property var selected: backend.startupSelected
     readonly property var states: ["全部状态", "已启用", "已禁用", "已注册", "无法确认"]
     readonly property var codes: ["", "enabled", "disabled", "registered", "unknown"]
@@ -78,29 +81,37 @@ ColumnLayout {
         Layout.fillWidth: true
         GlassButton {
             objectName: "startupEntriesTab"
-            text: "启动项"; iconName: page.compact ? "" : "power"
+            text: "启动项"; iconName: page.shortTabs ? "" : "power"; sideInset:page.shortTabs?9:16
             selected: !page.backups && !page.origins; quiet: true; selectionRail: true; enabled: !backend.busy
             onClicked: backend.setStartupBackups(false)
         }
         GlassButton {
             objectName: "startupBackupsTab"
-            text: "已禁用备份"; iconName: page.compact ? "" : "restore"
+            text: "已禁用备份"; iconName: page.shortTabs ? "" : "restore"; sideInset:page.shortTabs?9:16
             selected: page.backups; quiet: true; selectionRail: true; enabled: !backend.busy
             onClicked: backend.setStartupBackups(true)
         }
         GlassButton {
             objectName: "startupOriginsTab"
-            text: page.compact ? "来源" : "来源与归属"; iconName: page.compact ? "" : "layers"
-            selected: page.origins; quiet: true; selectionRail: true; enabled: !backend.busy
+            text: page.shortTabs ? "来源" : "来源与归属"; iconName: page.shortTabs ? "" : "layers"; sideInset:page.shortTabs?9:16
+            selected: page.origins && !page.detailed; quiet: true; selectionRail: true; enabled: !backend.busy
             Accessible.name: page.label("来源与归属")
             onClicked: backend.showStartupOrigins()
             DarkTip { visible: parent.hovered; text: page.label("来源与归属") }
+        }
+        GlassButton {
+            objectName:"startupServicesTab"; text:page.shortTabs?"服务与任务":"服务与计划任务"
+            iconName: page.shortTabs ? "" : "clock"; sideInset:page.shortTabs?9:16
+            selected:page.detailed; quiet:true; selectionRail:true; enabled:!backend.busy
+            Accessible.name:page.label("服务与计划任务")
+            onClicked:backend.showServices()
+            DarkTip {visible:parent.hovered; text:page.label("服务与计划任务")}
         }
         Item { Layout.fillWidth: true }
         GlassButton {
             objectName: "windowsStartupSettings"
             visible: !page.backups && !page.origins
-            text: page.compact ? "" : "Windows 启动应用"
+            text: page.shortTabs ? "" : "Windows 启动应用"
             iconName: "external"; quiet: true; implicitHeight: 34
             enabled: !backend.busy
             Accessible.name: page.label("Windows 启动应用")
@@ -109,7 +120,7 @@ ColumnLayout {
         }
         GlassButton {
             objectName: "startupRecheck"
-            text: page.compact && !page.backups ? "" : "重新核对"
+            text: page.shortTabs ? "" : "重新核对"
             iconName: "refresh"; quiet: true; implicitHeight: 34
             Accessible.name: page.label("重新核对")
             enabled: !backend.busy; onClicked: backend.refresh()
@@ -124,10 +135,13 @@ ColumnLayout {
         }
     }
     Loader {
+        id:originView
         Layout.fillWidth: true; Layout.fillHeight: true
         visible: page.origins; active: visible
-        sourceComponent: StartupOrigins {}
+        sourceComponent: page.detailed ? detailedOrigins : normalOrigins
     }
+    Component {id:normalOrigins; StartupOrigins {}}
+    Component {id:detailedOrigins; StartupOrigins {detailed:true}}
     RowLayout {
         visible: page.backups
         Layout.fillWidth: true

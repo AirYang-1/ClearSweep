@@ -215,6 +215,78 @@ def verify(root, temp, output, mode=""):
             click("startupRow_4")
             assert not find("startupChange").isEnabled() and not requests
 
+    def service_flow():
+        base = dict(name="Studio Agent",kind="service",code="Studio",target=r"C:\Studio\agent.exe",
+                    source=r"HKLM\SYSTEM\CurrentControlSet\Services\Studio",scope="service",
+                    account="LocalService",trigger="",state="auto",owner="Example Studio",
+                    publisher="Example Ltd.",proof="directory",evidence=r"C:\Studio",
+                    runtime="stopped",complete=True,requires=["ExampleRpc"],groups=["Audio"],
+                    requiredBy=[],triggers=[],conditions=[])
+        second = dict(base,name="Example RPC",code="ExampleRpc",runtime="running",state="manual",
+                      source=r"HKLM\SYSTEM\CurrentControlSet\Services\ExampleRpc",requires=[],groups=[],
+                      requiredBy=["Studio"],target="",proof="unresolved",owner="",evidence="")
+        task = dict(base,kind="task",name="Evening report",code=r"\Studio\Report",source=r"\Studio\Report",
+                    scope="user",runtime="ready",state="enabled",account=r"EXAMPLE\Operator",requires=[],
+                    groups=[],triggers=["calendar","wnf:off"],conditions=["ac","network"])
+        backend.navigate(2)
+        with patch("windows_tools.subprocess.Popen") as launch:
+            for lang, theme, width in (("zh-CN","smoke",1280), ("zh-TW","sand",1120),
+                                       ("en-US","smoke",840), ("ja-JP","sand",840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("language",lang)
+                prefs.setOption("fontScale",1.0 if lang=="zh-CN" else 1.15)
+                window.resize(width,700)
+                QTest.qWait(120)
+                if lang=="zh-CN":
+                    search("taskschd.msc",prefs.ui_text("服务与计划任务"))
+                else:
+                    click("startupServicesTab")
+                assert requests.pop()=="startup-origins" and backend.servicesPage
+                backend._completed("startup-origins",dict(items=[base,second,task],gaps=[]),"")
+                QTest.qWait(120)
+                assert find("originList").property("count")==3 and not backend.startupCanChange
+                assert find("startupServicesTab").property("selected") and not find("startupOriginsTab").property("selected")
+                assert prefs.ui_text("已停止") in find("originDetail_0").property("text")
+                capture(lang+"-list")
+                click("originInspect")
+                assert find("runtimeField3").property("text")=="ExampleRpc"
+                assert "Audio" in find("runtimeField4").property("text")
+                QTest.keyClick(window,Qt.Key_F5)
+                assert not requests
+                capture(lang+"-service")
+                click("openNativeConsole")
+                assert launch.call_args.args[0][-1].lower().endswith("services.msc")
+                click("locateRelated")
+                assert "ExampleRpc" in find("originDetail_2").property("text")
+                click("runtimeFilter")
+                click("runtimeKind_1")
+                assert find("originList").property("count")==1
+                click("runtimeFilter")
+                click("runtimeKind_0")
+                click("originFilter")
+                click("originKind_2")
+                find("originSearch").setProperty("text","wnf")
+                QTest.qWait(100)
+                assert find("originList").property("count")==1
+                click("originInspect")
+                assert "WNF" in find("runtimeField3").property("text")
+                assert prefs.ui_text("网络可用") in find("runtimeField4").property("text")
+                capture(lang+"-task")
+                click("openNativeConsole")
+                assert launch.call_args.args[0][-1].lower().endswith("taskschd.msc")
+                click("closeRuntime")
+                click("startupRecheck")
+                assert requests.pop()=="startup-origins"
+                backend._completed("startup-origins",dict(items=[task],gaps=["dependency","state"]),"")
+                QTest.qWait(100)
+                assert prefs.ui_text("依赖读取受限") in find("originCoverage").property("text")
+                click("startupOriginsTab")
+                assert requests.pop()=="startup-origins" and not backend.servicesPage
+                backend._completed("startup-origins",dict(items=[],gaps=[]),"")
+                click("startupEntriesTab")
+                assert not requests and not backend.startupOriginsPage and not prompts
+            assert launch.call_count==8
+
     def origin_flow():
         base = dict(name="Example Agent", kind="run", target=r"C:\Example\agent.exe",
                     source=r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run [64]",
@@ -2930,6 +3002,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: 4 languages, backup batches, filters, search, preview, legacy backups and recovery link")
             return
+        if mode == "--services":
+            service_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: service dependencies, task triggers, filtered navigation and mocked consoles in 4 languages")
+            return
         if mode == "--origins":
             origin_flow()
             assert not overflows, overflows
@@ -3199,4 +3277,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

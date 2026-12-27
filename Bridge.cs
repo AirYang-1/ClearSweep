@@ -547,7 +547,7 @@ namespace ClearSweep
                     if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
                     data=ChangeRegistration(input,saved=>Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps,saved));
                 } else if(action=="startup-origins") {
-                    data=StartupOrigins.Scan(scan);
+                    data=StartupOrigins.Scan(scan,S(input,"scope")=="services");
                     if(scan!=null)scan.Finish();
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account,

@@ -92,6 +92,28 @@ class BridgeFailureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "启动来源数据不完整"):
             read([row], ["unknown"])
 
+    def test_service_task_details_have_no_writable_or_unbounded_fields(self):
+        row = dict(name="Service",source="HKLM",kind="service",scope="service",account="LocalService",trigger="",
+                   target="",owner="",publisher="",evidence="",proof="unresolved",state="manual",
+                   code="Example",runtime="running",complete=True,requires=["RPC"],groups=[],requiredBy=[],
+                   triggers=[],conditions=[])
+        task = dict(row,kind="task",scope="user",runtime="ready",state="enabled",requires=[],
+                    triggers=["wnf:off","idle","logon"],conditions=["ac","network"])
+        def read(items,**args):
+            response=self.result(json.dumps(dict(ok=True,data=dict(items=items,gaps=[]))))
+            with patch("bridge_client.subprocess.run",return_value=response):
+                return invoke("startup-origins",**args)
+        self.assertEqual(read([row,task],scope="services")["items"],[row,task])
+        with self.assertRaisesRegex(RuntimeError,"启动来源数据不完整"):
+            read([row])
+        for invalid in [dict(row,manage=False),dict(row,runtime="enabled"),dict(row,requires="single"),
+                        dict(row,complete=False),dict(row,scope="user"),dict(row,triggers=["boot"]),
+                        dict(task,conditions=["secret"]),dict(task,requiredBy=["key"]),dict(task,rawXml="text"),
+                        dict(task,command="secret"),dict(task,triggers=["idle"]*49),dict(task,complete=1),
+                        dict(task,code=""),dict(task,triggers=[None])]:
+            with self.assertRaisesRegex(RuntimeError,"启动来源数据不完整"):
+                read([invalid],scope="services")
+
     def result(self, text, code=0, stderr=''):
         return subprocess.CompletedProcess([], code, text, stderr)
 

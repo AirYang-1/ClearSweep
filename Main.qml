@@ -13,6 +13,7 @@ ApplicationWindow {
     property bool recoveryRequested:false
     property bool appDetailsOpen:true
     readonly property bool usageView:backend.category===backend.usageCategory
+    readonly property bool serviceDetailOpen: !!startupLoader.item && startupLoader.item.detailOpen
     readonly property int currentWorkspace:backend.page===6||backend.page===8?0:backend.page
     readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具","软件管理"][backend.page]
     function uiText(value) { return appearance.localized(value, appearance.language) }
@@ -26,7 +27,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -45,7 +46,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||usageDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||serviceDetailOpen||usageDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -887,7 +888,7 @@ ApplicationWindow {
                     }
                 }
                 Loader {
-                    objectName:"startupPageLoader";anchors.fill:parent
+                    id:startupLoader; objectName:"startupPageLoader";anchors.fill:parent
                     property bool visited:false
                     visible:backend.page===2;active:visited
                     onVisibleChanged:if(visible)visited=true
@@ -1272,6 +1273,7 @@ ApplicationWindow {
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else if (route.origins) backend.showStartupOrigins()
+            else if (route.services) backend.showServices()
             else {
                 if (route.page===2) backend.setStartupBackups(!!route.backups)
                 backend.navigate(route.page)
@@ -1311,7 +1313,7 @@ ApplicationWindow {
         interval:0
         running:!!backend.updates.version&&backend.updates.version!==updateDialog.shownVersion
             &&win.active&&win.visibility!==Window.Minimized&&!backend.busy
-            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible
+            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible
         onTriggered:{
             updateDialog.shownVersion=backend.updates.version
             updateDialog.open()
@@ -1355,10 +1357,10 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
-        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
@@ -1370,7 +1372,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
-        enabled:!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){

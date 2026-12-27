@@ -42,6 +42,20 @@ INVALID = "无法读取工具收藏。原文件已保留，请检查文件后按
 STALE = "其他窗口已更改工具收藏。按 F5 重新加载后再试。"
 
 
+def _system_directory():
+    system = ctypes.create_unicode_buffer(32768)
+    if not 0 < ctypes.windll.kernel32.GetSystemDirectoryW(system, len(system)) < len(system):
+        raise OSError("GetSystemDirectoryW")
+    return Path(system.value)
+
+
+def launch_console(kind):
+    console = {"service":"services.msc","task":"taskschd.msc"}.get(kind)
+    if console:
+        folder = _system_directory()
+        subprocess.Popen([str(folder/"mmc.exe"),str(folder/console)],creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def launch(index):
     if type(index) is not int or not 0 <= index < len(TOOLS):
         return
@@ -49,10 +63,7 @@ def launch(index):
     if target.startswith("ms-settings:"):
         os.startfile(target)
     else:
-        system = ctypes.create_unicode_buffer(32768)
-        if not 0 < ctypes.windll.kernel32.GetSystemDirectoryW(system, len(system)) < len(system):
-            raise OSError("GetSystemDirectoryW")
-        subprocess.Popen([str(Path(system.value) / "control.exe"), "/name", target],
+        subprocess.Popen([str(_system_directory() / "control.exe"), "/name", target],
                          creationflags=subprocess.CREATE_NO_WINDOW)
 
 

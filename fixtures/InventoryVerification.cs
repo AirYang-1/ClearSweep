@@ -908,6 +908,39 @@ internal static class InventoryVerification
         try { StartupOrigins.LogonRows("Task","<!DOCTYPE a [<!ENTITY fake 'text'>]>"+xml).ToArray(); }
         catch(System.Xml.XmlException){blocked=true;}
         Check(blocked,"task XML DTD prohibited");
+        var catalog=StartupOrigins.TaskRows(@"\Folder\Task",xml,true,4).Cast<StartupOrigins.Detail>().ToArray();
+        Check(catalog.Length==2&&catalog.All(r=>r.code==@"\Folder\Task"&&r.runtime=="running"&&r.state=="enabled"),
+            "tasks have one detailed row for each action rather than each trigger");
+        Check(catalog[0].triggers.SequenceEqual(new[]{"boot","logon","logon:off"})&&catalog[1].proof=="non-exec"
+            &&catalog[1].conditions.SequenceEqual(new[]{"ac"}),"ordered triggers, disabled trigger and default power requirement");
+        Check(!new JavaScriptSerializer().Serialize(catalog).Contains("private-"),"no task body or arguments in detailed rows");
+        const string daily=@"<Task><Settings><RunOnlyIfIdle>true</RunOnlyIfIdle><RunOnlyIfNetworkAvailable>1</RunOnlyIfNetworkAvailable>
+            <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries></Settings>
+            <Triggers><WnfStateChangeTrigger/><CalendarTrigger/><TimeTrigger/><EventTrigger/></Triggers>
+            <Actions><Exec><Command>C:\Studio\job.exe</Command></Exec></Actions></Task>";
+        var recurring=(StartupOrigins.Detail)StartupOrigins.TaskRows(@"\Report",daily,true,3).Single();
+        Check(recurring.triggers.SequenceEqual(new[]{"wnf","calendar","time","event"})&&
+            recurring.conditions.SequenceEqual(new[]{"idle","network"})&&recurring.runtime=="ready","task conditions and scheduler state");
+        var demand=(StartupOrigins.Detail)StartupOrigins.TaskRows("Manual","<Task><Actions><ComHandler/></Actions></Task>",true,-1).Single();
+        Check(demand.triggers.Length==0&&demand.runtime=="unknown","on-demand only and unknown runtime retained");
+        var parent=(StartupOrigins.Detail)StartupOrigins.Service("Parent","A","Manual","","","Running");
+        var child=(StartupOrigins.Detail)StartupOrigins.Service("Child","B","Auto","","","Stopped");
+        StartupOrigins.AssignDependencies(parent,null);
+        StartupOrigins.AssignDependencies(child,new[]{"parent","Parent","+Audio","Another"});
+        StartupOrigins.ReverseDependencies(new[]{parent,child});
+        Check(parent.state=="manual"&&parent.runtime=="running"&&child.state=="auto"&&child.runtime=="stopped",
+            "configured and running state are independent");
+        Check(!parent.complete&&parent.requiredBy.SequenceEqual(new[]{"Child"})&&child.complete&&
+            child.groups.SequenceEqual(new[]{"Audio"})&&child.requires.Length==2,"direct dependencies, groups and partial reverse links");
+        var pinned=System.Runtime.InteropServices.Marshal.StringToHGlobalUni("A\0B\0");
+        try {
+            Check(StartupOrigins.ReadMultiString(pinned,10,pinned).SequenceEqual(new[]{"A","B"}),"service MULTI_SZ");
+            foreach(int count in new[]{0,1,8}) {
+                bool invalid=false;
+                try{StartupOrigins.ReadMultiString(pinned,count,pinned);}catch(InvalidDataException){invalid=true;}
+                Check(invalid,"reject out-of-bounds dependency array");
+            }
+        } finally {System.Runtime.InteropServices.Marshal.FreeHGlobal(pinned);}
         string path=StartupStore.Run+"Once";
         if(!path.StartsWith(@"Software\ClearSweep.Test.",StringComparison.Ordinal))throw new Exception("Not a fixture path");
         using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64)) {

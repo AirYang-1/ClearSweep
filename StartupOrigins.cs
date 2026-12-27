@@ -13,10 +13,10 @@ namespace ClearSweep
 {
     // Dedicated read-only projection. Never expose task XML, command arguments or
     // a StartupEntry (which the normal backup/restore commands can consume).
-    internal static class StartupOrigins
+    internal static partial class StartupOrigins
     {
         const int MaxRows=4096, MaxTasks=4096, MaxFolders=512;
-        internal sealed class Row
+        internal class Row
         {
             internal string OwnerId="";
             public string kind="", name="", source="", target="", scope="", account="", trigger="",
@@ -160,16 +160,20 @@ namespace ClearSweep
         }
         internal static IEnumerable<Row> LogonRows(string path,string xml)
         {
+            return TaskRows(path,xml,false,0);
+        }
+        internal static IEnumerable<Row> TaskRows(string path,string xml,bool detailed,int runtime)
+        {
             XElement task;
             var settings=new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=1024*1024};
             using(var reader=XmlReader.Create(new StringReader(xml),settings))task=XElement.Load(reader);
             XNamespace ns=task.Name.Namespace;
             var triggers=task.Element(ns+"Triggers");
-            if(triggers==null)yield break;
-            var logons=triggers.Elements(ns+"LogonTrigger").ToList();
-            if(logons.Count==0)yield break;
+            var logons=triggers==null?new List<XElement>():triggers.Elements(ns+"LogonTrigger").ToList();
+            if(!detailed && logons.Count==0)yield break;
             var actions=task.Element(ns+"Actions");
             if(actions==null||!actions.HasElements)throw new InvalidDataException();
+            if(actions.Elements().Skip(32).Any())throw new InvalidDataException();
             string context=(string)actions.Attribute("Context");
             var principal=task.Elements(ns+"Principals").Elements(ns+"Principal")
                 .SingleOrDefault(p=>String.IsNullOrEmpty(context)||(string)p.Attribute("id")==context);
@@ -177,16 +181,22 @@ namespace ClearSweep
             string group=principal==null?"":(string)principal.Element(ns+"GroupId")??"";
             var options=task.Element(ns+"Settings");
             bool taskEnabled=options==null||Enabled(options.Element(ns+"Enabled"));
+            if(detailed)logons=new List<XElement>{null}; // One row per action, independent of trigger count.
             foreach(var logon in logons) {
-                string trigger=(string)logon.Element(ns+"UserId")??"";
+                string trigger=logon==null?"":(string)logon.Element(ns+"UserId")??"";
                 int index=0;
                 foreach(var action in actions.Elements()) {
-                    var row=new Row{name=path.Substring(path.LastIndexOf('\\')+1),kind="task",
-                        source=path+(actions.Elements().Skip(1).Any()?"  #"+(++index):""),
-                        account=account.Length==0?group:account,scope=account.Length>0?"user":group.Length>0?"group":"unknown",
-                        trigger=trigger,state=!taskEnabled?"disabled":Enabled(logon.Element(ns+"Enabled"))?"enabled":"trigger-off"};
+                    Row row=detailed?TaskDetail(path,ns,triggers,options,runtime):new Row();
+                    row.kind="task";
+                    row.name=path.Substring(path.LastIndexOf('\\')+1);
+                    row.source=path+(actions.Elements().Skip(1).Any()?"  #"+(++index):"");
+                    row.account=account.Length==0?group:account;
+                    row.scope=account.Length>0?"user":group.Length>0?"group":"unknown";
+                    row.trigger=trigger;
+                    row.state=!taskEnabled?"disabled":logon==null||Enabled(logon.Element(ns+"Enabled"))?"enabled":"trigger-off";
                     if(action.Name==ns+"Exec")Target(row,(string)action.Element(ns+"Command"),false);
                     else row.proof="non-exec";
+                    if(detailed&&row.proof=="unresolved")row.target="";
                     yield return row;
                 }
             }
@@ -202,7 +212,8 @@ namespace ClearSweep
             internal readonly HashSet<string> gaps=new HashSet<string>();
             readonly ScanControl scan;
             readonly Owners owners;
-            internal Reader(ScanControl scan,Owners owners){this.scan=scan;this.owners=owners;}
+            readonly bool detailed;
+            internal Reader(ScanControl scan,Owners owners,bool detailed){this.scan=scan;this.owners=owners;this.detailed=detailed;}
             internal bool Active
             {
                 get {
@@ -249,7 +260,12 @@ namespace ClearSweep
                                 dynamic task=null;
                                 try {
                                     task=tasks[i];
-                                    foreach(var row in LogonRows((string)task.Path,(string)task.Xml)) {
+                                    int runtime=0;
+                                    if(detailed) {
+                                        try {runtime=(int)task.State;}
+                                        catch(Exception){gaps.Add("state");}
+                                    }
+                                    foreach(var row in TaskRows((string)task.Path,(string)task.Xml,detailed,runtime)) {
                                         if(!Active)return;
                                         Add(row);
                                     }
@@ -266,7 +282,7 @@ namespace ClearSweep
             internal void Services()
             {
                 try {
-                    using(var search=new ManagementObjectSearcher("SELECT Name,DisplayName,StartMode,StartName,PathName FROM Win32_Service")) {
+                    using(var search=new ManagementObjectSearcher("SELECT Name,DisplayName,StartMode,StartName,PathName,State FROM Win32_Service")) {
                         search.Options.ReturnImmediately=true;
                         search.Options.Rewindable=false;
                         search.Options.Timeout=TimeSpan.FromSeconds(8);
@@ -275,7 +291,8 @@ namespace ClearSweep
                             if(!Active||(scan!=null&&!scan.Step()))return;
                             try {
                                 var row=Service(Util.Text(item["Name"]),Util.Text(item["DisplayName"]),
-                                    Util.Text(item["StartMode"]),Util.Text(item["StartName"]),Util.Text(item["PathName"]));
+                                    Util.Text(item["StartMode"]),Util.Text(item["StartName"]),Util.Text(item["PathName"]),
+                                    detailed?Util.Text(item["State"]):null);
                                 Add(row);
                             } catch(Exception){gaps.Add("service");}
                         }
@@ -283,25 +300,29 @@ namespace ClearSweep
                 } catch(Exception){gaps.Add("service");}
             }
         }
-        internal static Row Service(string name,string display,string mode,string account,string command)
+        internal static Row Service(string name,string display,string mode,string account,string command,string runtime=null)
         {
-            var row=new Row{name=String.IsNullOrEmpty(display)?name:display,kind="service",
-                account=account,source=@"HKLM\SYSTEM\CurrentControlSet\Services\"+name,scope="service",
-                state=mode=="Auto"?"auto":mode=="Manual"?"manual":mode=="Disabled"?"disabled":"unknown"};
+            Row row=runtime==null?new Row():new Detail{code=name,runtime=ServiceState(runtime)};
+            row.name=String.IsNullOrEmpty(display)?name:display;
+            row.kind="service";
+            row.account=account;
+            row.source=@"HKLM\SYSTEM\CurrentControlSet\Services\"+name;
+            row.scope="service";
+            row.state=mode=="Auto"?"auto":mode=="Manual"?"manual":mode=="Disabled"?"disabled":"unknown";
             Target(row,command,true);
             return row;
         }
 
-        internal static object Scan(ScanControl scan)
+        internal static object Scan(ScanControl scan,bool detailed=false)
         {
             string account=DesktopAccount.Require();
             var warnings=new List<string>();
             if(scan!=null)scan.Begin("核对软件登记");
             var apps=Inventory.Scan(warnings,true,false,scan);
             bool complete=warnings.Count==0&&(scan==null||!scan.Cancelled);
-            var read=new Reader(scan,new Owners(apps,complete));
+            var read=new Reader(scan,new Owners(apps,complete),detailed);
             if(warnings.Count>0)read.gaps.Add("inventory");
-            if(read.Active) {
+            if(read.Active&&!detailed) {
                 if(scan!=null)scan.Begin("读取启动登记和快捷方式");
                 warnings.Clear();
                 foreach(var entry in StartupStore.ReadEntries(warnings,scan,true)) {
@@ -310,16 +331,22 @@ namespace ClearSweep
                 }
                 if(warnings.Count>0)read.gaps.Add("run");
             }
-            if(read.Active) {
-                if(scan!=null)scan.Begin("核对登录任务");
-                read.Tasks();
+            if(detailed&&read.Active) {
+                if(scan!=null)scan.Begin("核对服务来源");
+                read.Services();
+                if(scan!=null)scan.Begin("读取服务依赖");
+                Dependencies(read.rows.OfType<Detail>().ToList(),scan,read.gaps);
             }
             if(read.Active) {
+                if(scan!=null)scan.Begin(detailed?"核对计划任务":"核对登录任务");
+                read.Tasks();
+            }
+            if(read.Active&&!detailed) {
                 if(scan!=null)scan.Begin("核对服务来源");
                 read.Services();
             }
             DesktopAccount.Require(account);
-            return new{items=read.rows.OrderBy(r=>r.kind=="service"?2:r.kind=="task"?1:0)
+            return new{items=read.rows.OrderBy(r=>r.kind=="service"?(detailed?0:2):r.kind=="task"?1:0)
                 .ThenBy(r=>r.name,StringComparer.CurrentCultureIgnoreCase).ToArray(),gaps=read.gaps.ToArray()};
         }
     }

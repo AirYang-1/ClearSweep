@@ -432,6 +432,7 @@ class Backend(QObject):
         self._backup_index = StartupBackupIndex()
         self._backup_view = self._backup_index.view()
         self._origins_view = False
+        self._services_view = False
         self._origins = None
         self._startup_recovery_record = None
         self._query = ""
@@ -1106,6 +1107,10 @@ class Backend(QObject):
     def startupOriginsPage(self):
         return self._origins_view
 
+    @Property(bool, notify=changed)
+    def servicesPage(self):
+        return self._services_view
+
     @Property("QVariantMap", notify=originsChanged)
     def startupOrigins(self):
         return self._origins or {}
@@ -1116,13 +1121,32 @@ class Backend(QObject):
 
     @Slot()
     def showStartupOrigins(self):
-        if self._busy or self._pending or (self._origins_view and self._page == 2):
+        self._show_origins(False)
+
+    @Slot()
+    def showServices(self):
+        self._show_origins(True)
+
+    def _show_origins(self,services):
+        if self._busy or self._pending or (self._origins_view and self._page == 2 and self._services_view==services):
             return
         self._startup_index = -1
         self._startup_backups = False
         self._origins_view = True
+        self._services_view = services
         self._set_origins()
         self._navigate(2)
+
+    @Slot(int)
+    def openServiceConsole(self,index):
+        rows = self.startupOrigins.get("items",[])
+        if (self._busy or self._pending or self._page!=2 or not self._services_view
+                or not 0<=index<len(rows) or not self._account_ok("startup-origins",{})):
+            return
+        try:
+            windows_tools.launch_console(rows[index]["kind"])
+        except OSError as error:
+            self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"), str(error))
 
     @Slot(int, str)
     def copyStartupOrigin(self, index, field):
@@ -1139,6 +1163,7 @@ class Backend(QObject):
             return
         leaving_origins = self._origins_view
         self._origins_view = False
+        self._services_view = False
         self._startup_backups = enabled
         if enabled:
             self._backup_view = self._backup_index.view()
@@ -1663,7 +1688,7 @@ class Backend(QObject):
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
         if self._page == 2:
             if self._origins_view:
-                return "启动来源与归属 · 仅供查看"
+                return "服务与计划任务 · 只读快照" if self._services_view else "启动来源与归属 · 仅供查看"
             if self._startup_backups:
                 return "启动管理 · 恢复时将再次核对备份与原位置"
             count = sum(not item.get("disabled") for item in self._startup)
@@ -1886,7 +1911,7 @@ class Backend(QObject):
 
     def _scan_scope(self, action):
         if action == "startup-origins":
-            return self._scan_revision, self._origins_view
+            return self._scan_revision, self._origins_view, self._services_view
         if action == "cleanup":
             target = dict(self._target), self._cleanup_group, self._batch_identity
         elif action == BATCH_RESIDUAL_ACTION:
@@ -1916,6 +1941,8 @@ class Backend(QObject):
             return False
         if action == "startup-origins":
             self._set_origins()
+            if self._services_view:
+                payload["scope"] = "services"
         if action == "shell-catalog":
             self._shell_catalog.reset()
         if action == "cleanup":

@@ -5,7 +5,7 @@ $wpf=Join-Path $framework 'WPF'
 $refs=@('System.dll','Microsoft.CSharp.dll','System.Management.dll','System.IO.Compression.dll','System.Core.dll','System.Security.dll','System.Xaml.dll','System.Xml.dll','System.Xml.Linq.dll','System.Web.Extensions.dll','System.Drawing.dll','Microsoft.VisualBasic.dll') | ForEach-Object {'/reference:'+(Join-Path $framework $_)}
 $refs+=@('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll') | ForEach-Object {'/reference:'+(Join-Path $wpf $_)}
 $target=Join-Path $PSScriptRoot 'fixtures\InventoryVerification.exe'
-$sources=@('DesktopAccount.cs','Services.cs','StartupOrigins.cs','ShellCatalog.cs','MsiDiagnostics.cs','ReviewSnapshot.cs','ShellRecycle.cs','ScanExclusions.cs','DesktopCleanup.cs','Maintenance.cs','Rescue.cs','FileBackups.cs','CacheReview.cs','FolderReview.cs','DuplicateReview.cs','TrackedReview.cs','fixtures\TrackingVerification.cs','fixtures\InventoryVerification.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
+$sources=@('DesktopAccount.cs','Services.cs','StartupOrigins.cs','ServiceTasks.cs','ShellCatalog.cs','MsiDiagnostics.cs','ReviewSnapshot.cs','ShellRecycle.cs','ScanExclusions.cs','DesktopCleanup.cs','Maintenance.cs','Rescue.cs','FileBackups.cs','CacheReview.cs','FolderReview.cs','DuplicateReview.cs','TrackedReview.cs','fixtures\TrackingVerification.cs','fixtures\InventoryVerification.cs') | ForEach-Object {Join-Path $PSScriptRoot $_}
 & (Join-Path $framework 'csc.exe') /nologo /define:INVENTORY_FIXTURE /target:exe /platform:x64 /codepage:65001 "/out:$target" @refs @sources
 if($LASTEXITCODE -ne 0){throw 'Inventory fixture compilation failed'}
 if($TrackingOnly){& $target '--tracked'}

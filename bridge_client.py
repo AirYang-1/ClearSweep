@@ -215,6 +215,37 @@ def run_scan(command, request, stop, progress, timeout, *, probe=False, interrup
             reader.join(timeout=2)
 
 
+def _origin_row(row, detailed):
+    fields = {"kind","name","source","target","scope","account","trigger","state","owner","publisher","proof","evidence"}
+    extra = {"code","runtime","complete","requires","groups","requiredBy","triggers","conditions"}
+    if (row.keys() != (fields | extra if detailed else fields)
+            or not all(isinstance(row[key],str) for key in fields)
+            or row["proof"] not in ("program","directory","none","shared","host","inventory",
+                                    "unresolved","ambiguous","non-exec")
+            or not (bool(row["owner"])==bool(row["evidence"])==(row["proof"] in ("program","directory")))):
+        return False
+    if not detailed:
+        return row["kind"] in ("run","once","link","task","service")
+    if (not isinstance(row["code"],str) or not row["code"] or type(row["complete"]) is not bool
+            or not isinstance(row["runtime"],str) or row["trigger"]
+            or not all(isinstance(row[k],list) and len(row[k])<=4096 and all(
+                isinstance(value,str) and value for value in row[k])
+                for k in ("requires","groups","requiredBy","triggers","conditions"))):
+        return False
+    if row["kind"]=="service":
+        return (row["scope"]=="service" and row["state"] in ("auto","manual","unknown","disabled")
+                and row["runtime"] in ("unknown","running","stopped","paused","pending")
+                and not row["triggers"] and not row["conditions"]
+                and (row["complete"] or not (row["requires"] or row["groups"])))
+    return (row["kind"]=="task" and row["scope"] in ("user","group","unknown") and row["complete"]
+            and row["state"] in ("enabled","disabled")
+            and row["runtime"] in ("unknown","running","disabled","queued","ready")
+            and not (row["requires"] or row["requiredBy"] or row["groups"])
+            and len(row["triggers"])<=48 and len(row["conditions"])<=3
+            and all(re.fullmatch(r"(boot|logon|time|calendar|registration|idle|session|event|wnf|other)(:off)?",t)
+                    for t in row["triggers"]) and all(k in ("idle","network","ac") for k in row["conditions"]))
+
+
 def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     label=LABELS.get(action,'执行操作')
     if action != 'store-account':
@@ -361,17 +392,12 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                 data["archive"], re.I)):
             raise UnverifiedResult("未能核对备份回执，请查看桌面集成备份目录。")
     if action == "startup-origins":
-        fields = {"kind", "name", "source", "target", "scope", "account", "trigger", "state",
-                  "owner", "publisher", "proof", "evidence"}
+        detailed = payload.get("scope")=="services"
+        valid_gaps = ("inventory","task","service","limit","dependency","state") if detailed else (
+            "inventory","run","task","service","limit")
         if (not isinstance(data.get("gaps"), list)
-                or not all(g in ("inventory", "run", "task", "service", "limit") for g in data["gaps"])
-                or len(data["items"]) > 4096 or not all(
-                    row.keys() == fields and all(isinstance(value, str) for value in row.values())
-                    and row["kind"] in ("run", "once", "link", "task", "service")
-                    and row["proof"] in ("program", "directory", "none", "shared", "host", "inventory",
-                                         "unresolved", "ambiguous", "non-exec")
-                    and bool(row["owner"]) == bool(row["evidence"]) == (row["proof"] in ("program", "directory"))
-                    for row in data["items"])):
+                or not all(g in valid_gaps for g in data["gaps"])
+                or len(data["items"])>4096 or not all(_origin_row(row,detailed) for row in data["items"])):
             raise RuntimeError("启动来源数据不完整，请重新核对。")
     if action == 'cache-scan' and payload.get("section") in ("installers", "organize", "duplicates", "downloads"):
         if not isinstance(data.get("note"), str) or not all(

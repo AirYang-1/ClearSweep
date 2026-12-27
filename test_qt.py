@@ -1576,6 +1576,54 @@ class StartupBatchTests(unittest.TestCase):
 
 
 class DesktopAccountTests(unittest.TestCase):
+    def test_service_report_preserves_scope_across_refresh_and_ignores_superseded_results(self):
+        b = Backend()
+        rows = [dict(source="Service",kind="service",target="untouched"),dict(source="Task",kind="task")]
+        with patch("qt_app.QThreadPool"), patch("windows_tools.launch_console") as launch:
+            b.showServices()
+            job = b._scan_job
+            self.assertEqual(job.payload["scope"],"services")
+            b.showStartupOrigins()
+            b.setStartupBackups(False)
+            self.assertTrue(b.servicesPage)
+            b.cancelScan()
+            job.signals.done.emit("startup-origins",dict(items=rows,gaps=["dependency"]),"")
+            self.assertTrue(b.startupOrigins["stopped"])
+            self.assertFalse(b.startupCanChange)
+            b.refresh()
+            self.assertEqual(b._scan_job.payload["scope"],"services")
+            job.signals.done.emit("startup-origins",dict(items=rows,gaps=[]),"")
+            self.assertTrue(b.busy)
+            b.openServiceConsole(0)
+            launch.assert_not_called()
+            b._scan_job.signals.done.emit("startup-origins",dict(items=rows,gaps=[]),"")
+            b.openServiceConsole(-1)
+            b.openServiceConsole(2)
+            with patch.object(b,"_account_ok",return_value=False):
+                b.openServiceConsole(0)
+            launch.assert_not_called()
+            b.openServiceConsole(1)
+            launch.assert_called_once_with("task")
+            b.showStartupOrigins()
+            self.assertFalse(b.servicesPage)
+            self.assertNotIn("scope",b._scan_job.payload)
+            b._scan_job.signals.done.emit("startup-origins",dict(items=rows,gaps=[]),"")
+            b.openServiceConsole(0)
+            launch.assert_called_once_with("task")
+
+    def test_service_console_uses_only_known_system_tools_without_row_arguments(self):
+        import windows_tools
+        with patch("windows_tools.subprocess.Popen") as start:
+            windows_tools.launch_console("service")
+            windows_tools.launch_console("task")
+            windows_tools.launch_console("task /arg")
+            windows_tools.launch_console(r"C:\Example\unsafe.msc")
+            self.assertEqual(start.call_count,2)
+            for call,snapin in zip(start.call_args_list,["services.msc","taskschd.msc"]):
+                command, = call.args
+                self.assertEqual([Path(part).name for part in command],["mmc.exe",snapin])
+                self.assertTrue(all(Path(part).parent==windows_tools._system_directory() for part in command))
+
     def test_origins_are_on_demand_and_separate_from_writable_entries(self):
         backend = Backend()
         item = dict(name="Fixture", command="test", account=backend._session.process, manage=True, disabled=False)
