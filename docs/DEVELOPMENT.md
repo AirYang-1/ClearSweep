@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Hosts 原文、重复行和账户备份对照
+
+[F106](FEATURE_MATRIX.md#f106) 按[Windows Hosts 文本格式](https://support.microsoft.com/en-us/windows/experience/how-to-reset-the-hosts-file-back-to-the-default)区分完整行、注释、别名和同名不同地址。仅允许已有更早相同行的简单一对一记录切换固定注释前缀。账户备份先排他新建、落盘、重新解保护核验。明文文件头只提供备份类型提示，核对时必须与受保护内容一致。原始内容不进入操作历史或报告。
+
+提权通道只接受固定动作、桌面账户和由行号及源内容指纹组成的请求。普通引擎、确认窗口和执行端先后从系统目录复算差异。保持父目录句柄，拒绝重解析、多硬链接与异常属性。[文件句柄](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)校验身份与内容，同目录新副本落盘复读后执行 [ReplaceFile](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)，两端再核对完整结果。文件在授权过程中发生变化、被占用或回执缺失时不自动重试。
+
+验证用 `test_hosts_review`、`test_network_review`、权限与操作日志测试、`VerifyInventory.ps1 -HostsReviewOnly` 及 `verify_languages.py <输出目录> --hosts`。清单用 `-InventoryOnly` 检查内存图标与合并规则，依赖明确断言。Windows 已知文件夹不会随测试进程的 LOCALAPPDATA 重定向，清单读取使用 `inventory-readonly`。
+
 ### 网络接口、单域名解析和延迟
 
 [F107](FEATURE_MATRIX.md#f107) 从 [NetworkInterface](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.networkinterface.getipproperties?view=net-10.0) 采集本机接口及单播、网关、DNS、速率和 DHCP 状态。枚举与网络请求是独立操作。单域名输入经归一化后在界面确认，原生侧再次校验，绑定桌面账户、请求号、查询名与测试选项。[系统解析](https://learn.microsoft.com/en-us/dotnet/api/system.net.dns.gethostaddresses?view=netframework-4.8)等待上限 5.5 秒，完整公网结果最多触发一次 [ICMP 回显](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.ping.send?view=netframework-4.8)，等待上限 1.5 秒。没有端口、目标列表、指定 DNS 或后台重试参数。
