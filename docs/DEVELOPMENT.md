@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 命令行只读查询和清单导出
+
+[F020](FEATURE_MATRIX.md#f020) 共用 `inventory_listing.py` 与原有导出格式。桥接只读请求跳过安装历史和图标缓存，仅读取上次完整观察中匹配的软件身份。命令行在启动 QML 前分流。桌面打包按 [PyInstaller 的无控制台行为](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html) 处理空标准流，通过 [Windows 标准句柄](https://learn.microsoft.com/en-us/windows/console/getstdhandle) 支持重定向。输出同目录临时文件，在复核账户后用 Windows 不覆盖的重命名提交。
+
+执行 `BuildQt.ps1 -EngineOnly` 和 `python -m unittest test_inventory_cli test_qt.InventoryExportTests test_qt.InventoryViewTests test_qt.FilterTests test_qt.InventoryTimelineTests test_qt.InventoryDetailsTests test_qt.HiddenListingTests`。使用 `verify_languages.py <输出目录> --cli` 和 `--export` 检查四语交互。用非提权单文件测试构建核对 PowerShell 示例与返回码，正式权限清单单独静态验证。
+
 ### 本机诊断报告与硬件盘点
 
 [F096](FEATURE_MATRIX.md#f096) 与 [F108](FEATURE_MATRIX.md#f108) 共用分项预览。硬件按需读取 [处理器](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-processor)、[物理内存](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-computersystem)和[显示控制器](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-videocontroller)。存储分别查询 [MSFT_PhysicalDisk](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-physicaldisk) 与 [Win32_LogicalDisk](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-logicaldisk) 的本地固定卷。原生只返回枚举和数值，桥接层拒绝额外字段、无效范围与超量结果。两类探测各有 12 秒上限。操作统计按已知状态聚合，跳过备份发现。
