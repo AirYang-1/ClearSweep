@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 扫描依据与本机模型提交预览
+
+[F075](FEATURE_MATRIX.md#f075) `scan_explanation.py` 将原始详情和可提交摘要分别构造。提交时核对同一个结果对象、内容、状态和扫描代次，预览只能消费一次。依据 [Ollama 接口](https://github.com/ollama/ollama/blob/main/docs/api.md) 先查询模型元数据，拒绝 [云端模型](https://docs.ollama.com/cloud) 标识及不明结构，再按预览生成的内容调用 [本机对话](https://docs.ollama.com/api/chat)。不自动读取或安装模型，不把请求和回复写入操作历史。
+
+复验 `test_qt.ExplanationBindingTests`、`test_update_and_space.ScanExplanationTests` 和 `verify_languages.py 输出目录 --explanation`。界面同时涉及 `--review`、`--tools`、`--disk` 和 `--storage`。测试用独立回环服务或模拟回复，无需实际的模型服务。
+
 ### 厂商卸载工具与版本核对
 
 [F032](FEATURE_MATRIX.md#f032) 新增 `vendor_guides.py` 与 `ui/VendorGuides.qml`。仅接受本地目录中的短标识，打开时重新查表。匹配依据为规范化的发布者、产品全名和已核实的版本系列。Office 共享主版本号，须另行核对产品年份。文档更新、链接复核及工具发布的时间分别保存。录入新规则时检查正式支持页、适用范围、例外、数据影响与来源日期，再运行 `test_qt.VendorGuideTests` 和 `verify_languages.py 输出目录 --guides`。
