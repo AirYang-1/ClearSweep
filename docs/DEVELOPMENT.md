@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 普通权限启动与单项授权
+
+[F072](FEATURE_MATRIX.md#f072) `BuildQt.ps1` 将未经提权的 Qt 单文件存为 .NET 启动程序的内嵌资源。两层[执行级别](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests)都为 `asInvoker`。遵循 [PyInstaller 单文件运行说明](https://pyinstaller.org/en/stable/operating-mode.html)，管理员进程不启动临时目录中的 Qt 程序。普通入口在当前用户私有临时目录运行界面，转交参数、退出码和原程序路径，退出后仅清理本次文件。`verify_package.py` 检查两层清单、程序资源和本机编译输入摘要。摘要用于检查是否打错包，发布方身份仍由签名独立验证。
+
+`MachineActions` 通过三代进程关系复核原始 EXE。[按需授权](https://learn.microsoft.com/en-us/windows/win32/secbp/running-with-administrator-privileges)只接收固定动作与随机请求号。同一账户的本机命名管道核对两端进程。仅传目标指纹，授权端从本地清单独立识别唯一的系统孤立登记。系统确认默认取消。普通端先备份并锁住导出文件，重新核对账户、排除项和跟踪来源。授权端核对视图、登记修订和子项，使用登记事务移除单键，提交后复读。缺少完成回执不得标为成功。
+
+定向验证使用 `VerifyInventory.ps1 -PrivilegesOnly`、`-ExplorerOnly`、`test_privileges`、`test_explorer` 及相关回执、跟踪、操作历史和发布渠道测试。`verify_languages.py 输出目录` 分别加 `--explorer`、`--tracked-recovery`、`--review`、`--account`。开发单文件可用 `--startup-report 报告.json --exit-after-startup --probe-privileges --check-tls` 只读核对账户、原始程序路径和 TLS，测试前核对两层清单。真实 UAC 取消、同账户授权、不同账户阻断与提权端确认仍需独立测试机。
+
 ### 从资源管理器定位软件
 
 [F030](FEATURE_MATRIX.md#f030) `explorer_integration.take_launch` 在命令行清单、Qt 和诊断参数处理前提取且消费单独的 `--locate` 请求。只接受单个本机绝对路径。`Backend.prime_location` 保留待定位输入，清单返回后复用 `rescue`，切换目标时丢弃请求。应用内拖入仍使用 [F029](FEATURE_MATRIX.md#f029)。
@@ -345,7 +353,7 @@ try {
 .\.venv-qt\Scripts\python.exe benchmark_startup.py .\qt-dist\ClearSweep.StartupBench.exe
 ```
 
-报告写到 `startup-verification` 下的独立目录。外部计时包含启动和解包，到进入 Python 的时间合并记录。UAC 另用正式清单的管理员 EXE 验证。用于计时的 EXE 只供开发。
+报告写到 `startup-verification` 下的独立目录。外部计时包含启动和解包，到进入 Python 的时间合并记录。基准包仅测内层启动。单文件另测外层启动和清单，真实单项授权另在测试账户验收。用于计时的 EXE 只供开发。
 
 构建输出、测试截图、日志、本机软件清单和开发虚拟环境不提交。`.gitignore` 使用源码白名单。新增需要发布的源码或文档时同步更新发布清单。
 

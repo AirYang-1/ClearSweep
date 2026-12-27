@@ -84,7 +84,7 @@ v2.2.0 增加串行卸载队列、批量残留审阅、商店应用卸载、MSI 
 
 支持 Windows 10/11 x64。版本号和文件大小以对应的 Release 为准。
 
-下载 EXE 后双击运行，按 Windows 提示确认管理员权限。EXE 自带 Python、Qt 和运行组件。
+下载版 v2.2.0 双击启动时按 Windows 提示确认管理员权限。主分支的单文件开发包请从普通桌面直接打开，查看[单项授权说明](docs/USER_GUIDE.md#何时需要管理员权限)。EXE 自带 Python、Qt 和运行组件。
 依赖 Windows 的 .NET Framework 4.8。单文件启动会先解包运行组件，随后显示软件清单。
 
 ## 功能
