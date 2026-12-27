@@ -404,7 +404,7 @@ namespace ClearSweep
                 if(action!="store-account")DesktopAccount.Require(S(input,"desktopSid"));
                 ScanControl scan=null;
                 if(streaming) {
-                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog"&&action!="advanced-evidence")
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog"&&action!="advanced-evidence"&&action!="privacy-review")
                         throw new InvalidOperationException("此操作不支持扫描控制。");
                     scan=new ScanControl((stage,count)=>{
                         Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
@@ -420,6 +420,10 @@ namespace ClearSweep
                 object data;
                 if(action=="exclusions") {
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
+                } else if(action=="privacy-review") {
+                    if(input.Count!=5||!input.ContainsKey("desktopSid"))throw new IOException(PrivacyReview.Invalid);
+                    data=PrivacyReview.Read(S(input,"source"),S(input,"category"),S(input,"request"),scan);
+                    if(scan!=null)scan.Finish();
                 } else if(action=="diagnostic-hardware") {
                     data=SystemSnapshot.Hardware();
                 } else if(action=="diagnostic-storage") {

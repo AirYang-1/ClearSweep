@@ -359,12 +359,12 @@ class AppearanceTests(unittest.TestCase):
         from ui_strings import LABELS
         root = Path(__file__).parent
         for filename in ("ui/CacheReviewPage.qml", "ui/DesktopCleanupPage.qml", "ui/ModelFamilyDialog.qml",
-                         "ui/WindowsStoragePane.qml","windows_storage.py"):
+                         "ui/WindowsStoragePane.qml","windows_storage.py","ui/PrivacyReviewPane.qml","privacy_review.py"):
             source = (root / filename).read_text(encoding="utf-8")
             for value in re.findall(r'"([^"\n]+)"', source):
                 if re.search(r"[\u4e00-\u9fff]", value):
                     self.assertTrue(value.replace(r"\n", "\n") in LABELS, (filename, value))
-        for filename in ("CacheReview.cs", "DownloadReview.cs", "FileOrganizer.cs", "WindowsStorage.cs",
+        for filename in ("CacheReview.cs", "DownloadReview.cs", "FileOrganizer.cs", "WindowsStorage.cs", "PrivacyReview.cs",
                          "InstallerReview.cs", "DuplicateReview.cs", "ModelReview.cs", "Bridge.cs"):
             source = (root / filename).read_text(encoding="utf-8")
             if filename == "Bridge.cs":

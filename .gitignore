@@ -40,11 +40,14 @@
 !/SearchIndex.cs
 !/StorageMetadata.cs
 !/WindowsStorage.cs
+!/PrivacyReview.cs
 !/system_protection.py
 !/test_system_protection.py
 !/search_index.py
 !/test_search_index.py
 !/windows_storage.py
+!/privacy_review.py
+!/test_privacy_review.py
 !/test_windows_storage.py
 !/DesktopHost.manifest
 !/test_privileges.py

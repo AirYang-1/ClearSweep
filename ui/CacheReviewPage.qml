@@ -516,6 +516,15 @@ ColumnLayout {
                         DarkTip { visible: parent.hovered && page.narrow; text: page.label("模型族详情") }
                     }
                     GlassButton {
+                        objectName: "cachePrivacy_" + entry.index
+                        visible: backend.spaceSection === 1 && entry.modelData.rule === "browser"
+                        iconName: "eye"; implicitWidth: 30; quiet: true
+                        Accessible.name: page.label("隐私审阅")
+                        enabled: !backend.busy
+                        onClicked: backend.reviewBrowserCache(entry.index)
+                        DarkTip {visible: parent.hovered; text: page.label("隐私审阅")}
+                    }
+                    GlassButton {
                         objectName: "cacheExplain_" + entry.index
                         iconName:"info";implicitWidth:29;quiet:true
                         Accessible.name: page.label("解释此项")

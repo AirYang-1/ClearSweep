@@ -2247,6 +2247,103 @@ def verify(root, temp, output, mode=""):
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
 
+    def privacy_flow():
+        import re
+        import privacy_review as privacy
+        from test_privacy_review import example
+        prefs.setOption("fontScale",1.15)
+        with patch("qt_app.QThreadPool.globalInstance") as pool,patch("qt_app.os.startfile") as settings,\
+                patch("qt_app.QDesktopServices.openUrl",return_value=True) as guide:
+            del backend._submit
+            count=0
+            def respond(cancel=False):
+                nonlocal count
+                click("confirmAccept")
+                count+=1
+                assert pool.return_value.start.call_count==count,(count,pool.return_value.start.call_args_list)
+                job=pool.return_value.start.call_args.args[0]
+                assert job.action==privacy.ACTION
+                data=example(**{k:job.payload[k] for k in ("source","category","request")})
+                if cancel:
+                    click("cancelNativeScan")
+                job.signals.done.emit(job.action,data,"")
+                QTest.qWait(140)
+                assert backend.privacyReview["reviewed"]!=cancel
+            def check(name):
+                capture(language+"-"+name)
+                if language=="en-US":
+                    for item in visual_items(window.contentItem()):
+                        if not item.isVisible() or not item.metaObject().className().startswith(("QQuickText","Label")):
+                            continue
+                        value=item.property("text")
+                        assert not isinstance(value,str) or not re.search(r"[\u4e00-\u9fff]",value),(name,value)
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage4")
+                click("cacheTab")
+                item=dict(app="Chrome · Profile 7",type="Cache",path=r"C:\Example\Chrome\Profile 7\Cache",
+                          rule="browser",reason="可重建的缓存",bytes=1024,measured=True,size="1.0 KiB",stamp="A",
+                          canClean=True,canBrowse=True,selected=False,source="",risk="")
+                backend._completed("cache-scan",dict(items=[item],note="",coverage=[],ruleSet=cache_scope()),"")
+                QTest.qWait(160)
+                click("cachePrivacy_0")
+                assert backend.privacyReview["source"]=="chrome"
+                assert find("privacyTab").property("selected")
+                click("privacyKind_history")
+                click("privacyPreview")
+                assert backend._pending[0]==privacy.ACTION
+                assert "Google Chrome" in prompts[-1][1] and "History" in prompts[-1][1]
+                assert "Example" not in prompts[-1][1]
+                check("privacy-prompt")
+                click("confirmCancel")
+                assert pool.return_value.start.call_count==count
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(120)
+                respond()
+                assert find("privacyName0").property("text")=="Default"
+                check("privacy-narrow")
+                click("privacyProfiles")
+                click("privacyProfile2")
+                assert not any(
+                    i.isVisible() and i.objectName()=="privacyRow0" for i in visual_items(window.contentItem()))
+                assert find("privacyName1").property("text")=="Profile 7"
+                window.resize(1280,720)
+                check("privacy")
+                click("privacyKind_signin")
+                assert not backend.privacyReview["rows"]
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(100)
+                assert not backend._pending and pool.return_value.start.call_count==count
+                check("privacy-signin")
+                click("privacyHelp")
+                assert guide.call_args.args[0].toString()==privacy.GUIDES["chrome"]
+                click("privacySource")
+                click("privacyApp3")
+                click("privacyKind_session")
+                click("privacyPreview")
+                respond(True)
+                assert find("privacyNotice0").property("text")==prefs.ui_text(privacy.CANCELLED)
+                search("File MRU",prefs.ui_text("Office 最近记录"))
+                assert backend.privacyReview["source"]=="office"
+                click("privacyPreview")
+                respond()
+                assert find("privacyName0").property("text")=="Word"
+                assert "18" in find("privacyMeasure0").property("text")
+                check("privacy-office")
+                click("privacySource")
+                click("privacyApp5")
+                assert not backend.privacyReview["rows"]
+                click("recentSettings")
+                assert settings.call_args.args[0]=="ms-settings:personalization-start"
+                click("privacyPreview")
+                respond()
+                assert find("privacyName1").property("text")==prefs.ui_text("自动跳转列表")
+                click("diskUsageTab")
+                assert not backend.privacyReview["rows"]
+                click("navPage0")
+
     def managed_flow():
         from test_windows_storage import example
         prefs.setOption("fontScale",1.15)
@@ -3456,6 +3553,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--privacy":
+            privacy_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4-language private metadata, per-category confirmation, discard, profile filter and local handoffs")
+            return
         if mode=="--managed":
             managed_flow()
             assert not overflows, overflows
@@ -3779,4 +3882,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

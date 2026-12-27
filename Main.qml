@@ -935,12 +935,13 @@ ApplicationWindow {
                         GlassTabBar {
                             id:storageTabs
                             objectName:"spaceTabs"
-                            readonly property bool compact: width < 705 * appearance.fontScale
+                            readonly property bool compact: width < 835 * appearance.fontScale
                             Layout.fillWidth:true
-                            GlassButton {objectName:"diskUsageTab";text:"磁盘占用";iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
-                            GlassButton {id:cacheMainTab;objectName:"cacheTab";text:"缓存与临时文件";iconName:storageTabs.compact?"":"layers";quiet:true;selectionRail:true;selected:[1,2,4,5,8,9].includes(backend.spaceSection);enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
-                            GlassButton {objectName:"fileOrganizerTab";text:"文件整理";iconName:storageTabs.compact?"":"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6||backend.spaceSection===7;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
-                            GlassButton {objectName:"modelStorageTab";text:"AI 模型";iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
+                            GlassButton {objectName:"diskUsageTab";text:"磁盘占用";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
+                            GlassButton {id:cacheMainTab;objectName:"cacheTab";text:"缓存与临时文件";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"layers";quiet:true;selectionRail:true;selected:[1,2,4,5,8,9].includes(backend.spaceSection);enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {objectName:"fileOrganizerTab";text:"文件整理";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6||backend.spaceSection===7;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
+                            GlassButton {objectName:"modelStorageTab";text:"AI 模型";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
+                            GlassButton {objectName:"privacyTab";text:"隐私审阅";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"eye";quiet:true;selectionRail:true;selected:backend.spaceSection===10;enabled:!backend.busy;onClicked:backend.setSpaceSection(10)}
                             Item {Layout.fillWidth:true}
                         }
                         Item {
@@ -990,9 +991,10 @@ ApplicationWindow {
                             Layout.fillWidth:true
                             Layout.fillHeight:true
                             sourceComponent:backend.spaceSection===0?diskSection:backend.spaceSection===4?desktopCleanupSection:
-                                backend.spaceSection===9?managedStorageSection:cacheSection
+                                backend.spaceSection===9?managedStorageSection:backend.spaceSection===10?privacySection:cacheSection
                         }
                         Component {id:managedStorageSection;WindowsStoragePane {}}
+                        Component {id:privacySection;PrivacyReviewPane {}}
                         Component {id:diskSection;SpaceAnalysisPage {analysis:backend.space}}
                         Component {
                             id: cacheSection
@@ -1303,6 +1305,7 @@ ApplicationWindow {
             else if (route.msi) backend.openMsi("list")
             else if (route.locks) backend.openLocks("overview")
             else if (route.storageKind!==undefined) backend.showWindowsStorage(route.storageKind)
+            else if (route.privacy) backend.showPrivacy(route.privacy,route.kind)
             else if (route.tool!==undefined) backend.locateSystemTool(route.tool)
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)

@@ -12,6 +12,7 @@ import explorer_integration as explorer
 import system_protection as protection
 import search_index
 import windows_storage
+import privacy_review as privacy
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -42,7 +43,8 @@ LABELS["release-evidence"] = "核对本机 EXE 与发布签名"
 LABELS.update({explorer.READ:"核对右键菜单",explorer.ENABLE:"启用右键定位",explorer.DISABLE:"撤回右键定位"})
 LABELS.update(protection.LABELS)
 LABELS.update(search_index.LABELS)
-NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence"))
+LABELS[privacy.ACTION]="隐私审阅"
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence",privacy.ACTION))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle", "tracking-recycle"))
 REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))
@@ -337,6 +339,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             if not protection.valid_request(action,payload.get("request")):
                 raise RuntimeError(protection.INVALID)
             timeout = 25 if action==protection.READ else None
+        if action==privacy.ACTION:
+            if set(payload)!={"source","category","request","desktopSid"} or not privacy.valid_request(
+                    payload["source"],payload["category"],payload["request"]):
+                raise RuntimeError(privacy.INVALID)
+            timeout=22
         if action in search_index.ACTIONS:
             if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
                 raise RuntimeError(search_index.INVALID)
@@ -490,6 +497,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     collection='apps' if action in ('inventory','inventory-readonly') else 'items' if action == 'startup' or action in NATIVE_SCANS else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
+    if action==privacy.ACTION:
+        scan=result.get("scan")
+        if not privacy.valid(data,payload["source"],payload["category"],payload["request"],
+                             isinstance(scan,dict) and scan.get("cancelled") is True):
+            raise RuntimeError(privacy.INVALID_RESULT)
     if action == "shell-catalog":
         strings = {"name", "path", "kind", "scope", "target", "state", "handler", "clsid", "ownerName",
                    "ownerId", "proof", "evidence", "revision", "limit"}

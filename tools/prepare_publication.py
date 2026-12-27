@@ -73,6 +73,7 @@ PUBLIC_FILES = (
     "SearchIndex.cs", "search_index.py", "test_search_index.py", "ui/SearchIndexPane.qml",
     "StorageMetadata.cs",
     "WindowsStorage.cs", "windows_storage.py", "test_windows_storage.py", "ui/WindowsStoragePane.qml",
+    "PrivacyReview.cs", "privacy_review.py", "test_privacy_review.py", "ui/PrivacyReviewPane.qml",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )

@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--privacy-review") {
+            try {VerifyPrivacyReview();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--windows-storage") {
             try {VerifyWindowsStorage();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -229,6 +234,124 @@ internal static class InventoryVerification
     static extern uint GetCompressedFileSizeW(string path,out uint high);
     [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
     static extern bool CreateHardLinkW(string name,string existing,IntPtr security);
+
+    static void VerifyPrivacyReview()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Privacy."+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string local=Path.Combine(root,"Local"),roaming=Path.Combine(root,"Roaming"),recent=Path.Combine(root,"Recent");
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        try {
+            string id=Guid.NewGuid().ToString("N");
+            int officeCalls=0;
+            Func<string,ScanExclusions,PrivacyReview.Entry> office=(app,rules)=>{
+                ++officeCalls;
+                return new PrivacyReview.Entry{slot=app,state="ready",count=PrivacyReview.CountRecent(
+                    new[]{"Item 1","Item 23","Settings","Item 22a","Item 2\n","Private identity"})};
+            };
+            Func<string,string,PrivacyReview.Report> read=(app,category)=>PrivacyReview.Scan(app,category,id,
+                null,ScanExclusions.Load(),local,roaming,recent,office);
+            Action<string,int> put=(file,count)=>{
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllBytes(file,new byte[count]);
+            };
+            Check(!DesktopHost.Elevated(),"ordinary account");
+            foreach(string source in new[]{"edge","chrome","brave","firefox","office","windows"}) {
+                Check(!PrivacyReview.Valid(source,"signin",id),"no login lookup for "+source);
+                Check(!PrivacyReview.Valid(source,"all",id),"no implicit all for "+source);
+            }
+            Check(!PrivacyReview.Valid("edge","cache",id+" ")&&!PrivacyReview.Valid("office","cache",id)
+                &&!PrivacyReview.Valid(local,"recent",id),"fixed source, request and category");
+            foreach(string app in new[]{"edge","chrome","brave"}) {
+                Check(read(app,"history").state=="missing",app+" absent directory");
+                string home=Path.Combine(local,app=="edge"?@"Microsoft\Edge\User Data":
+                    app=="chrome"?@"Google\Chrome\User Data":@"BraveSoftware\Brave-Browser\User Data");
+                string profile=Path.Combine(home,"Default");
+                put(Path.Combine(profile,"Cache","Data","CacheEntry"),75);
+                put(Path.Combine(profile,"Code Cache","File"),17);
+                put(Path.Combine(profile,"GPUCache","File"),8);
+                put(Path.Combine(profile,"History"),41);
+                put(Path.Combine(profile,"History-journal"),201);
+                put(Path.Combine(profile,"Sessions","private-tab"),11);
+                put(Path.Combine(profile,"Sessions","private-window"),25);
+                put(Path.Combine(profile,"Other","irrelevant"),128);
+                put(Path.Combine(home,"Profile 7","History"),0);
+                put(Path.Combine(home,"Private identity","History"),55);
+                put(Path.Combine(home,"Profile 7.old","History"),51);
+                var data=read(app,"cache");
+                Check(data.source==app&&data.request==id&&data.category=="cache"&&data.state=="ready"
+                    &&data.items.Count==2&&data.items[0].slot=="Default"&&data.items[1].slot=="Profile 7",app+" confirmed profiles only");
+                Check(data.items[0].count==3&&data.items[0].bytes==100&&data.items[1].state=="missing",app+" shared cache rules");
+                data=read(app,"history");
+                Check(data.items[0].bytes==41&&data.items[0].count==1&&data.items[1].state=="ready"
+                    &&data.items[1].bytes==0&&data.items[1].count==1,app+" zero length and missing are distinct");
+                data=read(app,"session");
+                Check(data.items[0].count==2&&data.items[0].bytes==36&&data.items[1].bytes==null,app+" sessions separate");
+                string json=new JavaScriptSerializer().Serialize(data);
+                Check(!json.Contains("Private")&&!json.Contains("private")&&!json.Contains(root.Substring(3))
+                    &&!json.Contains("irrelevant")&&!json.Contains("profilePath"),app+" aggregate response only");
+                File.WriteAllText(ScanExclusions.TestFile,new JavaScriptSerializer().Serialize(new {
+                    version=1,paths=new[]{Path.Combine(profile,"History")},keys=new string[0]
+                }));
+                data=read(app,"history");
+                Check(data.items[0].state=="excluded"&&data.items[0].bytes==null&&data.items[1].state=="ready",
+                    app+" exact excluded history");
+                Check(read(app,"cache").items[0].bytes==100,app+" unrelated cache remains visible");
+                File.Delete(ScanExclusions.TestFile);
+                string link=Path.Combine(profile,"Cache","AnotherEntry");
+                Check(CreateHardLinkW(link,Path.Combine(profile,"History"),IntPtr.Zero),app+" synthetic shared data");
+                data=read(app,"cache");
+                Check(data.items[0].state=="partial"&&data.items[0].skipped==1&&data.items[0].bytes==100,app+" hard link omitted");
+                File.Delete(link);
+                for(int i=20;i<53;++i)Directory.CreateDirectory(Path.Combine(home,"Profile "+i));
+                data=read(app,"cache");
+                Check(data.items.Count==32&&data.limited,app+" show profile limit");
+            }
+            string ff=@"Mozilla\Firefox\Profiles\private-name";
+            put(Path.Combine(local,ff,"cache2","new"),67);
+            put(Path.Combine(roaming,ff,"places.sqlite"),20);
+            put(Path.Combine(roaming,ff,"sessionstore.jsonlz4"),29);
+            put(Path.Combine(roaming,ff,"sessionstore-backups","backup"),2);
+            Check(read("firefox","history").items[0].bytes==20,"Firefox shared database, not cache");
+            var records=read("firefox","cache");
+            Check(records.items[0].bytes==67&&records.items[0].slot=="#1","Firefox local cache only");
+            records=read("firefox","session");
+            Check(records.items[0].bytes==31&&!new JavaScriptSerializer().Serialize(records).Contains("private-name"),
+                "Firefox roaming sessions and anonymous profile");
+            put(Path.Combine(recent,"fake.lnk"),130);
+            put(Path.Combine(recent,"not-a-shortcut.txt"),20);
+            put(Path.Combine(recent,"AutomaticDestinations","fake.automaticDestinations-ms"),29);
+            put(Path.Combine(recent,"CustomDestinations","fake.customDestinations-ms"),61);
+            records=read("windows","recent");
+            Check(records.items.Select(row=>row.bytes.Value).SequenceEqual(new long[]{130,29,61})&&officeCalls==0,
+                "shortcut metadata only, separate Jump List groups");
+            records=read("office","recent");
+            Check(officeCalls==3&&records.items.All(row=>row.count==2&&!row.bytes.HasValue)
+                &&records.items.Select(row=>row.slot).SequenceEqual(new[]{"Word","Excel","PowerPoint"}),
+                "only Office slot names, no value data");
+            var stopped=new ScanControl((stage,count)=>{});
+            stopped.Cancel();
+            records=PrivacyReview.Scan("office","recent",id,stopped,ScanExclusions.Load(),local,roaming,recent,office);
+            Check(officeCalls==3&&records.state=="cancelled"&&records.items.Count==0,"early stop does not query Office");
+            File.WriteAllText(ScanExclusions.TestFile,new JavaScriptSerializer().Serialize(new {
+                version=1,paths=new[]{Path.Combine(local,@"Mozilla\Firefox")},
+                keys=new[]{@"HKCU\Software\Microsoft\Office\16.0\Word\User MRU\example\File MRU",
+                           @"HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Excel"}
+            }));
+            var excluded=ScanExclusions.Load();
+            Check(PrivacyReview.Excluded("Word",excluded)&&PrivacyReview.Excluded("Excel",excluded)
+                &&!PrivacyReview.Excluded("PowerPoint",excluded),"Office parent and child registration exclusions");
+            Check(read("firefox","cache").state=="excluded"&&read("firefox","history").items[0].bytes==20,
+                "profile root excludes only the corresponding tree");
+            File.Delete(ScanExclusions.TestFile);
+            for(int i=0;i<260;++i)Directory.CreateDirectory(Path.Combine(local,@"Microsoft\Edge\User Data","ignored-"+i));
+            Check(read("edge","cache").limited,"subdirectory traversal limit");
+            MustBlock(()=>read("edge","signin"),"engine refuses any login query");
+        } finally {
+            ScanExclusions.TestFile=null;
+            Directory.Delete(root,true);
+        }
+    }
 
     static void VerifyWindowsStorage()
     {

@@ -9,6 +9,7 @@ import explorer_integration as explorer
 import system_protection as protection
 import search_index
 import windows_storage
+import privacy_review as privacy
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -344,6 +345,7 @@ class Backend(QObject):
     assistantReply = Signal(str, bool)
     cachesChanged = Signal()
     storageFocusRequested = Signal(str)
+    privacyChanged = Signal()
     cacheSectionChanged = Signal()
     exclusionAdded = Signal()
 
@@ -512,6 +514,11 @@ class Backend(QObject):
         self._assistant_request = None
         self._maintenance_detail_row = None
         self._space_section = 0
+        self._privacy_source="edge"
+        self._privacy_category="cache"
+        self._privacy_report={}
+        self._privacy_message=""
+        self._privacy_request=None
         self._storage_focus = ""
         self._clear_cache_results()
         self._cache_roots = {}
@@ -597,8 +604,10 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 9:
+        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 10:
             return
+        if self._space_section==10:
+            self._forget_privacy()
         self._space_section = section
         self._storage_focus = ""
         self._clear_cache_results()
@@ -609,7 +618,83 @@ class Backend(QObject):
             self.changed.emit()
 
     def _cache_section(self):
-        return {2:"system",3:"models",5:"installers",6:"organize",7:"duplicates",8:"downloads",9:"managed"}.get(self._space_section,"apps")
+        return {2:"system",3:"models",5:"installers",6:"organize",7:"duplicates",8:"downloads",9:"managed",
+                10:"privacy"}.get(self._space_section,"apps")
+
+    def _forget_privacy(self):
+        if self._pending and self._pending[0]==privacy.ACTION:
+            self._pending=None
+        if self._scan_job and self._scan_job.action==privacy.ACTION:
+            self._scan_job.stop.set()
+        self._privacy_request=None
+        self._privacy_report={}
+        self._privacy_message=""
+        self.privacyChanged.emit()
+
+    @Property("QVariantMap",notify=privacyChanged)
+    def privacyReview(self):
+        return privacy.describe(self._privacy_source,self._privacy_category,self._privacy_report,
+                                self._privacy_message,size_text)
+
+    @Slot(str,str)
+    def showPrivacy(self,source,category):
+        if self._busy or self._pending or source not in privacy.SOURCES or category not in privacy.categories(source):
+            return
+        if self._page!=4:
+            self.navigate(4)
+        if self._page!=4:
+            return
+        self.setSpaceSection(10)
+        if (source,category)!=(self._privacy_source,self._privacy_category):
+            self._privacy_source,self._privacy_category=source,category
+            self._forget_privacy()
+            self._status=self._context_status()
+            self.changed.emit()
+
+    @Slot(int)
+    def selectPrivacySource(self,index):
+        if self._page==4 and self._space_section==10 and 0<=index<len(privacy.SOURCES):
+            source=list(privacy.SOURCES)[index]
+            choices=privacy.categories(source)
+            self.showPrivacy(source,self._privacy_category if self._privacy_category in choices else choices[0])
+
+    @Slot()
+    def openPrivacyGuide(self):
+        if (self._page==4 and self._space_section==10 and not self._busy and not self._pending
+                and self._privacy_source in privacy.GUIDES):
+            self._open_product_website(privacy.GUIDES[self._privacy_source])
+
+    @Slot(int)
+    def reviewBrowserCache(self,index):
+        if (self._page==4 and self._space_section==1 and 0<=index<len(self._caches)
+                and self._caches[index].get("rule")=="browser"):
+            source=self._caches[index].get("app","").partition(" · ")[0].lower()
+            if source in privacy.BROWSERS:
+                self.showPrivacy(source,"cache")
+
+    @Slot()
+    def reviewPrivacy(self):
+        if (self._busy or self._pending or self._page!=4 or self._space_section!=10
+                or self._privacy_category=="signin" or self._uninstall_queue.running):
+            return
+        overview=self.privacyReview
+        tr=self.ui_text
+        details=[overview["sourceName"]+" · "+tr(overview["title"]),tr(overview["scope"])]
+        if overview["profileHint"]:
+            details.append(tr(overview["profileHint"]))
+        details.append(tr(privacy.NOTICE))
+        self._confirm(privacy.ACTION,tr("只统计这个类别？"),"\n\n".join(details),
+                      source=self._privacy_source,category=self._privacy_category,request=uuid4().hex)
+
+    @Slot()
+    def openRecentSettings(self):
+        if (self._page!=4 or self._space_section!=10 or self._privacy_source!="windows"
+                or self._busy or self._pending or not self._account_ok("recent-settings",{})):
+            return
+        try:
+            os.startfile("ms-settings:personalization-start")
+        except OSError as error:
+            self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"),str(error))
 
     @Property("QVariantMap",notify=cachesChanged)
     def windowsStorage(self):
@@ -857,6 +942,9 @@ class Backend(QObject):
     def scanCaches(self):
         if not self._busy and not self._pending:
             section = self._cache_section()
+            if section=="privacy":
+                self.reviewPrivacy()
+                return
             if section in self._cache_rules and not self._cache_rules[section]:
                 return
             custom = {"installers": self.installerDirectory, "duplicates": self.duplicateDirectory,
@@ -1695,6 +1783,7 @@ class Backend(QObject):
         self._maintenance_message = "排除规则已更新，请重新扫描。"
         self._maintenance_notice = ""
         self._clear_cache_results()
+        self._forget_privacy()
         self._app_measurements.clear()
         self._space.invalidate_exclusions()
         self._batch_residuals.rules_changed()
@@ -1812,6 +1901,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action==privacy.ACTION:
+            return "确认统计"
         if action == search_index.INSPECT:
             return search_index.LABELS[action]
         if action in protection.APPROVAL:
@@ -1887,6 +1978,8 @@ class Backend(QObject):
                 return "回收站与剪贴板"
             if self._space_section == 9:
                 return "系统存储 · 仅统计，交由 Windows 处理"
+            if self._space_section == 10:
+                return privacy.CONTEXT
             if self._space_section and self._cache_interruption:
                 return self._cache_interruption
             return "空间管理 · 按文件大小统计"
@@ -2016,6 +2109,8 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        if page!=4 and self._space_section==10:
+            self._forget_privacy()
         self._clear_index()
         self.showSystemProtection(False)
         if page != 5 or locks:
@@ -2143,6 +2238,9 @@ class Backend(QObject):
             self._pending = None
 
     def _scan_scope(self, action):
+        if action==privacy.ACTION:
+            return (self._scan_revision,self._page,self._space_section,self._privacy_source,
+                    self._privacy_category,self._privacy_request)
         if action == "startup-origins":
             return self._scan_revision, self._origins_view, self._services_view
         if action in ("cleanup","advanced-evidence"):
@@ -2170,6 +2268,12 @@ class Backend(QObject):
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action==privacy.ACTION:
+            if (self._pending or self._page!=4 or self._space_section!=10
+                    or payload!=dict(source=self._privacy_source,category=self._privacy_category,request=self._privacy_request)
+                    or not privacy.valid_request(**payload)):
+                return False
+            payload["expectedAccount"]=self._session.process
         if action in search_index.ACTIONS:
             if (self._pending or not self._index_report or self._page!=7 or self._maintenance_mode!=4
                     or set(payload)!={"request"} or not search_index.valid_request(payload["request"])):
@@ -2254,6 +2358,8 @@ class Backend(QObject):
                         "shell-catalog": "正在核对桌面集成…", "shell-backup": "正在备份桌面集成…",
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
+        if action==privacy.ACTION:
+            self._status=privacy.BUSY
         if action == "cache-scan":
             self._status = {"installers": "正在核对安装包…", "organize": "正在检查快捷方式和空文件夹…",
                             "duplicates": "正在按大小和内容检查重复文件…", "downloads": "正在按修改日期审阅下载文件…",
@@ -2397,6 +2503,23 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action==privacy.ACTION:
+            request,self._privacy_request=self._privacy_request,None
+            self._privacy_report={}
+            self._privacy_message=privacy.INVALID_RESULT
+            if finished and not error and isinstance(data,dict):
+                reply=dict(data)
+                scan=reply.pop("scan",{})
+                if finished.stop.is_set() or scan.get("cancelled"):
+                    self._privacy_message=privacy.CANCELLED
+                elif privacy.valid(reply,self._privacy_source,self._privacy_category,request) and self._account_ok(action,{}):
+                    self._privacy_report=reply
+                    self._privacy_message=""
+            self._status=self._privacy_message or privacy.CONTEXT
+            self.privacyChanged.emit()
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action == "ask-local-model":
             # Do not log prompts, replies or details from an untrusted HTTP response.
             self._status = "未取得模型答复" if error else "本机模型已回复"
@@ -3076,6 +3199,13 @@ class Backend(QObject):
                 self._page!=3 or pending[0]!=explorer.available(self._explorer) or
                 self._explorer.get("revision")!=pending[1]["revision"]):
             self.changed.emit()
+            return
+        if pending and pending[0]==privacy.ACTION:
+            self._forget_privacy()
+            self._privacy_request=pending[1]["request"]
+            if not self._submit(privacy.ACTION,**pending[1]):
+                self._privacy_request=None
+                self.changed.emit()
             return
         if pending and pending[0] in ("tracking-launch","tracking-discard"):
             self._tracking.confirmed(pending[0],pending[1]["session"])

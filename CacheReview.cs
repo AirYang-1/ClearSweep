@@ -39,9 +39,12 @@ namespace ClearSweep
             public bool ReadOnly, File, Aged;
         }
 
-        static readonly string[] CacheNames = { "Cache", "Code Cache", "GPUCache" };
+        internal static readonly string[] CacheNames = { "Cache", "Code Cache", "GPUCache" };
         static readonly string[] ProtectedExtensions = {".exe",".dll",".sys",".ocx",".msi",".msp",".lnk",".bat",".cmd",".ps1"};
-        static readonly Regex BrowserProfile = new Regex("^Profile [0-9]+$", RegexOptions.CultureInvariant);
+        internal static bool BrowserProfile(string name)
+        {
+            return name=="Default"||Regex.IsMatch(name,@"\AProfile [0-9]{1,9}\z",RegexOptions.CultureInvariant);
+        }
         static readonly string[] SocialRoots = {"xwechat_files","WeChat Files","Tencent Files"};
         static readonly string[] SocialCaches = {"GPUCache","Code Cache"};
         static readonly string[] AppRules = {"browser","editors","ai","social"};
@@ -116,7 +119,7 @@ namespace ClearSweep
         internal static IEnumerable<Location> Browser(string root, string app, string process, Coverage coverage)
         {
             var directories=coverage.Read(root,"browser",app,()=>Directory.EnumerateDirectories(root),256,"浏览器子目录上限");
-            var profiles=directories.Where(path => Path.GetFileName(path) == "Default" || BrowserProfile.IsMatch(Path.GetFileName(path)))
+            var profiles=directories.Where(path => BrowserProfile(Path.GetFileName(path)))
                 .Take(33).ToArray();
             if(profiles.Length>32)coverage.Gap("browser",app,root,"浏览器配置档上限",32);
             foreach (var profile in profiles.Take(32))
