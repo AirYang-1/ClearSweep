@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 缓存统计范围
+
+[A16](QUALITY.md#a16) 使用 `CacheReview.Coverage` 对浏览器、社交账户、AI 运行时及匹配文件按上限多探测一项。引擎在 `coverage` 中返回截断或读取失败的来源，在行上单独标记 `measured`。Qt 分开汇总已测大小和可勾选候选，不从被截断的账户集合推算其他内容。只有数量超限的位置提供独立的磁盘分析入口。停止或超时继续沿用 A07 的只读处理。
+
+运行 `.\BuildQt.ps1 -EngineOnly` 与 `.\VerifyInventory.ps1 -CacheCoverageOnly`，再用临时配置运行 `python -m unittest test_qt.CacheCoverageTests test_qt.ScanLifecycleTests test_compatibility.BridgeFailureTests test_update_and_space.CacheRuleTests`。用 `python verify_languages.py <截图目录> --coverage` 检查范围弹层、零值与缺失值、类别统计、窄窗页签和分目录跳转。
+
 ### 多窗口设置保存
 
 [A15](QUALITY.md#a15) 让 `Appearance.save` 和软件视图复用 `operations.settings_lock`，各自锁定对应的设置文件。外观保存时在锁内重新读取、校验并迁移旧配置。用 `_saved` 记录本窗口上次成功保存的预览值，`_merge_preferences` 只合入本窗口之后改动的字段。颜色逐底色合并，独立壁纸逐主题和字段合并，窗口坐标和尺寸作为一组。恢复默认和导入主题显式替换各自范围内的值。原子写入成功后才更新基准，其他窗口继续显示自己的预览。
