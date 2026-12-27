@@ -225,15 +225,23 @@ EXTRA_WRITES = {"import-config": "应用所列变更", "undo-config":"撤回所�
 
 
 class Job(QRunnable):
-    def __init__(self, action, payload):
+    def __init__(self, action, payload, account=None):
         super().__init__()
         self.action, self.payload = action, payload
+        self.account = account
         self.signals = Signals()
         self.stop = Event() if action in REVIEW_SCANS or action in ("backup-registry-group", "history-index", "recovery-status", "backup-catalog") else None
         self.scope = None
 
     @Slot()
     def run(self):
+        token = desktop_account.job_account.set(self.account)
+        try:
+            self._execute()
+        finally:
+            desktop_account.job_account.reset(token)
+
+    def _execute(self):
         try:
             sid = desktop_account.require_account()
             if self.action == "history-index":
@@ -330,6 +338,32 @@ class Backend(QObject):
     def accountVerified(self):
         return self._account_verified
 
+    @Property("QVariantMap", notify=changed)
+    def accountCheck(self):
+        state = self._check_state
+        return dict(state=state, message=desktop_account.CHECK_MESSAGES.get(state, ""),
+                    canTest=(state == "hosted" and self._account_verified and self.machineActionsAvailable))
+
+    @Slot()
+    def resetAccountCheck(self):
+        self._check_request = self._check_state = ""
+        if self._pending and self._pending[0] == desktop_account.CONSENT:
+            self._pending = None
+        self.changed.emit()
+
+    @Slot()
+    def checkAccount(self):
+        if self._page == 3 and not self._pending:
+            self._submit(desktop_account.CHECK, request=uuid4().hex)
+
+    @Slot()
+    def testAccountConsent(self):
+        if self._page != 3 or self._pending or self._busy or not self.accountCheck["canTest"]:
+            return
+        self._confirm(desktop_account.CONSENT, self.ui_text("测试管理员授权"),
+                      self.ui_text("仅请求一次 Windows 授权，核对管理员进程是否仍属于当前桌面账户。不会修改系统设置，也不会保留权限。若要求输入其他账户，请取消。"),
+                      request=uuid4().hex)
+
     @Property(bool, constant=True)
     def elevatedSession(self):
         from ctypes import windll
@@ -349,6 +383,8 @@ class Backend(QObject):
         if not self._session.verified:
             raise PermissionError(desktop_account.BLOCKED)
         self._account_verified = True
+        self._check_request = self._check_state = ""
+        self._inventory_complete = False
         self._build = running_build()
         self._updates = Updates(self, channel=self._build["channel"])
         # Translate the prompt template before inserting external names, paths or commands.
@@ -1956,6 +1992,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action == desktop_account.CONSENT:
+            return "测试授权"
         if action=="start-uninstall-queue" and self._pending[1].get("options",(False,False))[0]:
             return "运行下一项"
         if action==privacy.ACTION:
@@ -2009,7 +2047,7 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def confirmExplorerMenu(self):
         return bool(self._pending and self._pending[0] in explorer.WRITES | protection.APPROVAL |
-                    {search_index.INSPECT,component_review.INSPECT})
+                    {search_index.INSPECT,component_review.INSPECT,desktop_account.CONSENT})
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -2180,6 +2218,8 @@ class Backend(QObject):
         self.dismissExplanation()
         if page!=3:
             self._portable.cancel()
+            if self._page == 3:
+                self.resetAccountCheck()
         if page!=6 or msi:
             self._launch_path = ""
         page = max(0, min(source_review.PAGE, page))
@@ -2332,6 +2372,7 @@ class Backend(QObject):
                 return False
         except PermissionError:
             self._account_verified = False
+            self._check_request, self._check_state = "", "failed"
             self._status = "无法核对操作账户"
             self.operationFailed.emit(self.ui_text(self._status), self.ui_text(desktop_account.BLOCKED))
             self.changed.emit()
@@ -2386,6 +2427,14 @@ class Backend(QObject):
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action in desktop_account.CHECKS:
+            if (self._page != 3 or self._pending or queued or set(payload) != {"request"}
+                    or not search_index.valid_request(payload["request"])):
+                return False
+            if action == desktop_account.CONSENT:
+                if not self.accountCheck["canTest"] or payload["request"] != self._check_request:
+                    return False
+            payload["expectedAccount"] = self._session.process
         if action=="queue-assess":
             if (not self._uninstall_queue._can_configure() or not self._uninstall_queue.pendingCount
                     or payload!={"targets":self._uninstall_queue._waiting_apps()}):
@@ -2497,6 +2546,10 @@ class Backend(QObject):
                         "shell-catalog": "正在核对桌面集成…", "shell-backup": "正在备份桌面集成…",
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
+        if action in desktop_account.CHECKS:
+            self._check_request = payload["request"]
+            self._check_state = "checking" if action == desktop_account.CHECK else "waiting"
+            self._status = desktop_account.CHECK_MESSAGES[self._check_state]
         if action==privacy.ACTION:
             self._status=privacy.BUSY
         if action==reminders.ACTION:
@@ -2589,7 +2642,7 @@ class Backend(QObject):
         if action == "backup-registry-group":
             self._registry_backup_count = 0
             self._status = f"正在备份关联登记 · 0/{len(payload['registrations'])}"
-        job = Job(action, payload)
+        job = Job(action, payload, self._session.process)
         job.queued = queued
         job.record = record
         job.journal = self._journal
@@ -2645,6 +2698,29 @@ class Backend(QObject):
             if finished is self._scan_job:
                 self._scan_job = None
         self._busy = False
+        if action in desktop_account.CHECKS:
+            # Recheck after the queued signal too. A stale reply cannot open a second prompt.
+            request = finished.payload["request"] if finished else None
+            if request and request == self._check_request and self._page == 3:
+                self._check_request = ""
+                state = "failed"
+                try:
+                    desktop_account.require_account(self._session.process)
+                    if not error and desktop_account.valid_result(data, action, request):
+                        state = data["state"]
+                        if ((state == "elevated") != self.elevatedSession
+                                or (state in ("hosted", "approved", "cancelled") and not self.machineActionsAvailable)):
+                            state = "failed"
+                except PermissionError:
+                    pass
+                self._account_verified = state != "failed"
+                self._check_state = state
+                self._status = desktop_account.CHECK_MESSAGES[state]
+            else:
+                self._status = self._context_status()
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if finished and action in REVIEW_SCANS:
             if not self._scope_matches(finished):
                 if action == "cleanup":
@@ -2862,6 +2938,7 @@ class Backend(QObject):
                 self._freeze_cleanup("需重新扫描")
             if error == desktop_account.BLOCKED:
                 self._account_verified = False
+                self._check_request, self._check_state = "", "failed"
             if action in MSI_OPERATIONS or action == 'msi-inspect':
                 self._msi_result = {}
             if action == "startup":
@@ -3007,6 +3084,7 @@ class Backend(QObject):
             self._status = self._context_status()
         elif action == "inventory":
             self._all = data["apps"]
+            self._inventory_complete = data.get("warnings") == []
             for a in self._all:
                 a["iconUrl"] = QUrl.fromLocalFile(a["icon"]).toString()
             listing_warning = ""
@@ -3413,6 +3491,12 @@ class Backend(QObject):
             self._protection_approval=None
             self._index_approval=None
             return
+        if pending and pending[0] == desktop_account.CONSENT:
+            self._check_request = pending[1]["request"]
+            if not self._submit(pending[0], **pending[1]):
+                self._check_request = ""
+                self.changed.emit()
+            return
         if pending and pending[0] in explorer.WRITES and (
                 self._page!=3 or pending[0]!=explorer.available(self._explorer) or
                 self._explorer.get("revision")!=pending[1]["revision"]):
@@ -3491,6 +3575,8 @@ class Backend(QObject):
     @Slot()
     def cancel(self):
         self._close_config_review()
+        if self._pending and self._pending[0] == desktop_account.CONSENT:
+            self._check_request, self._check_state = "", "cancelled"
         self._driver_review.approval=None
         self._system_review.approval=None
         self._protection_approval = None
@@ -4553,7 +4639,7 @@ class Backend(QObject):
     def _reload_catalog(self):
         self._stop_catalog()
         if self._catalog_open and not self.historyLoading:
-            job = self._catalog_job = Job("backup-catalog",{})
+            job = self._catalog_job = Job("backup-catalog",{},self._session.process)
             job.catalog_root = self._journal.root.parent
             job.catalog_records = self._history_index.backups
             job.signals.done.connect(self._catalog_finished)
@@ -4601,7 +4687,7 @@ class Backend(QObject):
     def _load_history(self):
         self._stop_history_load()
         if self._page == 5 and self._journal.has_many_entries():
-            job = Job("history-index", {})
+            job = Job("history-index", {}, self._session.process)
             job.journal = self._journal
             self._history_job = job
             job.signals.done.connect(self._history_loaded)
@@ -4710,7 +4796,7 @@ class Backend(QObject):
     def _start_recovery_check(self):
         if self._recovery_job is None and self._recovery_request is not None:
             request = self._recovery_request
-            job = Job("recovery-status", {"items": request[1]})
+            job = Job("recovery-status", {"items": request[1]}, self._session.process)
             self._recovery_job = (request, job)
             job.signals.done.connect(self._recovery_check_finished)
             QThreadPool.globalInstance().start(job)
@@ -4959,12 +5045,14 @@ class Startup(QObject):
             self.runtime_check=getattr(self,"runtime_check",{})
             self.runtime_check.update(machineHost=self.backend.machineActionsAvailable,
                                       portableActive=self.backend.portableProfile.connected,
+                                      qtPlatform=QGuiApplication.platformName(),
+                                      inventoryComplete=self.backend._inventory_complete,
                                       accountVerified=self.backend.accountVerified,readOnlyProbe=True)
             if self.backend.machineActionsAvailable:
                 try:
-                    response=invoke(explorer.READ,language="zh-CN",expectedAccount=self.backend._session.process)
-                    self.runtime_check["verifiedHost"]=len(response["rows"])==3
-                except RuntimeError:
+                    response=invoke(desktop_account.CHECK,request=uuid4().hex,expectedAccount=self.backend._session.process)
+                    self.runtime_check["verifiedHost"]=response["state"]=="hosted"
+                except (RuntimeError, PermissionError):
                     self.runtime_check["verifiedHost"]=False
         self.write_report()
 

@@ -2,10 +2,28 @@
 
 import ctypes as c
 from ctypes import wintypes as w
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 
 BLOCKED = "无法确认运行账户与桌面账户一致。请使用登录桌面的账户重新打开 ClearSweep。"
+CHECK = "account-check"
+CONSENT = "account-consent"
+CHECKS = (CHECK, CONSENT)
+CHECK_FAILED = "本次核对未通过。请确认桌面账户，重新核对后再试。"
+CHECK_MESSAGES = {
+    "checking": "正在核对界面、桌面和操作引擎…",
+    "waiting": "正在等待本次 Windows 授权…",
+    "hosted": "账户一致，已核对单文件程序。可单独测试授权。",
+    "local": "账户一致。测试授权需要本机固定磁盘上的单文件 EXE。",
+    "elevated": "账户一致。请以普通权限启动后再测试。",
+    "approved": "本次同账户授权已通过。后续操作仍需单独授权。",
+    "cancelled": "已取消本次授权测试，未更改系统设置。",
+    "failed": CHECK_FAILED,
+}
+# QRunnable threads are reused. Bind the launch identity only for this job,
+# including nested bridge calls that do not carry their own expected SID.
+job_account = ContextVar("clearsweep_job_account", default=None)
 _SERVICE_SIDS = {"S-1-5-18", "S-1-5-19", "S-1-5-20"}
 _kernel = c.WinDLL("kernel32", use_last_error=True)
 _user = c.WinDLL("user32", use_last_error=True)
@@ -103,6 +121,13 @@ def probe(*, labels=False):
 
 def require_account(expected=None):
     session = probe()
-    if not session.verified or (expected is not None and session.process != expected):
+    if not session.verified or any(value is not None and session.process != value
+                                   for value in (expected, job_account.get())):
         raise PermissionError(BLOCKED)
     return session.process
+
+
+def valid_result(data, action, request):
+    states = {CHECK: ("local", "hosted", "elevated"), CONSENT: ("approved", "cancelled")}
+    return (action in states and isinstance(data, dict) and set(data) == {"action", "request", "state"}
+            and data["action"] == action and data["request"] == request and data["state"] in states[action])

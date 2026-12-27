@@ -1,4 +1,4 @@
-[CmdletBinding()]param([switch]$QueueAssessmentOnly,[switch]$BrokenReferencesOnly,[switch]$InventoryOnly,[switch]$HostsReviewOnly,[switch]$NetworkReviewOnly,[switch]$SystemOptionsOnly,[switch]$UpdateReviewOnly,[switch]$ProvisionedAppsOnly,[switch]$PrivacyReviewOnly,[switch]$WindowsStorageOnly,[switch]$SearchIndexOnly,[switch]$ModelsOnly,[switch]$SystemProtectionOnly,[switch]$PrivilegesOnly,[switch]$ExplorerOnly,[switch]$SignatureOnly,[switch]$EvidenceOnly,[switch]$TrackingOnly,[switch]$TrackingRecycleOnly,[switch]$ShellOnly,[switch]$OriginsOnly,[switch]$ScanRulesOnly,[switch]$DesktopCleanupOnly,[switch]$ResidualProtectionOnly,[switch]$ReviewSnapshotOnly,[switch]$AccountOnly,[switch]$MsiResidualOnly,[switch]$RecoveryOnly,[switch]$CacheCoverageOnly)
+[CmdletBinding()]param([switch]$ConsentOnly,[switch]$QueueAssessmentOnly,[switch]$BrokenReferencesOnly,[switch]$InventoryOnly,[switch]$HostsReviewOnly,[switch]$NetworkReviewOnly,[switch]$SystemOptionsOnly,[switch]$UpdateReviewOnly,[switch]$ProvisionedAppsOnly,[switch]$PrivacyReviewOnly,[switch]$WindowsStorageOnly,[switch]$SearchIndexOnly,[switch]$ModelsOnly,[switch]$SystemProtectionOnly,[switch]$PrivilegesOnly,[switch]$ExplorerOnly,[switch]$SignatureOnly,[switch]$EvidenceOnly,[switch]$TrackingOnly,[switch]$TrackingRecycleOnly,[switch]$ShellOnly,[switch]$OriginsOnly,[switch]$ScanRulesOnly,[switch]$DesktopCleanupOnly,[switch]$ResidualProtectionOnly,[switch]$ReviewSnapshotOnly,[switch]$AccountOnly,[switch]$MsiResidualOnly,[switch]$RecoveryOnly,[switch]$CacheCoverageOnly)
 $ErrorActionPreference='Stop'
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf=Join-Path $framework 'WPF'
@@ -14,6 +14,7 @@ elseif($AccountOnly){& $target '--account'}
 elseif($EvidenceOnly){& $target '--evidence'}
 elseif($SignatureOnly){& $target '--signature'}
 elseif($ExplorerOnly){& $target '--explorer'}
+elseif($ConsentOnly){& $target '--consent'}
 elseif($PrivilegesOnly){& $target '--privileges'}
 elseif($SystemProtectionOnly){& $target '--system-protection'}
 elseif($QueueAssessmentOnly){& $target '--queue-assessment'}

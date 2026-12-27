@@ -3957,6 +3957,61 @@ def verify(root, temp, output, mode=""):
         backend._submit=callback
         assert not requests and queue._path.read_bytes()==initial and not queue.running
 
+    def consent_flow():
+        # Opening Settings may refresh the Explorer rows. It must not test UAC.
+        from test_explorer import fixture as registration
+        import explorer_integration as menu
+        exe=r"D:\App\ClearSweep.exe"
+        backend._build=dict(backend._build,channel="development")
+        with patch.object(sys,"frozen",True,create=True),patch.dict(os.environ,CLEARSWEEP_HOST=exe), \
+                patch("qt_app.QThreadPool.globalInstance") as pool:
+            backend._submit=Backend._submit.__get__(backend)
+            def finish(state, error=""):
+                job=pool.return_value.start.call_args[0][0]
+                assert job.action in desktop_account.CHECKS and backend.busy
+                job.signals.done.emit(job.action,dict(request=job.payload["request"],action=job.action,state=state),error)
+                QTest.qWait(190)
+                assert not backend.busy and backend.accountCheck["state"]==state
+                assert find("accountCheckMessage").property("text")==prefs.ui_text(desktop_account.CHECK_MESSAGES[state])
+            for language,width in (("zh-CN",1280),("zh-TW",1120),("en-US",840),("ja-JP",840)):
+                backend.navigate(0)
+                window.setProperty("settingsSection","general")
+                window.resize(width,720)
+                prefs.setOption("language",language)
+                prefs.setOption("fontScale",1.15 if width==840 else 1)
+                QTest.qWait(150)
+                search("UAC",prefs.ui_text("账户与权限"))
+                assert backend.page==3 and window.property("settingsSection")=="integration"
+                task=pool.return_value.start.call_args[0][0]
+                assert task.action==menu.READ
+                task.signals.done.emit(task.action,registration(session.process,("off",)*3,language,exe),"")
+                QTest.qWait(180)
+                assert not find("testConsent").isEnabled()
+                click("checkAccount")
+                assert not find("checkAccount").isEnabled()
+                finish("hosted")
+                assert find("testConsent").isEnabled()
+                capture(language+"-ready")
+                count=pool.return_value.start.call_count
+                click("testConsent")
+                assert backend._pending[0]==desktop_account.CONSENT and pool.return_value.start.call_count==count
+                assert find("confirmationTitle").property("text")==prefs.ui_text("测试管理员授权")
+                capture(language+"-confirm")
+                click("confirmCancel")
+                assert not backend._pending and pool.return_value.start.call_count==count
+                assert backend.accountCheck["state"]=="cancelled" and not find("testConsent").isEnabled()
+                for state in ("approved","failed"):
+                    click("checkAccount")
+                    finish("hosted")
+                    click("testConsent")
+                    click("confirmAccept")
+                    assert backend.busy and not find("testConsent").isEnabled()
+                    finish(state, "sensitive" if state=="failed" else "")
+                    assert not find("testConsent").isEnabled()
+                    capture(language+"-"+state)
+                backend.navigate(0)
+                assert not backend.accountCheck["message"]
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -5224,6 +5279,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: queue options, preflight, single-item confirmation and cancellation in four languages")
             return
+        if mode == "--consent":
+            consent_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Account check, explicit consent, cancellation and redacted results in four languages")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5541,4 +5602,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--queue-options", "--references", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--consent", "--queue-options", "--references", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

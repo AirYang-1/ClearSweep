@@ -83,8 +83,8 @@ internal static class InventoryVerification
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
             return;
         }
-        if(args.Length==1&&args[0]=="--privileges") {
-            try {VerifyPermissions();}
+        if(args.Length==1&&(args[0]=="--privileges"||args[0]=="--consent")) {
+            try {VerifyPermissions(args[0]=="--consent");}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
             return;
         }
@@ -1699,7 +1699,7 @@ internal static class InventoryVerification
         rejects(()=>MachineActions.SimulateReport(sid,"truncated",bytes=>{}),"reject truncated response");
     }
 
-    static void VerifyPermissions()
+    static void VerifyPermissions(bool consentOnly=false)
     {
         Action<Action,string> refused=(action,name)=>{
             bool failed=false;try{action();}catch(IOException){failed=true;}
@@ -1713,6 +1713,20 @@ internal static class InventoryVerification
                 new[]{"--system-action","orphan",example[2],"extra"}})
             Check(!MachineActions.IsWorker(bad),"reject noncanonical request");
         Check(!DesktopHost.Elevated(),"non-elevated verification process");
+        string probe=MachineActions.AccountConsent,request=example[2];
+        string token=MachineActions.ReportToken(sid,probe,request);
+        Check(!MachineActions.IsWorker(new[]{"--system-action",MachineActions.AccountCheck,request}),"local check never elevates");
+        Check(MachineActions.IsWorker(new[]{"--system-action",probe,request}),"one fixed consent operation");
+        Check(MachineActions.Serve(new[]{"--system-action",probe,request})==10,"ordinary worker cannot attest consent");
+        refused(()=>MachineActions.ReportId(sid+"1",probe,token),"consent cannot cross accounts");
+        refused(()=>MachineActions.ReportId(sid,SearchIndex.Inspect,token),"consent cannot authorize another request");
+        refused(()=>MachineActions.CheckAccount(sid,probe,"."),"reject malformed check before authorization");
+        refused(()=>MachineActions.CheckAccount(sid+"1",probe,request),"reject switched desktop before authorization");
+        Check(MachineActions.SimulateConsent(sid,request)=="approved","ordinary fixture exercises isolated consent reply without elevation");
+        Check(MachineActions.AccountResult(false,request,null)=="cancelled","cancelled consent cannot grant a result");
+        refused(()=>MachineActions.AccountResult(true,request,null),"absent consent reply");
+        refused(()=>MachineActions.AccountResult(true,request,new byte[32]),"wrong consent receipt");
+        refused(()=>MachineActions.AccountResult(false,request,new byte[32]),"contradictory consent reply");
         Check(MachineActions.Serve(example)==10,"a normal process cannot serve a privileged request");
         Check(DesktopHost.Quote("D:\\工具 与 空格\\")=="\"D:\\工具 与 空格\\\\\"","trailing slashes and spaces preserved");
         Check(DesktopHost.Quote("A\"B")=="\"A\\\"B\"","embedded quotation round trip");
@@ -1740,6 +1754,7 @@ internal static class InventoryVerification
         refused(()=>MachineActions.Simulate(sid,"approve",commit=>{}),"no success without a backup acknowledgement");
         Check(MachineActions.Simulate(sid,"approve",commit=>{prepared=true;commit();})&&prepared,
               "separate ordinary processes agree on request and sequential acknowledgements");
+        if(consentOnly)return;  // No registry fixture for account/transport checks.
         string fixture=@"Software\ClearSweepPrivilegeTest-"+Guid.NewGuid().ToString("N");
         if(Registry.CurrentUser.OpenSubKey(fixture)!=null)throw new IOException("test key exists");
         try {

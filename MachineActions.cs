@@ -144,9 +144,56 @@ namespace ClearSweep
             using(var hive=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,app.View))
             using(var key=hive.OpenSubKey(app.Key))return key==null;
         }
+        internal const string AccountCheck="account-check",AccountConsent="account-consent";
+
+        // The check has no target or command. A successful worker returns only
+        // the original request ID. It cannot be reused for a different action.
+        internal static object CheckAccount(string sid,string action,string request) {
+            DesktopAccount.Require(sid);
+            Guid id;
+            if(!Guid.TryParseExact(request,"N",out id)||id==Guid.Empty||id.ToString("N")!=request)
+                throw new IOException(Invalid);
+            string state;
+            if(action==AccountCheck) {
+                state=Administrator()?"elevated":"local";
+                if(state=="local") {
+                    try {
+                        var host=HostPath();
+                        if(!Util.AttributesOrMissing(host+".config").HasValue)state="hosted";
+                    } catch(IOException) {}
+                    catch(UnauthorizedAccessException) {}
+                    catch(InvalidOperationException) {}
+                    catch(Win32Exception) {}
+                    catch(ArgumentException) {}
+                }
+            } else if(action==AccountConsent) {
+                string token=ReportToken(sid,action,request);
+                byte[] reply=null;
+                bool accepted=RequestReport(sid,action,token,bytes=>reply=bytes);
+                state=AccountResult(accepted,request,reply);
+            } else throw new IOException(Invalid);
+            DesktopAccount.Require(sid);
+            return new {action,request,state};
+        }
+
+        internal static string AccountResult(bool accepted,string request,byte[] reply) {
+            if(!accepted&&reply==null)return "cancelled";
+            if(!accepted||reply==null||!reply.SequenceEqual(Encoding.ASCII.GetBytes(request)))
+                throw new IOException(Invalid);
+            return "approved";
+        }
+        static int ReplyAccount(PipeStream pipe,string sid,string fingerprint) {
+            string request=ReportId(sid,AccountConsent,fingerprint);
+            DesktopAccount.Require(sid);
+            pipe.WriteByte(Ready);
+            if(Read(pipe,1,60000)[0]!=Complete)return 10;
+            DesktopAccount.Require(sid);
+            SendReport(pipe,Encoding.ASCII.GetBytes(request));
+            return 0;
+        }
         static bool FixedReport(string action) {
             return SystemProtection.Authorized(action)||HostsReview.Authorized(action)||
-                action==SearchIndex.Inspect||action==ProvisionedApps.Inspect;
+                action==SearchIndex.Inspect||action==ProvisionedApps.Inspect||action==AccountConsent;
         }
         internal static string ReportToken(string sid,string action,string id) {
             Guid guid;
@@ -177,6 +224,8 @@ namespace ClearSweep
                 HostFor(checked((int)id),System.Reflection.Assembly.GetExecutingAssembly().Location);
                 string fingerprint=Encoding.ASCII.GetString(Read(pipe,64,8000));
                 string action=args[1];
+                // Separate from every operation that can change system state.
+                if(action==AccountConsent)return ReplyAccount(pipe,sid,fingerprint);
                 bool confirm=action==ProvisionedApps.Inspect?ProvisionedApps.Confirm(sid,fingerprint):
                     HostsReview.Authorized(action)?HostsReview.Confirm(sid,action,fingerprint):
                     action==SearchIndex.Inspect?SearchIndex.Confirm(sid,fingerprint):
@@ -276,6 +325,15 @@ namespace ClearSweep
             }
         }
 #if INVENTORY_FIXTURE
+        internal static string SimulateConsent(string sid,string request) {
+            if(Administrator())throw new IOException(Invalid);
+            byte[] reply=null;
+            bool ok=Exchange(sid,ReportToken(sid,AccountConsent,request),commit=>commit(),id=>
+                new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location,"--permission-fixture account "+id) {
+                    UseShellExecute=false,CreateNoWindow=true
+                },bytes=>reply=bytes);
+            return AccountResult(ok,request,reply);
+        }
         internal static bool SimulateReport(string sid,string mode,Action<byte[]> callback) {
             if(Administrator()||!new[]{"report","oversize","truncated","decline"}.Contains(mode))throw new IOException(Invalid);
             return Exchange(sid,new string('A',64),commit=>commit(),id=>
@@ -302,7 +360,9 @@ namespace ClearSweep
                 uint server;
                 if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out server)||
                    server!=UninstallWatch.ParentOf(Process.GetCurrentProcess().Id))return 1;
-                if(Encoding.ASCII.GetString(Read(pipe,64,8000))!=new string('A',64))return 1;
+                string fingerprint=Encoding.ASCII.GetString(Read(pipe,64,8000));
+                if(mode=="account")return ReplyAccount(pipe,DesktopAccount.Require(),fingerprint);
+                if(fingerprint!=new string('A',64))return 1;
                 if(mode=="decline"){pipe.WriteByte(Declined);return 0;}
                 pipe.WriteByte(Ready);
                 if(Read(pipe,1,8000)[0]!=Complete)return 1;

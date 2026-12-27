@@ -1421,6 +1421,7 @@ ApplicationWindow {
                 else if (route.backupFiles && historyLoader.item) backend.showBackupFiles(true)
                 else if (route.protection && historyLoader.item) backend.showSystemProtection(true)
                 else if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
+                else if (route.accountCheck && settingsLoader.item) settingsLoader.item.showAccountCheck()
                 else if (route.page===0) searchBox.forceActiveFocus()
                 else win.contentItem.forceActiveFocus(Qt.OtherFocusReason)
             })

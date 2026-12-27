@@ -5,6 +5,7 @@ import json,ntpath,re,subprocess,sys
 from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
+import desktop_account
 from desktop_account import require_account
 import cache_rules
 import model_families
@@ -361,6 +362,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             timeout = 25
         if action in explorer.ACTIONS:
             timeout = 20
+        if action in desktop_account.CHECKS:
+            if (set(payload)!={"request","desktopSid"} or not expected
+                    or not search_index.valid_request(payload["request"])):
+                raise RuntimeError(desktop_account.CHECK_FAILED)
+            timeout=12 if action==desktop_account.CHECK else None
         if action in protection.ACTIONS:
             if not protection.valid_request(action,payload.get("request")):
                 raise RuntimeError(protection.INVALID)
@@ -432,6 +438,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in desktop_account.CHECKS:
+        if not desktop_account.valid_result(data,action,payload["request"]):
+            raise UnverifiedResult(desktop_account.CHECK_FAILED)
+        require_account(payload["desktopSid"])
+        return data
     if action in hosts_review.ACTIONS:
         if not hosts_review.valid_report(data,action,payload):
             raise UnverifiedResult(hosts_review.PENDING)

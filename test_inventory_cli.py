@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import inventory_cli as cli
+import benchmark_startup as benchmark
 from inventory_timeline import observe_inventory
 from operations import HiddenListings, InventoryView
 
@@ -20,6 +21,48 @@ def row(key, category="apps", version="1.2"):
     return dict(id=key, name="示例 "+key, category=category, version=version, publisher="Example",
                 location=r"C:\Private\Tool", date="未提供", view="Registry64", command="NeverRun.exe",
                 size="2 MB", sizeMB=2, readOnly=False)
+
+
+class CompatibilityTests(unittest.TestCase):
+    def test_strict_benchmark_requires_all_evidence_and_ordered_timings(self):
+        sample=dict(includesBootloader=True, readOnlyProbe=True,accountVerified=True,elevated=False,
+                    machineHost=True,verifiedHost=True,inventoryComplete=True,tlsSupported=True,
+                    hostStartedMs=1,pythonStartedMs=2,firstFrameMs=3,inventoryReadyMs=4,qtPlatform="offscreen")
+        def check(data):
+            benchmark.check_launch(data,tls=False,compatibility=True)
+        check(sample)
+        for key in sample:
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                check({k:v for k,v in sample.items() if k!=key})
+        for updates in (dict(verifiedHost=1),dict(machineHost=False),dict(inventoryComplete=False),
+                        dict(tlsSupported=False),dict(elevated=True),dict(qtPlatform="unsupported"),
+                        dict(hostStartedMs=True),dict(firstFrameMs=5),dict(firstFrameMs=float("nan"))):
+            with self.assertRaises(ValueError):
+                check(dict(sample,**updates))
+        benchmark.check_launch(dict(sample,machineHost=False,verifiedHost=False),tls=False,compatibility=False)
+
+    def test_compatibility_cli_checks_help_empty_export_and_failure(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fake=root/"example.exe"
+        def run(args, **options):
+            if "--help" in args:
+                return subprocess.CompletedProcess(args,0,cli.USAGE.encode("utf-8"))
+            self.assertEqual(args[1:5],["--list","--category","apps","--search"])
+            self.assertRegex(args[5],r"^[a-f0-9]{32}$")
+            self.assertEqual(args[6],"--output")
+            Path(args[7]).write_text(json.dumps(response),encoding="utf-8")
+            return subprocess.CompletedProcess(args,0,b"")
+        response=dict(schema=1,count=0,apps=[])
+        with patch("benchmark_startup.subprocess.run",side_effect=run):
+            benchmark.check_cli(fake,root,{})
+            for response in (dict(schema=1,count=1,apps=["private"]),dict(schema=1,count=False,apps=[]),
+                             dict(schema=1,count=0,apps=[],account="private")):
+                with self.assertRaises(ValueError):
+                    benchmark.check_cli(fake,root,{})
+        with patch("benchmark_startup.subprocess.run",return_value=subprocess.CompletedProcess([],3,b"")) as start:
+            with self.assertRaises(ValueError):
+                benchmark.check_cli(fake,root,{})
+            self.assertEqual(start.call_count,1)
 
 
 class InventoryCommandTests(unittest.TestCase):

@@ -8,7 +8,10 @@ Item {
     required property string section
     readonly property bool planning: section==="reminders"
     readonly property bool portable: section==="portable"
-    onSectionChanged: if (section!=="portable") backend.portableProfile.cancel()
+    onSectionChanged: {
+        if (section!=="portable") backend.portableProfile.cancel()
+        if (section!=="integration" && backend.accountCheck.state) backend.resetAccountCheck()
+    }
     signal sectionRequested(string section)
     signal recoveryRequested()
     signal reportRequested()
@@ -34,6 +37,11 @@ Item {
     function showWallpaper() {
         if (section === "appearance" && sectionLoader.item)
             sectionLoader.item.showWallpaper()
+    }
+
+    function showAccountCheck() {
+        if (section === "integration" && sectionLoader.item)
+            sectionLoader.item.revealAccount()
     }
 
     function selectRelative(index, delta) {
@@ -512,6 +520,13 @@ Item {
         id: integrationPage
         SettingsScroll {
             id: integration
+            objectName: "integrationScroll"
+            readonly property var check: backend.accountCheck
+            function revealAccount() {
+                contentItem.contentY = Math.max(0, contentHeight - availableHeight)
+            }
+            readonly property string checkState: check.state
+            onCheckStateChanged: if (checkState && visible) Qt.callLater(revealAccount)
             readonly property var menu: backend.explorerMenu
             readonly property bool conflict: menu.rows.some(row=>["conflict","overlap"].includes(row.state))
             readonly property bool moved: menu.rows.some(row=>row.state==="moved")
@@ -609,23 +624,42 @@ Item {
                         title: "操作账户"
                         detail: backend.accountLabel
                         Caption {
-                            text: appearance.localized(backend.accountVerified ? "已核对桌面账户" : "无法核对操作账户", appearance.language)
-                            color: backend.accountVerified ? appearance.palette.muted : appearance.palette.warning
+                            objectName: "currentPrivilegeLevel"
+                            text: integration.trLabel(backend.elevatedSession?"管理员权限":"普通权限")
+                            color: backend.elevatedSession?appearance.palette.warning:appearance.palette.success
+                        }
+                    }
+                    Divider {}
+                    SettingRow {
+                        title: "核对运行账户"
+                        detail: integration.trLabel("核对界面、桌面和操作引擎的账户，不请求管理员权限。")
+                        GlassButton {
+                            objectName: "checkAccount"; text: "核对账户"; iconName: "refresh"
+                            implicitHeight: 34; enabled: !backend.busy
+                            onClicked: backend.checkAccount()
                         }
                     }
                     Divider {}
                     SettingRow {
                         title: "按操作申请管理员权限"
                         detail: integration.trLabel(backend.machineActionsAvailable?
-                            "浏览软件无需提权。移除系统登记、查看受限还原点或创建还原点时单独授权。":
-                            "系统登记与还原点的单项授权需要使用单文件 EXE。")
-                        Caption {
-                            objectName:"currentPrivilegeLevel"
-                            text:integration.trLabel(backend.elevatedSession?"管理员权限":"普通权限")
-                            color:backend.elevatedSession?appearance.palette.warning:appearance.palette.success
+                            "先核对账户，再按需测试一次授权。测试不会修改设置。":
+                            "请从本机固定磁盘以普通权限打开单文件 EXE。")
+                        GlassButton {
+                            objectName: "testConsent"; text: "测试授权"; iconName: "check"
+                            implicitHeight: 34; enabled: !backend.busy && integration.check.canTest
+                            onClicked: backend.testAccountConsent()
                         }
                     }
                     Divider {}
+                    Caption {
+                        objectName: "accountCheckMessage"
+                        Layout.fillWidth: true; Layout.topMargin: 9
+                        visible: !!text
+                        text: integration.trLabel(integration.check.message)
+                        color: ["failed","local","elevated"].includes(integration.check.state) ? appearance.palette.warning
+                             : ["approved","hosted"].includes(integration.check.state) ? appearance.palette.success : appearance.palette.muted
+                    }
                     Caption {
                         Layout.fillWidth:true;Layout.topMargin:9;Layout.bottomMargin:5
                         text:integration.trLabel("安装器和卸载器可能自行请求授权。若 Windows 要求其他账户，请取消操作。")

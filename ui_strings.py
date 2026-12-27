@@ -4078,6 +4078,26 @@ LABELS.update({
     "定位下一项需留意的软件": ("Show the next app that needs attention", "次の要確認アプリを表示"),
 })
 
+# Account checks and explicit one-time consent
+LABELS.update({
+    "核对运行账户": ("Check the current account", "実行アカウントの確認"),
+    "核对账户": ("Check account", "照合する"),
+    "核对界面、桌面和操作引擎的账户，不请求管理员权限。": ("Compare the app, desktop and engine accounts without requesting admin rights.", "管理者権限を要求せず、アプリ、デスクトップ、エンジンのアカウントを照合します。"),
+    "先核对账户，再按需测试一次授权。测试不会修改设置。": ("Check the account first. An optional one-time test leaves settings unchanged.", "照合後、必要に応じて一度だけ承認をテストできます。設定は変わりません。"),
+    "请从本机固定磁盘以普通权限打开单文件 EXE。": ("Run the single EXE from a local fixed drive without elevation.", "ローカル固定ドライブの単体 EXE を通常の権限で開いてください。"),
+    "测试授权": ("Test consent", "承認テスト"),
+    "测试管理员授权": ("Test administrator consent", "管理者承認のテスト"),
+    "仅请求一次 Windows 授权，核对管理员进程是否仍属于当前桌面账户。不会修改系统设置，也不会保留权限。若要求输入其他账户，请取消。": ("Windows will ask for approval once to check that the elevated process uses your desktop account. No settings change and no permission is retained. Cancel if asked for another account.", "Windows の承認を一度だけ求め、昇格したプロセスがデスクトップと同じアカウントか確認します。設定は変わらず、権限も保持しません。別のアカウントを求められた場合はキャンセルしてください。"),
+    "本次核对未通过。请确认桌面账户，重新核对后再试。": ("Check failed. Confirm your desktop account and check again.", "確認できませんでした。デスクトップのアカウントを確認し、もう一度照合してください。"),
+    "正在核对界面、桌面和操作引擎…": ("Checking the app, desktop and engine…", "アプリ、デスクトップ、エンジンを照合中…"),
+    "正在等待本次 Windows 授权…": ("Waiting for Windows approval…", "Windows の承認を待機中…"),
+    "账户一致，已核对单文件程序。可单独测试授权。": ("Accounts match and the single EXE was verified. You can now test consent.", "アカウントが一致し、単体 EXE を確認しました。承認をテストできます。"),
+    "账户一致。测试授权需要本机固定磁盘上的单文件 EXE。": ("Accounts match. Testing consent needs the single EXE on a local fixed drive.", "アカウントは一致しました。承認テストにはローカル固定ドライブ上の単体 EXE が必要です。"),
+    "账户一致。请以普通权限启动后再测试。": ("Accounts match. Restart without elevation to test consent.", "アカウントは一致しました。通常の権限で起動し直してテストしてください。"),
+    "本次同账户授权已通过。后续操作仍需单独授权。": ("Same-account consent verified. Future actions still need separate approval.", "同じアカウントで承認を確認しました。以降の操作には個別の承認が必要です。"),
+    "已取消本次授权测试，未更改系统设置。": ("Consent test cancelled. System settings are unchanged.", "承認テストをキャンセルしました。システム設定は変更されていません。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import desktop_account as account
 from bridge_client import UnverifiedResult, invoke
 from operations import OperationJournal
 from qt_app import Backend
@@ -56,6 +57,164 @@ class PermissionTests(unittest.TestCase):
         blocker=patch("qt_app.QThreadPool.globalInstance")
         self.pool=blocker.start().return_value
         self.addCleanup(blocker.stop)
+
+    def probe(self, state="hosted"):
+        b=self.b
+        b._page=3
+        b.checkAccount()
+        task=self.pool.start.call_args[0][0]
+        self.assertEqual(task.action,account.CHECK)
+        self.assertEqual(task.account,self.sid)
+        data=dict(action=task.action,request=task.payload["request"],state=state)
+        task.signals.done.emit(task.action,data,"")
+        self.assertEqual(b.accountCheck["state"],state)
+        return task
+
+    def test_ordinary_account_check_requires_matching_native_identity_and_returns_no_identifiers(self):
+        # Source process, no single-file host and no UAC.
+        request="b"*32
+        with patch.dict(os.environ,CLEARSWEEP_HOST=""):
+            result=invoke(account.CHECK,request=request,expectedAccount=self.sid)
+        self.assertEqual(result,dict(request=request,action=account.CHECK,state="local"))
+        self.probe("local")
+        self.b.testAccountConsent()
+        self.assertFalse(self.prompts)
+        self.assertEqual(self.pool.start.call_count,1)
+
+    def test_consent_requires_checked_single_file_and_explicit_fresh_approval(self):
+        b=self.b
+        b._page=3
+        b.testAccountConsent()
+        self.assertIsNone(b._pending)
+        first=self.probe()
+        self.assertFalse(b._submit(account.CONSENT,request=first.payload["request"]))
+        b.testAccountConsent()
+        old=dict(b._pending[1])
+        self.assertIn("其他账户",self.prompts[-1][1])
+        self.assertEqual(b.confirmAcceptText,"测试授权")
+        self.assertFalse(b._submit(account.CONSENT,**old))
+        b.cancel()
+        b.accept()
+        self.assertEqual(self.pool.start.call_count,1)
+        self.assertEqual(b.accountCheck["state"],"cancelled")
+        self.assertFalse(b._submit(account.CONSENT,**old))
+        self.assertFalse(b._journal.root.exists())
+
+    def test_consent_results_do_not_grant_another_operation_or_save_a_record(self):
+        b=self.b
+        for state in ("approved","cancelled"):
+            self.probe()
+            b.testAccountConsent()
+            b.accept()
+            b.accept()
+            task=self.pool.start.call_args[0][0]
+            self.assertEqual(task.action,account.CONSENT)
+            self.assertEqual(set(task.payload),{"request","expectedAccount"})
+            self.assertEqual(task.payload["expectedAccount"],self.sid)
+            self.assertEqual(b.accountCheck["state"],"waiting")
+            self.assertFalse(b.accountCheck["canTest"])
+            task.signals.done.emit(task.action,dict(request=task.payload["request"],action=task.action,state=state),"")
+            self.assertEqual(b.accountCheck["state"],state)
+            self.assertFalse(b.accountCheck["canTest"])
+            self.assertNotIn(self.sid,str(b.accountCheck))
+            self.assertIsNone(b._index_approval)
+            self.assertIsNone(b._protection_approval)
+            b.testAccountConsent()
+            self.assertIsNone(b._pending)
+        self.assertEqual(self.pool.start.call_count,4)
+        self.assertFalse(b._journal.root.exists())
+
+    def test_no_queued_or_late_consent_after_navigation_or_account_switch(self):
+        b=self.b
+        self.probe()
+        b.testAccountConsent()
+        b.navigate(0)
+        b.accept()
+        self.assertEqual(self.pool.start.call_count,1)
+        self.probe()
+        b.testAccountConsent()
+        with patch("desktop_account.probe",return_value=account.DesktopSession("other","other")):
+            b.accept()
+        self.assertFalse(b.accountVerified)
+        self.assertEqual(self.pool.start.call_count,2)
+        self.probe()
+        b.testAccountConsent()
+        b.accept()
+        task=self.pool.start.call_args[0][0]
+        with patch("desktop_account.probe",return_value=account.DesktopSession()):
+            task.signals.done.emit(task.action,dict(action=task.action,request=task.payload["request"],state="approved"),"")
+        self.assertEqual(b.accountCheck["state"],"failed")
+        self.assertFalse(b.accountVerified)
+        self.assertFalse(b.busy)
+        self.assertFalse(b._journal.root.exists())
+
+    def test_stale_reply_and_raw_engine_error_never_reach_settings(self):
+        b=self.b
+        first=self.probe()
+        b.checkAccount()
+        task=self.pool.start.call_args[0][0]
+        first.signals.done.emit(first.action,{},"stale")
+        self.assertTrue(b.busy)
+        task.signals.done.emit(task.action,dict(request=first.payload["request"],action=first.action,state="hosted"),"")
+        self.assertEqual(b.accountCheck["state"],"failed")
+        self.probe()
+        b.testAccountConsent()
+        b.accept()
+        task=self.pool.start.call_args[0][0]
+        task.signals.done.emit(task.action,None,"private error "+self.sid)
+        self.assertEqual(b.accountCheck["message"],account.CHECK_FAILED)
+        self.assertNotIn(self.sid,b.status)
+        self.assertFalse(b.accountCheck["canTest"])
+        b.checkAccount()
+        task=self.pool.start.call_args[0][0]
+        b.resetAccountCheck()
+        task.signals.done.emit(task.action,dict(request=task.payload["request"],action=task.action,state="hosted"),"")
+        self.assertFalse(b.accountCheck["message"] or b.accountCheck["canTest"] or b.busy)
+
+    def test_work_item_holds_launch_account_through_worker_and_nested_bridge_calls(self):
+        b=self.b
+        self.assertTrue(b._submit("startup"))
+        task=self.pool.start.call_args[0][0]
+        with patch("desktop_account.probe",return_value=account.DesktopSession("other","other")), \
+                patch("qt_app.native") as native:
+            task.run()
+            native.assert_not_called()
+        self.assertIsNone(account.job_account.get())
+        self.assertFalse(b.accountVerified)
+        self.assertTrue(b._submit("startup"))
+        task=self.pool.start.call_args[0][0]
+        sessions=[account.DesktopSession(self.sid,self.sid),account.DesktopSession("other","other")]
+        with patch("desktop_account.probe",side_effect=sessions),patch("bridge_client.subprocess.run") as run:
+            task.run()
+            run.assert_not_called()
+        self.assertFalse(b.accountVerified)
+        self.assertIsNone(account.job_account.get())
+        self.assertEqual(account.require_account(),self.sid)
+
+    def test_probe_bridge_has_fixed_schema_timeout_and_account_recheck(self):
+        request="a"*32
+        for action,state,timeout in ((account.CHECK,"hosted",12),(account.CONSENT,"approved",None)):
+            valid=dict(action=action,request=request,state=state)
+            def call(data):
+                reply=subprocess.CompletedProcess([],0,json.dumps(dict(ok=True,data=data)),"")
+                with patch("bridge_client.subprocess.run",return_value=reply) as run:
+                    result=invoke(action,request=request,expectedAccount=self.sid)
+                    self.assertEqual(run.call_args.kwargs["timeout"],timeout)
+                    return result
+            self.assertEqual(call(valid),valid)
+            for bad in (dict(valid,request="b"*32),dict(valid,action="other"),dict(valid,account=self.sid),
+                        dict(valid,state="approved" if action==account.CHECK else "hosted"),None):
+                with self.assertRaises(UnverifiedResult):
+                    call(bad)
+            with patch("bridge_client.require_account",side_effect=[self.sid,PermissionError(account.BLOCKED)]):
+                with self.assertRaises(PermissionError):
+                    call(valid)
+            with patch("bridge_client.subprocess.run") as run:
+                for args in (dict(request=request),dict(request="0"*32,expectedAccount=self.sid),
+                             dict(request=request,expectedAccount=self.sid,target="another")):
+                    with self.assertRaises(RuntimeError):
+                        invoke(action,**args)
+                run.assert_not_called()
 
     def start(self):
         self.b.removeRegistry()

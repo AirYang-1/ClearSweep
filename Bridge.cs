@@ -437,6 +437,9 @@ namespace ClearSweep
                     data=DesktopCleanup.InspectClipboard(DesktopAccount.VerifiedSid());
                 } else if(action=="clipboard-clear") {
                     data=DesktopCleanup.ClearClipboard(DesktopAccount.VerifiedSid(),S(input,"account"),UInt32.Parse(S(input,"sequence")));
+                } else if(action==MachineActions.AccountCheck||action==MachineActions.AccountConsent) {
+                    if(input.Count!=3||!(input["request"] is string))throw new IOException(MachineActions.Invalid);
+                    data=MachineActions.CheckAccount(S(input,"desktopSid"),action,S(input,"request"));
                 } else if(action=="store-account") {
                     data=new {account=DesktopAccount.VerifiedSid()};
                 } else if(action=="file-locks") {
