@@ -45,10 +45,14 @@ def inner_payload(pe, *, expected_stamp=None):
     length = struct.unpack_from("<I",content)[0]
     assert 0 < length <= size-4 and content[4:6]==b'MZ'
     if expected_stamp is not None:
-        stamp=struct.pack("<I",len(expected_stamp))+expected_stamp
+        from inventory_cli import USAGE
         tail=content[4+length:]
-        index=tail.find(stamp)
-        assert 0<=index<8 and not any(tail[:index]) and not any(tail[index+len(stamp):]), "Stale desktop host inputs"
+        for value in (expected_stamp,USAGE.encode("ascii")):
+            resource=struct.pack("<I",len(value))+value
+            index=tail.find(resource)
+            assert 0<=index<8 and not any(tail[:index]), "Stale desktop host inputs or CLI help"
+            tail=tail[index+len(resource):]
+        assert len(tail)<8 and not any(tail), "Unexpected desktop host resource"
     return content[4:length+4]
 
 
@@ -79,11 +83,16 @@ def main():
     info = read_build_info(root / BUILD_FILE)
     if '--release' in sys.argv:
         assert not portable and info['channel']=='release' and not info['dirty'], 'Not a clean release build'
-    for name in ('ClearSweep.Engine.exe', 'Main.qml', 'ClearSweep.ico', BUILD_FILE):
+    for name in ('ClearSweep.Engine.exe', 'ClearSweep.ico', BUILD_FILE):
         assert payload(name) == (root / name).read_bytes(), f'Stale payload: {name}'
-    for path in (root/'ui').glob('*.qml'):
-        key='ui/'+path.name
-        assert key in normalized and payload(key)==path.read_bytes(),f'Stale UI module: {key}'
+    assert 'Main.qml' not in normalized and not any(key.startswith('ui/') and key.endswith('.qml')
+            for key in normalized), 'Application QML must ship only in the compiled Qt resource'
+    assert not any(key.endswith('.qmltypes') for key in normalized), 'Qt design-time metadata was packaged'
+    translations=[key for key in normalized if key.endswith('.qm')]
+    supported=('_zh_CN.qm','_zh_TW.qm','_en.qm','_ja.qm')
+    assert all(key.endswith(supported) for key in translations), 'Unexpected translation language'
+    assert all(any(key.endswith('/qtbase'+suffix) for key in translations)
+               for suffix in supported), 'Missing supported Qt translations'
     embedded=archive.open_embedded_archive('PYZ.pyz')
     assert all(name in embedded.toc for name in ('appearance','app_meta','ui_strings')),'Missing settings/version/translation module'
     for module in ('config_history','explorer_integration','system_protection','model_families','search_index','windows_storage','privacy_review','scan_reminders',
@@ -114,7 +123,7 @@ def main():
     assert strings[b'ProductVersion'].decode()==VERSION
     assert strings[b'Comments'].decode()==info['channel']+' '+info['revision'][:10]+('+' if info['dirty'] else '')
     required=['python314.dll', 'Qt6Core.dll', 'Qt6Quick.dll', 'qwindows.dll', 'Qt6QuickEffects.dll', 'effectsplugin.dll', 'qschannelbackend.dll','libcrypto-3.dll','libssl-3.dll','Qt6LabsFolderListModel.dll','qmlfolderlistmodelplugin.dll']
-    required += ['imageformats/qjpeg.dll', 'imageformats/qwebp.dll']
+    required += ['imageformats/qjpeg.dll', 'imageformats/qwebp.dll', 'opengl32sw.dll']
     if not portable:required += ['tcl86t.dll', 'tk86t.dll']
     for suffix in required:
         assert any(name.replace('\\', '/').endswith(suffix) for name in names), suffix

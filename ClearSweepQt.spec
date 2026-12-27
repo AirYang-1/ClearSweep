@@ -8,8 +8,8 @@ from startup_splash import ActivitySplash
 a = Analysis(
     [str(root / "qt_app.py")], pathex=[str(root)],
     binaries=[(str(root / "ClearSweep.Engine.exe"), ".")],
-    datas=[(str(root / "Main.qml"), "."), (str(root / "ClearSweep.ico"), "."), (str(root / "ui"), "ui"),
-           (str(root / "build-info.json"), ".")],
+    # Application QML is embedded once in resources_rc, with stable qrc URLs.
+    datas=[(str(root / "ClearSweep.ico"), "."), (str(root / "build-info.json"), ".")],
     hiddenimports=[], hookspath=[], runtime_hooks=[],
     excludes=["PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtOpenGL", "PySide6.QtWidgets", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtPdf", "PySide6.QtPdfWidgets"],
     noarchive=False,
@@ -29,6 +29,10 @@ qml_roots = {
 }
 def keep(entry):
     dest = entry[0].replace("\\", "/")
+    if dest.endswith(".qmltypes"):  # design-time metadata only
+        return False
+    if dest.endswith(".qm"):
+        return dest.endswith(("_zh_CN.qm","_zh_TW.qm","_en.qm","_ja.qm"))
     if "/qml/" in dest:
         relative = dest.split("/qml/", 1)[1]
         return str(Path(relative).parent).replace("\\", "/") in qml_roots

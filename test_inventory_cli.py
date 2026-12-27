@@ -62,6 +62,7 @@ class InventoryCommandTests(unittest.TestCase):
             if category == "hidden":
                 self.assertEqual({r["category"] for r in actual},{"hidden"})
         self.assertEqual(self.store.call_count,2)
+        self.assertTrue(all(call.kwargs == {"icons":False} for call in self.store.call_args_list))
 
     def test_known_dates_are_read_without_assuming_a_new_observation(self):
         observe_inventory(dict(apps=[deepcopy(self.rows[0])]),self.data)
@@ -150,7 +151,29 @@ class InventoryCommandTests(unittest.TestCase):
         run = subprocess.run([sys.executable,str(root/"qt_app.py"),"--list","--help"],
             capture_output=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(run.returncode,0)
-        self.assertIn(b"--category",run.stdout)
+        self.assertEqual(run.stdout,cli.USAGE.encode("ascii"))
+        self.assertFalse(self.data.exists())
+
+    def test_inventory_entry_does_not_import_qt_or_touch_observation_metadata(self):
+        source = """
+import runpy, sys
+from unittest.mock import patch
+sys.argv = ["qt_app.py", "--list", "--category", "all"]
+with patch("inventory_cli.invoke", return_value={"apps":[],"warnings":[]}), \
+     patch("inventory_cli.require_account", return_value="verified"), \
+     patch("inventory_cli.store_inventory",return_value={"apps":[],"accountVerified":True}):
+    try:
+        runpy.run_module("qt_app",run_name="__main__")
+    except SystemExit as e:
+        assert e.code == 0
+    else:
+        raise AssertionError("Desktop startup reached")
+assert not any(name.startswith("PySide6") for name in sys.modules)
+"""
+        run = subprocess.run([sys.executable, "-c", source], cwd=Path(__file__).parent,
+            capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(run.returncode,0,run.stderr)
+        self.assertEqual(json.loads(run.stdout)["apps"],[])
         self.assertFalse(self.data.exists())
 
 

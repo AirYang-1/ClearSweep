@@ -8,8 +8,6 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 
-from PySide6.QtCore import QUrl
-
 from bridge_client import invoke
 
 
@@ -100,7 +98,7 @@ def _account():
     return account if isinstance(account, str) and ACCOUNT_ID.fullmatch(account) else ""
 
 
-def _display_data(location, name):
+def _display_data(location, name, *, icons=True):
     if not location or not Path(location).is_absolute():
         return name, ""
     folder = Path(location)
@@ -109,6 +107,8 @@ def _display_data(location, name):
         title = root.findtext("./{*}Properties/{*}DisplayName", default="").strip()
         if title and not title.casefold().startswith("ms-resource:"):
             name = title
+        if not icons:
+            return name, ""
         logo = root.findtext("./{*}Properties/{*}Logo", default="").strip()
         candidate = folder / logo
         if logo and candidate.resolve().is_relative_to(folder.resolve()):
@@ -122,7 +122,7 @@ def _display_data(location, name):
         return name, ""
 
 
-def _inventory(records, account):
+def _inventory(records, account, *, icons=True):
     if not isinstance(records, list):
         raise RuntimeError("Windows 返回的商店应用清单不完整。请刷新后重试。")
     apps = []
@@ -131,7 +131,9 @@ def _inventory(records, account):
         if not isinstance(identity, str) or not PACKAGE_ID.fullmatch(identity):
             continue
         location = package.get("location") or ""
-        name, icon = _display_data(location, package.get("name") or identity)
+        name, icon = _display_data(location, package.get("name") or identity,icons=icons)
+        if icon:
+            from PySide6.QtCore import QUrl
         removable = bool(account and package.get("eligible") is True)
         reason = ("仅卸载此登录账户的应用。" if removable else ACCOUNT_REQUIRED if not account else
                   "此包未通过普通商店应用核验。可在 Windows 设置中查看。")
@@ -144,13 +146,13 @@ def _inventory(records, account):
     return dict(apps=apps, accountVerified=bool(account))
 
 
-def store_inventory():
+def store_inventory(*,icons=True):
     account = _account()
     try:
         records = _run(INVENTORY, CLEARSWEEP_STORE_ACCOUNT=account)
     except (subprocess.TimeoutExpired, ValueError) as error:
         raise RuntimeError("未能读取完整的商店应用清单。请刷新后重试。") from error
-    return _inventory(records, account)
+    return _inventory(records, account,icons=icons)
 
 
 def uninstall_store(app):

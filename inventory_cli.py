@@ -136,7 +136,7 @@ def read_rows(category, sort, search, sid):
         view.load()
         apply_known_dates(desktop,root)
     if category in ("store","across"):
-        reply = store_inventory()
+        reply = store_inventory(icons=False)
         if reply.get("accountVerified") is not True:
             raise PermissionError()
         store = reply["apps"]

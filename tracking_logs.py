@@ -5,7 +5,6 @@ Imported paths stay as strings. Only a file selected by the user is opened.
 """
 from collections import Counter
 from datetime import datetime
-from hashlib import sha256
 import json
 import ntpath
 import os
@@ -200,6 +199,7 @@ def next_session(report,stage):
 
 
 def _annotation(home,report):
+    from hashlib import sha256
     target = home/"InstallTracking"/"Notes"/(report["id"]+".json")
     if not os.path.lexists(target):
         return []
@@ -231,6 +231,7 @@ def _attach(home,report):
 
 def save_role(home,sid,report,index,role):
     """Keep the observation immutable. A manual label never confers write authority."""
+    from hashlib import sha256
     from operations import settings_lock
     desktop_account.require_account(sid)
     _require(ID.fullmatch(_text(report["id"],32)))
@@ -406,6 +407,7 @@ def _check_file(path):
 
 
 def read(path,limit=MAX_BUNDLE,*,with_sources=False,local=False):
+    from hashlib import sha256
     path = Path(engine.local_path(str(path)))
     if path.suffix.casefold()!=".json":
         raise ValueError(UNSAFE)

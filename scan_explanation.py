@@ -1,5 +1,4 @@
 """Build local scan facts separately from the request the user may approve."""
-import http.client
 import json
 import re
 
@@ -144,6 +143,7 @@ def _read_json(connection, path, body, limit):
 
 
 def ask_local_model(model, question, context, instruction=SYSTEM):
+    import http.client
     probe, prompt = request_bodies(model,question,context,instruction)
     connection = http.client.HTTPConnection("127.0.0.1",11434,timeout=45)
     try:

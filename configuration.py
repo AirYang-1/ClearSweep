@@ -1,7 +1,6 @@
 """Portable, opt-in inventory preferences and scan exclusions. Runs in a Qt worker."""
 from contextlib import nullcontext
 from copy import deepcopy
-from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -28,6 +27,7 @@ def _json(value):
 
 
 def _digest(value):
+    from hashlib import sha256
     return sha256(_json(value).encode("utf-8")).hexdigest()
 
 
@@ -97,6 +97,7 @@ def _read(path):
                 or not all(isinstance(items, list) and all(isinstance(x, str) and x for x in items)
                            for items in rules.values())):
             raise ValueError("配置中的扫描排除规则格式无效。")
+    from hashlib import sha256
     return doc, sha256(raw).hexdigest()
 
 

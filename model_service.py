@@ -1,12 +1,9 @@
 """Opt-in Chat Completions client. No implicit requests, discovery, retries or redirects."""
 from dataclasses import dataclass, field
-import http.client
 import ipaddress
 import json
 from pathlib import Path
 import re
-import socket
-import ssl
 import stat
 from threading import Event, Timer
 from time import monotonic
@@ -231,6 +228,7 @@ class Profile:
 
 
 def _addresses(host):
+    import socket
     entries=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM,proto=socket.IPPROTO_TCP)
     if not entries:
         raise ValueError(REFUSED)
@@ -253,6 +251,7 @@ def _remaining(deadline):
 
 def _connect(host,deadline):
     """Use only the verified DNS answer for the socket. TLS still checks the original hostname."""
+    import socket
     addresses=_addresses(host)
     for family,kind,protocol,_,address in addresses[:4]:
         raw=socket.socket(family,kind,protocol)
@@ -270,23 +269,26 @@ def _connect(host,deadline):
     raise OSError(UNAVAILABLE)
 
 
-class _Connection(http.client.HTTPSConnection):
-    def __init__(self,host,deadline):
-        # Do not honor SSLKEYLOGFILE for requests that may include credentials.
-        context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_default_certs()
-        context.set_alpn_protocols(["http/1.1"])
-        super().__init__(host,443,timeout=12,context=context)
-        self.deadline=deadline
+def _Connection(host,deadline):
+    """Load the TLS client only when a confirmed request reaches its worker."""
+    import http.client
+    import ssl
 
-    def connect(self):
-        raw=_connect(self.host,self.deadline)
-        try:
-            raw.settimeout(min(10,_remaining(self.deadline)))
-            self.sock=self._context.wrap_socket(raw,server_hostname=self.host)
-        except Exception:
-            raw.close()
-            raise
+    class VerifiedConnection(http.client.HTTPSConnection):
+        def connect(self):
+            raw=_connect(self.host,deadline)
+            try:
+                raw.settimeout(min(10,_remaining(deadline)))
+                self.sock=self._context.wrap_socket(raw,server_hostname=self.host)
+            except Exception:
+                raw.close()
+                raise
+
+    # Do not honor SSLKEYLOGFILE for requests that may include credentials.
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    context.set_alpn_protocols(["http/1.1"])
+    return VerifiedConnection(host,443,timeout=12,context=context)
 
 
 def _answer(response,secret):
@@ -325,6 +327,8 @@ def _answer(response,secret):
 
 def ask(ticket):
     """The only network entry. Called once, after the visible preview is consumed."""
+    import http.client
+    import socket
     connection=timer=None
     deadline=monotonic()+MAX_TIME
     try:

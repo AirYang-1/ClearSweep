@@ -1,6 +1,5 @@
 """Directory totals and snapshot comparison, computed from local scan results."""
 from datetime import datetime, timezone
-from hashlib import sha256
 from collections import Counter
 import ctypes
 from ctypes import wintypes
@@ -61,6 +60,7 @@ def directory_case_sensitive(path):
 
 def snapshot_identity(info):
     """A local comparison token, never a substitute for checking a path before a write."""
+    from hashlib import sha256
     birth = getattr(info, "st_birthtime_ns", 0)
     if (not info.st_dev or not info.st_ino or not birth or linked(info)
             or (not stat.S_ISDIR(info.st_mode) and info.st_nlink != 1)):
@@ -459,6 +459,7 @@ class SpaceAnalysis(QObject):
         return os.path.normcase(os.path.abspath(self._path))
 
     def _snapshot_file(self):
+        from hashlib import sha256
         root = Path(os.environ["LOCALAPPDATA"]) / "ClearSweep" / "DiskSnapshots"
         identity = self._snapshot_scope()
         return root / (sha256(identity.encode("utf-8")).hexdigest() + ".json")

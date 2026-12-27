@@ -1,7 +1,6 @@
 """Local, opt-in installation snapshots. No file contents or command lines are collected."""
 from collections import Counter
 from datetime import datetime
-from hashlib import sha256
 import json
 import ntpath
 import os
@@ -55,6 +54,7 @@ def _normal(path):
 
 
 def _rules(config):
+    from hashlib import sha256
     if (not isinstance(config,dict) or config.get("version")!=1 or
             any(not isinstance(config.get(key),list) or not all(isinstance(value,str) and value for value in config[key])
                 for key in ("paths","keys"))):

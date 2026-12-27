@@ -1336,6 +1336,53 @@ class FilterTests(unittest.TestCase):
             self.backend._completed('store',{'apps':[]},'')
             submit.assert_called_once_with('startup')
 
+    def test_single_file_start_clock_and_fallback_diagnostics(self):
+        from qt_app import host_origin
+        for stamp in ("", "20", "-1:1", "1:0", "0:1", "999:1", "1:1", "19.5:1", "3"*21+":1"):
+            self.assertIsNone(host_origin(stamp, 200.0), stamp)
+        self.assertEqual(host_origin("1987500:10000",200.0),198.75)
+        with patch.dict(os.environ, {"CLEARSWEEP_START_TICKS":"1987500:10000"}), \
+                patch("qt_app.PYTHON_STARTED",200.0), patch.object(Backend,"menuSupported", True):
+            startup = Startup(self.backend)
+            self.assertNotIn("CLEARSWEEP_START_TICKS", os.environ)
+            startup.timings.update(firstFrame=201.0)
+            lines = self.backend.startup_sections()[1]
+            self.assertIn("含单文件解包",lines[0])
+            self.assertIn("1.25",lines[1])
+            self.assertIn("2.25",lines[2])
+            self.assertIn("尚未完成",lines[3])
+            startup.timings["inventoryReady"]=201.75
+            self.assertIn("3.00",self.backend.startup_sections()[1][3])
+            startup.timings.pop("hostStarted")
+            lines = self.backend.startup_sections()[1]
+            self.assertIn("Python",lines[0])
+            self.assertIn("1.00",lines[1])
+            self.assertIn("1.75",lines[2])
+
+    def test_clean_desktop_defers_network_and_file_digest_work(self):
+        import sys
+        with tempfile.TemporaryDirectory() as folder:
+            source = """
+import sys
+import qt_app
+app = qt_app.QGuiApplication([])
+backend = qt_app.Backend()
+assert not backend.usage.stats["enabled"]
+assert not ({"_ssl","_hashlib","http.client"} & set(sys.modules))
+"""
+            process = subprocess.run([sys.executable,"-c",source],cwd=Path(__file__).parent,
+                env=dict(os.environ,LOCALAPPDATA=folder,APPDATA=folder,QT_QPA_PLATFORM="offscreen"),
+                capture_output=True,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(process.returncode,0,process.stderr)
+
+    def test_packaged_startup_probe_never_writes_inventory_or_date_history(self):
+        with patch("sys.argv",["app.exe","--exit-after-startup","--startup-report","report.json","--probe-privileges"]), \
+                patch("qt_app.invoke",return_value={"apps":[],"warnings":[]}) as engine, \
+                patch("qt_app.observe_inventory") as observe:
+            native("inventory")
+            engine.assert_called_once_with("inventory-readonly")
+            observe.assert_not_called()
+
     def test_initial_inventory_waits_for_render_without_blocking_refresh(self):
         startup = Startup(self.backend)
         with patch.object(self.backend, "_submit") as submit:
@@ -2146,6 +2193,22 @@ class StoreUninstallTests(unittest.TestCase):
     def fixture(self, **properties):
         row = dict(id=self.package, name="商店测试应用", publisher="ClearSweep", version="1.0.0.0", eligible=True)
         return store_apps._inventory([dict(row, **properties)], self.account)["apps"][0]
+
+    def test_command_line_skips_logo_search_but_desktop_keeps_name_and_icon(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"AppxManifest.xml").write_text(
+                "<Package><Properties><DisplayName>示例</DisplayName><Logo>Demo.png</Logo></Properties></Package>",
+                encoding="utf-8")
+            icon=root/"Demo.scale-125.png"
+            icon.touch()
+            records=[dict(id=self.package,location=folder)]
+            with patch.object(Path,"glob",side_effect=AssertionError("logo search")):
+                item=store_apps._inventory(records,self.account,icons=False)["apps"][0]
+            self.assertEqual((item["name"],item["ownIcon"],item["iconUrl"]),("示例",False,""))
+            item=store_apps._inventory(records,self.account)["apps"][0]
+            self.assertEqual((item["name"],item["ownIcon"],item["icon"]),("示例",True,str(icon)))
+            self.assertTrue(item["iconUrl"].startswith("file:///"))
 
     def test_unverified_or_protected_packages_keep_system_fallback(self):
         self.assertTrue(self.fixture(eligible=False)["readOnly"])

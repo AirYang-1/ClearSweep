@@ -1,12 +1,10 @@
 """Opt-in foreground observations. Nothing is recorded for unmatched windows."""
 from collections import Counter
 from datetime import date, datetime, timedelta
-from hashlib import sha256
 import json
 import ntpath
 import os
 import re
-import secrets
 import stat
 
 from PySide6.QtCore import QObject, Property, QTimer, Qt, Signal, Slot
@@ -31,6 +29,7 @@ _HEX = re.compile(r"[0-9a-f]{64}")
 
 
 def _digest(*parts):
+    from hashlib import sha256
     return sha256(json.dumps(parts,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
 
@@ -85,7 +84,13 @@ class Owners:
         return None
 
 
+def _inactive():
+    """Display only. A persistent identity is created inside the write lock."""
+    return dict(enabled=False, salt=None, days={})
+
+
 def _empty(sid):
+    import secrets
     return dict(schema=1, account=_digest(sid), enabled=False, salt=secrets.token_hex(32),
                 minute=0, days={})
 
@@ -157,7 +162,7 @@ class UsageObservation(QObject):
     def __init__(self, parent, path, sid):
         super().__init__(parent)
         self.path, self.sid = path, sid
-        self._state = _empty(sid)
+        self._state = _inactive()
         self._stamp = None
         self._error = ""
         self._coverage = False
@@ -184,6 +189,7 @@ class UsageObservation(QObject):
             return None, None
         if len(raw)>MAX_SIZE:
             raise OSError(UNAVAILABLE)
+        from hashlib import sha256
         return raw, sha256(raw).digest()
 
     def _publish(self,notify_filter=True):
@@ -220,10 +226,10 @@ class UsageObservation(QObject):
         self._stamp = None
         try:
             if not self._state["enabled"] and not self.path.exists() and not self.path.is_symlink():
-                self._load(_empty(self.sid),None)
+                self._load(_inactive(),None)
                 return
             raw, self._stamp = self._read()
-            self._load(_decode(raw,self.sid,date.today()) if raw is not None else _empty(self.sid),self._stamp)
+            self._load(_decode(raw,self.sid,date.today()) if raw is not None else _inactive(),self._stamp)
         except PermissionError:
             self._stamp = None
             self._failed(desktop_account.BLOCKED)
@@ -285,7 +291,7 @@ class UsageObservation(QObject):
             desktop_account.require_account(self.sid)
             _check_location(self.path)
             self.path.unlink()
-            self._load(_empty(self.sid),None)
+            self._load(_inactive(),None)
             return True
         today = now.date()
         state = _decode(raw,self.sid,today) if raw is not None else _empty(self.sid)
@@ -318,5 +324,6 @@ class UsageObservation(QObject):
         _check_location(self.path)
         desktop_account.require_account(self.sid)
         write_atomic(self.path,data)
+        from hashlib import sha256
         self._load(state,sha256(data).digest())
         return True

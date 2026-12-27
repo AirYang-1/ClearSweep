@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 from bridge_client import ACTIVITY_ACTIONS, REGISTRY_CHANGES, SPACE_RECYCLES, activity_paths
 import cache_rules
 import system_protection as protection
@@ -90,6 +89,7 @@ BACKUP_ID = re.compile(r"[a-f0-9]{32}\Z")
 
 
 def write_atomic(path, data, *, create_parent=False):
+    from PySide6.QtCore import QIODevice, QSaveFile
     account = require_account()
     if create_parent:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +110,7 @@ def write_atomic(path, data, *, create_parent=False):
 @contextmanager
 def settings_lock(path, busy_message, *, timeout=250):
     """Serialize the read-modify-write cycle, not only the final file replacement."""
+    from PySide6.QtCore import QLockFile
     require_account()
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(path) + ".lock")
@@ -146,6 +147,7 @@ class HiddenListings:
         return identity is not None and identity == self.identity(app)
 
     def set(self, app, hidden):
+        from PySide6.QtCore import QLockFile
         require_account()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(self.path) + ".lock")

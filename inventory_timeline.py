@@ -1,19 +1,17 @@
 """Observation dates for desktop registrations, separate from installer dates."""
 from datetime import date, timedelta
-from hashlib import sha256
 import json
 import ntpath
 import os
 from pathlib import Path
 import re
 
-from PySide6.QtCore import QLockFile
-
 import desktop_account
 from operations import write_atomic
 
 
 def _identity(app, version):
+    from hashlib import sha256
     # Keep the existing registration key, but do not copy locations or commands to disk.
     values = {}
     for field in ("name", "publisher", "location", "msiProduct"):
@@ -153,6 +151,7 @@ def apply_known_dates(apps, directory):
 
 
 def observe_inventory(result, data_dir=None, today=None):
+    from PySide6.QtCore import QLockFile
     if result.get("warnings", []) != []:
         return result
     directory = data_dir or Path(os.environ["LOCALAPPDATA"]) / "ClearSweep"

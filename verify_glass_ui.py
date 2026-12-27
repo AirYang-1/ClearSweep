@@ -557,7 +557,7 @@ def main():
     dialog=window.findChild(QObject,'informationDialog')
     message=dialog.property('message')
     assert dialog.property('visible') and dialog.property('title')=='关于与诊断'
-    assert f'ClearSweep v{VERSION}' in message and '主窗口首帧　1.25 秒' in message
+    assert f'ClearSweep v{VERSION}' in message and '主窗口已显示　1.25 秒' in message
     assert '应用清单可用　1.75 秒' in message and '解包与 UAC 确认另计' in message
     assert window.grabWindow().save(str(output/'startup-diagnostics.png'))
     click('informationClose')

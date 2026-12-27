@@ -6,13 +6,6 @@ PYTHON_STARTED = perf_counter()
 
 from startup_feedback import report_stage, close_splash
 import explorer_integration as explorer
-import system_protection as protection
-import search_index
-import windows_storage
-import privacy_review as privacy
-import scan_reminders as reminders
-import activity_engine as disk_events
-import folder_activity
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -47,6 +40,13 @@ from PySide6.QtGui import QDesktopServices, QFont, QIcon, QGuiApplication
 IMPORT_CHECKPOINTS['qtGuiReady']=perf_counter()
 from PySide6.QtQml import QQmlApplicationEngine
 IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
+import system_protection as protection
+import search_index
+import windows_storage
+import privacy_review as privacy
+import scan_reminders as reminders
+import activity_engine as disk_events
+import folder_activity
 from file_dialogs import FilePicker
 import desktop_account
 from lock_review import LOCK_JOBS, LockReview
@@ -1907,10 +1907,17 @@ class Backend(QObject):
                  f"{tr(mode)} · {tr('Windows 内部版本')} {build} · {architecture}"]
         if self._build["dirty"]:
             lines.append(tr("构建时包含未提交的修改。"))
-        timing = [tr("本次启动耗时（从 Python 开始，解包与 UAC 确认另计）")]
-        for key, label in (("firstFrame", "主窗口首帧"), ("inventoryReady", "应用清单可用")):
+        origin = timings.get("pythonStarted", PYTHON_STARTED)
+        stages = [("firstFrame", "主窗口已显示"), ("inventoryReady", "应用清单可用")]
+        if "hostStarted" in timings:
+            origin = timings["hostStarted"]
+            timing = [tr("本次启动耗时（含单文件解包）")]
+            stages.insert(0, ("pythonStarted", "运行环境就绪"))
+        else:
+            timing = [tr("本次启动耗时（从 Python 开始，解包与 UAC 确认另计）")]
+        for key, label in stages:
             value = timings.get(key)
-            elapsed = f"{value - PYTHON_STARTED:.2f} {tr('秒')}" if value is not None else tr("尚未完成")
+            elapsed = f"{value - origin:.2f} {tr('秒')}" if value is not None else tr("尚未完成")
             timing.append(f"{tr(label)}　{elapsed}")
         return lines, timing
 
@@ -4753,12 +4760,28 @@ class Backend(QObject):
         self.changed.emit()
 
 
+def host_origin(value: str, now: float) -> float | None:
+    """Use a plausible same-boot QPC timestamp for diagnostics only."""
+    if re.fullmatch(r"[0-9]{1,20}:[0-9]{1,12}", value):
+        ticks, frequency = map(int, value.split(":"))
+        if ticks and frequency:
+            start = ticks / frequency
+            if 0 <= now - start <= 180:
+                return start
+    return None
+
+
 class Startup(QObject):
     """Track the first frame and the first successful inventory independently."""
     def __init__(self, backend):
         super().__init__(backend)
         self.backend = backend
         self.timings = {"pythonStarted": PYTHON_STARTED, **IMPORT_CHECKPOINTS, "importsReady": IMPORTS_READY}
+        stamp = os.environ.pop("CLEARSWEEP_START_TICKS", "")
+        if backend.menuSupported:
+            start = host_origin(stamp, PYTHON_STARTED)
+            if start is not None:
+                self.timings["hostStarted"] = start
         backend._startup_timings = self.timings
         backend.loaded.connect(self.inventory_ready)
 
@@ -4807,9 +4830,11 @@ class Startup(QObject):
             return
         from ctypes import windll
 
-        origin = float(sys.argv[sys.argv.index("--launch-clock") + 1]) if "--launch-clock" in sys.argv else PYTHON_STARTED
+        origin = self.timings.get("hostStarted", PYTHON_STARTED)
+        if "--launch-clock" in sys.argv:
+            origin = float(sys.argv[sys.argv.index("--launch-clock") + 1])
         report = {key + "Ms": round((value-origin)*1000, 1) for key, value in self.timings.items()}
-        report["includesBootloader"] = "--launch-clock" in sys.argv
+        report["includesBootloader"] = "--launch-clock" in sys.argv or "hostStarted" in self.timings
         report["elevated"] = bool(windll.shell32.IsUserAnAdmin())
         report['quickPythonBindingsLoaded']='PySide6.QtQuick' in sys.modules
         report['openGLPythonBindingsLoaded']='PySide6.QtOpenGL' in sys.modules

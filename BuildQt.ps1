@@ -42,11 +42,14 @@ $icon=Join-Path $PSScriptRoot 'ClearSweep.ico'
 $manifest=Join-Path $PSScriptRoot 'DesktopHost.manifest'
 $launcher=Join-Path $PSScriptRoot 'DesktopHost.cs'
 $stamp=Join-Path $dist 'host-inputs.txt'
+$usage=Join-Path $dist 'inventory-usage.txt'
+& $python -I -c 'import sys,pathlib;sys.path.insert(0,sys.argv[1]);from inventory_cli import USAGE;pathlib.Path(sys.argv[2]).write_bytes(USAGE.encode("ascii"))' $PSScriptRoot $usage
+if($LASTEXITCODE -ne 0){throw 'Inventory usage generation failed'}
 $inputs=($sources+@($launcher,$manifest,$PSCommandPath)) | Sort-Object | ForEach-Object {
     [IO.Path]::GetFileName($_)+'='+(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
 }
 [IO.File]::WriteAllText($stamp,('ClearSweepHost-v1|'+($inputs -join '|')),[Text.Encoding]::ASCII)
-& (Join-Path $f 'csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$outer" "/resource:$payload,ClearSweep.UI" "/resource:$stamp,ClearSweep.HostInputs" "/win32icon:$icon" "/win32manifest:$manifest" /main:ClearSweep.DesktopHost @refs @sources $launcher
+& (Join-Path $f 'csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$outer" "/resource:$payload,ClearSweep.UI" "/resource:$stamp,ClearSweep.HostInputs" "/resource:$usage,ClearSweep.Usage" "/win32icon:$icon" "/win32manifest:$manifest" /main:ClearSweep.DesktopHost @refs @sources $launcher
 if($LASTEXITCODE -ne 0){throw 'Desktop host compilation failed'}
 & $python -c 'import sys; from PyInstaller.utils.win32 import versioninfo as v; v.write_version_info_to_executable(sys.argv[1], v.load_version_info_from_text_file(sys.argv[2]))' $outer (Join-Path $PSScriptRoot 'version_info.txt')
 if($LASTEXITCODE -ne 0){throw 'Host resource stamping failed'}

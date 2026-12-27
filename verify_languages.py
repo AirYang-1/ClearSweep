@@ -2260,6 +2260,7 @@ def verify(root, temp, output, mode=""):
 
     def diagnostics_flow():
         report = backend.diagnostics
+        backend._startup_timings = dict(hostStarted=15.0,pythonStarted=17.25,firstFrame=20.0,inventoryReady=20.75)
         prefs.setOption("fontScale",1.15)
         hardware = dict(processors=[dict(vendor="Intel",cores=8,threads=16)],
                         memory=[dict(size=32*2**30)],graphics=[dict(vendor="Intel"),dict(vendor="NVIDIA")])
@@ -2287,6 +2288,7 @@ def verify(root, temp, output, mode=""):
                     search("hardware",prefs.ui_text("本机诊断报告"))
                 probes.assert_not_called()
                 assert report.selected == ["system","timing"]
+                assert prefs.ui_text("运行环境就绪") in report.preview and "5.75" in report.preview
                 click("reportSection-system")
                 click("reportSection-timing")
                 assert not report.preview and not find("saveReport").isEnabled()
@@ -2925,6 +2927,7 @@ def verify(root, temp, output, mode=""):
 
     def channel_flow():
         dev = mode == "--build"
+        backend._startup_timings = dict(hostStarted=15.0,pythonStarted=17.25,firstFrame=20.0,inventoryReady=20.75)
         backend._updates._status = "没有更高版本的正式发行包" if dev else "已是最新版本"
         backend._updates.changed.emit()
         click("appVersionLabel")
@@ -2945,6 +2948,8 @@ def verify(root, temp, output, mode=""):
             click("startupDiagnosticsAction")
             dialog = window.findChild(QObject, "informationDialog")
             assert title in dialog.property("message") and dialog.property("visible")
+            assert prefs.ui_text("运行环境就绪") in dialog.property("message")
+            assert all(value in dialog.property("message") for value in ("2.25","5.00","5.75"))
             capture(language + "-channel-diagnostics")
             click("informationClose")
             base = dict(digest="1"*64,expected="",version="",filename="ClearSweep.exe",windows="absent",
