@@ -16,6 +16,7 @@ GlassDialog {
         {title:"关键词查找", area:"残留审阅", aliases:"registry path file 検索 レジストリ", terms:"注册表 文件 路径 键名 专项扫描", mode:5},
         {title:"操作历史", area:"操作与恢复", aliases:"uninstall log history report 履歴 レポート", terms:"卸载查询 卸载历史 记录 报告", page:5},
         {title:"恢复中心", area:"操作与恢复", aliases:"recover backup restore バックアップ 復元", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
+        {title:"备份文件", area:"操作与恢复", aliases:"backup files unlinked archive バックアップファイル", terms:"未关联备份 旧备份 查找备份", page:5, recovery:true, backupFiles:true},
         {title:"右键菜单", area:"系统工具 · 桌面集成", aliases:"shell explorer right click メニュー", terms:"外壳 菜单 资源管理器", mode:1},
         {title:"发送到与扩展", area:"系统工具 · 桌面集成", aliases:"send to sendto shell extensions handlers CLSID 送る 拡張", terms:"发送到 右键命令 外壳扩展 关联备份 来源与备份", mode:7},
         {title:"驱动包", area:"系统工具", aliases:"driver backup ドライバ", terms:"驱动设备 驱动备份", mode:3},

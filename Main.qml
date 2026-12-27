@@ -932,10 +932,12 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: backend.page === 5 && !backend.lockPage
                     sourceComponent: HistoryPage {}
-                    onLoaded:if(win.recoveryRequested){
-                        win.recoveryRequested=false
-                        item.switchView(true)
-                    }
+                    onLoaded:Qt.callLater(function(){
+                        if(win.recoveryRequested && historyLoader.item){
+                            win.recoveryRequested=false
+                            historyLoader.item.switchView(true)
+                        }
+                    })
                 }
                 Loader { anchors.fill: parent; active: backend.lockPage; sourceComponent: LockReviewPage {} }
                 Loader {
@@ -969,7 +971,9 @@ ApplicationWindow {
                 id:operationStatus
                 objectName:"operationStatus";Layout.fillWidth:true;Layout.minimumWidth:0
                 maximumLineCount:1
-                text:appearance.localizedStatus(backend.status, appearance.language);elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
+                text:historyLoader.item && historyLoader.item.filesOpen && !backend.busy
+                    ? win.uiText("备份文件 · 按 F5 重新查找") : appearance.localizedStatus(backend.status, appearance.language)
+                elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
                 color:backend.scanActive?win.ink:win.muted
                 HoverHandler {id:operationStatusHover}
                 DarkTip {visible:operationStatusHover.hovered&&operationStatus.truncated;text:operationStatus.text}
@@ -1211,6 +1215,7 @@ ApplicationWindow {
                 if (route.report) reportDialog.open()
                 else if (route.cli) cliDialog.open()
                 else if (route.guides) vendorDialog.present("all")
+                else if (route.backupFiles && historyLoader.item) backend.showBackupFiles(true)
                 else if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
                 else if (route.page===0) searchBox.forceActiveFocus()
                 else win.contentItem.forceActiveFocus(Qt.OtherFocusReason)

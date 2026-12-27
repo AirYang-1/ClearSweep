@@ -50,6 +50,7 @@
 !/vendor_guides.py
 !/scan_explanation.py
 !/cache_rules.py
+!/backup_catalog.py
 !/MsiDiagnostics.cs
 !/WindowsFileLocks.cs
 !/UninstallRetry.cs

@@ -54,6 +54,7 @@ PUBLIC_FILES = (
     "vendor_guides.py", "ui/VendorGuides.qml",
     "scan_explanation.py", "ui/ScanExplanation.qml",
     "cache_rules.py",
+    "backup_catalog.py", "ui/BackupFilesPane.qml",
     *LICENSE_FILES,
 )
 

@@ -332,6 +332,152 @@ class OperationJournalTests(unittest.TestCase):
             self.assertEqual(backend.recoveryStatuses, {})
 
 
+class BackupFileTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        from threading import Event
+        directory = tempfile.TemporaryDirectory(dir=Path(__file__).parent/"fixtures")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)/"ClearSweep"
+        self.stop = Event()
+        self.journal = OperationJournal(self.root/"Operations")
+        stamp = "20261227-100000-"+"a"*32
+        self.reg = self.root/"Backups"/(stamp+".reg")
+        self.xml = self.root/"DisabledStartupV2"/("b"*32+".xml")
+        self.zip = self.reg.parent/"DesktopIntegration"/("Shell-"+stamp+".zip")
+        self.files = self.root/"FileBackups"/("c"*32)/("d"*32)
+        self.manifest = self.files/"snapshot.json"
+        for path in (self.reg,self.xml,self.zip,self.manifest):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b"private fixture; never parse")
+
+    def scan(self, records=()):
+        from backup_catalog import BackupCatalog
+        return BackupCatalog.scan(self.root,"sid",records,self.stop)
+
+    def test_discovery_without_a_journal_never_opens_or_promotes_backup_contents(self):
+        with patch.object(Path,"read_bytes",side_effect=AssertionError),patch.object(Path,"read_text",side_effect=AssertionError):
+            catalog = self.scan()
+            result = catalog.view(unmatched=True)
+            self.assertEqual((result["total"],result["limited"],result["skipped"]),(4,False,0))
+            self.assertEqual({catalog.locate(row["token"]) for row in result["rows"]},
+                             {self.reg,self.xml,self.zip,self.files})
+            self.assertEqual(catalog.view(query="sHeLL-")["total"],1)
+            self.assertEqual(catalog.view(query=self.files.parent.name)["total"],1)
+            self.assertNotIn(str(self.root),str(result))
+            self.assertNotIn("private",str(result))
+        self.assertEqual(self.journal.list_entries(),([],0))
+        self.assertFalse(self.journal.root.exists())
+
+    def test_match_by_type_and_full_path_across_pages_without_trusting_history_targets(self):
+        records = [dict(id=str(i),items=[]) for i in range(300)]
+        records[-1]["items"] = [dict(kind="启动项备份",backup=str(self.xml).upper()),
+                                dict(kind=FILE_BACKUP_KIND,backup=str(self.files)),
+                                dict(kind="注册表备份",backup=str(self.xml.parent/self.reg.name)),
+                                dict(kind="启动项备份",backup=str(self.reg))]
+        catalog = self.scan(records)
+        self.assertEqual({row["name"] for row in catalog.view(unmatched=True)["rows"]},{self.reg.name,self.zip.name})
+        self.assertEqual(catalog.view(self.xml.name)["rows"][0]["matches"],1)
+        multiple = self.scan(records+[dict(id="other",items=records[-1]["items"])])
+        self.assertEqual(multiple.view(self.xml.name)["rows"][0]["matches"],2)
+
+    def test_only_owned_layouts_are_listed_and_changes_invalidate_location(self):
+        for path in (self.xml.parent/"other.xml", self.reg.parent/"history.reg",
+                     self.reg.with_suffix(".reg.exe"), self.files/self.reg.name):
+            path.write_bytes(b"not a backup")
+        self.manifest.unlink()
+        catalog = self.scan()
+        self.assertEqual(catalog.view()["total"],4)
+        missing = catalog.view(self.files.name)["rows"][0]
+        self.assertTrue(missing["missing"])
+        self.manifest.write_bytes(b"new")
+        with self.assertRaises(ValueError):
+            catalog.locate(missing["token"])
+        old = catalog.view(self.reg.name)["rows"][0]["token"]
+        self.reg.rename(self.reg.with_suffix(".old"))
+        self.reg.write_bytes(b"replaced")
+        with self.assertRaises(ValueError):
+            catalog.locate(old)
+        with self.assertRaises(KeyError):
+            catalog.locate(str(self.reg))
+        # Both names of a hard link must be ignored.
+        (self.reg.parent/"copy").hardlink_to(self.reg)
+        self.assertEqual(self.scan().view()["total"],3)
+        self.assertEqual(self.scan().view()["skipped"],1)
+
+    def test_linked_parent_read_failure_cancel_limit_and_paging_are_distinct(self):
+        from backup_catalog import PAGE_SIZE
+        with patch("backup_catalog.linked",return_value=True):
+            report = self.scan().view()
+            self.assertFalse(report["rows"])
+            self.assertGreater(report["skipped"],0)
+        with patch("backup_catalog.os.scandir",side_effect=PermissionError):
+            report = self.scan().view()
+            self.assertFalse(report["rows"])
+            self.assertGreater(report["skipped"],0)
+        with patch("backup_catalog.MAX_VISITS",1):
+            self.assertTrue(self.scan().view()["limited"])
+        for i in range(PAGE_SIZE):
+            (self.xml.parent/f"{i:032x}.xml").write_bytes(b"test")
+        catalog = self.scan()
+        self.assertEqual((catalog.view()["pages"],len(catalog.view(page=45)["rows"])),(2,4))
+        self.assertEqual(catalog.view("shell",page=2)["page"],1)
+        self.assertGreaterEqual(catalog.view(catalog.view()["rows"][0]["modified"][:10])["total"],1)
+        self.stop.set()
+        self.assertIsNone(self.scan())
+
+    def test_timestamps_within_a_minute_and_unreadable_history(self):
+        from datetime import datetime
+        moment = datetime(2026,1,1,12,0,15).timestamp()
+        # Neither file names nor the display precision determine the order.
+        for index, path in enumerate((self.zip,self.xml,self.reg,self.files)):
+            os.utime(path,(moment+index,moment+index))
+        self.journal.root.mkdir()
+        unreadable = self.journal.root/"fixture.json"
+        unreadable.write_bytes(b"invalid")
+        records, skipped = self.journal.list_entries()
+        self.assertEqual((records,skipped),([],1))
+        rows = self.scan(records).view("2026-01-01",unmatched=True)["rows"]
+        self.assertEqual([item["name"] for item in rows],[self.files.name,self.reg.name,self.xml.name,self.zip.name])
+        self.assertEqual(unreadable.read_bytes(),b"invalid")
+
+    def test_stale_worker_account_changes_and_replaced_files_never_launch_explorer(self):
+        b = Backend()
+        b._journal = self.journal
+        with patch.object(QThreadPool, "globalInstance"),patch.object(b,"_open_recovery_location") as open_file:
+            b.showBackupFiles(True)
+            self.assertFalse(b.backupFiles["active"])
+            b.navigate(5)
+            b.setHistoryView("",True,"")
+            b.showBackupFiles(True)
+            old = b._catalog_job
+            b.refresh()
+            current = b._catalog_job
+            self.assertTrue(old.stop.is_set())
+            old.signals.done.emit("backup-catalog",self.scan(),"")
+            self.assertTrue(b.backupFiles["loading"])
+            current.run()
+            self.assertFalse(b.backupFiles["loading"])
+            xml = next(item for item in b.backupFiles["rows"] if item["kind"]=="startup")
+            b.locateBackupFile(xml["token"])
+            open_file.assert_called_once_with("/select,"+str(self.xml))
+            open_file.reset_mock()
+            with patch("desktop_account.require_account",side_effect=PermissionError):
+                b.locateBackupFile(xml["token"])
+            self.xml.unlink()
+            b.locateBackupFile(xml["token"])
+            b.locateBackupFile(str(self.reg))
+            b.refresh()
+            stale = b._catalog_job
+            b.navigate(0)
+            self.assertTrue(stale.stop.is_set())
+            stale.signals.done.emit("backup-catalog",self.scan(),"")
+            self.assertFalse(b.backupFiles["active"] or b.backupFiles["rows"])
+            open_file.assert_not_called()
+
 class ActivityHistoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

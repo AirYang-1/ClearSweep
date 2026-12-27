@@ -2013,6 +2013,31 @@ LABELS.update({
     "自动调整文字对比度": ("Adaptive text contrast", "文字のコントラストを自動調整"),
 })
 
+# Local backup files
+LABELS.update({
+    "备份文件": ("Backup files", "バックアップファイル"),
+    "返回恢复中心": ("Back to recovery", "復元センターに戻る"),
+    "文件名、备份编号或日期": ("File name, backup ID or date", "ファイル名・バックアップ ID・日付"),
+    "仅看未关联": ("Unlinked only", "未関連のみ"),
+    "正在查找备份…": ("Finding backups…", "バックアップを検索中…"),
+    "当前账户的 ClearSweep 备份。按修改时间排列，匹配操作记录不代表可以恢复。": ("ClearSweep backups for this account, newest changes first. A matching record does not guarantee recovery.", "このアカウントの ClearSweep バックアップを更新日時順に表示します。記録が一致しても復元できるとは限りません。"),
+    "已达查找上限，仅显示部分备份。": ("Search limit reached. Only some backups are shown.", "検索上限に達したため、一部のみ表示します。"),
+    "跳过 %1 个无法核对的位置。": ("Skipped %1 unverifiable locations.", "確認できない %1 件をスキップしました。"),
+    "关联记录 %1": ("Records %1", "関連記録 %1 件"),
+    "未匹配操作记录": ("No matching record", "一致する記録なし"),
+    "备份清单缺失": ("Missing manifest", "管理ファイルなし"),
+    "批次": ("Batch", "バッチ"),
+    "查看记录": ("View records", "記録を表示"),
+    "备份目录读取失败，请核对当前账户后刷新。": ("Cannot read backup folders. Check the current account and refresh.", "バックアップフォルダーを読み取れません。アカウントを確認して更新してください。"),
+    "未找到支持的备份文件": ("No supported backup files found", "対応するバックアップファイルがありません"),
+    "备份文件、目录或账户已变化，请刷新后重新核对。": ("The file, folder or account changed. Refresh and check again.", "ファイル、フォルダー、またはアカウントが変わりました。更新して再確認してください。"),
+})
+
+# Backup search shortcut
+LABELS.update({
+    "备份文件 · 按 F5 重新查找": ("Backup files · Press F5 to search again", "バックアップファイル · F5 で再検索"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

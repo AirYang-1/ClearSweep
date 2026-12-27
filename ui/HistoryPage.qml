@@ -6,6 +6,7 @@ ColumnLayout {
     id: page
     objectName: "operationHistoryPage"
     property bool recovery: false
+    readonly property bool filesOpen: backend.backupFiles.active
     property string recoveryGroup: ""
     property bool switching: false
     onRecoveryGroupChanged: updateFilter()
@@ -35,6 +36,7 @@ ColumnLayout {
     onQueryChanged: updateFilter()
 
     function switchView(restore, group) {
+        backend.showBackupFiles(false)
         switching = true
         recovery = restore
         recoveryGroup = restore && group ? group : ""
@@ -81,7 +83,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Text {
-            text: page.label("操作与恢复")
+            text: page.label(page.filesOpen ? "备份文件" : "操作与恢复")
             color: appearance.palette.text
             font.pixelSize: Math.round(21 * appearance.fontScale)
             font.weight: Font.DemiBold
@@ -89,13 +91,23 @@ ColumnLayout {
             elide: Text.ElideRight
         }
         GlassButton {
+            objectName: "backupFilesAction"
+            visible: page.recovery
+            selected: page.filesOpen
+            text: page.filesOpen ? "返回恢复中心" : "备份文件"
+            iconName: page.filesOpen ? "previous" : "folder"
+            onClicked: backend.showBackupFiles(!page.filesOpen)
+        }
+        GlassButton {
             objectName: "historyPathsAction"
+            visible: !page.filesOpen
             text: page.showPaths ? "隐藏路径" : "显示路径"
             iconName: "eye"; quiet: true; selected: page.showPaths
             onClicked: page.showPaths = !page.showPaths
         }
         GlassButton {
             objectName: "historyExportAction"
+            visible: !page.filesOpen
             text: "导出报告"
             iconName: "export"; primary: true
             enabled: !!page.detailId && !backend.busy
@@ -114,7 +126,7 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
     }
     RowLayout {
-        Layout.fillWidth:true;visible:!!backend.historyAppName||!!page.recoveryGroup
+        Layout.fillWidth:true;visible:!page.filesOpen&&(!!backend.historyAppName||!!page.recoveryGroup)
         LabelText {
             text: [page.recoveryGroup ? page.label("当前操作的关联备份") : "",
                    backend.historyAppName].filter(Boolean).join(" · ")
@@ -137,7 +149,21 @@ ColumnLayout {
         color: appearance.palette.warning
         Layout.fillWidth: true; wrapMode: Text.Wrap
     }
+    Loader {
+        Layout.fillWidth: true; Layout.fillHeight: true
+        active: page.filesOpen
+        visible: active
+        sourceComponent: BackupFilesPane {
+            onRecordsRequested: filename => {
+                backend.clearHistoryApp()
+                page.switchView(true)
+                searchBox.text = filename
+                page.updateFilter()
+            }
+        }
+    }
     RowLayout {
+        visible: !page.filesOpen
         Layout.fillWidth: true
         Layout.fillHeight: true
         spacing: 12

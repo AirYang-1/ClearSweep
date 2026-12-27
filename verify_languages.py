@@ -865,6 +865,79 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(90)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def backup_files_flow():
+        from backup_catalog import PAGE_SIZE
+        home = temp/"ClearSweep"
+        journal = backend._journal = OperationJournal(home/"Operations")
+        stamp = "20261227-120000-"+"f"*32
+        reg = home/"Backups"/(stamp+".reg")
+        startup = home/"DisabledStartupV2"/("a"*32+".xml")
+        shell = reg.parent/"DesktopIntegration"/("Shell-"+stamp+".zip")
+        folder = home/"FileBackups"/("b"*32)/("c"*32)
+        for path in (reg,startup,shell,folder/"snapshot.json"):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b"sample only")
+        with patch("operations.require_account",return_value=backend._session.process):
+            record = journal.start("disable",{},dict(name="Fixture application",location=r"C:\Private\startup"),"")
+            journal.complete(record,dict(record=str(startup)),"")
+        before = {p:p.read_bytes() for p in home.rglob("*") if p.is_file()}
+        def ready():
+            for _ in range(120):
+                if backend.backupFiles["active"] and not backend.backupFiles["loading"]:
+                    break
+                QTest.qWait(30)
+            QTest.qWait(100)
+            assert backend.backupFiles["active"] and not backend.backupFiles["failed"], (backend.backupFiles,warnings)
+        with patch.object(backend,"_start_recovery_check"), patch.object(backend,"_open_recovery_location") as locate:
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("fontScale",1.15)
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize((1280,1120,840,840)[n],720)
+                search("未关联备份",prefs.ui_text("备份文件"))
+                ready()
+                assert backend.backupFiles["total"]==4
+                assert not any(row.get("path") for row in backend.backupFiles["rows"])
+                capture(language+"-backup-files")
+                click("onlyUnlinkedBackups")
+                assert backend.backupFiles["total"]==3
+                field = find("backupFileSearch")
+                field.setProperty("text","shell-")
+                QTest.qWait(110)
+                assert find("backupFileName0").property("text")==shell.name
+                click("backupLocate0")
+                locate.assert_called_once_with("/select,"+str(shell))
+                locate.reset_mock()
+                QTest.keyClick(window, Qt.Key_F5)
+                ready()
+                assert backend.backupFiles["total"]==1 and field.property("text")=="shell-"
+                click("onlyUnlinkedBackups")
+                field.setProperty("text","a"*32)
+                QTest.qWait(120)
+                click("backupRelated0")
+                assert backend.historyTotal==1 and backend.selectedHistory["id"]==record["id"]
+                assert not backend.backupFiles["active"]
+                click("backupFilesAction")
+                ready()
+                assert backend.backupFiles["total"]==4
+                click("backupFilesAction")
+                assert find("historySearch").property("text")==startup.name
+                backend.navigate(0)
+                QTest.qWait(110)
+            assert {p:p.read_bytes() for p in home.rglob("*") if p.is_file()}==before
+            for index in range(PAGE_SIZE):
+                (startup.parent/(f"{index:032x}.xml")).write_bytes(b"test")
+            search("未关联备份",prefs.ui_text("备份文件"))
+            ready()
+            click("nextBackups")
+            assert backend.backupFiles["page"]==2 and len(backend.backupFiles["rows"])==4
+            capture("backup-files-last-page")
+            click("previousBackups")
+            assert backend.backupFiles["page"]==1
+            click("operationHistoryTab")
+            assert not backend.backupFiles["active"] and not backend.backupFiles["rows"]
+            assert not requests
+
     def theme_dialog_flow():
         # Long user data must survive language and font changes literally.
         backend.navigate(0)
@@ -2602,6 +2675,11 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
             return
+        if mode == "--backup-files":
+            backup_files_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: local backup discovery, four languages, refresh, unmatched, location, related history and paging")
+            return
         if mode == "--theme-dialog":
             theme_dialog_flow()
             assert not overflows and not warnings, (overflows,warnings)
@@ -2773,4 +2851,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

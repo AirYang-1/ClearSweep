@@ -47,6 +47,7 @@ import rescue_inputs
 import vendor_guides
 import scan_explanation
 import cache_rules
+from backup_catalog import BackupCatalog
 from cache_rules import CACHE_RULES
 from scan_explanation import ask_local_model
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
@@ -265,16 +266,18 @@ class Job(QRunnable):
         super().__init__()
         self.action, self.payload = action, payload
         self.signals = Signals()
-        self.stop = Event() if action in REVIEW_SCANS or action in ("backup-registry-group", "history-index", "recovery-status") else None
+        self.stop = Event() if action in REVIEW_SCANS or action in ("backup-registry-group", "history-index", "recovery-status", "backup-catalog") else None
         self.scope = None
 
     @Slot()
     def run(self):
         try:
-            desktop_account.require_account()
+            sid = desktop_account.require_account()
             if self.action == "history-index":
                 records, skipped = self.journal.list_entries(self.stop)
                 result = HistoryIndex(records), skipped
+            elif self.action == "backup-catalog":
+                result = BackupCatalog.scan(self.catalog_root, sid, self.catalog_records, self.stop)
             elif self.action in NATIVE_SCANS or self.action == "recovery-status":
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
             elif self.action == BATCH_RESIDUAL_ACTION:
@@ -296,6 +299,7 @@ class Job(QRunnable):
 class Backend(QObject):
     changed = Signal()
     recoveryStatusesChanged = Signal()
+    backupFilesChanged = Signal()
     confirmation = Signal(str, str)
     operationFailed = Signal(str, str)
     loaded = Signal()
@@ -397,6 +401,10 @@ class Backend(QObject):
         self._history_page = 1
         self._history_job = None
         self._history_query = ""
+        self._catalog_open = False
+        self._catalog_job = self._catalog = None
+        self._catalog_error = False
+        self._catalog_view = ("", False, 1)
         self._recovery_only = False
         self._history_warning = ""
         self._history_write_warning = ""
@@ -1708,6 +1716,7 @@ class Backend(QObject):
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
         if page != 5 or locks:
+            self.showBackupFiles(False)
             self._stop_history_load()
             self._recovery_group = ""
             self._history_query = ""
@@ -3405,7 +3414,74 @@ class Backend(QObject):
         if example:
             QGuiApplication.clipboard().setText(example)
 
+    def _stop_catalog(self):
+        if self._catalog_job is not None:
+            self._catalog_job.stop.set()
+            self._catalog_job = None
+        self._catalog = None
+        self._catalog_error = False
+
+    @Property("QVariantMap", notify=backupFilesChanged)
+    def backupFiles(self):
+        data = self._catalog.view(*self._catalog_view) if self._catalog else dict(
+            rows=[],total=0,page=1,pages=1,skipped=0,limited=False)
+        return dict(data, active=self._catalog_open, failed=self._catalog_error,
+                    loading=bool(self.historyLoading or self._catalog_job is not None))
+
+    @Slot(bool)
+    def showBackupFiles(self, active):
+        if active and (self._page != 5 or self.lockPage or not self._recovery_only):
+            return
+        if self._catalog_open == active:
+            return
+        self._catalog_open = active
+        self._catalog_view = ("", False, 1)
+        self._reload_catalog()
+
+    def _reload_catalog(self):
+        self._stop_catalog()
+        if self._catalog_open and not self.historyLoading:
+            job = self._catalog_job = Job("backup-catalog",{})
+            job.catalog_root = self._journal.root.parent
+            job.catalog_records = self._history_index.backups
+            job.signals.done.connect(self._catalog_finished)
+            QThreadPool.globalInstance().start(job)
+        self.backupFilesChanged.emit()
+
+    @Slot(str, object, str)
+    def _catalog_finished(self, action, data, error):
+        if self._catalog_job is None or self.sender() is not self._catalog_job.signals:
+            return
+        self._catalog_job.signals.deleteLater()
+        self._catalog_job = None
+        self._catalog_error = bool(error or data is None)
+        self._catalog = None if self._catalog_error else data
+        self.backupFilesChanged.emit()
+
+    @Slot(str, bool, int)
+    def filterBackupFiles(self, query, unmatched, page):
+        view = (query.strip(),unmatched,page)
+        if self._catalog_open and self._catalog_view != view:
+            self._catalog_view = view
+            self.backupFilesChanged.emit()
+
+    @Slot(str)
+    def locateBackupFile(self, token):
+        if self._page != 5 or not self._catalog_open or not self._catalog:
+            return
+        try:
+            desktop_account.require_account(self._catalog.sid)
+            if self._catalog.root != self._journal.root.parent:
+                raise ValueError("backup location changed")
+            target = self._catalog.locate(token)
+        except (KeyError,ValueError,OSError,OverflowError):
+            self.information.emit(self.ui_text("无法定位备份"),
+                                  self.ui_text("备份文件、目录或账户已变化，请刷新后重新核对。"))
+            return
+        self._open_recovery_location("/select," + str(target))
+
     def _stop_history_load(self):
+        self._stop_catalog()
         if self._history_job is not None:
             self._history_job.stop.set()
             self._history_job = None
@@ -3442,6 +3518,8 @@ class Backend(QObject):
         self._history_warning = ("无法读取操作历史：" + error if error else
                                  f"有 {skipped} 条记录无法读取，已保留原文件。" if skipped else "")
         self._filter_history(refresh=True)
+        if self._catalog_open:
+            self._reload_catalog()
 
     def _filter_history(self, refresh=False):
         rows = self._history_index.scope(self._history_app, self._recovery_only, self._recovery_group)
