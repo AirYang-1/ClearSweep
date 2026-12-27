@@ -18,6 +18,32 @@ from qt_app import Backend, native
 
 
 class BridgeFailureTests(unittest.TestCase):
+    def test_diagnostics_reject_identifiers_bad_sizes_and_provider_text(self):
+        def read(action, data):
+            with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=data)))):
+                return invoke("diagnostic-"+action)
+        cpu = dict(vendor="AMD", cores=8, threads=16)
+        hardware = dict(processors=[cpu], memory=[dict(size=2**35)], graphics=None)
+        self.assertEqual(read("hardware",hardware),hardware)
+        for invalid in (dict(hardware,computer="Work"), dict(hardware,processors=[dict(cpu, name="Secret")]),
+                        dict(hardware,processors=[dict(cpu,cores=True)]),dict(hardware,processors=[dict(cpu,threads=0)]),
+                        dict(hardware,memory=[dict(size=2**64)]),dict(hardware,graphics=[dict(vendor="Private")])):
+            with self.assertRaisesRegex(RuntimeError,"诊断摘要"):
+                read("hardware",invalid)
+        disk = dict(bus="NVMe",media="SSD",size=2**40)
+        storage = dict(disks=[disk],volumes=[dict(size=None,free=None),dict(size=100,free=0)])
+        self.assertEqual(read("storage",storage),storage)
+        for invalid in (dict(storage,disks=[dict(disk,serial="1")]),dict(storage,disks=[dict(disk,bus="drive C")]),
+                        dict(storage,volumes=[dict(size=1,free=2)]),dict(storage,volumes=[dict(size=1,free=None)]),
+                        dict(storage,volumes=[dict(size=1,free=1,label="Work")]),dict(storage,disks=[disk]*129)):
+            with self.assertRaisesRegex(RuntimeError,"诊断摘要"):
+                read("storage",invalid)
+        stop = Event()
+        stop.set()
+        with patch("bridge_client.subprocess.Popen") as start, self.assertRaisesRegex(RuntimeError,"已中断"):
+            invoke("diagnostic-storage",scan_stop=stop)
+        start.assert_not_called()
+
     def test_shell_catalog_does_not_accept_removal_or_unverified_archives(self):
         row = dict(kind="send",name="Example",path=r"C:\Fixture\SendTo\Example.lnk",scope="user",target="",
                    state="unknown",handler="",clsid="",ownerName="",ownerId="",proof="unresolved",evidence="",

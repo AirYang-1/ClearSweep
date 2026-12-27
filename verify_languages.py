@@ -1337,6 +1337,83 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def diagnostics_flow():
+        report = backend.diagnostics
+        prefs.setOption("fontScale",1.15)
+        hardware = dict(processors=[dict(vendor="Intel",cores=8,threads=16)],
+                        memory=[dict(size=32*2**30)],graphics=[dict(vendor="Intel"),dict(vendor="NVIDIA")])
+        storage = dict(disks=[dict(media="SSD",bus="NVMe",size=2**40)],
+                       volumes=[dict(size=400*2**30,free=230*2**30),dict(size=None,free=None)])
+        def read(action, **kwargs):
+            return {"diagnostic-hardware":hardware, "diagnostic-storage":storage}[action]
+
+        def settle():
+            for _ in range(100):
+                QTest.qWait(20)
+                if not report.loading:
+                    return
+            raise AssertionError("timed out reading diagnostic sections")
+
+        for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language",language)
+            window.resize(width,700)
+            with patch("diagnostic_report.invoke",side_effect=read) as probes:
+                if width >= 1100:
+                    click("appVersionLabel")
+                    click("diagnosticReportAction")
+                else:
+                    search("hardware",prefs.ui_text("本机诊断报告"))
+                probes.assert_not_called()
+                assert report.selected == ["system","timing"]
+                click("reportSection-system")
+                click("reportSection-timing")
+                assert not report.preview and not find("saveReport").isEnabled()
+                for key in ["hardware","storage","history"]:
+                    click("reportSection-"+key)
+                settle()
+                assert probes.call_count == 2 and report.ready
+                text = find("diagnosticPreview").property("text")
+                preview = find("diagnosticPreview")
+                panel = find("reportPreviewPanel")
+                assert panel.width() >= 400 and panel.height() >= 300, (panel.width(),panel.height())
+                assert 350 <= preview.width() < panel.width() and preview.height() > 200
+                assert preview.mapToScene(QPointF()).x() < window.width() - 350
+                assert text == report.preview and "Intel" in text and "NVMe" in text and "32.00 GiB" in text
+                assert prefs.ui_text("记录总数") in text and prefs.ui_text("无法读取") in text
+                if language=="en-US":
+                    assert not any("\u4e00" <= ch <= "\u9fff" for ch in text), text
+                capture(language+"-report")
+                area = find("reportScroll").property("contentItem")
+                bar = find("previewScrollBar")
+                assert bar.height() > 280 and bar.mapToScene(QPointF()).x() >= panel.mapToScene(QPointF(panel.width()-24,0)).x()
+                end = area.property("contentHeight")-area.height()
+                assert end > 0
+                area.setProperty("contentY",end)
+                QTest.qWait(70)
+                assert abs(area.property("contentY")-end) < 2
+                assert preview.mapToScene(QPointF(0,preview.height())).y() <= panel.mapToScene(QPointF(0,panel.height())).y()+2
+                click("refreshReport")
+                settle()
+                assert probes.call_count == 4 and report.preview == text
+                click("saveReport")
+                assert backend.picker.active
+                QTest.keyClick(window,Qt.Key_Escape)
+                QTest.qWait(180)
+                assert not backend.picker.active and report.ready
+                click("reportSection-storage")
+                assert "NVMe" not in report.preview
+                click("saveReport")
+                file = temp / (language+"-test.txt")
+                find("pickerFilename").setProperty("text",str(file))
+                click("pickerAccept")
+                assert file.read_text(encoding="utf-8-sig") == find("diagnosticPreview").property("text")
+                assert find("diagnosticNotice").property("text") == prefs.ui_text("诊断报告已保存。")
+                capture(language+"-saved")
+                click("closeReport")
+                assert not report.ready and not report.preview and not requests
+                click("navPage0")
+
     def channel_flow():
         dev = mode == "--build"
         backend._updates._status = "没有更高版本的正式发行包" if dev else "已是最新版本"
@@ -2074,6 +2151,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Shell source paging, filtering, diagnostic details and two cancelled archive previews in 4 languages")
             return
+        if mode == "--diagnostics":
+            diagnostics_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: opt-in diagnostics in 4 languages, preview equals save, cancel and refresh")
+            return
         if mode == "--windows-tools":
             windows_tools_flow()
             assert not overflows, overflows
@@ -2180,4 +2263,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

@@ -116,8 +116,42 @@ def valid_recycle_bin(row):
             and all(isinstance(row.get(key), str) for key in ("volume", "detail")))
 
 
-def run_scan(command, request, stop, progress, timeout, *, probe=False):
-    """Controlled scans drain on cancellation. A read-only backup probe can stop immediately."""
+DIAGNOSTIC_QUERIES = {"diagnostic-hardware", "diagnostic-storage"}
+
+
+def valid_snapshot(action, data):
+    # Reject extra fields rather than allowing arbitrary provider text into a report.
+    def positive(n):
+        return type(n) is int and 0 < n < 2**63
+
+    def valid_row(name, row):
+        if not isinstance(row, dict):
+            return False
+        if name in ("graphics", "processors"):
+            if row.get("vendor") not in ("Intel","AMD","NVIDIA","Qualcomm","Microsoft","other"):
+                return False
+            if name == "graphics":
+                return set(row) == {"vendor"}
+            return (set(row) == {"vendor","cores","threads"} and positive(row["cores"])
+                    and positive(row["threads"]) and row["cores"] <= 65536 and row["threads"] <= 65536)
+        if name == "memory":
+            return set(row) == {"size"} and positive(row["size"])
+        if name == "volumes":
+            return set(row) == {"size","free"} and (
+                row["size"] is row["free"] is None or
+                (positive(row["size"]) and type(row["free"]) is int and 0 <= row["free"] <= row["size"]))
+        return (set(row) == {"media","bus","size"} and positive(row["size"])
+                and row["media"] in ("HDD","SSD","SCM","other")
+                and row["bus"] in ("NVMe","SATA","USB","RAID","other"))
+
+    keys = {"processors","graphics","memory"} if action == "diagnostic-hardware" else {"volumes","disks"}
+    return (action in DIAGNOSTIC_QUERIES and isinstance(data, dict) and set(data) == keys and
+            all(rows is None or (isinstance(rows, list) and len(rows) <= (1 if name == "memory" else 128)
+                                  and all(valid_row(name, row) for row in rows)) for name,rows in data.items()))
+
+
+def run_scan(command, request, stop, progress, timeout, *, probe=False, interrupted="备份核验已中断，请重新核对。"):
+    """Controlled scans drain on cancellation. A read-only probe can stop immediately."""
     messages = Queue()
     notes = deque(maxlen=8)
     stage, count, reason = "", 0, ""
@@ -145,7 +179,7 @@ def run_scan(command, request, stop, progress, timeout, *, probe=False):
             while True:
                 if not reason and (stop.is_set() or monotonic() >= deadline):
                     if probe:
-                        raise RuntimeError("备份核验已中断，请重新核对。")
+                        raise RuntimeError(interrupted)
                     reason = "已取消" if stop.is_set() else "已达扫描时间上限"
                     process.stdin.close()
                     stop_deadline = monotonic() + 3
@@ -193,12 +227,15 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
         if action in ('rescue', 'startup-origins', 'shell-catalog'):
             timeout = 25
+        if action in DIAGNOSTIC_QUERIES:
+            timeout = 12
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
-        if scan_stop is not None and action == 'recovery-status':
-            outcome = run_scan(command, request, scan_stop, None, timeout, probe=True)
+        if scan_stop is not None and (action == 'recovery-status' or action in DIAGNOSTIC_QUERIES):
+            message = "备份核验已中断，请重新核对。" if action == "recovery-status" else "诊断读取已中断。"
+            outcome = run_scan(command, request, scan_stop, None, timeout, probe=True, interrupted=message)
             if isinstance(outcome, dict):
-                raise RuntimeError("备份核验已中断，请重新核对。")
+                raise RuntimeError(message)
             process, _ = outcome
         elif scan_stop is not None and action in NATIVE_SCANS:
             outcome = run_scan(command, request, scan_stop, scan_progress, timeout)
@@ -222,6 +259,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in DIAGNOSTIC_QUERIES and not valid_snapshot(action, data):
+        raise RuntimeError("诊断摘要不完整。")
     if ((action in SPACE_RECYCLES and payload.get("receipts"))
             or (action in REGISTRY_CHANGES and payload.get("receipt"))):
         check_change_receipt(action, payload, data)

@@ -3073,6 +3073,140 @@ class ScanLifecycleTests(unittest.TestCase):
         self.assertFalse(b.scanActive or b.busy)
 
 
+class DiagnosticReportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA":str(self.work)}))
+        self.backend = Backend()
+        self.report = self.backend.diagnostics
+        self.report.begin()
+        self.addCleanup(self.report.close)
+
+    def test_opt_in_only_and_late_results_cannot_resurrect_a_section(self):
+        report = self.report
+        with patch("diagnostic_report.QThreadPool") as pool:
+            report.begin()
+            self.assertTrue(report.ready)
+            self.assertEqual(report.selected,["system","timing"])
+            pool.globalInstance().start.assert_not_called()
+            report.toggle("hardware")
+            old = report._jobs["hardware"]
+            self.assertTrue(report.loading)
+            report.save()
+            self.assertFalse(self.backend.picker.active)
+            report.refresh()
+            job = report._jobs["hardware"]
+            self.assertTrue(old.stop.is_set())
+            old.signal.done.emit("hardware",None)
+            self.assertTrue(report.loading)
+            job.signal.done.emit("hardware",dict(processors=[dict(vendor="Intel",cores=6,threads=12)],
+                graphics=None,memory=[dict(size=32*2**30)]))
+            self.assertTrue(report.ready)
+            self.assertIn("32.00 GiB",report.preview)
+            self.assertIn("无法读取",report.preview)
+            report.toggle("hardware")
+            self.assertNotIn("Intel",report.preview)
+            report.toggle("storage")
+            job = report._jobs["storage"]
+            report.toggle("storage")
+            self.assertTrue(job.stop.is_set())
+            job.signal.done.emit("storage",dict(volumes=[],disks=[]))
+            self.assertNotIn("物理磁盘",report.preview)
+            report.toggle("history")
+            job = report._jobs["history"]
+            report.close()
+            self.assertTrue(job.stop.is_set())
+            job.signal.done.emit("history",dict(raw="private"))
+            self.assertFalse(report.preview)
+            self.assertFalse(report.ready)
+
+    def test_real_history_worker_counts_only_whitelisted_states_no_paths_or_backups(self):
+        journal = self.backend._journal
+        journal.root.mkdir(exist_ok=True,parents=True)
+        secret = r"C:\Users\Alice\Private"
+        for idx,state in enumerate(["完成","待核对",secret]):
+            row = dict(id=str(idx),group=secret,action="uninstall",label=secret,app=secret,
+                       time="2026",message=secret,state=state,version=secret,source=secret,location=secret,
+                       fileBatch="x",requested=[secret],items=[])
+            (journal.root/f"{idx}.json").write_text(json.dumps(row),encoding="utf-8")
+        (journal.root/"invalid.json").write_bytes(b"!")
+        with patch.object(journal,"_discover_backups") as discovery:
+            self.report.toggle("history")
+            self.assertTrue(QThreadPool.globalInstance().waitForDone(5000))
+            self.app.processEvents()
+            discovery.assert_not_called()
+        self.assertTrue(self.report.ready)
+        text = self.report.preview
+        self.assertNotIn("Private",text)
+        self.assertIn("记录总数  ·  3",text)
+        for label in ["完成","待核对","其他状态","无法读取的记录"]:
+            self.assertIn(label+"  ·  1",text)
+        self.report.save()
+        target = self.work / "中文.txt"
+        self.backend.picker.accept(str(target))
+        self.assertEqual(target.read_text(encoding="utf-8-sig"),text)
+
+    def test_close_cancels_optional_workers(self):
+        with patch("diagnostic_report.QThreadPool"):
+            self.report.toggle("storage")
+            job = self.report._jobs["storage"]
+            self.assertTrue(self.backend.requestClose())
+            self.assertTrue(job.stop.is_set())
+            self.assertFalse(self.report.preview)
+
+    def test_account_preview_and_overwrite_are_bound_to_the_same_export(self):
+        path = self.work / "report.txt"
+        path.write_bytes(b"unchanged")
+        report, picker = self.report,self.backend.picker
+        for action in ("cancel","modify","account","failure","close"):
+            report.begin()
+            report.save()
+            picker.accept(str(path))
+            self.assertTrue(picker.overwriting)
+            if action == "cancel":
+                picker.cancel()
+            elif action == "modify":
+                report.toggle("timing")
+                picker.accept(str(path))
+                self.assertIn("已变化",report.notice)
+            elif action == "account":
+                with patch("desktop_account.require_account",side_effect=PermissionError):
+                    picker.accept(str(path))
+            elif action == "failure":
+                with patch("diagnostic_report.write_atomic",side_effect=OSError("Secret")):
+                    picker.accept(str(path))
+                    self.assertNotIn("Secret",report.notice)
+                    self.assertIn("保存失败",report.notice)
+            else:
+                report.close()
+                picker.accept(str(path))
+            self.assertFalse(picker.active)
+            self.assertEqual(path.read_bytes(),b"unchanged")
+
+    def test_provider_failure_and_untrusted_fields_are_not_in_preview(self):
+        with patch.dict(os.environ,{"PROCESSOR_ARCHITECTURE":"private-name"}), \
+                patch("diagnostic_report.QThreadPool") as pool, \
+                patch("diagnostic_report.invoke",side_effect=RuntimeError(r"private-host C:\private")):
+            self.backend._build = dict(self.backend._build,revision="private")
+            r = self.report
+            r.begin()
+            r.toggle("storage")
+            pool.globalInstance().start.call_args.args[0].run()
+            self.assertIn("无法读取此项",r.preview)
+            self.assertNotIn("private",r.preview)
+            r.toggle("history")
+            r._jobs["history"].signal.done.emit("history",{"private":1})
+            self.assertNotIn("private",r.preview)
+            for key in r.selected:
+                r.toggle(key)
+            self.assertFalse(r.ready)
+            self.assertFalse(r.preview)
+
+
 class WindowsToolsTests(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))

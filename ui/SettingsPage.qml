@@ -8,6 +8,7 @@ Item {
     required property string section
     signal sectionRequested(string section)
     signal recoveryRequested()
+    signal reportRequested()
 
     readonly property bool compactNavigation: width < 660
     readonly property var categories: [
@@ -518,6 +519,12 @@ Item {
                         title: "启动诊断"
                         detail: appearance.localized("查看本次启动的首帧与软件清单可用耗时", appearance.language)
                         GlassButton { objectName: "startupDiagnosticsAction"; text: "查看指标"; iconName: "info"; implicitHeight: 34; onClicked: backend.showStartupDiagnostics() }
+                    }
+                    Divider {}
+                    SettingRow {
+                        title: "本机诊断报告"
+                        detail: appearance.localized("按需查看硬件、磁盘和操作统计，选择内容后预览并保存。", appearance.language)
+                        GlassButton { objectName: "diagnosticReportAction"; text: "预览报告"; iconName: "file"; implicitHeight: 34; onClicked: page.reportRequested() }
                     }
                 }
             }

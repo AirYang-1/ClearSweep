@@ -249,6 +249,10 @@ namespace ClearSweep
                 object data;
                 if(action=="exclusions") {
                     data=ScanExclusions.Load().Pack(S(input,"directory"));
+                } else if(action=="diagnostic-hardware") {
+                    data=SystemSnapshot.Hardware();
+                } else if(action=="diagnostic-storage") {
+                    data=SystemSnapshot.Storage();
                 } else if(action=="recycle-bin-summary") {
                     data=DesktopCleanup.QueryBins(DesktopAccount.VerifiedSid());
                 } else if(action=="recycle-bin-empty") {

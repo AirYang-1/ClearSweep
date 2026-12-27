@@ -35,6 +35,7 @@ from file_dialogs import FilePicker
 import desktop_account
 from lock_review import LOCK_JOBS, LockReview
 from shell_catalog import ShellCatalog
+from diagnostic_report import DiagnosticReport
 import windows_tools
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
@@ -504,6 +505,7 @@ class Backend(QObject):
         self._verification_status = ""
         self._status = "准备读取应用…"
         self._startup_timings = {}
+        self._diagnostics = DiagnosticReport(self)
         self._startup_inventory_result = None
         self._pending = None
         self._exclusion_rules = None
@@ -552,6 +554,10 @@ class Backend(QObject):
     @Property(QObject, constant=True)
     def windowsTools(self):
         return self._windows_tools
+
+    @Property(QObject, constant=True)
+    def diagnostics(self):
+        return self._diagnostics
 
     @Property(QObject, constant=True)
     def uninstallQueue(self):
@@ -1375,6 +1381,7 @@ class Backend(QObject):
     def requestClose(self):
         app = QGuiApplication.instance()
         if isinstance(app, QGuiApplication) and app.isSavingSession():
+            self._diagnostics.close()
             self.sessionEnding()
             return True
         if self._uninstall_queue.running:
@@ -1389,6 +1396,7 @@ class Backend(QObject):
         if self._recovery_job:
             self._recovery_job[1].stop.set()
         self._stop_history_load()
+        self._diagnostics.close()
         self.cancelScan()
         return True
 
@@ -1523,28 +1531,31 @@ class Backend(QObject):
 
     @Slot()
     def showStartupDiagnostics(self):
+        system, timing = self.startup_sections()
+        self.information.emit(self.ui_text("关于与诊断"), "\n".join(system + [""] + timing))
+
+    def startup_sections(self):
         tr = self.ui_text
         timings = self._startup_timings
         mode = "源码"
         if getattr(sys, "frozen", False):
             mode = "文件夹构建" if BASE == Path(sys.executable).parent / "_internal" else "单文件 EXE"
         build = sys.getwindowsversion().build
-        architecture = os.environ.get("PROCESSOR_ARCHITECTURE", "未知架构")
-        if architecture == "AMD64":
-            architecture = "x64"
+        architecture = {"AMD64":"x64","ARM64":"ARM64","X86":"x86"}.get(
+            os.environ.get("PROCESSOR_ARCHITECTURE","").upper(), tr("未知架构"))
         channel = tr(self.buildChannel)
-        if self.buildRevision:
+        if re.fullmatch(r"[a-fA-F0-9]{7,10}\+?", self.buildRevision):
             channel += " · " + self.buildRevision
         lines = [f"ClearSweep v{VERSION} · {channel}",
                  f"{tr(mode)} · {tr('Windows 内部版本')} {build} · {architecture}"]
         if self._build["dirty"]:
             lines.append(tr("构建时包含未提交的修改。"))
-        lines.extend(["", tr("本次启动耗时（从 Python 开始，解包与 UAC 确认另计）")])
+        timing = [tr("本次启动耗时（从 Python 开始，解包与 UAC 确认另计）")]
         for key, label in (("firstFrame", "主窗口首帧"), ("inventoryReady", "应用清单可用")):
             value = timings.get(key)
             elapsed = f"{value - PYTHON_STARTED:.2f} {tr('秒')}" if value is not None else tr("尚未完成")
-            lines.append(f"{tr(label)}　{elapsed}")
-        self.information.emit(tr("关于与诊断"), "\n".join(lines))
+            timing.append(f"{tr(label)}　{elapsed}")
+        return lines, timing
 
     @Property(str, notify=changed)
     def status(self): return self._status

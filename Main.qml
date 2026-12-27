@@ -25,7 +25,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -44,7 +44,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -834,6 +834,7 @@ ApplicationWindow {
                     Component.onCompleted:if(visible)visited=true
                     onVisibleChanged:if(visible)visited=true
                     sourceComponent:SettingsPage {
+                        onReportRequested: reportDialog.open()
                         section:win.settingsSection
                         onSectionRequested:section => win.settingsSection=section
                         onRecoveryRequested:win.openRecords(true,false)
@@ -1144,6 +1145,7 @@ ApplicationWindow {
             if(appearance.motionScale>0) successPop.restart()
         }
     }
+    DiagnosticsDialog { id:reportDialog }
     FeatureSearch {
         id:featureDialog
         onRouteSelected:route=>{
@@ -1162,7 +1164,8 @@ ApplicationWindow {
                 if (route.section!==undefined) backend.setSpaceSection(route.section)
             }
             Qt.callLater(function() {
-                if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
+                if (route.report) reportDialog.open()
+                else if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
                 else if (route.page===0) searchBox.forceActiveFocus()
                 else win.contentItem.forceActiveFocus(Qt.OtherFocusReason)
             })
@@ -1221,7 +1224,7 @@ ApplicationWindow {
         interval:0
         running:!!backend.updates.version&&backend.updates.version!==updateDialog.shownVersion
             &&win.active&&win.visibility!==Window.Minimized&&!backend.busy
-            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible
+            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible
         onTriggered:{
             updateDialog.shownVersion=backend.updates.version
             updateDialog.open()
@@ -1265,12 +1268,14 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
         sequences:[StandardKey.Refresh]
         onActivated:{
-            if(backend.page===3&&win.settingsSection==="scan")
+            if(reportDialog.visible) {
+                if(!backend.picker.active) backend.diagnostics.refresh()
+            } else if(backend.page===3&&win.settingsSection==="scan")
                 backend.reloadExclusions()
             else
                 backend.refresh()
@@ -1278,6 +1283,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
+        enabled:!reportDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){

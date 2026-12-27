@@ -48,6 +48,7 @@ PUBLIC_FILES = (
     "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/StartupPage.qml",
     "ui/StartupFilter.qml", "ui/StartupOrigins.qml", "ui/ShellCatalogPage.qml", "ui/UninstallQueuePage.qml",
     "windows_tools.py", "ui/WindowsToolsPage.qml",
+    "diagnostic_report.py", "SystemSnapshot.cs", "ui/DiagnosticsDialog.qml",
     *LICENSE_FILES,
 )
 

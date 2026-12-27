@@ -1823,6 +1823,48 @@ LABELS.update({
     "查看高级启动和系统恢复选项": ("Review advanced startup and recovery options", "高度な起動と回復オプションを確認"),
 })
 
+# Local diagnostics
+LABELS.update({
+    "系统与版本": ("System & build", "システムと版"),
+    "启动耗时": ("Startup times", "起動時間"),
+    "硬件摘要": ("Hardware", "ハードウェア"),
+    "磁盘与卷": ("Disks & volumes", "ディスクとボリューム"),
+    "操作统计": ("Activity counts", "操作統計"),
+    "ClearSweep 本机诊断报告": ("ClearSweep local diagnostic report", "ClearSweep ローカル診断レポート"),
+    "本机诊断报告": ("Local diagnostic report", "ローカル診断レポート"),
+    "按需查看硬件、磁盘和操作统计，选择内容后预览并保存。": ("Choose hardware, disks and activity counts, then preview and save.", "ハードウェア、ディスク、操作統計を選び、内容を確認して保存します。"),
+    "预览报告": ("Preview report", "内容を確認"),
+    "只读取选中项。报告不含账户、路径、软件名或设备标识，不会自动上传。": ("Only selected sections are read. No accounts, paths, app names or device IDs are included. Nothing is uploaded.", "選択した項目のみを読み取ります。アカウント、パス、アプリ名、デバイス ID は含まず、自動送信もしません。"),
+    "取消勾选会停止读取并移除对应内容。": ("Deselect a section to stop reading and remove it from the report.", "選択を解除すると、読み取りを中止し、該当する内容を除外します。"),
+    "请至少选择一项。": ("Select at least one section.", "項目を 1 つ以上選択してください。"),
+    "正在读取…": ("Reading…", "読み取り中…"),
+    "仅保存预览中的文字。": ("Only the text in the preview will be saved.", "表示中のテキストのみを保存します。"),
+    "保存 TXT…": ("Save TXT…", "TXT を保存…"),
+    "保存本机诊断报告": ("Save local diagnostic report", "ローカル診断レポートを保存"),
+    "内容已变化，请重新预览后保存。": ("The report changed. Review it again before saving.", "内容が変わりました。再度確認して保存してください。"),
+    "诊断报告已保存。": ("Diagnostic report saved.", "診断レポートを保存しました。"),
+    "保存失败。请检查目录权限与文件占用后重试。": ("Could not save. Check permissions and file access, then try again.", "保存できません。権限とファイルの使用状況を確認してください。"),
+    "记录总数": ("Total records", "記録数"),
+    "其他状态": ("Other states", "その他の状態"),
+    "无法读取的记录": ("Unreadable records", "読み取れなかった記録"),
+    "管理员进程": ("Running as administrator", "管理者権限で実行中"),
+    "普通权限进程": ("Running as a standard user", "通常権限で実行中"),
+    "未知架构": ("Unknown architecture", "不明なアーキテクチャ"),
+    "处理器": ("Processor", "プロセッサ"),
+    "系统物理内存": ("System physical memory", "システム物理メモリ"),
+    "图形适配器": ("Graphics adapter", "グラフィックス アダプター"),
+    "物理磁盘": ("Physical disk", "物理ディスク"),
+    "本地固定卷": ("Local fixed volume", "ローカル固定ボリューム"),
+    "核心数": ("Cores", "コア数"),
+    "逻辑处理器": ("Logical processors", "論理プロセッサ数"),
+    "可用空间": ("Free space", "空き領域"),
+    "其他或未知": ("Other or unknown", "その他・不明"),
+    "无法读取": ("Unavailable", "読み取り不可"),
+    "未发现": ("None found", "見つかりません"),
+    "无法读取此项，请刷新重试。": ("Could not read this section. Refresh to try again.", "この項目を読み取れません。更新して再試行してください。"),
+    "磁盘和卷分别编号，编号不表示对应关系。": ("Disk and volume numbers are independent and do not indicate a mapping.", "ディスクとボリュームの番号は別々で、対応関係を示しません。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

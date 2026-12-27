@@ -23,6 +23,8 @@
 !/bridge_client.py
 !/shell_catalog.py
 !/windows_tools.py
+!/diagnostic_report.py
+!/SystemSnapshot.cs
 !/file_dialogs.py
 !/updates.py
 !/space_analysis.py

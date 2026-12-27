@@ -588,7 +588,7 @@ class OperationJournal:
             pass  # list_entries reports errors other than a missing journal.
         return False
 
-    def list_entries(self, stop=None):
+    def list_entries(self, stop=None, *, discover_backups=True):
         records = []
         skipped = 0
         try:
@@ -618,7 +618,7 @@ class OperationJournal:
                     and _valid_review_scope(record)
                 ):
                     raise ValueError("记录格式无效")
-                if record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):
+                if discover_backups and record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):
                     record["items"].extend(self._discover_backups(record))
                 records.append(record)
             except (OSError, ValueError, RecursionError):
