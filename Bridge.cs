@@ -88,6 +88,81 @@ namespace ClearSweep
                 category=app.Category,readOnly=app.ReadOnly,registryRevision=app.RegistryRevision};
         }
 
+        // Never attach raw commands, icon paths or registry values to a tracking log.
+        static object TrackingSnapshot(Dictionary<string,object> input, List<string> warnings)
+        {
+            var rules = ScanExclusions.Load();
+            string folder = S(input,"directory"), package = S(input,"package");
+            if (folder.Length>0 && (!Cleanup.CanBrowseFolder(folder)
+                    || new DriveInfo(Path.GetPathRoot(folder)).DriveType!=DriveType.Fixed))
+                throw new IOException("请选择本机固定磁盘上的普通软件目录。");
+            object installer = null;
+            if (package.Length>0) {
+                long length;
+                string stamp = CheckInstaller(package,rules,out length);
+                installer = new {stamp,bytes=length};
+            }
+            var registrations = new List<object>();
+            int skipped = 0;
+            foreach (var app in Inventory.Scan(warnings,true,false)) {
+                try {
+                    if (rules.BlocksKey(app.NativeKey) ||
+                            (Util.LocalPath(app.Location) && rules.BlocksPath(app.Location))) {
+                        skipped++;
+                        continue;
+                    }
+                    registrations.Add(new {source=app.NativeKey,view=app.View.ToString(),name=app.Name,
+                        publisher=app.Publisher,version=app.Version,location=Util.LocalPath(app.Location)?app.Location:"",
+                        revision=app.RegistryRevision??"",shared=app.SharedUserRecord,restricted=app.ReadOnly});
+                } catch (Exception error) {
+                    if (!(error is IOException || error is UnauthorizedAccessException || error is ArgumentException)) throw;
+                    warnings.Add("registration");
+                }
+            }
+            return new {registrations,skipped,errors=warnings.Count,installer,rules=rules.Pack(folder)};
+        }
+
+        static string CheckInstaller(string path, ScanExclusions rules, out long length)
+        {
+            if (!Util.LocalPath(path) || !Path.GetFullPath(path).Equals(path,StringComparison.OrdinalIgnoreCase)
+                    || !new[]{".msi",".exe"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase)
+                    || new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed || !File.Exists(path))
+                throw new IOException("仅支持本机固定磁盘上的 EXE 或 MSI 安装包。");
+            return ReviewSnapshot.Capture(path,false,"install-tracking:"+CurrentAccount(),rules,null,out length);
+        }
+
+        static object StartTrackedInstaller(Dictionary<string,object> input)
+        {
+            string path = S(input,"package"), expected = S(input,"stamp");
+            long length;
+            var rules = ScanExclusions.Load();
+            ReviewSnapshot.Require(path,expected,CheckInstaller(path,rules,out length));
+            // Hold the reviewed file against replacement through the shell handoff.
+            using (var file = File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                ReviewSnapshot.Require(path,expected,CheckInstaller(path,ScanExclusions.Load(),out length));
+                DesktopAccount.Require(S(input,"desktopSid"));
+                var command = new System.Diagnostics.ProcessStartInfo {
+                    FileName=path,WorkingDirectory=Path.GetDirectoryName(path),UseShellExecute=true,Verb="open"
+                };
+                int pid = 0;
+                string created = "";
+                using (var process = System.Diagnostics.Process.Start(command)) {
+                    if (process!=null) {
+                        try {
+                            created = process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(
+                                System.Globalization.CultureInfo.InvariantCulture);
+                            pid = process.Id;
+                        } catch (Exception error) {
+                            if (!(error is System.ComponentModel.Win32Exception || error is InvalidOperationException
+                                    || error is NotSupportedException)) throw;
+                            created = "";
+                        }
+                    }
+                }
+                return new {pid,created,stamp=expected};
+            }
+        }
+
         static AppEntry CleanupTarget(Dictionary<string,object> input,List<AppEntry> all,List<string> warnings,ScanControl scan=null)
         {
             string id=S(input,"historyId");
@@ -335,6 +410,10 @@ namespace ClearSweep
                     });
                 } else if(action=="space-recycle") {
                     data=SpaceRecycle(input,report=>CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")),report));
+                } else if(action=="tracking-snapshot") {
+                    data=TrackingSnapshot(input,warnings);
+                } else if(action=="tracking-launch") {
+                    data=StartTrackedInstaller(input);
                 } else if(action=="inventory-readonly") {
                     // A CLI query must not observe an installation or populate the icon cache.
                     var apps=Inventory.Scan(warnings,true,false);

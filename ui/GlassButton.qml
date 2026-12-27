@@ -27,7 +27,8 @@ Button {
     readonly property real iconTravel: iconPhase * appearance.motionScale
     readonly property real shimmer: appearance.glowLevel / .7
     implicitHeight: 42
-    implicitWidth: labelRow.implicitWidth+32
+    property int sideInset: 16
+    implicitWidth: labelRow.implicitWidth+2*sideInset
     padding: 0; hoverEnabled: true
     opacity: enabled ? 1 : .38
     Behavior on hoverPhase {

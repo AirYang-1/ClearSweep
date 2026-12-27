@@ -55,6 +55,7 @@ PUBLIC_FILES = (
     "scan_explanation.py", "ui/ScanExplanation.qml",
     "cache_rules.py",
     "backup_catalog.py", "ui/BackupFilesPane.qml",
+    "tracking_engine.py", "install_tracking.py", "test_install_tracking.py", "ui/InstallTrackingPage.qml",
     *LICENSE_FILES,
 )
 

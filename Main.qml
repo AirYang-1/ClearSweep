@@ -12,8 +12,8 @@ ApplicationWindow {
     property string settingsSection:"general"
     property bool recoveryRequested:false
     property bool appDetailsOpen:true
-    readonly property int currentWorkspace:backend.page===6?0:backend.page
-    readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具"][backend.page]
+    readonly property int currentWorkspace:backend.page===6||backend.page===8?0:backend.page
+    readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具","软件管理"][backend.page]
     function uiText(value) { return appearance.localized(value, appearance.language) }
     function openRecords(recovery, currentApp) {
         recoveryRequested = recovery
@@ -283,7 +283,7 @@ ApplicationWindow {
                         onClicked:win.openFeatureSearch()
                     }
                     GlassButton {objectName:"historyBackFromAppAction";visible:backend.page===5&&!!backend.historyAppName;text:"返回软件管理";iconName:"apps";quiet:true;onClicked:backend.navigate(0)}
-                    GlassButton {objectName:"refreshAction";visible:backend.page!==3;iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
+                    GlassButton {objectName:"refreshAction";visible:backend.page!==3&&backend.page!==8;iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
                 }
             }
             Rule {y:63;width:parent.width}
@@ -307,7 +307,7 @@ ApplicationWindow {
                 id:content;x:0;y:84;width:parent.width;height:parent.height-84
                 property int currentPage:backend.page
                 property int previousPage:currentPage
-                readonly property var navigationOrder:[0,6,1,4,2,7,5,3]
+                readonly property var navigationOrder:[0,6,8,1,4,2,7,5,3]
                 transform: MotionOffset { id: pageEnter; distance: 12 }
                 opacity: pageEnter.opacityFactor
                 onCurrentPageChanged: {
@@ -316,37 +316,56 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     id:softwareHeader
-                    readonly property bool compact: width < 635 * appearance.fontScale
+                    readonly property bool compact: width < 855 * appearance.fontScale
+                    readonly property bool narrow: width < 760 * appearance.fontScale
                     anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
                     spacing:12
-                    visible:backend.page===0||backend.page===6
+                    visible:backend.page===0||backend.page===6||backend.page===8
                     TitleText {text:appearance.localized("软件管理", appearance.language)}
                     GlassTabBar {
                         objectName:"softwareTabs";spacing:6
                         GlassButton {
                             objectName:backend.page===6?"historyBackAction":"installedAppsTab"
+                            sideInset:softwareHeader.narrow?8:16
                             text:"已安装";iconName:softwareHeader.compact?"":"apps";selected:backend.page===0&&!backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
-                            onClicked:if(backend.page===6||backend.queuePage)backend.navigate(0);else searchBox.forceActiveFocus()
+                            onClicked:if(backend.page!==0||backend.queuePage)backend.navigate(0);else searchBox.forceActiveFocus()
                         }
                         GlassButton {
                             objectName:"rescueAction";text:"卸载救援";iconName:softwareHeader.compact?"":"search";selected:backend.page===6
+                            sideInset:softwareHeader.narrow?8:16
                             quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(6)
                         }
                         GlassButton {
                             objectName:"uninstallQueueTab"
+                            sideInset:softwareHeader.narrow?8:16
                             text:win.uiText("卸载队列") + (backend.uninstallQueue.pendingCount ? " · " + backend.uninstallQueue.pendingCount : "")
                             iconName:softwareHeader.compact?"":"clock";selected:backend.queuePage;quiet:true;selectionRail:true;implicitHeight:34
                             onClicked:backend.openUninstallQueue()
                         }
+                        GlassButton {
+                            objectName:"installTrackingTab"
+                            sideInset:softwareHeader.narrow?8:16
+                            text:win.uiText("安装跟踪")+(backend.tracking.active?" ·":"")
+                            iconName:softwareHeader.compact?"":"layers";selected:backend.page===8
+                            quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(8)
+                        }
                         Item {Layout.fillWidth:true}
                         InventoryViewMenu {
                             id: inventoryViewMenu
+                            sideInset:softwareHeader.narrow?9:16
+                            text: softwareHeader.narrow ? "" : win.uiText("视图")
+                            Accessible.name: win.uiText("视图")
+                            DarkTip {visible:inventoryViewMenu.hovered&&softwareHeader.narrow;text:win.uiText("视图")}
                             visible: backend.page === 0 && !backend.queuePage && backend.category !== 4
                         }
                         GlassButton {
-                            objectName:"toggleQueueSelection"
+                            id:queueSelectButton;objectName:"toggleQueueSelection"
+                            sideInset:softwareHeader.narrow?9:16
                             visible:backend.page===0&&!backend.queuePage&&(backend.category!==4||backend.uninstallQueue.selecting)
-                            text:backend.uninstallQueue.selecting?"退出多选":"多选卸载"
+                            readonly property string title:win.uiText(backend.uninstallQueue.selecting?"退出多选":"多选卸载")
+                            text:softwareHeader.narrow?"":title;iconName:softwareHeader.narrow?(backend.uninstallQueue.selecting?"close":"check"):""
+                            Accessible.name:title
+                            DarkTip {visible:queueSelectButton.hovered&&softwareHeader.narrow;text:queueSelectButton.title}
                             quiet:true;implicitHeight:34;enabled:!backend.busy&&!backend.uninstallQueue.running
                             onClicked:backend.uninstallQueue.toggleSelection()
                         }
@@ -928,6 +947,10 @@ ApplicationWindow {
                     }
                 }
                 Loader {
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===8
+                    sourceComponent:InstallTrackingPage {}
+                }
+                Loader {
                     id:historyLoader
                     anchors.fill: parent
                     active: backend.page === 5 && !backend.lockPage
@@ -1008,6 +1031,7 @@ ApplicationWindow {
     }
     GlassDialog {
         id:closeGuard; objectName:"closeGuard"
+        readonly property bool tracking:backend.tracking.active&&backend.closingAction===win.uiText("安装跟踪")
         modal:true; focus:true; anchors.centerIn:parent
         closePolicy:Popup.CloseOnEscape
         width:Math.min(464,win.width-48); padding:24
@@ -1017,7 +1041,7 @@ ApplicationWindow {
                 spacing:10; Layout.fillWidth:true
                 LineIcon {name:"clock";ink:appearance.accentColor;Layout.preferredWidth:22;Layout.preferredHeight:22}
                 TitleText {
-                    text:win.uiText("正在等待操作结果")
+                    text:win.uiText(closeGuard.tracking?"跟踪尚未结束":"正在等待操作结果")
                     font.pixelSize:Math.round(18*appearance.fontScale)
                     Layout.fillWidth:true;wrapMode:Text.Wrap
                 }
@@ -1029,13 +1053,14 @@ ApplicationWindow {
                 maximumLineCount:2;elide:Text.ElideRight
             }
             SmallText {
-                text:win.uiText("请在操作结束后再关闭窗口。最小化不会中断当前操作。")
+                text:win.uiText(closeGuard.tracking?"请返回安装跟踪，比较并保存变化，或放弃本次跟踪。":"请在操作结束后再关闭窗口。最小化不会中断当前操作。")
                 Layout.fillWidth:true;wrapMode:Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth:true;Layout.topMargin:6;spacing:8
                 Item {Layout.fillWidth:true}
-                GlassButton {objectName:"closeGuardStay"; text:"继续等待";quiet:true;onClicked:closeGuard.close()}
+                GlassButton {objectName:"closeGuardStay"; text:closeGuard.tracking?"返回跟踪":"继续等待";quiet:true
+                    onClicked:{if(closeGuard.tracking)backend.navigate(8);closeGuard.close()}}
                 GlassButton {
                     objectName:"closeGuardMinimize"; text:"最小化"; iconName:"minimize"; primary:true
                     onClicked:{closeGuard.close();win.showMinimized()}

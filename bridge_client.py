@@ -230,14 +230,14 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if action == 'recovery-status':
             # Reading a directory tree and its file contents can take longer than metadata probes.
             timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
-        if action in ('rescue', 'startup-origins', 'shell-catalog'):
+        if action in ('rescue', 'startup-origins', 'shell-catalog', 'tracking-snapshot'):
             timeout = 25
         if action in DIAGNOSTIC_QUERIES:
             timeout = 12
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
-        if scan_stop is not None and (action == 'recovery-status' or action in DIAGNOSTIC_QUERIES):
-            message = "备份核验已中断，请重新核对。" if action == "recovery-status" else "诊断读取已中断。"
+        if scan_stop is not None and (action in ('recovery-status','tracking-snapshot') or action in DIAGNOSTIC_QUERIES):
+            message = {"recovery-status":"备份核验已中断，请重新核对。","tracking-snapshot":"已停止本次读取。"}.get(action,"诊断读取已中断。")
             outcome = run_scan(command, request, scan_stop, None, timeout, probe=True, interrupted=message)
             if isinstance(outcome, dict):
                 raise RuntimeError(message)
@@ -264,6 +264,14 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action == "tracking-launch":
+        if (not isinstance(data,dict) or not isinstance(data.get("stamp"),str)
+                or not re.fullmatch(r"[0-9A-F]{64}",data["stamp"]) or data["stamp"]!=payload.get("stamp")
+                or type(data.get("pid")) is not int or not 0<=data["pid"]<=0xffffffff
+                or not isinstance(data.get("created"),str)
+                or (data["pid"] and not re.fullmatch(r"[1-9][0-9]{0,18}",data["created"]))
+                or (not data["pid"] and data["created"])):
+            raise UnverifiedResult("启动结果无法核对，请检查安装窗口。")
     if action in DIAGNOSTIC_QUERIES and not valid_snapshot(action, data):
         raise RuntimeError("诊断摘要不完整。")
     if ((action in SPACE_RECYCLES and payload.get("receipts"))

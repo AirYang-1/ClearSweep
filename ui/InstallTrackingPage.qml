@@ -1,0 +1,297 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: page
+    objectName: "installTrackingPage"
+    readonly property var tracker: backend.tracking
+    readonly property var summary: tracker.overview
+    readonly property var result: tracker.results
+    readonly property bool draft: tracker.phase === "draft"
+    readonly property bool waiting: tracker.phase === "waiting"
+    readonly property bool review: tracker.phase === "review"
+    readonly property bool ready: !tracker.busy && !backend.busy && !backend.uninstallQueue.running
+    readonly property bool compact: width < 785 * appearance.fontScale
+    property var stages: ({baseline:"正在建立基线", launch:"正在打开安装包", compare:"正在比较前后变化", save:"正在保存跟踪记录"})
+    function label(key) { return appearance.localized(key, appearance.language) }
+    function search(kind, number) {
+        tracker.search(query.text,kind,number)
+        list.positionViewAtBeginning()
+    }
+    spacing: 12
+    component Caption: Text {
+        textFormat: Text.PlainText
+        color: appearance.palette.muted
+        font.pixelSize: Math.round(13 * appearance.fontScale)
+        elide: Text.ElideRight
+        Layout.fillWidth: true; Layout.minimumWidth: 0
+    }
+    component Headline: Caption {
+        color: appearance.palette.text
+        font.pixelSize: Math.round(17 * appearance.fontScale)
+        font.weight: Font.DemiBold
+    }
+    component Input: TextField {
+        id: entry
+        Layout.fillWidth: true; Layout.minimumWidth: 48
+        implicitHeight: 38; leftPadding: 12; rightPadding: 12
+        color: appearance.palette.text; placeholderTextColor: appearance.palette.muted
+        selectByMouse: true
+        background: Rectangle {
+            radius: 9
+            color: Qt.alpha(appearance.palette.overlay,.065)
+            border.color: entry.activeFocus ? appearance.primaryForeground : appearance.palette.line
+        }
+    }
+
+    GlassPanel {
+        Layout.fillWidth: true
+        implicitHeight: heading.implicitHeight+30
+        RowLayout {
+            id: heading
+            anchors.fill: parent; anchors.margins: 15
+            spacing: 14
+            Rectangle {
+                height: 46; width: 46; radius: 14
+                visible: !page.compact || !page.review
+                color: Qt.alpha(appearance.accentColor,.13)
+                LineIcon { anchors.centerIn: parent; name: page.review ? "check" : "layers"; ink: appearance.primaryForeground; width: 24; height: 24 }
+            }
+            ColumnLayout {
+                spacing: 5; Layout.fillWidth: true
+                Headline {
+                    objectName: "trackingHeader"
+                    text: page.label(page.draft?"新建跟踪":page.review?"变化审阅":page.waiting?"基线已就绪":page.stages[page.tracker.phase]||"安装跟踪")
+                }
+                Caption {
+                    text: page.draft ? page.label("按需比较安装前后的文件与卸载登记。") :
+                          page.tracker.busy ? page.label("请等待本次操作完成。") : page.summary.when || ""
+                }
+            }
+            GlassButton {
+                objectName: "trackingScope"
+                visible: page.waiting || page.review
+                text: "跟踪范围"; iconName: page.compact ? "" : "info"; quiet: true
+                implicitHeight: 36; onClicked: page.tracker.showScope()
+            }
+            GlassButton {
+                objectName: "trackingLog"
+                visible: page.review; enabled: page.ready
+                text: page.tracker.saved ? "定位日志" : "重试保存"
+                iconName: page.compact ? "" : page.tracker.saved ? "folder" : "refresh"
+                implicitHeight: 36; onClicked: page.tracker.saved ? page.tracker.openLog() : page.tracker.retrySave()
+            }
+            GlassButton {
+                objectName: "trackingReset"
+                visible: page.waiting || page.review; enabled: page.ready
+                text: page.tracker.saved ? "新建跟踪" : "放弃跟踪"; quiet: !page.tracker.saved
+                implicitHeight: 36; onClicked: page.tracker.reset()
+            }
+        }
+    }
+    Caption {
+        objectName: "trackingError"
+        visible: !!text; color: appearance.palette.warning
+        text: page.label(page.tracker.error)
+        wrapMode: Text.WrapAnywhere; maximumLineCount: 3
+    }
+    GlassPanel {
+        visible: !page.review
+        Layout.fillWidth: true; Layout.fillHeight: true
+        ColumnLayout {
+            visible: page.draft
+            anchors.fill: parent; anchors.margins: page.compact ? 18 : 24
+            spacing: 10
+            Headline { text: page.label("跟踪目录"); font.pixelSize: Math.round(14 * appearance.fontScale) }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 10
+                Input {
+                    id: directory
+                    objectName: "trackingDirectory"
+                    text: page.tracker.directory; maximumLength: 2048
+                    placeholderText: page.label("输入安装目录，留空只比较卸载登记")
+                    Accessible.name: page.label("跟踪目录"); enabled: page.ready
+                    onTextEdited: page.tracker.editDirectory(text)
+                }
+                GlassButton {
+                    objectName: "trackingChooseDirectory"
+                    text: "选择目录"; iconName: "folder"; implicitHeight: 38; enabled: page.ready
+                    onClicked: page.tracker.choose(false)
+                }
+            }
+            Headline { text: page.label("安装包（可选）"); font.pixelSize: Math.round(14 * appearance.fontScale); Layout.topMargin: 6 }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 10
+                Caption {
+                    text: page.tracker.package || page.label("也可以建立基线后自行安装。")
+                    elide: Text.ElideMiddle
+                    color: page.tracker.package ? appearance.palette.text : appearance.palette.muted
+                }
+                GlassButton {
+                    visible: !!page.tracker.package
+                    objectName: "trackingClear"
+                    text: "清除"; implicitHeight: 38; quiet: true; enabled: page.ready
+                    onClicked: page.tracker.clearPackage()
+                }
+                GlassButton {
+                    objectName: "trackingChoosePackage"
+                    text: "选择安装包"; iconName: "file"; implicitHeight: 38; enabled: page.ready
+                    onClicked: page.tracker.choose(true)
+                }
+            }
+            Item { Layout.fillHeight: true }
+            Caption {
+                wrapMode: Text.Wrap
+                text: page.label("仅在本机记录路径、文件标识、大小、修改时间和卸载登记差异，不保存文件内容。请只选择目标软件的目录。")
+            }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 12
+                Caption { text: page.label("建立基线不会启动安装包。"); wrapMode: Text.Wrap }
+                GlassButton {
+                    objectName: "trackingBegin"
+                    text: "建立基线"; iconName: "layers"; primary: true; enabled: page.ready
+                    onClicked: page.tracker.begin()
+                }
+            }
+        }
+        ColumnLayout {
+            visible: page.waiting
+            anchors.fill: parent; anchors.margins: 22; spacing: 12
+            Headline { text: page.tracker.directory || page.label("仅登记"); elide: Text.ElideMiddle }
+            Caption { text: page.summary.counts || "" }
+            Caption { visible: !!text; text: page.summary.gaps || ""; color: appearance.palette.warning; wrapMode: Text.Wrap }
+            Caption { visible: !!text; text: page.tracker.package; elide: Text.ElideMiddle }
+            Item { Layout.fillHeight: true }
+            Caption {
+                visible: page.tracker.launchState !== "manual"
+                color: page.tracker.launchState==="uncertain" ? appearance.palette.warning : appearance.palette.text
+                text: page.label(page.tracker.launchState==="uncertain"?"未能确认启动结果，请检查安装窗口，不会重复启动。":"已请求打开安装包，请自行确认安装结果。")
+                wrapMode: Text.Wrap
+            }
+            Caption {
+                text: page.label("请先完成或取消安装，再回来比较。期间尽量避免其他安装或更新。")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                GlassButton {
+                    objectName: "trackingLaunch"
+                    visible: !!page.tracker.package && page.tracker.launchState==="manual"
+                    text: "打开安装包"; iconName: "external"; enabled: page.ready
+                    onClicked: page.tracker.askLaunch()
+                }
+                GlassButton {
+                    objectName: "trackingFinish"
+                    text: "比较变化"; iconName: "layers"; primary: true; enabled: page.ready
+                    onClicked: page.tracker.finish()
+                }
+            }
+        }
+        ColumnLayout {
+            visible: page.tracker.busy; anchors.centerIn: parent; width: parent.width-32; spacing: 20
+            BusyIndicator { Layout.alignment: Qt.AlignHCenter; running: page.tracker.busy }
+            Caption {
+                horizontalAlignment: Text.AlignHCenter; color: appearance.palette.text
+                text: page.label(page.tracker.progress.stage || page.stages[page.tracker.phase] || "安装跟踪")
+                      + (page.tracker.progress.count ? "  ·  "+page.tracker.progress.count : "")
+            }
+            GlassButton {
+                objectName: "trackingStop"
+                visible: page.tracker.phase==="baseline" || page.tracker.phase==="compare"
+                Layout.alignment: Qt.AlignHCenter; text: "停止"
+                enabled: page.tracker.progress.stage!=="正在停止…"
+                onClicked: page.tracker.stop()
+            }
+        }
+    }
+    GlassPanel {
+        visible: page.review
+        Layout.fillWidth: true; Layout.fillHeight: true
+        ColumnLayout {
+            anchors.fill: parent; anchors.margins: 16; spacing: 9
+            Caption {
+                objectName: "trackingCounts"; color: appearance.palette.text; font.weight: Font.DemiBold
+                text: page.review ? page.summary.counts || "" : ""
+            }
+            Caption {
+                color: page.summary.incomplete ? appearance.palette.warning : appearance.palette.muted
+                text: (page.summary.incomplete ? page.label("仅部分结果，请查看跟踪范围。")+"  " : "")
+                      +page.label("同期变化不代表由安装器产生。选择一项核对前后详情。")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Input {
+                    id: query; objectName: "trackingSearch"
+                    placeholderText: page.label("按文件、路径或软件名搜索")
+                    Accessible.name: placeholderText; maximumLength: 256
+                    text: page.result.query || ""
+                    onTextEdited: page.search(page.result.kind,1)
+                }
+                Repeater {
+                    model: [{key:"all",title:"全部"},{key:"registry",title:"卸载登记"},{key:"files",title:"文件和目录"}]
+                    delegate: GlassButton {
+                        required property var modelData
+                        objectName: "trackingFilter_"+modelData.key
+                        implicitHeight: 36; text: modelData.title; quiet: true
+                        selected: page.result.kind===modelData.key
+                        onClicked: page.search(modelData.key,1)
+                    }
+                }
+            }
+            ListView {
+                id: list
+                objectName: "trackingChanges"
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 5
+                model: page.result.rows || []
+                ScrollBar.vertical: ScrollBar {}
+                delegate: GlassButton {
+                    id: change
+                    required property var modelData
+                    objectName: "trackingChange_"+modelData.index
+                    width: list.width-10; height: Math.round(58*appearance.fontScale); quiet: true
+                    Accessible.name: page.label(modelData.label)+" "+modelData.title
+                    onClicked: page.tracker.detail(modelData.index)
+                    contentItem: RowLayout {
+                        spacing: 12
+                        LineIcon { Layout.leftMargin: 10; name: change.modelData.kind==="文件"?"file":change.modelData.kind==="文件夹"?"folder":"layers"; ink: appearance.palette.muted }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 2
+                            Caption { text: change.modelData.title; color: appearance.palette.text; font.weight: Font.DemiBold }
+                            Caption { text: change.modelData.path===change.modelData.title ? page.label(change.modelData.kind) : change.modelData.path; elide: Text.ElideMiddle; font.pixelSize: Math.round(11*appearance.fontScale) }
+                        }
+                        Caption { visible: change.modelData.shared; Layout.fillWidth: false; color: appearance.palette.warning; text: page.label("可能共用") }
+                        Caption {
+                            Layout.fillWidth: false
+                            color: change.modelData.code==="added"?appearance.palette.success:change.modelData.code==="changed"?appearance.primaryForeground:appearance.palette.warning
+                            text: page.label(change.modelData.label)
+                        }
+                        LineIcon { name: "chevron"; ink: appearance.palette.muted; Layout.rightMargin: 10 }
+                    }
+                }
+                Caption {
+                    anchors.centerIn: parent; visible: list.count===0; width: parent.width; horizontalAlignment: Text.AlignHCenter
+                    text: page.label(page.result.query || page.result.kind!=="all" ? "没有符合筛选条件的变化" :
+                                page.summary.incomplete?"本次范围内没有可显示的差异":"未观察到变化")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Caption { text: page.label("共 %1 项").arg(page.result.total || 0) }
+                GlassButton {
+                    objectName: "trackingPrevious"; visible: page.result.pages>1
+                    implicitWidth: 34; implicitHeight: 32; iconName: "previous"; Accessible.name: page.label("上一页")
+                    enabled: page.result.page>1; onClicked: page.search(page.result.kind,page.result.page-1)
+                }
+                Caption { visible: page.result.pages>1; Layout.fillWidth: false; text: page.result.page+" / "+page.result.pages }
+                GlassButton {
+                    objectName: "trackingNext"; visible: page.result.pages>1
+                    implicitWidth: 34; implicitHeight: 32; iconName: "next"; Accessible.name: page.label("下一页")
+                    enabled: page.result.page<page.result.pages; onClicked: page.search(page.result.kind,page.result.page+1)
+                }
+            }
+        }
+    }
+}

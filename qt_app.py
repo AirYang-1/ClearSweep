@@ -42,6 +42,7 @@ import desktop_account
 from lock_review import LOCK_JOBS, LockReview
 from shell_catalog import ShellCatalog
 from diagnostic_report import DiagnosticReport
+from install_tracking import InstallTracking
 import windows_tools
 import rescue_inputs
 import vendor_guides
@@ -434,6 +435,7 @@ class Backend(QObject):
         self._status = "准备读取应用…"
         self._startup_timings = {}
         self._diagnostics = DiagnosticReport(self)
+        self._tracking = InstallTracking(self)
         self._startup_inventory_result = None
         self._pending = None
         self._exclusion_rules = None
@@ -488,6 +490,10 @@ class Backend(QObject):
     @Property(QObject, constant=True)
     def diagnostics(self):
         return self._diagnostics
+
+    @Property(QObject, constant=True)
+    def tracking(self):
+        return self._tracking
 
     @Property(QObject, constant=True)
     def uninstallQueue(self):
@@ -1333,12 +1339,15 @@ class Backend(QObject):
             if label:
                 target = (job.payload.get("app") or {}).get("name", "")
                 return self.ui_text(label) + (" · " + target if target else "")
+        if self._tracking.active:
+            return self.ui_text("安装跟踪")
         return ""
 
     @Slot()
     def sessionEnding(self):
         # Windows may terminate the process without another event-loop iteration.
         # The initial journal entry and queue marker were saved before dispatch.
+        self._tracking.stop()
         self._uninstall_queue.pause()
 
     @Slot(result=bool)
@@ -1545,6 +1554,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action in ("tracking-launch","tracking-discard"):
+            return "打开安装包" if action=="tracking-launch" else "放弃跟踪"
         if action == "import-config":
             return "合并规则" if self._pending[1]["scopes"] == ["scanExclusions"] else "应用所列变更"
         if action in ("lock-close", "lock-end"):
@@ -1588,6 +1599,8 @@ class Backend(QObject):
             return self._batch_residuals.message or "批量残留审阅 · 按软件核对关联证据"
         if self.queuePage:
             return "卸载队列 · 按加入顺序运行"
+        if self._page == 8:
+            return "安装跟踪 · 仅比较选定范围，不自动撤销"
         if self._page == 6:
             return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
@@ -1708,7 +1721,7 @@ class Backend(QObject):
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
         self.dismissExplanation()
-        page = max(0, min(7, page))
+        page = max(0, min(8, page))
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
             if self._busy:
@@ -1749,6 +1762,8 @@ class Backend(QObject):
     @Slot()
     def refresh(self):
         if self._busy or self._pending:
+            return
+        if self._page == 8:
             return
         if self.lockPage or (self._page == 6 and not self.msiPage):
             self.pathRefreshRequested.emit()
@@ -2604,6 +2619,9 @@ class Backend(QObject):
     def accept(self):
         pending, self._pending = self._pending, None
         if pending and not self._account_ok(*pending):
+            return
+        if pending and pending[0] in ("tracking-launch","tracking-discard"):
+            self._tracking.confirmed(pending[0],pending[1]["session"])
             return
         if pending and pending[0] == "cache-recycle":
             request = pending[1]

@@ -865,6 +865,98 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(90)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def tracking_flow():
+        import tracking_engine as tracking
+        monitor = backend.tracking
+        def ready(expected):
+            for attempt in range(300):
+                if not monitor.busy:
+                    break
+                QTest.qWait(25)
+            assert monitor.phase==expected, (monitor.phase,monitor.error,expected,warnings)
+            QTest.qWait(50)
+        def snapshot(action,**params):
+            assert action in ("tracking-snapshot","exclusions")
+            path = Path(params["directory"])
+            rules = dict(version=1,scope=str(path),paths=[],keys=[])
+            if action=="exclusions":
+                return rules
+            apps = []
+            if path.exists():
+                apps.append(dict(name="Example Studio",source=r"HKEY_CURRENT_USER\Software\Example",
+                    view="Registry64",publisher="Example",version="1.0",location=str(path),
+                    revision="123",shared=True,restricted=False))
+            return dict(rules=rules,installer=dict(bytes=14,stamp="A"*64),skipped=0,errors=0,registrations=apps)
+        with patch.object(tracking,"invoke",side_effect=snapshot), patch("install_tracking.invoke") as launch, \
+                patch.object(backend,"_open_recovery_location") as locate:
+            launch.return_value=dict(pid=0,created="")
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.setOption("fontScale",1.15 if n else 1.0)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize((1280,1120,840,840)[n],700)
+                QTest.qWait(150)
+                inspect_buttons("tracking-header-"+language)
+                if n==0:
+                    search("install tracking",prefs.ui_text("安装跟踪"))
+                else:
+                    click("installTrackingTab")
+                assert backend.page==8 and monitor.phase=="draft"
+                root = temp / ("示例目录 "+language)
+                sample = temp / (language+" sample.exe")
+                sample.write_bytes(b"non-executable")
+                monitor.editDirectory(str(root))
+                click("trackingChoosePackage")
+                backend.picker.accept(str(sample))
+                QTest.qWait(170)
+                assert monitor.package==str(sample) and find("trackingDirectory").property("text")==str(root)
+                capture(language+"-tracking-draft")
+                click("trackingBegin")
+                ready("waiting")
+                assert not root.exists() and monitor.active
+                QTest.keyClick(window,Qt.Key_F5)
+                click("installedAppsTab")
+                assert backend.page==0
+                assert not window.close()
+                QTest.qWait(160)
+                click("closeGuardStay")
+                assert backend.page==8 and monitor.phase=="waiting"
+                capture(language+"-tracking-wait")
+                click("trackingLaunch")
+                assert str(sample) in prompts[-1][1]
+                click("confirmCancel")
+                assert launch.call_count==n
+                click("trackingLaunch")
+                click("confirmAccept")
+                ready("waiting")
+                assert launch.call_count==n+1
+                root.mkdir()
+                (root/"sample.txt").write_text("never logged")
+                (root/"Empty").mkdir()
+                click("trackingFinish")
+                ready("review")
+                assert monitor.results["total"]==3 and monitor.saved and not monitor.active
+                capture(language+"-tracking-review")
+                click("trackingScope")
+                click("informationClose")
+                click("trackingFilter_registry")
+                assert monitor.results["total"]==1
+                click("trackingChange_0")
+                click("informationClose")
+                click("trackingFilter_files")
+                assert monitor.results["total"]==2
+                click("trackingSearch")
+                for key in "SAMPLE":
+                    QTest.keyClick(window,ord(key))
+                QTest.qWait(100)
+                assert monitor.results["total"]==1
+                click("trackingLog")
+                assert locate.call_count==n+1
+                click("trackingReset")
+                assert monitor.phase=="draft" and not monitor.package
+                click("installedAppsTab")
+            assert not requests
+
     def backup_files_flow():
         from backup_catalog import PAGE_SIZE
         home = temp/"ClearSweep"
@@ -2675,6 +2767,11 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
             return
+        if mode == "--tracking":
+            tracking_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: installation baselines, explicit launch, guarded close, diff details, search and local save in four languages")
+            return
         if mode == "--backup-files":
             backup_files_flow()
             assert not overflows and not warnings, (overflows,warnings)
@@ -2851,4 +2948,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

@@ -14,6 +14,7 @@ GlassDialog {
 
     readonly property var routes: [
         {title:"关键词查找", area:"残留审阅", aliases:"registry path file 検索 レジストリ", terms:"注册表 文件 路径 键名 专项扫描", mode:5},
+        {title:"安装跟踪", area:"软件管理", aliases:"install tracking monitor file changes インストール追跡", terms:"安装前后 安装包 跟踪日志 建立基线 登记变化", page:8},
         {title:"操作历史", area:"操作与恢复", aliases:"uninstall log history report 履歴 レポート", terms:"卸载查询 卸载历史 记录 报告", page:5},
         {title:"恢复中心", area:"操作与恢复", aliases:"recover backup restore バックアップ 復元", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
         {title:"备份文件", area:"操作与恢复", aliases:"backup files unlinked archive バックアップファイル", terms:"未关联备份 旧备份 查找备份", page:5, recovery:true, backupFiles:true},

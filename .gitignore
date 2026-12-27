@@ -51,6 +51,9 @@
 !/scan_explanation.py
 !/cache_rules.py
 !/backup_catalog.py
+!/tracking_engine.py
+!/install_tracking.py
+!/test_install_tracking.py
 !/MsiDiagnostics.cs
 !/WindowsFileLocks.cs
 !/UninstallRetry.cs
