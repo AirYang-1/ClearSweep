@@ -212,6 +212,73 @@ def verify(root, temp, output, mode=""):
             click("startupRow_4")
             assert not find("startupChange").isEnabled() and not requests
 
+    def origin_flow():
+        base = dict(name="Example Agent", kind="run", target=r"C:\Example\agent.exe",
+                    source=r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run [64]",
+                    scope="current", account="", trigger="", state="enabled", owner="Example Studio",
+                    publisher="Example Ltd.", proof="directory", evidence=r"C:\Example")
+        task = dict(base, name="Example login task", kind="task", scope="user", trigger=r"QA\Reader",
+                    account="SYSTEM", state="trigger-off", source=r"\Example\Login", target=r"C:\Windows\System32\cmd.exe",
+                    owner="", evidence="", publisher="", proof="host")
+        rows = [base, task, dict(task, kind="service", name="Example Service", scope="service", trigger="",
+                                target="", state="manual", account="LocalService", proof="unresolved"),
+                dict(base, name="!Post install", kind="once", state="once", scope="admin"),
+                dict(base, name="Example.lnk", kind="link", source=r"C:\Startup\Example.lnk")]
+        backend.navigate(2)
+        prefs.setOption("fontScale", 1.15)
+        for lang, theme, width in (("zh-CN","smoke",1280), ("zh-TW","sand",1120),
+                                   ("en-US","smoke",840), ("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language", lang)
+            window.resize(width,700)
+            QTest.qWait(150)
+            if lang == "zh-CN":
+                search("RunOnce", prefs.ui_text("来源与归属"))
+            else:
+                click("startupOriginsTab")
+            assert requests.pop() == "startup-origins" and backend.startupOriginsPage
+            backend._completed("startup-origins", dict(items=rows, gaps=[]), "")
+            QTest.qWait(100)
+            assert find("originList").property("count") == 5 and not backend.startupCanChange
+            if lang == "en-US":
+                assert find("originSearch").property("placeholderText") == "Search"
+            click("originRow_1")
+            identity = find("originDetail_0").property("text")
+            assert r"QA\Reader" in identity and "SYSTEM" in identity, identity
+            assert find("originCopyTarget").isEnabled()
+            capture(lang+"-origins")
+            click("originUnassigned")
+            assert find("originList").property("count") == 2
+            click("originFilter")
+            capture(lang+"-origins-filter")
+            for n in range(6):
+                for text in visual_items(find("originKind_" + str(n))):
+                    assert not text.property("truncated"), (lang, n, text.property("text"))
+            click("originKind_5")
+            assert find("originList").property("count") == 1 and not find("originCopyTarget").isEnabled()
+            click("originUnassigned")
+            click("originFilter")
+            click("originKind_0")
+            find("originSearch").setProperty("text", "ExaMPle SYSTEM")
+            QTest.qWait(85)
+            assert find("originList").property("count") == 1
+            with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+                click("originCopySource")
+                clipboard.return_value.setText.assert_called_once_with(task["source"])
+                click("originCopyTarget")
+                clipboard.return_value.setText.assert_called_with(task["target"])
+            find("originSearch").setProperty("text", "")
+            QTest.keyClick(window, Qt.Key_F5)
+            QTest.qWait(120)
+            assert requests.pop() == "startup-origins"
+            backend._completed("startup-origins", dict(items=rows[:1], gaps=["task","service"],
+                                                        scan=dict(cancelled=True)), "")
+            QTest.qWait(90)
+            assert prefs.ui_text("部分结果") in find("originCoverage").property("text")
+            capture(lang+"-origins-partial")
+            click("startupEntriesTab")
+            assert not backend.startupOriginsPage and not requests and not prompts
+
     def account_flow():
         for language, width in (("zh-CN", 1280), ("zh-TW", 1120), ("en-US", 840), ("ja-JP", 840)):
             prefs.setOption("language", language)
@@ -1680,6 +1747,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: build identity, localized timings and official verification prompts", mode)
             return
+        if mode == "--origins":
+            origin_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4 languages, startup sources, evidence, filters, copy fields and partial results")
+            return
         if mode == "--startup-state":
             startup_state_flow()
             assert not overflows, overflows
@@ -1860,4 +1933,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

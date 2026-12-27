@@ -24,7 +24,7 @@ PUBLIC_FILES = (
     "DesktopAccount.cs", "desktop_account.py", "ui/AccountCheck.qml",
     "requirements-qt.txt", "BuildQt.ps1", "BuildFixtures.ps1", "VerifyInventory.ps1",
     "qt_app.py", "inventory_timeline.py", "operations.py", "configuration.py", "uninstall_queue.py", "batch_residual.py", "store_apps.py", "appearance.py", "app_meta.py", "bridge_client.py", "file_dialogs.py",
-    "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "ReviewSnapshot.cs", "ShellRecycle.cs", "DesktopCleanup.cs", "FileBackups.cs", "Rescue.cs", "MsiDiagnostics.cs",
+    "updates.py", "space_analysis.py", "Bridge.cs", "Services.cs", "StartupOrigins.cs", "ReviewSnapshot.cs", "ShellRecycle.cs", "DesktopCleanup.cs", "FileBackups.cs", "Rescue.cs", "MsiDiagnostics.cs",
     "WindowsFileLocks.cs", "UninstallRetry.cs", "lock_review.py",
     "UninstallWatch.cs", "CacheReview.cs", "FolderReview.cs", "InstallerReview.cs", "FileOrganizer.cs", "DuplicateReview.cs", "DownloadReview.cs", "Maintenance.cs", "KeywordSearch.cs", "ShellReview.cs", "ScanExclusions.cs",
     "Main.qml", "ClearSweepQt.spec", "make_icon.py", "make_splash.py", "make_version.py",
@@ -45,7 +45,8 @@ PUBLIC_FILES = (
     "ui/LineIcon.qml", "ui/LockReviewPage.qml", "ui/MaintenancePage.qml", "ui/MotionOffset.qml", "ui/MsiPage.qml",
     "ui/RescuePage.qml", "ui/ResidualPage.qml", "ui/RimLight.qml", "ui/ScanExclusionsPage.qml",
     "ui/SelectionFace.qml", "ui/SelectionMarker.qml", "ui/SelectionRail.qml", "ui/SelectionRow.qml",
-    "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/StartupPage.qml", "ui/UninstallQueuePage.qml",
+    "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/StartupPage.qml",
+    "ui/StartupFilter.qml", "ui/StartupOrigins.qml", "ui/UninstallQueuePage.qml",
     *LICENSE_FILES,
 )
 

@@ -1305,6 +1305,69 @@ class FilterTests(unittest.TestCase):
 
 
 class DesktopAccountTests(unittest.TestCase):
+    def test_origins_are_on_demand_and_separate_from_writable_entries(self):
+        backend = Backend()
+        item = dict(name="Fixture", command="test", account=backend._session.process, manage=True, disabled=False)
+        backend._startup = [item]
+        backend._startup_loaded = True
+        with patch("qt_app.QThreadPool"):
+            backend.navigate(2)
+            self.assertFalse(backend.busy)
+            backend.selectStartup(0)
+            self.assertTrue(backend.startupCanChange)
+            backend.showStartupOrigins()
+            self.assertEqual(backend._scan_job.action, "startup-origins")
+            backend.setStartupBackups(True)
+            self.assertFalse(backend.startupBackups)
+            backend.selectStartup(0)
+            backend.changeStartup()
+            self.assertFalse(backend.startupCanChange)
+            self.assertIsNone(backend._pending)
+            report = dict(items=[dict(source="Task", target="Tool")], gaps=["service"])
+            backend._scan_job.signals.done.emit("startup-origins", report, "")
+            self.assertEqual(backend.startupOrigins["gaps"], ["service"])
+            self.assertEqual(backend.startups, [item])
+            with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+                backend.copyStartupOrigin(0, "command")
+                backend.copyStartupOrigin(-1, "source")
+                backend.copyStartupOrigin(1, "target")
+                clipboard.assert_not_called()
+                backend.copyStartupOrigin(0, "target")
+                clipboard.return_value.setText.assert_called_once_with("Tool")
+            backend.setStartupBackups(True)
+            self.assertTrue(backend.startupBackups)
+            self.assertFalse(backend.startupOriginsPage)
+            with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+                backend.copyStartupOrigin(0, "target")
+                clipboard.assert_not_called()
+
+    def test_origin_scan_can_stop_retry_and_return_to_normal_entries(self):
+        backend = Backend()
+        with patch("qt_app.QThreadPool"):
+            backend.showStartupOrigins()
+            self.assertEqual(backend.page, 2)
+            job = backend._scan_job
+            backend.cancelScan()
+            job.signals.done.emit("startup-origins", dict(items=[dict(source="One")], gaps=[]), "")
+            self.assertTrue(backend.startupOrigins["stopped"])
+            self.assertEqual(backend.startupOrigins["items"], [dict(source="One")])
+            backend.refresh()
+            self.assertEqual(backend.startupOrigins, {})
+            job.signals.done.emit("startup-origins", dict(items=[], gaps=[]), "")
+            self.assertTrue(backend.busy)
+            backend._scan_job.signals.done.emit("startup-origins", None, "scan failed")
+            self.assertEqual(backend.startupOrigins["gaps"], ["failed"])
+            self.assertFalse(backend.busy)
+            backend.refresh()
+            backend._scan_job.signals.done.emit("startup-origins", dict(items=[], gaps=[]), "")
+            self.assertFalse(backend.startupOrigins["stopped"])
+            self.assertFalse(backend.busy)
+            backend.setStartupBackups(False)
+            self.assertFalse(backend.startupOriginsPage)
+            self.assertEqual(backend._jobs[-1].action, "startup")
+            backend._jobs[-1].signals.done.emit("startup", dict(items=[]), "")
+            self.assertFalse(backend.busy)
+
     def test_windows_startup_disabled_is_a_registration_and_recheck_does_not_drift(self):
         backend = Backend()
         backend._page = 2

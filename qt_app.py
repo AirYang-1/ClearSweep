@@ -379,6 +379,7 @@ class Backend(QObject):
     loaded = Signal()
     appsChanged = Signal()
     startupsChanged = Signal()
+    originsChanged = Signal()
     residualsChanged = Signal()
     historyRowsChanged = Signal()
     information = Signal(str, str)
@@ -486,6 +487,8 @@ class Backend(QObject):
         self._scan_revision = 0
         self._startup_index = -1
         self._startup_backups = False
+        self._origins_view = False
+        self._origins = None
         self._startup_recovery_record = None
         self._query = ""
         self._sort = 0
@@ -1045,7 +1048,7 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def startupCanChange(self):
         item = self.startupSelected
-        if not item.get("manage"):
+        if self._origins_view or not item.get("manage"):
             return False
         if not item.get("disabled"):
             return item.get("approval") in (None, "", "registered", "enabled")
@@ -1059,16 +1062,51 @@ class Backend(QObject):
     def startupBackups(self):
         return self._startup_backups
 
+    @Property(bool, notify=changed)
+    def startupOriginsPage(self):
+        return self._origins_view
+
+    @Property("QVariantMap", notify=originsChanged)
+    def startupOrigins(self):
+        return self._origins or {}
+
+    def _set_origins(self, report=None):
+        self._origins = report
+        self.originsChanged.emit()
+
+    @Slot()
+    def showStartupOrigins(self):
+        if self._busy or self._pending or (self._origins_view and self._page == 2):
+            return
+        self._startup_index = -1
+        self._startup_backups = False
+        self._origins_view = True
+        self._set_origins()
+        self._navigate(2)
+
+    @Slot(int, str)
+    def copyStartupOrigin(self, index, field):
+        rows = self.startupOrigins.get("items", [])
+        if (self._origins_view and self._page == 2 and not self._busy and field in ("source", "target")
+                and 0 <= index < len(rows) and rows[index].get(field)):
+            QGuiApplication.clipboard().setText(rows[index][field])
+            self._status = "已复制来源" if field == "source" else "已复制目标路径"
+            self.changed.emit()
+
     @Slot(bool)
     def setStartupBackups(self, enabled):
-        if self._busy or self._startup_backups == enabled:
+        if self._busy or self._pending or (self._startup_backups == enabled and not self._origins_view):
             return
+        leaving_origins = self._origins_view
+        self._origins_view = False
         self._startup_backups = enabled
         if self.startupSelected and bool(self.startupSelected.get("disabled")) != enabled:
             self._startup_index = -1
         if self._page == 2:
             self._status = self._context_status()
         self.changed.emit()
+        if leaving_origins:
+            self._load_startup_if_needed()
     @Property(str, notify=changed)
     def cleanupName(self): return self._target.get("name", "")
     @Property(int, notify=changed)
@@ -1558,6 +1596,8 @@ class Backend(QObject):
                 return self._maintenance_message or "残留审阅 · 选择扫描范围"
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
         if self._page == 2:
+            if self._origins_view:
+                return "启动来源与归属 · 仅供查看"
             if self._startup_backups:
                 return "启动管理 · 恢复时将再次核对备份与原位置"
             count = sum(not item.get("disabled") for item in self._startup)
@@ -1697,7 +1737,12 @@ class Backend(QObject):
         self._load_startup_if_needed()
 
     def _load_startup_if_needed(self):
-        if not self._busy and self._page == 2 and not self._startup_loaded:
+        if self._busy or self._page != 2:
+            return
+        if self._origins_view:
+            if self._origins is None:
+                self._submit("startup-origins")
+        elif not self._startup_loaded:
             self._submit("startup")
 
     @Slot()
@@ -1720,6 +1765,9 @@ class Backend(QObject):
             return
         if self._page == 5:
             self._navigate(5)
+            return
+        if self._page == 2 and self._origins_view:
+            self._submit("startup-origins")
             return
         if self._page == 2 and self.startupSelected.get("disabled") and self.startupSelected.get("record"):
             self._startup_recovery_record = Path(self.startupSelected["record"])
@@ -1775,6 +1823,8 @@ class Backend(QObject):
             self._pending = None
 
     def _scan_scope(self, action):
+        if action == "startup-origins":
+            return self._scan_revision, self._origins_view
         if action == "cleanup":
             target = dict(self._target), self._cleanup_group, self._batch_identity
         elif action == BATCH_RESIDUAL_ACTION:
@@ -1802,6 +1852,8 @@ class Backend(QObject):
             return False
         if action in REVIEW_SCANS and self._pending:
             return False
+        if action == "startup-origins":
+            self._set_origins()
         if action == "cleanup":
             self._freeze_cleanup()
             if self._cleanup_from_rescue:
@@ -1844,6 +1896,7 @@ class Backend(QObject):
             self._uninstall_target = dict(payload['app'])
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
+                        "startup-origins": "正在核对启动来源…",
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
@@ -2073,6 +2126,8 @@ class Backend(QObject):
                 self._startup_index = -1
                 self._startup_incomplete = True
                 self.startupsChanged.emit()
+            if action == "startup-origins":
+                self._set_origins({"items": [], "gaps": ["failed"]})
             self._last_error=error
             self._lock_error = record if record and action in ("uninstall", "msi-uninstall", "recycle") else {}
             self._status='卸载未完成，未启动残留清理。' if action=='uninstall' else '操作未完成，详情见提示；可刷新后重试。'
@@ -2244,6 +2299,10 @@ class Backend(QObject):
                 title = '商店应用已卸载' if data['verified'] else '商店应用结果待核对'
                 note = review_text(history_error, self.ui_text) if history_error else "可在「操作与恢复」查看本次记录。"
                 self.information.emit(title, self._status + "\n\n" + note)
+        elif action == "startup-origins":
+            self._set_origins({"items": data["items"], "gaps": data.get("gaps", []),
+                               "stopped": reason})
+            self._status = self._context_status()
         elif action == "startup":
             previous = self.startupSelected
             self._startup = data["items"]

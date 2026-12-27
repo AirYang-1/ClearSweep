@@ -29,7 +29,8 @@ RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete',
 LABELS['keyword-search']='按关键词查找文件和登记'
 LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
 LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
-NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search"))
+LABELS["startup-origins"] = "核对启动来源"
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle"))
 REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))
@@ -190,7 +191,7 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if action == 'recovery-status':
             # Reading a directory tree and its file contents can take longer than metadata probes.
             timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
-        if action == 'rescue':
+        if action in ('rescue', 'startup-origins'):
             timeout = 25
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
@@ -279,9 +280,22 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if action == 'recovery-status' and (not isinstance(data, list) or len(data) != len(payload['items'])
             or not all(isinstance(state, str) and state in RECOVERY_STATES for state in data)):
         raise RuntimeError(label+'失败，状态结果不完整。')
-    collection='apps' if action=='inventory' else 'items' if action in ('startup','cleanup','cache-scan','maintenance','shell-review','keyword-search') else None
+    collection='apps' if action=='inventory' else 'items' if action == 'startup' or action in NATIVE_SCANS else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
+    if action == "startup-origins":
+        fields = {"kind", "name", "source", "target", "scope", "account", "trigger", "state",
+                  "owner", "publisher", "proof", "evidence"}
+        if (not isinstance(data.get("gaps"), list)
+                or not all(g in ("inventory", "run", "task", "service", "limit") for g in data["gaps"])
+                or len(data["items"]) > 4096 or not all(
+                    row.keys() == fields and all(isinstance(value, str) for value in row.values())
+                    and row["kind"] in ("run", "once", "link", "task", "service")
+                    and row["proof"] in ("program", "directory", "none", "shared", "host", "inventory",
+                                         "unresolved", "ambiguous", "non-exec")
+                    and bool(row["owner"]) == bool(row["evidence"]) == (row["proof"] in ("program", "directory"))
+                    for row in data["items"])):
+            raise RuntimeError("启动来源数据不完整，请重新核对。")
     if action == 'cache-scan' and payload.get("section") in ("installers", "organize", "duplicates", "downloads"):
         if not isinstance(data.get("note"), str) or not all(
                 all(isinstance(row.get(key), str) for key in ("path", "browsePath", "stamp", "version", "modified", "target"))

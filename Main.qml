@@ -1153,6 +1153,7 @@ ApplicationWindow {
             else if (route.locks) backend.openLocks("overview")
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
+            else if (route.origins) backend.showStartupOrigins()
             else {
                 if (route.page===2) backend.setStartupBackups(!!route.backups)
                 backend.navigate(route.page)

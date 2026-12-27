@@ -117,6 +117,7 @@ namespace ClearSweep
         public bool Disabled { get; set; }
         // Disabled means a ClearSweep backup, never an Explorer approval flag.
         public string Approval, ApprovalSource;
+        internal bool CurrentUser;
         public string Kind;
         public string Path;
         public string Record;
@@ -1101,23 +1102,25 @@ namespace ClearSweep
                 throw new InvalidOperationException("Windows 启动状态已变化或无法核对，请刷新。");
         }
 
-        public static List<StartupEntry> Scan(List<string> warnings)
+        internal static List<StartupEntry> ReadEntries(List<string> warnings, ScanControl scan=null, bool includeOnce=false)
         {
-            string account=DesktopAccount.Require();
             var list=new List<StartupEntry>();
+            foreach(var path in includeOnce?new[]{Run,Run+"Once"}:new[]{Run})
             foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
             foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32}) {
                 if(hive==RegistryHive.CurrentUser && view==RegistryView.Registry32)continue;
                 try {
                     using(var root=RegistryKey.OpenBaseKey(hive,view))
-                    using(var key=root.OpenSubKey(Run)) {
+                    using(var key=root.OpenSubKey(path)) {
                         if(key==null)continue;
                         foreach(var name in key.GetValueNames()) {
+                            if(scan!=null&&!scan.Step())return list;
                             var kind=key.GetValueKind(name); if(kind!=RegistryValueKind.String&&kind!=RegistryValueKind.ExpandString)continue;
                             var item=new StartupEntry{Name=name,Command=key.GetValue(name,"",RegistryValueOptions.DoNotExpandEnvironmentNames) as string??"",
-                                Source="Run / "+view,Scope=hive==RegistryHive.CurrentUser?"当前用户":"所有用户（只读）",
-                                Manage=hive==RegistryHive.CurrentUser,Kind="Registry",Path=Run,ValueKind=kind};
-                            ApplyApproval(item,hive,view==RegistryView.Registry32?"Run32":"Run");
+                                Source=(path==Run?"Run / ":"RunOnce / ")+view,Scope=hive==RegistryHive.CurrentUser?"当前用户":"所有用户（只读）",
+                                CurrentUser=hive==RegistryHive.CurrentUser,Manage=path==Run&&hive==RegistryHive.CurrentUser,
+                                Kind=path==Run?"Registry":"RunOnce",Path=path,ValueKind=kind};
+                            if(path==Run)ApplyApproval(item,hive,view==RegistryView.Registry32?"Run32":"Run");
                             list.Add(item);
                         }
                     }
@@ -1128,15 +1131,23 @@ namespace ClearSweep
                     string path=folder==Environment.SpecialFolder.Startup?UserStartup:Environment.GetFolderPath(folder);
                     if(!Directory.Exists(path))continue;
                     foreach(string p in Directory.GetFiles(path)) {
+                        if(scan!=null&&!scan.Step())return list;
                         if(!p.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))continue;
                         bool user=folder==Environment.SpecialFolder.Startup;
                         var item=new StartupEntry{Name=System.IO.Path.GetFileName(p),Command=p,Path=p,Kind="File",
-                            Scope=user?"当前用户":"所有用户（只读）",Source="启动文件夹",Manage=user};
+                            Scope=user?"当前用户":"所有用户（只读）",Source="启动文件夹",Manage=user,CurrentUser=user};
                         ApplyApproval(item,user?RegistryHive.CurrentUser:RegistryHive.LocalMachine,"StartupFolder");
                         list.Add(item);
                     }
                 }catch(Exception e){warnings.Add(e.Message);}
             }
+            return list;
+        }
+
+        public static List<StartupEntry> Scan(List<string> warnings)
+        {
+            string account=DesktopAccount.Require();
+            var list=ReadEntries(warnings);
             if(Directory.Exists(Folder))foreach(string file in Directory.GetFiles(Folder,"*.xml")) {
                 try {
                     StartupEntry entry;

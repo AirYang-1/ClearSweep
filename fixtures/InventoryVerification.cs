@@ -22,6 +22,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1 && args[0]=="--origins") {
+            try { VerifyStartupOrigins(); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--cache-coverage") {
             try { VerifyCacheCoverage(); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -722,6 +727,86 @@ internal static class InventoryVerification
                     Directory.Delete(folder);
                 }
             }
+        }
+    }
+
+    static void VerifyStartupOrigins()
+    {
+        var app=Record(RegistryHive.CurrentUser,RegistryView.Registry64);
+        app.IconLocation="\"D:\\Icons\\Example.exe\",-2";
+        app.Command="\"D:\\Removal\\remove.exe\" /uninstall";
+        var owners=new StartupOrigins.Owners(new[]{app},true);
+        Func<string,StartupOrigins.Row> resolve=command=>{
+            var row=new StartupOrigins.Row();
+            StartupOrigins.Target(row,command,true);
+            owners.Match(row);
+            return row;
+        };
+        var target=resolve("\"C:\\ExAMPle\\part one\\helper.exe\" /private keep-out");
+        Check(target.owner==app.Name && target.proof=="directory" && target.evidence==app.Location,
+            "unique install directory match ignores case");
+        Check(!new JavaScriptSerializer().Serialize(target).Contains("keep-out"),"arguments never leave the reader");
+        Check(resolve(@"C:\Examples\helper.exe").proof=="none","directory prefix collision rejected");
+        Check(resolve(@"D:\icons\example.exe").proof=="program","icon executable and signed icon index");
+        Check(resolve(@"D:\Removal\remove.exe /after").proof=="program","exact uninstaller path");
+        Check(resolve(@"C:\Example\cmd.exe /c D:\Icons\Example.exe").proof=="host","host never attributed to argument or folder");
+        Check(resolve(@"C:\Example\Sub Dir\tool.exe -token").proof=="ambiguous","unquoted command ambiguity retained");
+        Check(resolve(@"\\server\share\Example.exe").target=="" && resolve("relative.exe").proof=="unresolved",
+            "remote and relative commands not used");
+        Check(resolve(@"%USERPROFILE%\app.exe").target=="","other account variables not expanded locally");
+        var shared=Record(RegistryHive.CurrentUser,RegistryView.Registry64,"second");
+        shared.Location=@"C:\Example\child";
+        var conflict=new StartupOrigins.Row{target=@"C:\Example\child\helper.exe"};
+        new StartupOrigins.Owners(new[]{app,shared},true).Match(conflict);
+        Check(conflict.proof=="shared"&&conflict.owner=="","nested installations do not claim a shared target");
+        var partial=new StartupOrigins.Row{target=@"C:\Example\helper.exe"};
+        new StartupOrigins.Owners(new[]{app},false).Match(partial);
+        Check(partial.owner==""&&partial.proof=="inventory","incomplete inventory suppresses attribution");
+        var systemHost=StartupOrigins.Service("Fixture","Display","Auto","LocalSystem",@"%SystemRoot%\System32\svchost.exe -k test");
+        Check(systemHost.state=="auto"&&systemHost.proof=="host"&&systemHost.account=="LocalSystem",
+            "service account, mode and shared host are separate");
+        Check(StartupOrigins.Service("S","","Manual","","").state=="manual"&&
+            StartupOrigins.Service("S","","Disabled","","").state=="disabled"&&
+            StartupOrigins.Service("S","","Unexpected","","").state=="unknown","service modes never claim running state");
+        const string xml=@"<Task xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'>
+          <Triggers><BootTrigger/><LogonTrigger><UserId>DOMAIN\Reader</UserId></LogonTrigger>
+          <LogonTrigger><Enabled>false</Enabled></LogonTrigger></Triggers>
+          <Principals><Principal id='User'><UserId>DOMAIN\Agent</UserId></Principal></Principals>
+          <Actions Context='User'><Exec><Command>C:\Example\part one\helper.exe</Command>
+          <Arguments>private-arguments</Arguments></Exec><ComHandler><Data>private-data</Data></ComHandler></Actions>
+          </Task>";
+        var tasks=StartupOrigins.LogonRows(@"\Folder\Task",xml).ToArray();
+        Check(tasks.Length==4&&tasks[0].name=="Task"&&tasks[0].source.EndsWith("#1")&&tasks[1].source.EndsWith("#2"),
+            "every logon trigger and action pair, without boot trigger");
+        Check(tasks[0].trigger==@"DOMAIN\Reader"&&tasks[0].account==@"DOMAIN\Agent"&&tasks[0].state=="enabled",
+            "trigger identity is not substituted for principal");
+        Check(tasks[2].state=="trigger-off"&&tasks[2].trigger==""&&tasks[1].proof=="non-exec",
+            "disabled logon trigger, unspecified user and COM handler");
+        Check(!new JavaScriptSerializer().Serialize(tasks).Contains("private-"),"XML and arguments stay private");
+        Check(StartupOrigins.LogonRows("Task",xml.Replace("<Triggers>","<Settings><Enabled>false</Enabled></Settings><Triggers>"))
+            .All(i=>i.state=="disabled"),"task disable takes priority");
+        Check(StartupOrigins.LogonRows("Task",xml.Replace("<UserId>DOMAIN\\Agent</UserId>","<GroupId>Team</GroupId>"))
+            .All(i=>i.account=="Team"&&i.scope=="group"),"group principal preserved");
+        Check(!StartupOrigins.LogonRows("Task","<Task><Triggers><TimeTrigger/></Triggers></Task>").Any(),
+            "only logon triggers are in scope");
+        bool blocked=false;
+        try { StartupOrigins.LogonRows("Task","<!DOCTYPE a [<!ENTITY fake 'text'>]>"+xml).ToArray(); }
+        catch(System.Xml.XmlException){blocked=true;}
+        Check(blocked,"task XML DTD prohibited");
+        string path=StartupStore.Run+"Once";
+        if(!path.StartsWith(@"Software\ClearSweep.Test.",StringComparison.Ordinal))throw new Exception("Not a fixture path");
+        using(var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64)) {
+            if(root.OpenSubKey(path)!=null)throw new Exception("Existing fixture");
+            try {
+                using(var key=root.CreateSubKey(path))key.SetValue("!Example",@"C:\Example\helper.exe /never-launch");
+                var warnings=new List<string>();
+                var once=StartupStore.ReadEntries(warnings,null,true).Single(i=>i.Path==path&&i.Name=="!Example");
+                var row=StartupOrigins.FromEntry(once);
+                Check(row.kind=="once"&&row.state=="once"&&row.scope=="current"&&!once.Manage,"RunOnce is read only");
+                Check(!StartupStore.ReadEntries(warnings).Any(i=>i.Path==path),"RunOnce absent from normal management");
+                using(var key=root.OpenSubKey(path))Check((string)key.GetValue("!Example")==@"C:\Example\helper.exe /never-launch",
+                    "RunOnce probe did not alter its fixture");
+            } finally {root.DeleteSubKey(path,false);}
         }
     }
 

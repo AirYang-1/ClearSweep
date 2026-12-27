@@ -28,6 +28,7 @@
 !/DesktopAccount.cs
 !/desktop_account.py
 !/Services.cs
+!/StartupOrigins.cs
 !/ReviewSnapshot.cs
 !/ShellRecycle.cs
 !/DesktopCleanup.cs

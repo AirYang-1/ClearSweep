@@ -7,6 +7,7 @@ ColumnLayout {
     spacing: 12
     readonly property bool compact: width < 720 * appearance.fontScale
     readonly property bool backups: backend.startupBackups
+    readonly property bool origins: backend.startupOriginsPage
     readonly property var selected: backend.startupSelected
     readonly property var states: ["全部状态", "已启用", "已禁用", "已注册", "无法确认"]
     readonly property var codes: ["", "enabled", "disabled", "registered", "unknown"]
@@ -67,7 +68,7 @@ ColumnLayout {
         GlassButton {
             objectName: "startupEntriesTab"
             text: "启动项"; iconName: page.compact ? "" : "power"
-            selected: !page.backups; quiet: true; selectionRail: true; enabled: !backend.busy
+            selected: !page.backups && !page.origins; quiet: true; selectionRail: true; enabled: !backend.busy
             onClicked: backend.setStartupBackups(false)
         }
         GlassButton {
@@ -76,10 +77,18 @@ ColumnLayout {
             selected: page.backups; quiet: true; selectionRail: true; enabled: !backend.busy
             onClicked: backend.setStartupBackups(true)
         }
+        GlassButton {
+            objectName: "startupOriginsTab"
+            text: page.compact ? "来源" : "来源与归属"; iconName: page.compact ? "" : "layers"
+            selected: page.origins; quiet: true; selectionRail: true; enabled: !backend.busy
+            Accessible.name: page.label("来源与归属")
+            onClicked: backend.showStartupOrigins()
+            DarkTip { visible: parent.hovered; text: page.label("来源与归属") }
+        }
         Item { Layout.fillWidth: true }
         GlassButton {
             objectName: "windowsStartupSettings"
-            visible: !page.backups
+            visible: !page.backups && !page.origins
             text: page.compact ? "" : "Windows 启动应用"
             iconName: "external"; quiet: true; implicitHeight: 34
             enabled: !backend.busy
@@ -103,7 +112,13 @@ ColumnLayout {
             DarkTip { visible: parent.hovered; text: page.label("打开备份目录") }
         }
     }
+    Loader {
+        Layout.fillWidth: true; Layout.fillHeight: true
+        visible: page.origins; active: visible
+        sourceComponent: StartupOrigins {}
+    }
     RowLayout {
+        visible: !page.origins
         Layout.fillWidth: true
         spacing: 10
         Caption {
@@ -114,51 +129,13 @@ ColumnLayout {
                 : page.backups ? "选择一份备份，查看恢复前的核验结果。"
                 : "状态来自 Windows。仅登记的项目尚未确认启用，系统范围只读。")
         }
-        ComboBox {
-            id: stateFilter
+        StartupFilter {
             objectName: "startupStateFilter"
+            itemPrefix: "startupFilter_"
             visible: !page.backups
-            enabled: !backend.busy
-            implicitWidth: Math.round(145 * appearance.fontScale)
-            implicitHeight: 35
             currentIndex: page.stateIndex
             model: page.states
             Accessible.name: page.label("启动状态")
-            background: Rectangle {
-                radius: 9
-                color: Qt.alpha(appearance.palette.overlay, stateFilter.hovered ? 0.11 : 0.07)
-                border.color: stateFilter.visualFocus ? appearance.primaryForeground : appearance.palette.line
-            }
-            contentItem: Caption {
-                text: page.label(stateFilter.displayText)
-                color: appearance.palette.text
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: 12; rightPadding: 24
-                elide: Text.ElideRight
-            }
-            indicator: LineIcon {
-                name: "chevron"; width: 12; height: 12
-                x: stateFilter.width-22; anchors.verticalCenter: parent.verticalCenter
-                ink: appearance.palette.muted
-                rotation: stateFilter.popup.visible ? 180 : 0
-                Behavior on rotation { NumberAnimation { duration: Math.round(160 * appearance.motionScale) } }
-            }
-            delegate: GlassMenuItem {
-                required property string modelData
-                required property int index
-                objectName: "startupFilter_" + index
-                width: stateFilter.width-12
-                text: modelData
-                highlighted: stateFilter.highlightedIndex === index
-            }
-            popup: GlassPopup {
-                y: stateFilter.height+5; width: stateFilter.width
-                implicitHeight: contentItem.implicitHeight+12; padding: 6
-                contentItem: ListView {
-                    clip: true; implicitHeight: contentHeight
-                    model: stateFilter.delegateModel; currentIndex: stateFilter.highlightedIndex
-                }
-            }
             onActivated: index => {
                 page.stateIndex = index
                 if (!page.displayRows.some(row => row.sourceIndex === backend.startupIndex))
@@ -167,6 +144,7 @@ ColumnLayout {
         }
     }
     GlassPanel {
+        visible: !page.origins
         Layout.fillWidth: true; Layout.fillHeight: true
         ColumnLayout {
             anchors.fill: parent
@@ -269,6 +247,7 @@ ColumnLayout {
         }
     }
     RowLayout {
+        visible: !page.origins
         Layout.fillWidth: true
         spacing: 12
         Caption { text: page.label(page.backups ? "备份共 %1 份" : "启动入口共 %1 个").arg(listing.count) }

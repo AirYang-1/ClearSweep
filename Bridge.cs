@@ -233,7 +233,7 @@ namespace ClearSweep
                 if(action!="store-account")DesktopAccount.Require(S(input,"desktopSid"));
                 ScanControl scan=null;
                 if(streaming) {
-                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search")
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins")
                         throw new InvalidOperationException("此操作不支持扫描控制。");
                     scan=new ScanControl((stage,count)=>{
                         Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
@@ -378,6 +378,9 @@ namespace ClearSweep
                     var apps=Inventory.Scan(warnings,true,false);
                     if(warnings.Count>0)throw new IOException("应用清单读取不完整，请刷新后重试。");
                     data=ChangeRegistration(input,saved=>Maintenance.RemoveReference(S(input,"name"),S(input,"revision"),apps,saved));
+                } else if(action=="startup-origins") {
+                    data=StartupOrigins.Scan(scan);
+                    if(scan!=null)scan.Finish();
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account,
                         approval=i.Approval,approvalSource=i.ApprovalSource,backupStatus=i.BackupStatus,revision=i.Revision}).ToArray(),warnings=warnings.ToArray()};

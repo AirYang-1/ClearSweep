@@ -1651,6 +1651,60 @@ LABELS.update({
     "只移动启动入口及其备份，保留 Windows 的启动应用设置。": ("Only the entry and its backup are moved. Windows startup preferences are unchanged.", "項目とバックアップのみを移動します。Windows の起動設定は変更しません。"),
 })
 
+# Read-only startup attribution
+LABELS.update({
+    "来源与归属": ("Startup sources", "起動元と関連ソフト"),
+    "来源": ("Source", "起動元"),
+    "全部来源": ("All sources", "すべての起動元"),
+    "登录任务": ("Logon tasks", "ログオンタスク"),
+    "服务": ("Services", "サービス"),
+    "自动启动": ("Automatic", "自動"),
+    "手动启动": ("Manual", "手動"),
+    "一次性": ("Once", "一度のみ"),
+    "触发器已禁用": ("Trigger off", "トリガー無効"),
+    "目标与软件图标或卸载程序路径一致": ("Matches the registered icon or uninstaller path", "登録されたアイコンまたはアンインストーラーのパスに一致"),
+    "目标在唯一登记的安装目录内": ("Inside one registered install folder", "登録されたインストール先が 1 件だけ一致"),
+    "多个软件登记匹配该路径": ("Multiple apps match this path", "複数のソフトがパスに一致"),
+    "共享宿主，实际程序不确定": ("Shared host, app unknown", "共有ホストのためソフト不明"),
+    "软件清单不完整，暂不判断归属": ("Incomplete app list, owner not inferred", "ソフト一覧が不完全なため判定を保留"),
+    "没有匹配的软件登记": ("No matching app registration", "一致するソフトの登録なし"),
+    "未解析出本机可执行文件": ("No local executable resolved", "ローカル実行ファイルを特定できません"),
+    "命令路径含空格且缺少引号": ("Ambiguous unquoted path with spaces", "空白を含むパスに引用符がありません"),
+    "非程序动作，未解析目标": ("Not an executable action", "実行ファイル以外の操作"),
+    "软件登记": ("App registrations", "ソフト登録"),
+    "管理员登录": ("Admin logon", "管理者のログオン"),
+    "所有用户": ("All users", "すべてのユーザー"),
+    "用户组": ("Group", "グループ"),
+    "登录触发": ("On logon", "ログオン条件"),
+    "未限定用户": ("Any user", "ユーザー指定なし"),
+    "软件、账户或路径": ("App, account or path", "ソフト、アカウント、パス"),
+    "搜索启动来源": ("Search startup sources", "起動元を検索"),
+    "仅未归属": ("Unmatched", "未判定のみ"),
+    "仅核对可读取的配置。服务显示启动方式，登录任务按触发器和动作列出。": ("Readable settings only. Services show startup type. Logon tasks are listed by trigger and action.", "読み取れる設定のみ表示。サービスは起動方法、ログオンタスクはトリガーと動作ごとに表示します。"),
+    "所属软件": ("Linked app", "関連ソフト"),
+    "账户或范围": ("Account or scope", "アカウント・範囲"),
+    "未确认归属": ("Unmatched", "関連未確認"),
+    "目标路径": ("Target path", "対象パス"),
+    "复制来源": ("Copy source", "起動元をコピー"),
+    "复制目标": ("Copy target", "対象をコピー"),
+    "已复制来源": ("Source copied", "起動元をコピーしました"),
+    "已复制目标路径": ("Target path copied", "対象パスをコピーしました"),
+    "启动来源与归属 · 仅供查看": ("Startup sources · Read only", "起動元と関連ソフト · 読み取り専用"),
+    "正在核对启动来源…": ("Checking startup sources…", "起動元を確認中…"),
+    "核对软件登记": ("Checking app registrations", "ソフトの登録を確認中"),
+    "读取启动登记和快捷方式": ("Reading startup entries and shortcuts", "起動時の登録とショートカットを読み込み中"),
+    "核对登录任务": ("Checking logon tasks", "ログオンタスクを確認中"),
+    "核对服务来源": ("Checking service sources", "サービスの起動元を確認中"),
+    "启动来源数据不完整，请重新核对。": ("Incomplete startup source data. Check again.", "起動元のデータが不完全です。再確認してください。"),
+})
+
+# Compact labels for startup sources
+LABELS.update({
+    "搜索": ("Search", "検索"),
+    "启动快捷方式": ("Shortcut", "起動リンク"),
+    "执行账户": ("Run as", "実行アカウント"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

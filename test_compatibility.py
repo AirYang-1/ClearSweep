@@ -18,6 +18,22 @@ from qt_app import Backend, native
 
 
 class BridgeFailureTests(unittest.TestCase):
+    def test_origins_accept_only_read_only_evidence(self):
+        row = dict(name="Example", source="Run", kind="run", scope="current", account="", trigger="",
+                   target=r"C:\Example\tool.exe", owner="Example", publisher="Example Ltd.",
+                   evidence=r"C:\Example", proof="directory", state="registered")
+        def read(rows, gaps):
+            response = self.result(json.dumps(dict(ok=True, data=dict(items=rows, gaps=gaps))))
+            with patch("bridge_client.subprocess.run",return_value=response):
+                return invoke("startup-origins")
+        self.assertEqual(read([row], ["service"])["items"], [row])
+        for invalid in [dict(row, command="secret"), dict(row, manage=True), dict(row, owner=""),
+                        dict(row, proof="shared"),dict(row, account=None),dict(row, kind="new")]:
+            with self.assertRaisesRegex(RuntimeError, "启动来源数据不完整"):
+                read([invalid], [])
+        with self.assertRaisesRegex(RuntimeError, "启动来源数据不完整"):
+            read([row], ["unknown"])
+
     def result(self, text, code=0, stderr=''):
         return subprocess.CompletedProcess([], code, text, stderr)
 
