@@ -37,23 +37,25 @@ GlassDialog {
     component Field: ColumnLayout {
         property string label
         property string value
+        property bool emphasis:false
         visible:!!value;spacing:3;Layout.fillWidth:true
         Caption {text:parent.label}
         Caption {
-            text:parent.value;color:appearance.palette.text;wrapMode:Text.WrapAnywhere
-            font.family:parent.label==="SHA-256"?"Consolas":"Microsoft YaHei UI"
-            font.pixelSize:parent.label==="SHA-256"?Math.min(12,Math.round(11*appearance.fontScale)):Math.round(12*appearance.fontScale)
+            text:parent.value;color:parent.emphasis?appearance.primaryForeground:appearance.palette.text;wrapMode:Text.WrapAnywhere
+            font.family:parent.label.startsWith("SHA-256")?"Consolas":"Microsoft YaHei UI"
+            font.pixelSize:parent.label.startsWith("SHA-256")?Math.min(12,Math.round(11*appearance.fontScale)):Math.round((parent.emphasis?15:12)*appearance.fontScale)
+            font.weight:parent.emphasis?Font.DemiBold:Font.Normal
         }
     }
     contentItem:ColumnLayout {
         spacing:14
         RowLayout {
             Layout.fillWidth:true;spacing:12
-            LineIcon {implicitWidth:25;implicitHeight:25;name:"power";ink:appearance.primaryForeground}
+            LineIcon {implicitWidth:25;implicitHeight:25;name:dialog.view.desktop?"apps":"power";ink:appearance.primaryForeground}
             ColumnLayout {
                 Layout.fillWidth:true;spacing:4
                 Caption {
-                    text:dialog.t("登录启动快捷方式")
+                    text:dialog.t(dialog.view.desktop?"应用入口":"登录启动快捷方式")
                     font.pixelSize:Math.round(20*appearance.fontScale);font.weight:Font.DemiBold
                     color:appearance.palette.text
                 }
@@ -63,7 +65,21 @@ GlassDialog {
                 }
             }
             ButtonItem {
-                objectName:"entryReload";iconName:"refresh";text:"重新核对";quiet:true
+                objectName:"entryMenuTab";text:"桌面右键入口"
+                visible:dialog.view.desktop;selected:dialog.view.mode==="menu"
+                quiet:!selected;enabled:!dialog.locked||selected
+                onClicked:dialog.service.switchDesktop("menu")
+            }
+            ButtonItem {
+                objectName:"entryAliasTab";text:"运行别名"
+                visible:dialog.view.desktop;selected:dialog.view.alias
+                quiet:!selected;enabled:!dialog.locked||selected
+                onClicked:dialog.service.switchDesktop("alias")
+            }
+            ButtonItem {
+                objectName:"entryReload";iconName:"refresh";text:dialog.view.desktop?"":"重新核对";quiet:true
+                Accessible.name:dialog.t("重新核对")
+                DarkTip {visible:parent.hovered&&dialog.view.desktop;text:dialog.t("重新核对")}
                 visible:!dialog.view.review&&!dialog.view.saved
                 onClicked:dialog.service.reload()
             }
@@ -102,12 +118,14 @@ GlassDialog {
                             width:Math.max(0,appList.width-7);height:appList.rowHeight
                             selected:modelData.key===dialog.view.key;quiet:true
                             enabled:!dialog.locked||selected
+                            readonly property bool withdrawn:dialog.view.saved&&appRow.selected&&dialog.view.remove
+                            readonly property bool managed:modelData.managed||(dialog.view.saved&&selected)
                             Accessible.name:modelData.title
                             onClicked:dialog.service.select(modelData.key)
                             RowLayout {
                                 anchors.fill:parent;anchors.margins:8;spacing:9
                                 LineIcon {
-                                    name:appRow.modelData.reason?"info":appRow.modelData.managed||(dialog.view.saved&&appRow.selected)?"check":"apps"
+                                    name:appRow.modelData.reason?"info":appRow.managed&&!appRow.withdrawn?"check":"apps"
                                     ink:appRow.selected?appearance.primaryForeground:appearance.palette.muted
                                     implicitWidth:19;implicitHeight:19;scale:1+appRow.iconTravel*.08
                                 }
@@ -119,7 +137,7 @@ GlassDialog {
                                         color:appRow.selected?appearance.primaryForeground:appearance.palette.text
                                     }
                                     Caption {
-                                        text:dialog.t(appRow.modelData.reason?"需核对":appRow.modelData.managed||(dialog.view.saved&&appRow.selected)?"已创建":"可预览")
+                                        text:dialog.t(appRow.modelData.reason?"需核对":appRow.withdrawn?"已撤回":appRow.managed?"已创建":"可预览")
                                         wrapMode:Text.NoWrap;elide:Text.ElideRight
                                     }
                                 }
@@ -155,21 +173,21 @@ GlassDialog {
                             text:dialog.t("只识别标准安装目录中的受支持应用。不会执行脚本、接受命令参数或修改其他软件的启动项。")
                         }
                         Field {label:dialog.t("应用路径");value:dialog.view.path}
-                        Field {label:dialog.t("已核验发布者");value:dialog.view.publisher}
-                        Field {label:dialog.t("原快捷方式");value:dialog.view.before}
-                        Field {label:dialog.t("目标快捷方式");value:dialog.view.destination}
+                        Field {label:dialog.t(dialog.view.remove?"创建时的发布者":"已核验发布者");value:dialog.view.publisher}
+                        Field {label:dialog.t("原快捷方式");value:dialog.view.desktop?"":dialog.view.before}
+                        Field {label:dialog.t(dialog.view.desktop?"登记位置":"目标快捷方式");value:dialog.view.destination}
                         ColumnLayout {
                             spacing:6;Layout.fillWidth:true
-                            visible:!!dialog.view.key&&!dialog.view.reason&&!dialog.view.review&&!dialog.view.saved
-                            Caption {text:dialog.t("快捷方式备注（可选）")}
+                            visible:!!dialog.view.key&&!dialog.view.reason&&!dialog.view.review&&!dialog.view.saved&&!dialog.view.remove
+                            Caption {text:dialog.t(dialog.view.alias?"别名后缀":dialog.view.desktop?"菜单备注（可选）":"快捷方式备注（可选）")}
                             TextField {
                                 id:note;objectName:"entryNote"
                                 Layout.fillWidth:true;Layout.minimumWidth:80;implicitHeight:38
                                 font.pixelSize:Math.round(13*appearance.fontScale)
                                 enabled:!dialog.locked
-                                leftPadding:12;rightPadding:12;maximumLength:24;selectByMouse:true
+                                leftPadding:12;rightPadding:12;maximumLength:dialog.view.alias?16:24;selectByMouse:true
                                 color:appearance.palette.text;placeholderTextColor:appearance.palette.muted
-                                placeholderText:dialog.t("例如 办公")
+                                placeholderText:dialog.view.alias?"office":dialog.t("例如 办公")
                                 onTextEdited:dialog.service.edit(text)
                                 background:Rectangle {
                                     radius:9;color:Qt.alpha(appearance.palette.overlay,.05)
@@ -178,10 +196,12 @@ GlassDialog {
                                 }
                             }
                         }
-                        Field {label:"SHA-256";value:dialog.view.digest}
+                        Field {label:dialog.view.alias?"Win+R":dialog.t("桌面菜单名称");value:dialog.view.entryName;emphasis:true}
+                        Field {label:dialog.view.remove?"SHA-256 · "+dialog.t("创建时"):"SHA-256";value:dialog.view.digest}
                         Caption {
                             visible:!!dialog.view.title
-                            text:dialog.t("不添加参数，不改 Windows 启动状态。撤回时请在启动项列表中选择「禁用」。")
+                            text:dialog.t(dialog.view.desktop?"仅登记当前账户，不添加命令参数。可从这里单独撤回。":
+                                            "不添加参数，不改 Windows 启动状态。撤回时请在启动项列表中选择「禁用」。")
                         }
                     }
                 }
@@ -195,12 +215,17 @@ GlassDialog {
             Layout.fillWidth:true;spacing:9
             ButtonItem {
                 objectName:"entryWindows";text:"Windows 启动应用";iconName:"external";quiet:true
-                visible:!dialog.view.review&&!dialog.view.saved;onClicked:dialog.service.settings()
+                visible:!dialog.view.desktop&&!dialog.view.review&&!dialog.view.saved;onClicked:dialog.service.settings()
+            }
+            ButtonItem {
+                objectName:"entryTerminal";text:"打开 Windows 终端";iconName:"external";quiet:true
+                visible:dialog.view.desktop&&!dialog.view.review&&!dialog.view.saved;onClicked:dialog.service.terminal()
+                DarkTip {visible:parent.hovered;text:dialog.t("打开 Windows 终端的默认配置，不传入任何命令。")}
             }
             Item {Layout.fillWidth:true}
             ButtonItem {
                 objectName:"entryPreview";visible:!dialog.view.review&&!dialog.view.saved
-                text:"预览变更";primary:true
+                text:dialog.view.remove?"预览撤回":"预览变更";primary:true
                 enabled:!dialog.view.loading&&!!dialog.view.key&&!dialog.view.reason
                 onClicked:dialog.service.preview()
             }
@@ -210,11 +235,12 @@ GlassDialog {
             }
             ButtonItem {
                 objectName:"entryConfirm";visible:dialog.view.review
-                text:dialog.view.edit?"确认更改备注":"确认创建启动项";primary:true
+                text:dialog.view.desktop?(dialog.view.remove?"确认撤回入口":"确认添加入口"):
+                     dialog.view.edit?"确认更改备注":"确认创建启动项";primary:true
                 onClicked:dialog.service.confirm(true)
             }
             ButtonItem {
-                objectName:"entryFinish";visible:dialog.view.saved;text:"返回启动管理";primary:true
+                objectName:"entryFinish";visible:dialog.view.saved;text:dialog.view.desktop?"完成":"返回启动管理";primary:true
                 onClicked:dialog.close()
             }
         }

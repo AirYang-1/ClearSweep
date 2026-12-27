@@ -102,6 +102,7 @@ def main():
                    'source_catalog','source_review',
                    'package_source','package_review',
                    'entry_targets','startup_entries','entry_review',
+                   'desktop_entries','user_registry','path_check',
                    'driver_packages','driver_backups','driver_review',
                    'activity_engine','folder_activity',
                    'model_service',

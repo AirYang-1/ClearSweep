@@ -10,7 +10,7 @@ ColumnLayout {
     readonly property bool narrowDrivers: driverMode && width<810*appearance.fontScale
     readonly property bool catalogMode: backend.maintenanceMode===7
     readonly property bool desktopMode: catalogMode || backend.maintenanceMode===1 || backend.maintenanceMode===2
-    readonly property bool compactShell: desktopMode && width < 690 * appearance.fontScale
+    readonly property bool compactShell: desktopMode && width < 830 * appearance.fontScale
     property bool registrySearch: backend.keywordRequest.kind==="registry"
     property string fileScope: backend.keywordRequest.kind==="file" ? backend.keywordRequest.scope : ""
     property string registryScope: backend.keywordRequest.kind==="registry" ? backend.keywordRequest.scope : "HKCU\\Software"
@@ -83,6 +83,13 @@ ColumnLayout {
             Layout.fillWidth:true
         }
         Item {visible:page.desktopMode;Layout.fillWidth:true}
+        GlassButton {
+            objectName:"desktopEntries";visible:page.desktopMode
+            text:"应用入口";iconName:page.compactShell?"":"apps";sideInset:page.compactShell?10:14
+            Accessible.name:page.label("应用入口");enabled:!backend.busy
+            onClicked:backend.entryReview.showDesktop("menu")
+            DarkTip {visible:parent.hovered;text:page.label("桌面右键入口、运行别名与 Windows 终端")}
+        }
         GlassButton {
             objectName:"maintenanceScan";visible:!page.keywordMode
             text:appearance.localized("开始扫描", appearance.language);iconName:page.compactShell?"":"search";primary:true

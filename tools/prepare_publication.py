@@ -59,6 +59,7 @@ PUBLIC_FILES = (
     "source_catalog.py", "source_review.py", "test_source_review.py", "ui/SoftwareSources.qml",
     "package_source.py", "package_review.py", "test_package_review.py", "ui/PackageReview.qml",
     "entry_targets.py", "startup_entries.py", "entry_review.py", "test_entry_review.py", "ui/EntryReview.qml",
+    "user_registry.py", "path_check.py", "desktop_entries.py", "test_desktop_entries.py",
     "scan_explanation.py", "ui/ScanExplanation.qml",
     "cache_rules.py",
     "backup_catalog.py", "ui/BackupFilesPane.qml",

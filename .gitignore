@@ -68,6 +68,10 @@
 !/package_review.py
 !/test_package_review.py
 !/entry_targets.py
+!/user_registry.py
+!/path_check.py
+!/desktop_entries.py
+!/test_desktop_entries.py
 !/startup_entries.py
 !/entry_review.py
 !/test_entry_review.py

@@ -20,6 +20,10 @@ from desktop_account import require_account
 TRACKED = {
     "create-startup-link": "创建登录启动快捷方式",
     "edit-startup-link": "编辑登录启动备注",
+    "add-desktop-menu": "添加桌面右键入口",
+    "remove-desktop-menu": "撤回桌面右键入口",
+    "add-desktop-alias": "创建运行别名",
+    "remove-desktop-alias": "撤回运行别名",
     "package-download": "获取并核对安装包",
     "package-open": "打开已核验的安装程序",
     protection.CREATE: "创建还原点",

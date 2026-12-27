@@ -3452,6 +3452,80 @@ def verify(root, temp, output, mode=""):
             rows,skipped=backend._journal.list_entries()
             assert len(rows)==8 and all(r["state"]=="完成" for r in rows) and not skipped
 
+    def desktop_entries_flow():
+        import desktop_entries as links
+        from entry_targets import Candidate, Identity
+        service=backend.entryReview
+        backend._journal=OperationJournal(temp/"ClearSweep"/"Operations")
+        prefs.setOption("fontScale",1.15)
+        program=Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
+        app=Identity("edge",program,"d"*64,"Microsoft Corporation","e"*64,())
+        record=links.Receipt(app,"office",0,"proof",(23,))
+        current=Candidate("edge",program)
+        registered=False
+        def listing(mode,sid):
+            owned=mode==links.ALIAS and registered
+            return [links.Item(current,"",("HKCU\\"+links._key(mode,"edge","office")) if owned else "",
+                       ("office" if owned else "edge") if mode==links.ALIAS else "",record if owned else None),
+                    links.Item(Candidate("notepad"),links.CONFLICT)]
+        def preview(mode,key,note,sid,item):
+            return links.Plan(mode,item,app,note,links._key(mode,key,note),0)
+        def commit(plan,sid):
+            nonlocal registered
+            registered=not bool(plan.item.ownership)
+            return links.REGISTERED if registered else links.REMOVED
+        with (patch.object(links,"collect",side_effect=listing),patch.object(links,"preview",side_effect=preview),
+              patch.object(links,"commit",side_effect=commit) as saves,patch.object(links,"terminal") as terminal,
+              patch("entry_targets.guard",side_effect=desktop_account.require_account),
+              patch("entry_review.QThreadPool.globalInstance") as pool):
+            pool.return_value.start.side_effect=lambda job:job.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                backend.openMaintenance(1)
+                QTest.qWait(210)
+                capture(language+"-desktop")
+                click("desktopEntries")
+                assert service.active and service.info["mode"]=="menu"
+                click("entryApp_notepad")
+                assert not find("entryPreview").isEnabled()
+                click("entryApp_edge")
+                click("entryNote")
+                QTest.keyClick(window,Qt.Key_A)
+                click("entryPreview")
+                assert service.info["review"] and "ClearSweep · Microsoft Edge [a]"==service.info["entryName"]
+                assert not find("entryAliasTab").isEnabled()
+                capture(language+"-preview")
+                click("entryCancel")
+                click("entryAliasTab")
+                assert service.info["alias"] and not service.info["review"]
+                click("entryTerminal")
+                terminal.assert_called_with(session.process)
+                click("entryNote")
+                QTest.keyClick(window,Qt.Key_A,Qt.ControlModifier)
+                for key in (Qt.Key_O,Qt.Key_F,Qt.Key_F,Qt.Key_I,Qt.Key_C,Qt.Key_E):
+                    QTest.keyClick(window,key)
+                assert service.info["entryName"]=="cs-office",service.info
+                capture(language+"-alias")
+                click("entryPreview")
+                click("entryConfirm")
+                assert registered and service.info["saved"]
+                capture(language+"-saved")
+                click("entryFinish")
+                window.resize(1280,720)
+                search("Win+R",prefs.ui_text("运行别名"))
+                assert service.info["remove"] and service.info["entryName"]=="cs-office"
+                click("entryPreview")
+                capture(language+"-remove")
+                click("entryConfirm")
+                assert service.info["saved"] and not registered
+                click("entryFinish")
+                assert not service.active
+            assert saves.call_count==8 and terminal.call_count==4 and not prompts
+            rows,skipped=backend._journal.list_entries()
+            assert len(rows)==8 and not skipped and all(r["state"]=="完成" for r in rows)
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4671,6 +4745,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Isolated startup shortcut, account scope, conflicts, explicit preview and cancellation, rename and selected row")
             return
+        if mode == "--desktop-entries":
+            desktop_entries_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Desktop menu, Run aliases and explicit withdrawals")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4988,4 +5068,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

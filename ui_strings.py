@@ -3586,6 +3586,46 @@ LABELS.update({
     "返回启动管理": ("Back to Startup", "スタートアップに戻る"),
 })
 
+# Desktop context menu, Run aliases and Terminal
+LABELS.update({
+    "给指定应用添加桌面空白处的右键入口，可选填备注。": ("Add an app to the desktop context menu. An optional label can help identify it.", "デスクトップの右クリックメニューにアプリを追加します。メモは任意です。"),
+    "按 Win+R 输入别名即可打开应用。保留 cs- 前缀以减少重名。": ("Use the alias in Win+R. The cs- prefix helps avoid name conflicts.", "Win+R に別名を入力して起動します。重複を避けるため cs- が付きます。"),
+    "仅撤回本账户创建的这一条入口。程序文件不受影响。": ("Remove only this account’s entry. The app files are left in place.", "このアカウントで作成した項目だけを削除します。アプリ本体は残ります。"),
+    "未发现适用的本机程序或可撤回的入口。": ("No supported local apps or removable entries found.", "対応するアプリや削除できる項目が見つかりません。"),
+    "请核对应用、发布者、入口名称和登记位置。只添加当前用户入口。": ("Check the app, publisher, name and registry location. Only this user is affected.", "アプリ、発行元、名前、登録先を確認してください。現在のユーザーだけに追加します。"),
+    "入口已占用或无法核实归属。已保留已有登记。": ("This entry is in use or ownership is unclear. The existing entry is unchanged.", "既存の登録があるか所有者が不明なため、変更していません。"),
+    "登记与创建记录不符，无法从这里撤回。": ("The entry no longer matches its creation record and cannot be removed here.", "登録が作成時の記録と異なるため、ここでは削除できません。"),
+    "运行别名与已有文件、程序或登记重名，请换个名称。": ("That alias conflicts with a file, app or registration. Choose another name.", "ファイル、アプリ、登録名と重複しています。別の名前を指定してください。"),
+    "无法完整核对本机搜索路径，暂时不能创建运行别名。": ("Some search paths could not be checked. Alias creation is unavailable.", "検索パスをすべて確認できないため、別名を作成できません。"),
+    "无法完整核对桌面入口，请重新读取。": ("Could not verify all desktop entries. Refresh and retry.", "すべての項目を確認できません。再読み込みしてください。"),
+    "别名后缀限 1 至 16 位小写字母、数字或连字符，以字母开头。": ("Use 1–16 lowercase letters, digits or hyphens. Start with a letter.", "先頭を英字にし、小文字の英字、数字、ハイフンを 1～16 文字で指定してください。"),
+    "已创建桌面菜单。可在桌面空白处右键查看，部分系统需展开「显示更多选项」。": ("Right-click the desktop to see the new entry. You may need Show more options.", "デスクトップを右クリックして確認できます。必要に応じて「その他のオプションを確認」を開いてください。"),
+    "已创建运行别名。按 Win+R 输入上方别名即可使用。": ("Alias created. Press Win+R and enter the alias above.", "別名を登録しました。Win+R に上の別名を入力して使用できます。"),
+    "已撤回本账户创建的入口，程序文件未变动。": ("Entry removed for this account. App files are unchanged.", "このアカウントの項目を削除しました。アプリ本体は変更していません。"),
+    "提交后未能核对登记，请重新读取入口状态。": ("Could not verify the saved entry. Refresh its status before continuing.", "登録後の確認ができません。状態を再読み込みしてください。"),
+    "无法打开 Windows 终端稳定版，请在开始菜单中核对安装情况。": ("Could not open Windows Terminal. Check the stable version in Start.", "Windows ターミナルを開けません。スタートで安定版のインストールを確認してください。"),
+    "应用入口": ("App shortcuts", "アプリの入口"),
+    "桌面右键入口": ("Desktop menu", "デスクトップメニュー"),
+    "运行别名": ("Run alias", "実行の別名"),
+    "创建时的发布者": ("Publisher at creation", "作成時の発行元"),
+    "登记位置": ("Registry location", "登録先"),
+    "别名后缀": ("Alias suffix", "別名の接尾辞"),
+    "菜单备注（可选）": ("Menu label (optional)", "メニューのメモ（任意）"),
+    "桌面菜单名称": ("Desktop menu label", "メニューの表示名"),
+    "创建时": ("at creation", "作成時"),
+    "仅登记当前账户，不添加命令参数。可从这里单独撤回。": ("For this user only, with no arguments. You can remove this entry here later.", "現在のユーザーだけに引数なしで登録します。後からここで個別に削除できます。"),
+    "打开 Windows 终端": ("Open Windows Terminal", "Windows ターミナルを開く"),
+    "打开 Windows 终端的默认配置，不传入任何命令。": ("Open the default Windows Terminal profile without passing a command.", "コマンドを渡さずに Windows ターミナルの既定のプロファイルを開きます。"),
+    "预览撤回": ("Review removal", "削除内容の確認"),
+    "确认撤回入口": ("Remove entry", "項目を削除"),
+    "确认添加入口": ("Add entry", "項目を追加"),
+    "桌面右键入口、运行别名与 Windows 终端": ("Desktop menu, Run aliases and Windows Terminal", "デスクトップメニュー、実行の別名、Windows ターミナル"),
+    "添加桌面右键入口": ("Add desktop menu entry", "デスクトップメニュー項目を追加"),
+    "撤回桌面右键入口": ("Remove desktop menu entry", "デスクトップメニュー項目を削除"),
+    "创建运行别名": ("Create Run alias", "実行の別名を作成"),
+    "撤回运行别名": ("Remove Run alias", "実行の別名を削除"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")
