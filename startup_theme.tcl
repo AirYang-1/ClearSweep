@@ -50,15 +50,19 @@ proc cs_saved_color {settings fallback args} {
     if {[catch {dict get $settings {*}$args} color] || ![regexp {\A#[0-9a-fA-F]{6}\Z} $color]} {return $fallback}
     return [string toupper $color]
 }
-proc cs_apply_theme {path} {
+proc cs_read_settings {path} {
     set settings [dict create]
     if {$path ne ""} {
         catch {
-            if {[file size $path] > 65536} {error "Settings too large"}
+            if {[file type $path] ne "file" || [file size $path] > 65536} {error "Invalid settings file"}
             set stream [open $path r]
             try {fconfigure $stream -encoding utf-8;set settings [cs_settings_dict [read $stream 65537]]} finally {close $stream}
         }
     }
+    return $settings
+}
+proc cs_apply_theme {path} {
+    set settings [cs_read_settings $path]
     set ::cs_language zh-CN
     if {[dict exists $settings language] && [dict exists $::cs_captions [dict get $settings language]]} {
         set ::cs_language [dict get $settings language]
@@ -131,5 +135,12 @@ if {[info exists env(CLEARSWEEP_APPEARANCE_FILE)]} {
     set csSettingsPath $env(CLEARSWEEP_APPEARANCE_FILE)
 } elseif {[info exists env(LOCALAPPDATA)]} {
     set csSettingsPath [file join $env(LOCALAPPDATA) ClearSweep appearance.json]
+    # Last verified palette only. The splash never follows a removable drive or interprets its address.
+    set csPortable [file join $env(LOCALAPPDATA) ClearSweep PortableProfile.json]
+    set csCache [cs_read_settings $csPortable]
+    if {[dict exists $csCache portable] && [dict get $csCache portable] eq "true" && [dict exists $csCache target]} {
+        set csSettingsPath $csPortable
+    }
+    unset csCache csPortable
 }
 cs_apply_theme $csSettingsPath

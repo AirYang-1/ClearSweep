@@ -90,6 +90,7 @@ class WindowsTools(QObject):
     def __init__(self, parent, path):
         super().__init__(parent)
         self.path = path
+        self.portable = None
         self._pins = ()
         self._problem = ""
         self._loaded = False
@@ -136,7 +137,7 @@ class WindowsTools(QObject):
         self._loaded = False
         try:
             desktop_account.require_account(self.parent()._session.process)
-            self._pins = self._read()
+            self._pins = self.portable.pins() if self.portable and self.portable.connected else self._read()
             self._loaded = True
         except (ValueError, OSError, RecursionError):
             self._pins = ()
@@ -163,6 +164,12 @@ class WindowsTools(QObject):
         else:
             pins.append(key)
         try:
+            if self.portable and self.portable.connected:
+                self.portable.save_pins(pins)
+                self._pins = tuple(pins)
+                self._problem = ""
+                self.changed.emit()
+                return
             with settings_lock(self.path, "WindowsTools", timeout=50):
                 if self._read() != self._pins:
                     self._loaded = False

@@ -137,6 +137,7 @@ class Appearance(QObject):
     def __init__(self, path=None, picker=None, *, transient_language=None):
         super().__init__()
         self._file_picker = picker
+        self.portable = None
         self.path = Path(path) if path else Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ClearSweep' / 'appearance.json'
         self._defaults = dict(themeId='smoke', customBaseTheme='smoke', primaryColors={}, manualGlowColors={},
                               windowOpacity=1.0, glassOpacity=0.91,
@@ -172,6 +173,20 @@ class Appearance(QObject):
             self._message = '已使用默认外观；原设置文件未改动'
         self._saved = deepcopy(self._values)
         self._sync_wallpaper()
+
+    def use_preferences(self, values):
+        """Apply an explicitly chosen profile without saving over the previous one."""
+        self._timer.stop()
+        self._values=deepcopy(values)
+        self._saved=deepcopy(values)
+        self._replacements.clear()
+        self._lock_retries=0
+        self._dirty=False
+        self._save_error=self._error_detail=""
+        self._message="设置会自动保存"
+        self._sync_wallpaper()
+        self.changed.emit()
+        self.backdropChanged.emit()
 
     def _read_preferences(self):
         try:
@@ -750,9 +765,20 @@ class Appearance(QObject):
             # A timer save must not block the UI while another instance writes.
             timeout = 0 if self.sender() is self._timer else 250
             with settings_lock(self.path, "另一窗口正在保存设置", timeout=timeout):
-                merged = self._merge_preferences(self._read_preferences())
-                data = json.dumps(merged, ensure_ascii=False, indent=2).encode('utf-8')
-                write_atomic(self.path, data)
+                local = self._read_preferences()
+                linked = self.portable and self.portable.connected
+                if linked:
+                    # Geometry and wallpaper paths belong to this computer. Keep the local theme intact.
+                    current = self.portable.preferences(self._values)
+                    merged = self._merge_preferences(deepcopy(local) | current)
+                    if current != self.portable.preferences(self._saved):
+                        self.portable.save_appearance(current)
+                    merged.update(self.portable.preferences(local))
+                else:
+                    merged = self._merge_preferences(local)
+                if not linked or merged != local:
+                    data = json.dumps(merged, ensure_ascii=False, indent=2).encode('utf-8')
+                    write_atomic(self.path, data)
             self._saved = deepcopy(self._values)
             self._replacements.clear()
             self._dirty = False

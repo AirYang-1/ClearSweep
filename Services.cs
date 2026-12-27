@@ -423,13 +423,17 @@ namespace ClearSweep
         }
 
         internal static CleanupPaths Current() { return new CleanupPaths(Downloads()); }
+        internal const string PortableDirectory = "ClearSweep.Profile";
 
         internal bool Allows(string input, bool browseLibrary)
         {
             if (!Util.LocalPath(input) || input.IndexOf(':',2)>=0) return false;
             string path = ScanExclusions.NormalizePath(input);
             int start = Path.GetPathRoot(path).Length;
-            if (path.Length <= start || SystemTrees.Contains(path.Substring(start).Split('\\')[0])) return false;
+            if (path.Length <= start) return false;
+            var parts=path.Substring(start).Split('\\');
+            if (SystemTrees.Contains(parts[0]) || parts.Contains(PortableDirectory,StringComparer.OrdinalIgnoreCase))
+                return false;
             if (roots.Any(root=>Util.Under(root,path)) ||
                 trees.Any(root=>Util.Under(path,root)||Util.Under(root,path))) return false;
             // File review may enumerate an explicitly selected library. It must

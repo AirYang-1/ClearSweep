@@ -105,6 +105,8 @@ namespace ClearSweep
                 if((info.Attributes & FileAttributes.ReparsePoint)!=0)
                     throw new IOException("目录内包含链接");
                 bool directory=(info.Attributes & FileAttributes.Directory)!=0;
+                if(directory && String.Equals(Path.GetFileName(path),CleanupPaths.PortableDirectory,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("目录中包含 ClearSweep 便携配置");
                 if(expectDirectory.HasValue && directory!=expectDirectory.Value)throw Changed(path);
                 long length=0;
                 if(!directory && (!GetFileSizeEx(handle,out length)||length<0))

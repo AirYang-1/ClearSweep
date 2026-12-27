@@ -61,6 +61,7 @@ from install_tracking import InstallTracking
 from tracking_browser import LogLibrary
 from usage_observation import UsageObservation
 import windows_tools
+from portable_profile import PortableProfile
 import rescue_inputs
 import vendor_guides
 import scan_explanation
@@ -490,6 +491,11 @@ class Backend(QObject):
         self._usage = UsageObservation(self,self._journal.root.parent/"Usage.json",self._session.process)
         self._usage.filterChanged.connect(self._usage_changed)
         self._system_review=system_review.SystemReview(self)
+        self._portable=PortableProfile(self)
+
+    @Property(QObject,constant=True)
+    def portableProfile(self):
+        return self._portable
 
     @Property(QObject,constant=True)
     def systemReview(self):
@@ -2125,6 +2131,8 @@ class Backend(QObject):
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
         self.dismissExplanation()
+        if page!=3:
+            self._portable.cancel()
         if page!=6 or msi:
             self._launch_path = ""
         page = max(0, min(8, page))
@@ -4859,6 +4867,7 @@ class Startup(QObject):
         if {"--probe-privileges","--exit-after-startup","--startup-report"} <= set(sys.argv[1:]):
             self.runtime_check=getattr(self,"runtime_check",{})
             self.runtime_check.update(machineHost=self.backend.machineActionsAvailable,
+                                      portableActive=self.backend.portableProfile.connected,
                                       accountVerified=self.backend.accountVerified,readOnlyProbe=True)
             if self.backend.machineActionsAvailable:
                 try:
@@ -4969,6 +4978,8 @@ def main():
     settings_path=sys.argv[sys.argv.index('--appearance-file')+1] if '--appearance-file' in sys.argv else None
     appearance=Appearance(settings_path, picker=backend.picker)
     backend.ui_text = appearance.ui_text
+    if not settings_path and "--smoke" not in sys.argv:
+        backend.portableProfile.attach(appearance)
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("appearance", appearance)
     startup = Startup(backend)

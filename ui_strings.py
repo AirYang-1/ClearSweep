@@ -3347,6 +3347,61 @@ LABELS.update({
     "%1 个应用": ("Apps · %1", "%1 個のアプリ"),
 })
 
+# Portable UI preferences and local recovery boundaries
+LABELS.update({
+    "便携配置": ("Portable profile", "ポータブル設定"),
+    "请选择本机或移动盘上的普通目录。请避开链接、云占位文件和 ClearSweep 本机数据目录。": ("Choose a local or removable folder outside ClearSweep data. Avoid links and cloud placeholders.", "ローカルまたはリムーバブルドライブ上のフォルダーを選択してください。リンク、クラウドのプレースホルダー、ClearSweep のデータフォルダーは使えません。"),
+    "便携配置无法核对。已有文件不会被覆盖，请选择其他位置。": ("Could not verify the profile. Existing files were kept. Choose a different location.", "設定を確認できないため既存のファイルを保持しました。別の場所を選んでください。"),
+    "目录或配置已变化。请重新载入，或重新核对保存位置。": ("The folder or profile changed. Reload or review the location again.", "フォルダーまたは設定が変わりました。再読込するか、保存場所を再度確認してください。"),
+    "无法保存便携配置。请检查设备、写入权限和剩余空间。": ("Could not save the profile. Check the device, write access and available space.", "設定を保存できません。デバイス、書き込み権限と空き容量を確認してください。"),
+    "便携位置不可用，正在使用本机设置。重新接入设备后请再选择该目录。": ("The portable folder is unavailable. Local settings are active. Reconnect the device and choose the folder again.", "ポータブルフォルダーが利用できないためローカル設定を使用中です。デバイスを接続して再度選んでください。"),
+    "本机配置无法核对，请先检查数据目录中的设置文件。": ("Local preferences could not be verified. Check your data folder.", "ローカル設定を確認できません。データフォルダーを確認してください。"),
+    "本机连接记录无法核对。已保留原文件，请检查本机数据目录。": ("Cannot verify the local profile link. Its file was kept. Check the local data folder.", "この PC の接続記録を確認できません。元のファイルを保持しました。データフォルダーを確認してください。"),
+    "偏好已保存，但本机启动配色未同步。请重新连接。": ("Preferences saved. Reconnect to synchronize the startup colors.", "設定は保存されました。起動時の色を同期するには再接続してください。"),
+    "当前窗口有未保存的偏好。请先重试保存，或明确放弃后切回本机。": ("This window has unsaved changes. Retry saving or discard them when returning to local settings.", "未保存の変更があります。保存を再試行するか、変更を破棄してローカル設定に戻してください。"),
+    "便携配置已启用。此目录中的偏好会随修改保存。": ("Portable profile active. Changes will be saved here.", "ポータブル設定が有効です。変更はこの場所に保存されます。"),
+    "已切回本机设置。便携目录及备份均已保留。": ("Local settings restored. The profile and backups were kept.", "ローカル設定に戻しました。ポータブル設定とバックアップは保持されています。"),
+    "已恢复上次保存的偏好。恢复前的内容已保留为上一份。": ("Previous preferences restored. The replaced settings are now the previous copy.", "前回の設定を復元しました。復元前の内容は前のコピーとして保持されます。"),
+    "本机设置": ("Local settings", "ローカル設定"),
+    "使用便携配置": ("Portable profile active", "ポータブル設定を使用中"),
+    "只携带主题、语言、动效、界面偏好和 Windows 工具收藏。壁纸、账户数据与恢复记录保留在本机。": ("Take themes, language, effects, interface preferences and pinned Windows tools with you. Wallpapers, account data and recovery records stay on this PC.", "テーマ、言語、効果、表示設定、Windows ツールのお気に入りを持ち運びます。壁紙、アカウントと復元記録はこの PC に残ります。"),
+    "将在选定位置新建独立目录并复制当前偏好。可以访问该目录的人也能查看或更改这些偏好。": ("Create a new folder here and copy your preferences. Anyone with access to the folder may be able to view or change them.", "専用フォルダーを作成し、現在の設定をコピーします。フォルダーへのアクセス権を持つ人が閲覧または変更できる場合があります。"),
+    "使用已有的便携偏好并记住此位置。本机原设置保留。请只连接你信任的目录。": ("Use this profile and remember the folder. Local preferences stay intact. Only connect folders you trust.", "既存の設定を使用し、場所を記憶します。元のローカル設定は保持されます。信頼できるフォルダーだけを接続してください。"),
+    "重新使用本机原有的偏好与工具收藏。便携目录保持原样。": ("Return to this PC’s original preferences and pinned tools. Keep the portable folder unchanged.", "この PC の元の設定とお気に入りに戻します。ポータブルフォルダーは変更されません。"),
+    "用上一份偏好替换当前便携配置。当前内容会保留为新的上一份。": ("Restore the previous portable profile. Your current preferences will become the previous copy.", "前回の設定を復元します。現在の設定は前のコピーとして保存されます。"),
+    "放弃此窗口未保存的外观更改并切回本机。便携目录保持原样。": ("Discard unsaved appearance changes in this window and switch to local settings. The portable folder is unchanged.", "このウィンドウの未保存の外観設定を破棄し、ローカル設定に戻します。ポータブルフォルダーは変更しません。"),
+    "创建并启用": ("Create and use", "作成して使用"),
+    "连接配置": ("Use profile", "設定を使用"),
+    "切回本机": ("Use local", "ローカルに戻す"),
+    "恢复上一份": ("Restore previous", "前の設定に戻す"),
+    "放弃并切回": ("Discard and switch", "破棄して戻す"),
+    "选择便携目录或其上级目录": ("Choose the profile folder or its parent", "設定フォルダーまたは親フォルダーを選択"),
+    "核对数据位置": ("Review location", "保存場所の確認"),
+    "部分本机备份目录不可访问。请在恢复中心核对。": ("Some local backup folders could not be checked. Open Recovery to review.", "一部のバックアップフォルダーにアクセスできません。復元センターで確認してください。"),
+    "本机保留 %1 类备份目录，内容不随偏好转移。": ("Backup folders on this PC · %1. Their contents stay here.", "この PC のバックアップフォルダーは %1 種類です。内容は移動しません。"),
+    "选择位置…": ("Choose folder…", "場所を選択…"),
+    "放在程序旁": ("Beside EXE", "EXE と同じ場所"),
+})
+
+# Profile navigation
+LABELS.update({
+    "切换保存位置或恢复上一份偏好": ("Switch locations or restore previous preferences", "保存場所の変更と前の設定の復元"),
+    "保留在本机": ("Kept on this PC", "この PC に保持"),
+    "注册表、文件和禁用的启动项备份仍从本机恢复。软件分组与扫描规则可在「数据与备份」中单独迁移。": ("Restore registry, file and disabled startup backups on this PC. Move app groups and scan rules separately in Data & backups.", "レジストリ、ファイル、無効なスタートアップのバックアップはこの PC で復元します。グループとスキャンルールはデータとバックアップから別途移行できます。"),
+})
+
+# Recover from concurrent edits
+LABELS.update({
+    "重新载入": ("Reload", "再読み込み"),
+    "重新载入当前已保存的偏好和工具收藏，放弃此窗口未保存的外观更改。不会改写配置文件。": ("Load the saved preferences and pinned tools. Discard this window’s unsaved appearance edits. Files stay unchanged.", "保存済みの設定とお気に入りを読み込み、このウィンドウの未保存の外観設定を破棄します。ファイルは変更されません。"),
+    "已重新载入保存的偏好。": ("Saved preferences reloaded.", "保存した設定を読み込みました。"),
+})
+
+# Protect disconnected profiles
+LABELS.update({
+    "目录中包含 ClearSweep 便携配置": ("This folder contains a ClearSweep portable profile", "ClearSweep のポータブル設定が含まれています"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

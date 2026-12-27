@@ -3096,6 +3096,75 @@ def verify(root, temp, output, mode=""):
                 assert not view.ready and view.current=="components"
                 click("navPage0")
 
+    def portable_flow():
+        import portable_profile as module
+        service=backend.portableProfile
+        service.attach(prefs)
+        prefs.setOption("fontScale",1.15)
+        for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+            root=temp/("Profile-"+language)
+            root.mkdir()
+            prefs.setOption("language",language)
+            prefs.selectTheme("sand" if n%2 else "smoke")
+            prefs.save()
+            with patch("portable_profile._program",return_value=root):
+                service.changed.emit()
+                window.resize(840,700)
+                click("navPage0")
+                search("portable profile",prefs.ui_text("便携配置"))
+                assert backend.page==3 and window.property("settingsSection")=="portable"
+                QTest.qWait(160)
+                capture(language+"-small")
+                click("portableAdjacent")
+                assert service.info["pending"]=="create" and not (root/module.FOLDER).exists(),service.info
+                capture(language+"-prompt")
+                click("portableCancel")
+                assert not (root/module.FOLDER).exists()
+                backend.picker.browse(str(root))
+                click("portableChoose")
+                assert backend.picker.active
+                backend.picker.accept("")
+                QTest.qWait(180)
+                click("portableConfirm")
+                assert service.connected and not service.info["warning"],service.info
+                old=prefs.dotGridStrength
+                prefs.setOption("dotGridStrength",.05)
+                prefs.save()
+                QTest.qWait(150)
+                assert service.info["previous"] and not prefs.saveFailed,service.info
+                capture(language+"-linked")
+                with patch("portable_profile._commit",side_effect=ValueError(module.CHANGED)):
+                    prefs.setOption("dotGridStrength",.77)
+                    prefs.save()
+                    QTest.qWait(140)
+                    assert service.info["warning"] and prefs.saveFailed
+                capture(language+"-conflict")
+                click("portableReload")
+                assert service.info["pending"]=="reload"
+                click("portableConfirm")
+                assert not prefs.saveFailed and prefs.dotGridStrength==.05
+                click("portablePrevious")
+                click("portableConfirm")
+                assert prefs.dotGridStrength==old
+                click("portableReset")
+                click("portableConfirm")
+                assert not service.connected
+                window.resize(1280,720)
+                QTest.qWait(170)
+                click("portableAdjacent")
+                assert service.info["pending"]=="use"
+                click("portableConfirm")
+                assert service.connected
+                capture(language+"-desktop")
+                click("portableReset")
+                click("settingsCategory-general")
+                assert service.connected and not service.plan
+                click("settingsCategory-data")
+                click("settingsPortableAction")
+                click("portableReset")
+                click("portableConfirm")
+                assert not service.connected
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4291,6 +4360,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: permissions, notification settings, app links, Store inspector and changed package")
             return
+        if mode == "--portable":
+            portable_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: portable profile creation, reuse, previous copy, reset and navigation in four languages")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4608,4 +4683,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

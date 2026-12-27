@@ -17,6 +17,9 @@
 !/operations.py
 !/configuration.py
 !/config_history.py
+!/pinned_paths.py
+!/portable_profile.py
+!/test_portable_profile.py
 !/uninstall_queue.py
 !/batch_residual.py
 !/store_apps.py

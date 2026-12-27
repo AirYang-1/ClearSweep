@@ -1023,6 +1023,21 @@ internal static class InventoryVerification
             File.Delete(file);
             Check(sink.PreDeleteItem(0x80,null)<0 && sink.ValidationError is IOException,
                 "change after preflight cancels the Shell callback");
+            string portable=Path.Combine(nested,"clearsweep.PROFILE"),prefs=Path.Combine(portable,"Preferences.json");
+            Directory.CreateDirectory(portable);
+            try {
+                File.WriteAllText(prefs,"fixture");
+                Check(!Cleanup.AllowedPath(portable)&&!Cleanup.AllowedPath(prefs)&&!Cleanup.CanBrowseFolder(portable),
+                    "portable preferences are protected at any depth including disconnected profiles");
+                Check(Cleanup.AllowedPath(portable+".other"),"similar folder names remain reviewable");
+                Check(!review().Any(c=>c.Path==path),"parent containing a portable profile cannot receive a cleanup stamp");
+                long size;
+                MustBlock(()=>ReviewSnapshot.Capture(path,true,"cache",ScanExclusions.Load(),null,out size,true),
+                          "cached folder containing portable preferences cannot be recycled");
+            } finally {
+                File.Delete(prefs);
+                Directory.Delete(portable);
+            }
             fresh=review().Single(c=>c.Path==path);
             fresh.Selected=true;
             ScanExclusions.Change("path",Path.Combine(root,"unrelated"),true);

@@ -7,6 +7,8 @@ Item {
     objectName: "settingsPage"
     required property string section
     readonly property bool planning: section==="reminders"
+    readonly property bool portable: section==="portable"
+    onSectionChanged: if (section!=="portable") backend.portableProfile.cancel()
     signal sectionRequested(string section)
     signal recoveryRequested()
     signal reportRequested()
@@ -20,7 +22,7 @@ Item {
         { key: "integration", title: "系统集成", icon: "chip", summary: "ClearSweep 与 Windows 的集成" },
         { key: "about", title: "更新与关于", icon: "info", summary: "版本、下载校验和启动诊断" }
     ]
-    readonly property var currentCategory: categories.find(item => item.key === (planning?"scan":section)) || categories[0]
+    readonly property var currentCategory: categories.find(item => item.key === (planning?"scan":portable?"data":section)) || categories[0]
 
     function focusCurrentCategory() {
         const index = categories.indexOf(currentCategory)
@@ -185,7 +187,7 @@ Item {
                     Text {
                         objectName: "settingsSectionTitle"
                         Layout.fillWidth: true
-                        text: appearance.localized(page.planning ? "扫描提醒" : page.currentCategory.title, appearance.language)
+                        text: appearance.localized(page.planning ? "扫描提醒" : page.portable ? "便携配置" : page.currentCategory.title, appearance.language)
                         color: appearance.palette.text
                         font.pixelSize: Math.round(24 * appearance.fontScale)
                         font.weight: Font.DemiBold
@@ -193,8 +195,17 @@ Item {
                     Caption {
                         objectName: "settingsSectionSummary"
                         Layout.fillWidth: true
-                        text: appearance.localized(page.planning ? "选择提醒时间与只读报告范围" : page.currentCategory.summary, appearance.language)
+                        text: appearance.localized(page.planning ? "选择提醒时间与只读报告范围" : page.portable ? "切换保存位置或恢复上一份偏好" : page.currentCategory.summary, appearance.language)
                     }
+                }
+                GlassButton {
+                    objectName: "settingsPortableAction"
+                    visible: page.section==="data" || page.portable
+                    text: page.portable ? "返回" : "便携配置"
+                    iconName: page.portable ? "previous" : "folder"
+                    implicitHeight: 35; sideInset: 11
+                    enabled: !backend.busy
+                    onClicked: page.sectionRequested(page.portable ? "data" : "portable")
                 }
                 GlassButton {
                     objectName: "settingsReminderAction"
@@ -248,7 +259,7 @@ Item {
                 }
                 sourceComponent: ({
                     general: generalPage, appearance: appearancePage, scan: scanPage, reminders: reminderPage,
-                    data: dataPage, integration: integrationPage, about: aboutPage
+                    data: dataPage, portable: portablePage, integration: integrationPage, about: aboutPage
                 })[page.section] || generalPage
             }
         }
@@ -352,6 +363,35 @@ Item {
     Component { id: appearancePage; AppearancePage {} }
     Component { id: scanPage; ScanExclusionsPage {} }
     Component { id: reminderPage; ReminderSettings {} }
+
+    Component {
+        id: portablePage
+        SettingsScroll {
+            id: profileScroll
+            ColumnLayout {
+                width: profileScroll.availableWidth; spacing: 10
+                PortablePane {
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    onReveal: profileScroll.contentItem.contentY = 0
+                }
+                SectionHeading { text: appearance.localized("保留在本机", appearance.language); Layout.topMargin: 5 }
+                SettingsBlock {
+                    SettingRow {
+                        title: "用户数据目录"; detail: backend.settingsDataDirectory
+                        GlassButton {
+                            text: "打开目录"; iconName: "folder"; implicitHeight: 34
+                            onClicked: backend.openSettingsDataDirectory()
+                        }
+                    }
+                    Divider {}
+                    Caption {
+                        Layout.fillWidth: true; Layout.topMargin: 8; Layout.bottomMargin: 4
+                        text: appearance.localized("注册表、文件和禁用的启动项备份仍从本机恢复。软件分组与扫描规则可在「数据与备份」中单独迁移。", appearance.language)
+                    }
+                }
+            }
+        }
+    }
 
     Component {
         id: dataPage
