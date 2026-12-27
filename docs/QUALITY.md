@@ -2,7 +2,7 @@
 
 [开发路线图](ROADMAP.md) · [功能对照表](FEATURE_MATRIX.md) · [使用说明](USER_GUIDE.md) · [更新日志](../CHANGELOG.md)
 
-**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 18 项本机验证通过，1 项待实机核验、2 项文档已核对、1 项待决定。没有发布新 EXE。
+**更新于 2026-12-27** · 初次审查对照 [v2.2.0](https://github.com/AirYang-1/ClearSweep/releases/tag/v2.2.0) 与 [主分支 89592cd](https://github.com/AirYang-1/ClearSweep/commit/89592cd7c7c740d063177f307cf92d4a41a7e3d4)。共 22 条审查项。主分支已有 19 项本机验证通过，1 项待实机核验、2 项文档已核对。没有发布新 EXE。
 
 **当前使用建议**　操作前核对软件、账户和完整路径。遇到共用目录、归属不明或未完成的扫描，先取消操作，刷新后再审阅。重要文件请另留副本。恢复方式见[操作历史与恢复中心](USER_GUIDE.md#操作历史与恢复中心)。
 
@@ -152,7 +152,7 @@ A07 至 A17 共 11 项均已通过本机验证，尚未发布。
 
 ## S3 · P3 界面与使用说明（5 项）
 
-快照比较与空间管理的语言布局已在本机验证。两项文档已核对，列表版本排序单列跟踪。
+三项软件改动已在本机验证，另两项使用说明已核对。
 
 | 编号与主题 | 状态 | 核对依据 | 验收条件 | 相关功能 | 修复版本 |
 | --- | --- | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ A07 至 A17 共 11 项均已通过本机验证，尚未发布。
 | <a name="a19"></a>A19 · ~~空间管理的语言和布局~~ | 本机已验证 | 主分支界面 | 补齐英日文预览，核对四语在窄窗口、大字号与不同缩放下的按钮、状态及确认框。 | [F018](FEATURE_MATRIX.md#f018) [F052](FEATURE_MATRIX.md#f052) [F055](FEATURE_MATRIX.md#f055) [F056](FEATURE_MATRIX.md#f056) [F059](FEATURE_MATRIX.md#f059) [F085](FEATURE_MATRIX.md#f085) [F086](FEATURE_MATRIX.md#f086) [F094](FEATURE_MATRIX.md#f094) | [181a61a](https://github.com/AirYang-1/ClearSweep/commit/181a61a01664c88ffe80b3f5442ae1ee282795d6) · 未发布 |
 | <a name="a20"></a>A20 · ~~商店应用与队列的使用说明~~ | 文档已核对 | 文档核对 | 路线图与指南明确商店应用单独确认，结果进入操作历史，不加入桌面队列。 | [F006](FEATURE_MATRIX.md#f006) [F007](FEATURE_MATRIX.md#f007) | 仅文档 |
 | <a name="a21"></a>A21 · ~~每项功能的交付状态和适用版本~~ | 文档已核对 | 文档核对 | 区分下载版和主分支，在功能表保留编号、入口及交付边界，拆分跨阶段验收。 | [F004](FEATURE_MATRIX.md#f004) [F008](FEATURE_MATRIX.md#f008) [F010](FEATURE_MATRIX.md#f010) [F015](FEATURE_MATRIX.md#f015) [F042](FEATURE_MATRIX.md#f042) [F052](FEATURE_MATRIX.md#f052) [F053](FEATURE_MATRIX.md#f053) [F070](FEATURE_MATRIX.md#f070) [F087](FEATURE_MATRIX.md#f087) [F089](FEATURE_MATRIX.md#f089) [F095](FEATURE_MATRIX.md#f095) [F101](FEATURE_MATRIX.md#f101) | 仅文档 |
-| <a name="a22"></a>A22 · 软件列表的版本排序 | 待决定 | 需求核对 | 现有排序方式已在指南列明。若补充版本排序，需单独验收数字分段、缺失值和非标准版本。 | [F011](FEATURE_MATRIX.md#f011) [F012](FEATURE_MATRIX.md#f012) | — |
+| <a name="a22"></a>A22 · ~~软件列表的版本排序~~ | 本机已验证 | 需求核对 | 按数字分段排序，非标准版本顺序稳定，空值置后，切换方向保留选中项。 | [F011](FEATURE_MATRIX.md#f011) [F012](FEATURE_MATRIX.md#f012) | [53d70c4](https://github.com/AirYang-1/ClearSweep/commit/53d70c47286d77155081c956e5b3c7239006ee08) · 未发布 |
 
 **2026-12-27 · A18 本机验证。** Windows 11 x64 通过 17 项定向测试。
 
@@ -171,6 +171,11 @@ A07 至 A17 共 11 项均已通过本机验证，尚未发布。
 
 - 复现英文模式八个空间子页残留中文。补齐规则、原生扫描阶段、分组、保护原因、回收站及剪贴板状态与确认。验证含中文、占位符和分隔符的路径、账户和文件名保留原文。
 - 四语 Qt 离屏实点覆盖 1120 × 700、1280 × 720，字号 115%，缩放 100% 和 150%。核对按钮边界、规则弹层关闭后的焦点、已选数量、保留副本和取消。使用模拟结果，未操作真实剪贴板或回收站。英日文仍为预览。
+
+**2026-12-27 · A22 本机验证。** Windows 11 x64 通过 36 项定向测试。
+
+- 核对数字分段、前导零、预发布后缀、文本版本、5,000 位数字、空值与同名登记。组内排序保留筛选、选中项及导出顺序。
+- 四语 Qt 离屏验证两种排序方向、菜单文字、版本列显隐和原列偏好。字号 115%，缩放 100% 与 150%。另测最近安装日期和模拟商店应用的分类、确认及取消，不执行真实卸载。
 
 ## 验证范围
 
