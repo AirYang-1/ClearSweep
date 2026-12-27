@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 便携偏好、上一份恢复与本机回退
+
+[F071](FEATURE_MATRIX.md#f071) 只为明确连接的 [本机或移动盘目录](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew) 加载界面与固定工具 ID。窗口位置和壁纸仍按原路径读写。位置绑定使用 [Windows 当前账户数据保护](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)，可携带的偏好文件本身是明文。启动画面只读取本机配色。连接前检查本机备份目录存在性，不读取备份内容。
+
+共用 [目录句柄](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) 验证最终路径和重解析点。写入前复核账户、目录身份、原内容和本机绑定，排他写入期间把当前与上一份组合为一份 [QSaveFile](https://doc.qt.io/qt-6/qsavefile.html) 提交。主机配置和便携文件属于不同卷，无法组成跨设备事务，首次绑定写入失败时可重新选择已建立的便携目录。
+
+运行 `python -m unittest test_portable_profile test_qt.WindowsToolsTests test_driver_review.BackupFiles`，定向复测外观保存、启动探针和配置导入。分别执行 `.\VerifyInventory.ps1 -ReviewSnapshotOnly` 和 `-ResidualProtectionOnly`。界面用 `verify_languages.py <输出目录> --portable`、`--windows-tools` 和 `verify_configuration_ui.py <输出目录>`。
+
 ### 应用权限声明、通知与后台活动
 
 [F046](FEATURE_MATRIX.md#f046) 复用商店应用签名、状态与入口检查，读取当前账户普通应用的 [Appx 清单](https://learn.microsoft.com/en-us/powershell/module/appx/get-appxpackagemanifest?view=windowsserver2025-ps)。只收集白名单内的 [Capabilities](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations) 和 [后台扩展声明](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-backgroundtasks)。按包全名绑定跳转，同系列冲突不提供直达。读取通知和[发送通知](https://support.microsoft.com/en-us/windows/experience/notifications-and-do-not-disturb-in-windows)分开处理，跳转只使用固定 [Windows 设置 URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings) 与已核验的系列名称。页面不推断实时权限，不记入操作历史。
