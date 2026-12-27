@@ -22,6 +22,20 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### P0 运行账户与单文件兼容性
+
+[当前顺序](ROADMAP.md#priorities)沿用功能编号。[F072](FEATURE_MATRIX.md#f072) 与 [A06](QUALITY.md#a06) 共用一次性核对流程。Qt 工作线程在任务范围内绑定启动账户，嵌套操作继承该约束，退出时复原线程上下文。比较[桌面外壳窗口](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getshellwindow)与进程[访问令牌](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-tokens)中的用户标识。显示名不参与判定。
+
+`account-check` 只核对账户与单文件宿主，不请求提升。只有用户确认后才提交 `account-consent`，沿用单次授权管道。专用分支不接收路径、目标或命令，只返回与当前请求对应的编号。引擎回执仅含动作、请求号和状态。界面复核信号来源、当前请求与桌面账户，不把原始错误写入结果提示。测试不创建操作记录，不授予后续操作权限。
+
+```powershell
+.\VerifyInventory.ps1 -ConsentOnly
+.\.venv-qt\Scripts\python.exe -m unittest test_privileges test_inventory_cli test_startup_feedback
+.\.venv-qt\Scripts\python.exe verify_languages.py .\consent-check --consent
+```
+
+原生检查使用两个普通权限进程模拟授权交接，在登记测试之前返回。界面测试替换工作线程调度，不会请求真实 UAC。实机仍按 [A06](QUALITY.md#a06) 逐项验收，启动检查见[启动计时](#启动计时)。
+
 ### 卸载队列预检与单项运行
 
 [F031](FEATURE_MATRIX.md#f031) 在 `QueueAssessment.cs` 以无图标、无安装历史写入的方式重新读取清单。检查请求只接受有登记标识的当前队列。按顺序比对软件身份和修订，再检查本机路径、链接、文件属性及可选的 `QuietUninstallString`。复用有长度上限的 UTF-16 登记读取，响应限定为软件 ID、原修订、文件状态和声明类别。静默值留在原生进程中，不传给界面、队列文件或日志。微软的 [Windows Installer 卸载登记说明](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key) 列出标准卸载入口，[安装器选项](https://learn.microsoft.com/en-us/windows/win32/msi/standard-installer-command-line-options) 对静默交互和重启另有约定，检查不据此推断可执行参数。
@@ -545,6 +559,10 @@ python verify_languages.py <截图目录> --review
 默认使用项目根目录的 `ClearSweep.exe`，可在脚本名后加路径和本批名称。脚本在 `startup-verification` 或 `--output` 指定目录下为每组创建独立的首选项、用户数据、QML 缓存和临时目录。使用只读清单并核对账户、普通权限和宿主响应，不写入安装时间和图标缓存。
 
 外部时钟从发起进程前开始。报告中的 `hostStartedMs` 是到外层入口的时间，`pythonStartedMs` 还包括准备文件和解包，`firstFrameMs` 和 `inventoryReadyMs` 均为累计值。界面从外层入口计时。移除 `--offscreen` 并确认没有继承离屏环境变量可另测真实启动卡片和显示器。根据 `--check-tls` 检查本地 TLS 后端可用性，不访问 GitHub。无需另发计时版 EXE。
+
+[F019](FEATURE_MATRIX.md#f019) 严格验收用 `benchmark_startup.py --offscreen --compatibility`，该参数包含 TLS 后端检查。三次启动都要取得外层入口计时、普通权限、桌面账户核对、单文件宿主、Qt 平台与完整只读清单。随后运行内置帮助和带随机查询词的 JSON 零匹配导出，复核文件摘要。缺失、格式不符或中途换包都不会生成通过报告。
+
+只分享 `compatibility.json`。它保留 Windows 构建号、架构、EXE 摘要、计时中位数和检查结果。原始 `summary.json` 含本机目录。自动检查始终将真实授权与人工视觉验收标为未做。普通权限启动不等于已测标准用户与另一管理员账户的组合。
 
 构建输出、测试截图、日志、本机软件清单和开发虚拟环境不提交。`.gitignore` 使用源码白名单。新增需要发布的源码或文档时同步更新发布清单。
 

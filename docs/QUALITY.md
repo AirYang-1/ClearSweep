@@ -28,7 +28,7 @@
 | <a name="a03"></a>A03 · ~~历史目录归属~~ | 本机已验证 | 临时历史与模拟清单 | 所有入口使用同一归属判断，存在歧义时只供查看。 | [F005](FEATURE_MATRIX.md#f005) [F026](FEATURE_MATRIX.md#f026) [F100](FEATURE_MATRIX.md#f100) | [691fb1a](https://github.com/AirYang-1/ClearSweep/commit/691fb1a1b55b6cfa646e06876183b67cc853eea1) · 未发布 |
 | <a name="a04"></a>A04 · ~~批量审阅的范围与计量~~ | 本机已验证 | Qt 界面、临时目录与 Windows 回收站 | 核对关联软件，按实际处理范围计数和统计体积，回执可追溯。 | [F005](FEATURE_MATRIX.md#f005) [F006](FEATURE_MATRIX.md#f006) [F038](FEATURE_MATRIX.md#f038) [F100](FEATURE_MATRIX.md#f100) | [89f4432](https://github.com/AirYang-1/ClearSweep/commit/89f4432d7066e4c61c17c4e85b6407894da49e5a) · 未发布 |
 | <a name="a05"></a>A05 · ~~桌面软件卸载确认~~ | 本机已验证 | Qt 确认、Windows 临时登记与测试卸载器 | 单项、列表和队列遵循一致的身份核对要求，目标不明确时停止。 | [F002](FEATURE_MATRIX.md#f002) [F006](FEATURE_MATRIX.md#f006) [F022](FEATURE_MATRIX.md#f022) [F025](FEATURE_MATRIX.md#f025) [F087](FEATURE_MATRIX.md#f087) | [b59b0a4](https://github.com/AirYang-1/ClearSweep/commit/b59b0a41382bf45cfbaf140c5de9fefcaf67e845) · 未发布 |
-| <a name="a06"></a>A06 · 操作账户与权限范围 | 待实机核验 | Windows 11 同账户、临时登记和模拟失配 | ~~启动及提交核对、启动项备份账户校验~~。仍需在 Windows 10 和 11 上核对不同登录及提权场景。无法确认账户时不允许更改用户数据。 | [F007](FEATURE_MATRIX.md#f007) [F010](FEATURE_MATRIX.md#f010) [F039](FEATURE_MATRIX.md#f039) [F052](FEATURE_MATRIX.md#f052) [F072](FEATURE_MATRIX.md#f072) [F089](FEATURE_MATRIX.md#f089) [F101](FEATURE_MATRIX.md#f101) | [1608975](https://github.com/AirYang-1/ClearSweep/commit/16089750b5413184f870dd2eeeac9b3b4e7aecdd) · 未发布 |
+| <a name="a06"></a>A06 · 操作账户与权限范围 | 待实机核验 | Windows 11 同账户、临时登记和模拟失配 | ~~启动及提交核对、启动项备份账户校验、后台任务绑定、单文件账户复核与授权测试模拟~~。仍需在 Windows 10 和 11 上核对不同登录及提权场景。无法确认账户时不允许更改用户数据。 | [F007](FEATURE_MATRIX.md#f007) [F010](FEATURE_MATRIX.md#f010) [F039](FEATURE_MATRIX.md#f039) [F052](FEATURE_MATRIX.md#f052) [F072](FEATURE_MATRIX.md#f072) [F089](FEATURE_MATRIX.md#f089) [F101](FEATURE_MATRIX.md#f101) | [1608975](https://github.com/AirYang-1/ClearSweep/commit/16089750b5413184f870dd2eeeac9b3b4e7aecdd) · [2924dd9](https://github.com/AirYang-1/ClearSweep/commit/2924dd9dd854ce1b5a9106dec50f71f624f79273) · 未发布 |
 
 **2026-12-20 · A01、A03 本机验证。** Windows 11 x64 通过 46 项目录与历史检查、26 项排除规则与模拟回调检查、18 个相关 Python 测试。单文件开发包已通过载荷、界面资源和权限清单校验。
 
@@ -180,6 +180,8 @@ A07 至 A17 共 11 项均已通过本机验证，尚未发布。
 ## 后续功能验证
 
 **2026-12-27 · [F031 卸载队列预检与单项运行](FEATURE_MATRIX.md#f031)**　[ada7d71](https://github.com/AirYang-1/ClearSweep/commit/ada7d71db0f6bb1515b6b7487e31ab131d51a399)。52 项定向测试、21 项队列原生检查和 35 项共用登记读取检查通过。Qt 后台线程对本机 120 项普通软件完成只读检查，未写队列或操作日志。模拟单次运行、确认取消、暂停、待重启、登记重现、过期结果与离页。四语、100% 和 150% 缩放验证高级选项、定位和确认框。未执行真实卸载或自动清理。
+
+**2026-12-27 · [P0 账户与单文件兼容性](ROADMAP.md#priorities)**　[2924dd9](https://github.com/AirYang-1/ClearSweep/commit/2924dd9dd854ce1b5a9106dec50f71f624f79273)。69 项相关 Python 测试和 36 项原生检查通过。简中、繁中、英文和日文在 100% 与 150% 缩放下验证账户、授权确认与取消、信息脱敏和资源管理器入口。Windows 11 x64 普通权限单文件的两层清单均为 `asInvoker`，构建输入和载荷与源码相符。三次离屏启动均核对宿主、账户、完整只读清单与 TLS 后端。首帧中位数 7,083.3 毫秒，清单可用 7,119.5 毫秒。内置帮助与随机词零匹配 JSON 导出通过。 未调用真实 UAC。Windows 10、不同账户、真实登录与可见窗口仍未验收。
 
 **2026-12-27 · [F051 失效程序路径、应用图标和打开方式](FEATURE_MATRIX.md#f051)**　[95c640f](https://github.com/AirYang-1/ClearSweep/commit/95c640f7ffead229562c817ac3d8919611b5d975)。34 项定向测试与 35 项原生检查通过。本机完成三类只读扫描，返回一条只读路径诊断，无警告。样本验证关联保护、两种排除、文件重现、异常值、备份变更、回执与事务回滚。四语双缩放验证确认、取消、诊断、默认应用入口与不完整提示。未移除实际软件登记或更改文件关联。
 
