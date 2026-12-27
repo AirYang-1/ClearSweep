@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 主题可读性和长标题确认框
+
+[F018](FEATURE_MATRIX.md#f018) 与 [F085](FEATURE_MATRIX.md#f085) 一起核验。根据主题、玻璃和壁纸强度估计亮暗边界，选择兼顾侧栏、面板与工作区的前景色。衬底跟随壁纸进入动画，无需再解码壁纸，不更改主题配置或主色、光效色。确认框限制标题行数，原文过长时追加到可选中、可滚动的纯文本正文。
+
+定向复核 `test_appearance.AppearanceTests.test_all_themes_keep_readable_ink_without_changing_primary_glow_or_wallpaper`、`verify_languages.py 输出目录 --themes` 和 `--theme-dialog`，以及 `verify_settings_rows.py 输出目录 --wallpaper-only`。离屏窗口按截图像素与逻辑窗口的尺寸比换算坐标，隐藏标签后对三个位置采样，记录最低对比度。该检查只覆盖抽样区域及模拟桌面，无法保证任意外部背景与窗口透明度下的阅读效果。
+
 ### 清理规则版本与历史核对
 
 [F052](FEATURE_MATRIX.md#f052) 内置类别、候选范围或处理条件变化时，更新 `CacheReview.RuleVersion`，格式为年.月.日.当日修订序号。引擎把版本、页面和排序后的类别纳入审阅凭据。桌面端校验扫描与回收回执，确认期间锁定选择。操作历史只保存类别标识与版本，显示时按当前语言生成摘要，不能用新版规则推断历史选择。
