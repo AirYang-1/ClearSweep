@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 构建渠道与校验
+
+[A17](QUALITY.md#a17) 的默认构建渠道为开发版。构建时 `make_version.py` 写入 Windows 版本资源和包内的 `build-info.json`。获取得到时记录提交号和已跟踪文件的修改状态。构建归档无需安装 Git。源码运行不读取上次打包留下的元数据。启动卡片、标题、关于页和诊断使用相同的渠道。数字版本始终来自 `app_meta.VERSION`。
+
+运行 `python -m unittest test_update_and_space.BuildChannelTests test_update_and_space.UpdateTests test_startup_feedback`。用 `python verify_languages.py <截图目录> --build` 和 `--release-build` 检查两种渠道下的四语界面。用 `python verify_package.py` 核对包内信息、Windows 资源和启动脚本。开发版带专用标记，选取这种文件时跳过官方校验，不显示验证成功。任何渠道标记都不能代替文件比对或签名。
+
 ### 缓存统计范围
 
 [A16](QUALITY.md#a16) 使用 `CacheReview.Coverage` 对浏览器、社交账户、AI 运行时及匹配文件按上限多探测一项。引擎在 `coverage` 中返回截断或读取失败的来源，在行上单独标记 `measured`。Qt 分开汇总已测大小和可勾选候选，不从被截断的账户集合推算其他内容。只有数量超限的位置提供独立的磁盘分析入口。停止或超时继续沿用 A07 的只读处理。
@@ -183,7 +189,7 @@ try {
 
 - 本地按独立改动提交。完成一批可独立使用、测试通过的功能，就把相关源码和文档一起推送。互相依赖的小功能合成同一批。
 - 每次推送同步更新[更新日志](../CHANGELOG.md)和[使用说明](USER_GUIDE.md)。对照[功能编号](FEATURE_MATRIX.md)记录交付范围，在[路线图](ROADMAP.md)只划掉已验收的部分，标注「本机已验证」。发布后再补实际版本。
-- 公开单文件 EXE 按能独立交付的里程碑发布。功能开发期间以约 2–4 周为参考，并以本机验收和用户试用确认作为发布时间依据。重大回归或安全修复可单独发补丁。正式下载和自动更新以 GitHub Releases 为准。开发包可能沿用当前正式版本号，校验时以对应 Release 的文件为准。
+- 公开单文件 EXE 按能独立交付的里程碑发布。功能开发期间以约 2–4 周为参考，并以本机验收和用户试用确认作为发布时间依据。重大回归或安全修复可单独发补丁。正式下载和自动更新以 GitHub Releases 为准。日常开发包沿用三段数字并单独显示 DEV，校验时以对应 Release 的文件为准。
 
 ### 功能和质量记录维护
 
@@ -194,6 +200,6 @@ try {
 
 ### 正式版发布
 
-1. 更新 `app_meta.py`、更新日志和第三方声明。从准备发布的源码构建 `ClearSweep.exe` 并运行 `verify_package.py`。
+1. 更新 `app_meta.py`、更新日志和第三方声明，提交准备发布的源码。确认已跟踪文件没有未提交修改，再运行 `.\BuildQt.ps1 -ReleaseBuild` 与 `python verify_package.py --release`。默认构建用于开发，不能直接作为正式发布包。
 2. 运行 `python tools/prepare_publication.py` 生成校验文件及第三方声明。审阅并提交计划中的文件，再将 `main` 推送到公开仓库。
 3. 配置指向 `https://github.com/AirYang-1/ClearSweep.git` 的 Git 远端后，使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`，并在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。
