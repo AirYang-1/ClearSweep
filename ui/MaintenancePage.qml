@@ -296,6 +296,16 @@ ColumnLayout {
     Loader {
         active:backend.maintenanceMode===4; visible:active
         Layout.fillWidth:true; Layout.fillHeight:true
-        sourceComponent:WindowsToolsPage {}
+        sourceComponent: Item {
+            WindowsToolsPage {
+                anchors.fill: parent
+                visible: !backend.indexReview.active
+            }
+            Loader {
+                anchors.fill: parent
+                active: backend.indexReview.active
+                sourceComponent: SearchIndexPane {}
+            }
+        }
     }
 }

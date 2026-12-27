@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--search-index") {
+            try {VerifySearchIndex();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--models") {
             try {VerifyModelFamilies();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -210,6 +215,96 @@ internal static class InventoryVerification
     {
         yield return "readable";
         throw new UnauthorizedAccessException();
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle file,uint code,IntPtr input,uint inputBytes,
+        IntPtr output,uint outputBytes,out uint bytes,IntPtr overlapped);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    static extern uint GetCompressedFileSizeW(string path,out uint high);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    static extern bool CreateHardLinkW(string name,string existing,IntPtr security);
+
+    static void VerifySearchIndex()
+    {
+        string sid=DesktopAccount.Require(),id=Guid.NewGuid().ToString("N");
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Index."+id);
+        string data=Path.Combine(root,"Microsoft","Search","Data");
+        string directory=Directory.CreateDirectory(Path.Combine(data,"Applications","Windows")).FullName;
+        string db=Path.Combine(directory,"Windows.db"),edb=Path.Combine(directory,"Windows.edb");
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        try {
+            Check(!DesktopHost.Elevated(),"ordinary account only");
+            var rules=ScanExclusions.Load();
+            const string read=SearchIndex.Read,inspect=SearchIndex.Inspect;
+            Func<SearchIndex.Report> query=()=>SearchIndex.Query(read,sid,id,data,root,"stopped",rules);
+            Check(SearchIndex.Location(null,root)==directory,"known default");
+            Check(SearchIndex.Location(@"%ProgramData%\Microsoft\Search\Data\",root)==directory,"known variable");
+            foreach(object item in new object[]{"",42,@"%TEST%\dir",@"..\temp",@"D:\..\other",@"\\server\share",
+                      @"%ProgramData%\C:\foreign",@"C:\File:stream",root+"\\..\\temp",root+"\\x.\\path"})
+                Check(SearchIndex.Location(item,root)=="","reject unverified catalog location");
+            var missing=query();
+            Check(missing.state=="ready"&&missing.rows.All(row=>row.state=="missing"&&row.length==null&&row.allocated==null),
+                  "missing files are not zero bytes");
+            File.WriteAllBytes(db,new byte[5001]);
+            File.WriteAllBytes(edb,new byte[0]);
+            File.WriteAllBytes(Path.Combine(directory,"extra.log"),new byte[77]);
+            var present=query();
+            Check(present.state=="ready"&&present.service=="stopped"&&present.source=="configured"&&present.directory==directory,
+                  "service state independent of files");
+            Check(present.rows.Length==2&&present.rows[0].name=="Windows.db"&&present.rows[1].name=="Windows.edb","no adjacent logs");
+            Check(present.rows[0].state=="ready"&&present.rows[0].length==5001&&present.rows[0].allocated>=5001,"logical vs allocation");
+            Check(present.rows[1].state=="ready"&&present.rows[1].length==0&&present.rows[1].allocated==0,"measured zero");
+            using(var handle=File.Open(db,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+                var row=query().rows[0];
+                Check(row.state=="busy"||(row.state=="ready"&&row.length==5001),"open file either verified or busy");
+            }
+            using(var stream=new FileStream(edb,FileMode.Open,FileAccess.Write,FileShare.Read)) {
+                uint returned;
+                Check(DeviceIoControl(stream.SafeFileHandle,0x900c4,IntPtr.Zero,0,IntPtr.Zero,0,out returned,IntPtr.Zero),
+                      "mark only the local fixture sparse");
+                stream.SetLength(8*1024*1024);
+                var chunk=new byte[8192];
+                new Random(79).NextBytes(chunk);
+                stream.Position=1024*1024;
+                stream.Write(chunk,0,chunk.Length);
+                stream.Flush(true);
+            }
+            var sparse=query().rows[1];
+            uint high;
+            long actual=GetCompressedFileSizeW(edb,out high)+((long)high<<32);
+            Console.WriteLine("Sparse file: state="+sparse.state+" allocated="+sparse.allocated+" length="+sparse.length+" Win32="+actual);
+            Check(sparse.state=="ready"&&sparse.allocated==actual&&actual>0&&sparse.length>actual,
+                  "sparse allocation matches Windows and is smaller than logical length");
+            string other=Path.Combine(directory,"copy");
+            Check(CreateHardLinkW(other,db,IntPtr.Zero)&&query().rows[0].state=="blocked","hard link excluded");
+            File.Delete(other);
+            File.WriteAllText(ScanExclusions.TestFile,new JavaScriptSerializer().Serialize(new{
+                version=1,paths=new[]{db},keys=new string[0]
+            }));
+            var excluded=SearchIndex.Query(read,sid,id,data,root,"running",ScanExclusions.Load());
+            Check(excluded.state=="excluded"&&excluded.rows.Length==0&&!SearchIndex.Denied(excluded),"excluded scope not elevated");
+            var args=new[]{"--system-action",inspect,id};
+            Check(MachineActions.IsWorker(args)&&MachineActions.Serve(args)==10,"worker needs UAC");
+            foreach(string key in new[]{read,"reindex","open-search-db","query-path"})
+                Check(!MachineActions.IsWorker(new[]{"--system-action",key,id}),"no privileged worker for "+key);
+            string token=MachineActions.ReportToken(sid,inspect,id);
+            Check(MachineActions.ReportId(sid,inspect,token)==id,"fixed search scope");
+            MustBlock(()=>MachineActions.ReportId(sid,SystemProtection.Inspect,token),"cannot reuse for restore points");
+            MustBlock(()=>MachineActions.ReportId(sid+"1",inspect,token),"wrong account");
+            MustBlock(()=>SystemProtection.Token(sid,inspect,id),"restore module cannot approve search queries");
+            MustBlock(()=>SearchIndex.Execute(read,sid,"bad"),"no user path or custom request id");
+            var report=SearchIndex.Query(inspect,sid,id,data,root,"stopped",rules);
+            var encoded=System.Text.Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(report));
+            Check(SearchIndex.Decode(encoded,report).rows[0].length==5001,"read-only report envelope");
+            report.directory=root;
+            MustBlock(()=>SearchIndex.Decode(encoded,report),"changed scope rejected");
+            report.directory=directory;report.request=Guid.NewGuid().ToString("N");
+            MustBlock(()=>SearchIndex.Decode(encoded,report),"stale response rejected");
+        } finally {
+            ScanExclusions.TestFile=null;
+            Directory.Delete(root,true);
+        }
     }
 
     static void VerifyModelFamilies()

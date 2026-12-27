@@ -2133,8 +2133,12 @@ def verify(root, temp, output, mode=""):
             capture(language + "-windows")
             assert find("systemToolTitle2").property("text") == prefs.ui_text("搜索索引")
             with patch("qt_app.os.startfile") as settings, patch("qt_app.subprocess.Popen") as control:
-                for i in range(3):
+                for i in range(2):
                     click("systemToolOpen" + str(i))
+                click("systemToolOpen2")
+                assert requests.pop()=="search-index"
+                click("indexOptions")
+                click("leaveIndex")
                 assert [call.args[0] for call in settings.call_args_list] == [
                     "ms-settings:optionalfeatures", "ms-settings:storagesense"]
                 assert control.call_args.args[0][-1] == "Microsoft.IndexingOptions"
@@ -2242,6 +2246,68 @@ def verify(root, temp, output, mode=""):
                 click("closeReport")
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
+
+    def index_flow():
+        import search_index as ix
+        from test_search_index import report
+        backend._build=dict(backend._build,channel="development")
+        prefs.setOption("fontScale",1.15)
+        with patch.object(sys,"frozen",True,create=True),patch.dict(os.environ,CLEARSWEEP_HOST=r"D:\Test\ClearSweep.exe"),\
+             patch("ctypes.windll.shell32.IsUserAnAdmin",return_value=False),patch("qt_app.QThreadPool.globalInstance") as pool,\
+             patch("windows_tools.subprocess.Popen") as launch:
+            del backend._submit
+            counter=0
+            def answer(action,state):
+                nonlocal counter
+                counter+=1
+                assert pool.return_value.start.call_count==counter,(counter,pool.return_value.start.call_args_list)
+                job=pool.return_value.start.call_args.args[0]
+                assert job.action==action,job.action
+                data=report(session.process,action,job.payload["request"],state)
+                job.signals.done.emit(action,data,"")
+                QTest.qWait(160)
+                assert find("indexMessage").property("text")==prefs.ui_text(backend.indexReview["message"])
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                search("Windows.db",prefs.ui_text("搜索索引"))
+                answer(ix.READ,"denied")
+                assert find("indexValue0_2").property("text")=="—"
+                assert prefs.ui_text("已停止") in find("indexService").property("text")
+                assert find("indexAuthorize").isEnabled()
+                capture(language+"-denied")
+                click("indexAuthorize")
+                assert backend._pending[0]==ix.INSPECT and "Windows.db" in prompts[-1][1]
+                click("confirmCancel")
+                assert not backend._pending and not backend._index_approval
+                click("indexAuthorize")
+                click("confirmAccept")
+                answer(ix.INSPECT,"ready")
+                assert find("indexValue0_2").property("text")=="64.0 KiB"
+                assert find("indexValue0_1").property("text")=="8.0 MiB"
+                assert find("indexValue1_2").property("text")==prefs.ui_text("未找到")
+                assert "Windows" in find("indexPath").property("text")
+                capture(language+"-index-narrow")
+                window.resize(1280,720)
+                capture(language+"-index")
+                assert find("indexScroll").property("contentHeight")<=find("indexScroll").height()+1
+                click("indexOptions")
+                assert launch.call_count==n+1
+                assert launch.call_args.args[0][1:]==["/name","Microsoft.IndexingOptions"]
+                QTest.keyClick(window,Qt.Key_F5)
+                answer(ix.READ,"excluded")
+                assert not backend.indexReview["canInspect"]
+                click("leaveIndex")
+                assert not backend.indexReview["active"]
+                find("toolQuery").setProperty("text","Windows.edb")
+                QTest.qWait(120)
+                click("systemToolOpen2")
+                answer(ix.READ,"missing")
+                click("leaveIndex")
+                assert find("toolQuery").property("text")=="Windows.edb"
+                click("navPage0")
+                assert not requests
 
     def system_protection_flow():
         import system_protection as sr
@@ -3313,6 +3379,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--index":
+            index_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4-language index view, read-only size, blocked query, simulate/cancel authorization and OS handoff")
+            return
         if mode=="--protection":
             system_protection_flow()
             assert not overflows, overflows
@@ -3624,4 +3696,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

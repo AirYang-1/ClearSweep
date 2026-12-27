@@ -11,11 +11,11 @@ ColumnLayout {
     readonly property var groups: ["软件和启动","存储和索引","设备和电源","更新与恢复"]
     function trLabel(value) { return appearance.localized(value, appearance.language) }
     readonly property var entries: tools.catalog.map(t => {
-        const terms = [t.title, t.hint, t.destination, groups[t.group]]
+        const terms = [t.title, t.hint, t.destination, groups[t.group], t.keywords]
         for (const lang of ["zh-TW","en-US","ja-JP"])
             for (const term of [t.title, t.hint, groups[t.group]])
                 terms.push(appearance.localized(term, lang))
-        return Object.assign({keywords:terms.join(" ").toLowerCase()}, t)
+        return Object.assign({}, t, {keywords:terms.join(" ").toLowerCase()})
     })
     readonly property var matches: {
         const pins = tools.pins, terms = query.text.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -176,12 +176,19 @@ ColumnLayout {
                         }
                         GlassButton {
                             id: primary
-                            objectName: "systemToolOpen" + card.number; text: "打开"
+                            objectName: "systemToolOpen" + card.number
+                            readonly property bool inspectIndex: card.modelData.key === "index"
+                            text: inspectIndex ? "查看" : "打开"
                             Accessible.name: displayLabel + " " + page.trLabel(card.modelData.title)
-                            implicitHeight: 35; iconName: "external"
+                            implicitHeight: 35; iconName: inspectIndex ? "next" : "external"
+                            enabled: !inspectIndex || !backend.busy
                             onActiveFocusChanged: if (activeFocus) view.reveal(card)
-                            onClicked: backend.openSystemTool(card.number)
-                            DarkTip { visible:primary.hovered; text:page.trLabel(card.modelData.title)+"\n"+card.modelData.destination }
+                            onClicked: primary.inspectIndex ? backend.showIndexReview(true) : backend.openSystemTool(card.number)
+                            DarkTip {
+                                visible: primary.hovered
+                                text: page.trLabel(card.modelData.title) + "\n"
+                                    + (primary.inspectIndex ? page.trLabel(card.modelData.hint) : card.modelData.destination)
+                            }
                         }
                     }
                 }

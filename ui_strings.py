@@ -2686,6 +2686,40 @@ LABELS.update({
     "仅支持本机固定磁盘": ("Only local fixed drives are supported", "ローカルの固定ドライブのみ対応"),
 })
 
+# F079 fixed-scope Windows Search status and database sizes
+LABELS.update({
+    "仅取得文件长度": ("Length only", "ファイル長のみ"),
+    "仅显示已核实的大小。缺少的数据以横线表示。": ("Only verified sizes are shown. A dash means unavailable.", "確認済みのサイズのみを表示します。取得できない値は横線で示します。"),
+    "仅查询 Windows.db 和 Windows.edb 的大小、位置及 Windows 搜索服务状态。不会读取搜索内容、启动服务或重建索引。": ("Read only the location and sizes of Windows.db and Windows.edb and the status of Windows Search. This does not read search contents, start the service or rebuild the index.", "Windows.db と Windows.edb の場所とサイズ、Windows Search の状態のみを確認します。検索内容の読み取り、サービスの開始、インデックスの再構築は行いません。"),
+    "仅核对这两个文件。压缩或稀疏文件的磁盘占用可能小于文件长度。": ("Only these two files are checked. Compressed or sparse files can take up less space than their file length.", "この 2 ファイルのみを確認します。圧縮・スパースファイルではディスク使用量がファイル長より小さくなることがあります。"),
+    "位置或文件不符合核验条件": ("Unverified location or file", "場所またはファイルを確認できません"),
+    "先在「修改」中核对索引范围。需要重建时，选择「高级 → 重建」。期间搜索结果可能不完整，磁盘活动也会增加。": ("Check included locations under Modify. To rebuild, choose Advanced → Rebuild. Results may be incomplete and disk activity may increase until it finishes.", "「変更」で対象の場所を確認し、必要なら「詳細設定 → 再構築」を選択します。完了まで検索結果が不完全になり、ディスク負荷が増える場合があります。"),
+    "各文件单独列出。仅凭文件存在无法判断当前使用的是哪一个。": ("Files are listed separately. Their presence alone does not identify the active database.", "各ファイルを個別に表示します。ファイルの有無だけでは使用中のデータベースを判別できません。"),
+    "在 Windows 中重建": ("Rebuild in Windows", "Windows で再構築"),
+    "在这个位置没有找到两种数据库文件。请在索引选项中核对当前目录。": ("Neither database was found here. Check the current location in Indexing Options.", "この場所にデータベースが見つかりません。「インデックスのオプション」で現在の場所を確認してください。"),
+    "已读取文件信息": ("File details available", "ファイル情報を取得しました"),
+    "当前权限无法读取": ("Access denied at the current permission level", "現在の権限では読み取れません"),
+    "当前权限无法读取。可从单文件程序单独授权查看。": ("Access denied. Open the single EXE to authorize a one-time check.", "読み取り権限がありません。単体の EXE から今回の確認のみを許可できます。"),
+    "打开索引选项": ("Indexing Options", "インデックスのオプション"),
+    "授权查看索引占用": ("Authorize size check", "容量の確認を許可"),
+    "文件被占用": ("File in use", "ファイルを使用中"),
+    "文件长度": ("File length", "ファイル長"),
+    "无法核实索引占用。请按 F5 重新读取。": ("Cannot verify index size. Press F5 to retry.", "インデックスの容量を確認できません。F5 で再読み込みしてください。"),
+    "暂时无法读取": ("Unavailable", "取得できません"),
+    "未找到": ("Not found", "見つかりません"),
+    "核对数据库占用、搜索服务和重建影响": ("Review database size, service status and the impact of rebuilding", "容量、検索サービスの状態、再構築の影響を確認"),
+    "正在读取搜索索引大小…": ("Checking search index size…", "検索インデックスのサイズを取得中…"),
+    "此按钮仅打开系统面板。ClearSweep 不会重建索引或更改服务状态。": ("This opens the Windows panel only. ClearSweep leaves the index and service unchanged.", "ボタンはシステム画面のみを開きます。ClearSweep は再構築やサービスの変更を行いません。"),
+    "等待授权读取索引大小…": ("Waiting for permission to check index size…", "インデックス容量の確認許可を待っています…"),
+    "系统配置位置": ("Configured location", "システムで設定した場所"),
+    "索引数据库": ("Index databases", "インデックスデータベース"),
+    "读取搜索索引占用": ("Check index size", "インデックス容量の確認"),
+    "运行中": ("Running", "実行中"),
+    "返回工具": ("Back to tools", "ツールに戻る"),
+    "授权查看 Windows 搜索索引占用？": ("Authorize a Windows Search size check?", "Windows 検索のインデックス容量の確認を許可しますか？"),
+    "搜索索引 · 按 F5 重新读取": ("Search index · Press F5 to refresh", "検索インデックス · F5 で再読み込み"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

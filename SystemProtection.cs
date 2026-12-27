@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -42,17 +41,12 @@ namespace ClearSweep
         internal static bool Authorized(string action){return action==Inspect||action==Create;}
         internal static string Label(string id){return "ClearSweep "+id.Substring(0,12);}
         internal static string Token(string sid,string action,string id) {
-            Guid guid;
-            if(!Authorized(action)||!Guid.TryParseExact(id,"N",out guid)||guid==Guid.Empty||guid.ToString("N")!=id)
-                throw new IOException(MachineActions.Invalid);
-            using(var sha=SHA256.Create()) {
-                var stamp=sha.ComputeHash(Encoding.UTF8.GetBytes(sid+"|"+action+"|"+id));
-                return id+BitConverter.ToString(stamp,0,16).Replace("-","");
-            }
+            if(!Authorized(action))throw new IOException(MachineActions.Invalid);
+            return MachineActions.ReportToken(sid,action,id);
         }
         internal static string RequestId(string sid,string action,string token) {
-            if(token==null||token.Length!=64||token!=Token(sid,action,token.Substring(0,32)))throw new IOException(MachineActions.Invalid);
-            return token.Substring(0,32);
+            if(!Authorized(action))throw new IOException(MachineActions.Invalid);
+            return MachineActions.ReportId(sid,action,token);
         }
         static bool Blocked() {
             using(var hive=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64))

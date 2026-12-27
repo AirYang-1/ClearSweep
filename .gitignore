@@ -37,8 +37,12 @@
 !/DesktopHost.cs
 !/MachineActions.cs
 !/SystemProtection.cs
+!/SearchIndex.cs
+!/StorageMetadata.cs
 !/system_protection.py
 !/test_system_protection.py
+!/search_index.py
+!/test_search_index.py
 !/DesktopHost.manifest
 !/test_privileges.py
 !/desktop_account.py

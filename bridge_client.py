@@ -10,6 +10,7 @@ import cache_rules
 import model_families
 import explorer_integration as explorer
 import system_protection as protection
+import search_index
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -39,6 +40,7 @@ LABELS["advanced-evidence"] = "核对高级残留证据"
 LABELS["release-evidence"] = "核对本机 EXE 与发布签名"
 LABELS.update({explorer.READ:"核对右键菜单",explorer.ENABLE:"启用右键定位",explorer.DISABLE:"撤回右键定位"})
 LABELS.update(protection.LABELS)
+LABELS.update(search_index.LABELS)
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle", "tracking-recycle"))
@@ -334,6 +336,10 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             if not protection.valid_request(action,payload.get("request")):
                 raise RuntimeError(protection.INVALID)
             timeout = 25 if action==protection.READ else None
+        if action in search_index.ACTIONS:
+            if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
+                raise RuntimeError(search_index.INVALID)
+            timeout = 12 if action==search_index.READ else None
         if action == "remove-registry" and payload.get("app",{}).get("hive")=="LocalMachine":
             timeout = None  # Never detach a live UAC dialog and offer a second attempt.
         if action in DIAGNOSTIC_QUERIES:
@@ -372,6 +378,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in search_index.ACTIONS:
+        if not search_index.valid_report(data,action,payload):
+            raise UnverifiedResult(search_index.INVALID)
+        require_account(payload["desktopSid"])
+        return data
     if action in protection.ACTIONS:
         if not protection.valid_report(data,action,payload):
             raise UnverifiedResult(protection.INVALID)

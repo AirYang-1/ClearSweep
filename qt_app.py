@@ -7,6 +7,7 @@ PYTHON_STARTED = perf_counter()
 from startup_feedback import report_stage, close_splash
 import explorer_integration as explorer
 import system_protection as protection
+import search_index
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -438,6 +439,8 @@ class Backend(QObject):
         self._catalog_open = False
         self._protection = {}
         self._protection_approval = None
+        self._index_report = {}
+        self._index_approval = None
         self._catalog_job = self._catalog = None
         self._catalog_error = False
         self._catalog_view = ("", False, 1)
@@ -1767,6 +1770,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action == search_index.INSPECT:
+            return search_index.LABELS[action]
         if action in protection.APPROVAL:
             return protection.LABELS[action]
         if action in explorer.WRITES:
@@ -1803,7 +1808,7 @@ class Backend(QObject):
         return bool(self._pending and self._pending[0] in MSI_OPERATIONS)
     @Property(bool, notify=changed)
     def confirmExplorerMenu(self):
-        return bool(self._pending and self._pending[0] in explorer.WRITES | protection.APPROVAL)
+        return bool(self._pending and self._pending[0] in explorer.WRITES | protection.APPROVAL | {search_index.INSPECT})
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -1844,6 +1849,8 @@ class Backend(QObject):
         if self._page == 3:
             return '设置 · 即时生效，自动保存'
         if self._page == 7:
+            if self._index_report:
+                return "搜索索引 · 按 F5 重新读取"
             return self._maintenance_message or "系统工具 · 选择要检查的项目"
         if self._page == 1:
             if self.advancedPage:
@@ -1965,6 +1972,7 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        self._clear_index()
         self.showSystemProtection(False)
         if page != 5 or locks:
             self._config_history = False
@@ -2118,6 +2126,15 @@ class Backend(QObject):
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action in search_index.ACTIONS:
+            if (self._pending or not self._index_report or self._page!=7 or self._maintenance_mode!=4
+                    or set(payload)!={"request"} or not search_index.valid_request(payload["request"])):
+                return False
+            if action==search_index.INSPECT:
+                permit,self._index_approval=self._index_approval,None
+                if permit!=payload["request"] or not self.indexReview["canInspect"]:
+                    return False
+            payload["expectedAccount"]=self._session.process
         if action in protection.ACTIONS:
             if (self._pending or not self._protection or self._page!=5 or self.lockPage or not self._recovery_only
                     or not protection.valid_request(action,payload.get("request"))):
@@ -2232,6 +2249,9 @@ class Backend(QObject):
         if action in explorer.ACTIONS:
             self._explorer = {}
             self._explorer_status = self._status = "正在核对资源管理器菜单…"
+        if action in search_index.ACTIONS:
+            self._status=search_index.PROGRESS[action]
+            self._index_report=dict(state="loading",message=self._status,action=action,request=payload["request"])
         if action in protection.ACTIONS:
             self._status=protection.PROGRESS[action]
             self._protection=dict(state="loading",message=self._status,action=action)
@@ -2390,6 +2410,19 @@ class Backend(QObject):
                     if data.get("exitCode") == 0:
                         self._submit("inventory")
                     return
+        if action in search_index.ACTIONS:
+            if (self._index_report and self._page==7 and self._maintenance_mode==4
+                    and self._index_report.get("action")==action):
+                scope=dict(desktopSid=self._session.process,request=self._index_report.get("request"))
+                if error or not search_index.valid_report(data,action,scope):
+                    text=error if error in (desktop_account.BLOCKED,protection.NOT_HOSTED) else search_index.INVALID
+                    self._index_report=dict(state="error",message=text)
+                else:
+                    self._index_report=data
+            self._status=self._context_status()
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action in protection.ACTIONS:
             if self._protection and self._page==5 and self._recovery_only:
                 if error:
@@ -2984,6 +3017,7 @@ class Backend(QObject):
             return
         if pending and not self._account_ok(*pending):
             self._protection_approval=None
+            self._index_approval=None
             return
         if pending and pending[0] in explorer.WRITES and (
                 self._page!=3 or pending[0]!=explorer.available(self._explorer) or
@@ -3049,6 +3083,7 @@ class Backend(QObject):
     def cancel(self):
         self._close_config_review()
         self._protection_approval = None
+        self._index_approval = None
         if self._pending and self._pending[0]=="undo-config":
             self._set_config_status("未撤回任何配置。",self._pending[1]["scopes"])
         if self._pending and self._pending[0]=="tracking-action":
@@ -3484,7 +3519,10 @@ class Backend(QObject):
             elif self._maintenance_mode == 3:
                 self._submit("drivers")
             elif self._maintenance_mode == 4:
-                self._windows_tools.reload()
+                if self._index_report:
+                    self.showIndexReview(True)
+                else:
+                    self._windows_tools.reload()
             elif self._maintenance_mode in (0, 6):
                 self._submit("maintenance", section="history" if self._maintenance_mode == 0 else "references")
 
@@ -3519,6 +3557,7 @@ class Backend(QObject):
     @Slot(int)
     def setMaintenanceMode(self, mode):
         if not self._busy and 0 <= mode <= 7 and mode != self._maintenance_mode:
+            self._clear_index()
             self._last_maintenance_mode[7 if mode in (1,2,3,4,7) else 1] = mode
             if mode == 7 or self._maintenance_mode == 7:
                 self._shell_catalog.reset()
@@ -3533,7 +3572,48 @@ class Backend(QObject):
     def locateSystemTool(self, index):
         if not self._busy and not self._pending and 0 <= index < len(windows_tools.TOOLS):
             self.openMaintenance(4)
-            self._windows_tools.locate.emit(index)
+            if windows_tools.TOOLS[index].key=="index":
+                self.showIndexReview(True)
+            else:
+                self._windows_tools.locate.emit(index)
+
+    @Property("QVariantMap",notify=changed)
+    def indexReview(self):
+        return search_index.view(self._index_report,self.machineActionsAvailable,size_text)
+
+    def _clear_index(self):
+        self._index_report={}
+        self._index_approval=None
+
+    def _index_ready(self):
+        return (self._page==7 and self._maintenance_mode==4 and not self._busy
+                and not self._pending and not self._uninstall_queue.running)
+
+    @Slot(bool)
+    def showIndexReview(self,visible):
+        if not self._index_ready():
+            return
+        self._clear_index()
+        if visible:
+            request=uuid4().hex
+            self._index_report=dict(state="loading",action=search_index.READ,request=request,
+                                    message=search_index.PROGRESS[search_index.READ])
+            if self._submit(search_index.READ,request=request):
+                return
+            self._index_report=dict(state="error",message=search_index.INVALID)
+        self._status=self._context_status()
+        self.changed.emit()
+
+    @Slot()
+    def requestIndexReview(self):
+        if not self._index_ready() or not self.indexReview.get("canInspect"):
+            return
+        self._index_approval=uuid4().hex
+        self._confirm(search_index.INSPECT,self.ui_text("授权查看 Windows 搜索索引占用？"),
+                      self.ui_text(search_index.PROMPT)+"\n\n"+self.ui_text(protection.GUIDANCE),
+                      request=self._index_approval)
+        if not self._pending:
+            self._index_approval=None
 
     @Slot(int)
     def openSystemTool(self, index):

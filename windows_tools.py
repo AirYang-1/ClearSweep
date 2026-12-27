@@ -24,7 +24,7 @@ class Tool(NamedTuple):
 TOOLS = (
     Tool("features", 0, "可选功能", "打开 Windows 设置，检查可选组件", "layers", "ms-settings:optionalfeatures"),
     Tool("storage", 1, "存储设置", "查看更新缓存等由 Windows 管理的临时文件", "disk", "ms-settings:storagesense"),
-    Tool("index", 1, "搜索索引", "在「索引选项 → 高级」中查看或重建索引", "search", "Microsoft.IndexingOptions"),
+    Tool("index", 1, "搜索索引", "核对数据库占用、搜索服务和重建影响", "search", "Microsoft.IndexingOptions"),
     Tool("startup", 0, "Windows 启动应用", "在 Windows 中管理登录时自动运行的应用", "power", "ms-settings:startupapps"),
     Tool("apps", 0, "已安装的应用", "在系统设置中查看、修复或移除应用", "apps", "ms-settings:appsfeatures"),
     Tool("programs", 0, "程序和功能", "打开控制面板，查看传统桌面程序", "layers", "Microsoft.ProgramsAndFeatures"),
@@ -86,6 +86,7 @@ class WindowsTools(QObject):
     @Property("QVariantList", constant=True)
     def catalog(self):
         return [dict(index=n, key=t.key, group=t.group, title=t.name, hint=t.hint, icon=t.icon,
+                     keywords="Windows.db Windows.edb WSearch rebuild 索引选项 重建索引 インデックス" if t.key=="index" else "",
                      destination=t.destination) for n, t in enumerate(TOOLS)]
 
     @Property("QStringList", notify=changed)

@@ -144,9 +144,25 @@ namespace ClearSweep
             using(var hive=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,app.View))
             using(var key=hive.OpenSubKey(app.Key))return key==null;
         }
+        static bool FixedReport(string action) {
+            return SystemProtection.Authorized(action)||action==SearchIndex.Inspect;
+        }
+        internal static string ReportToken(string sid,string action,string id) {
+            Guid guid;
+            if(!FixedReport(action)||!Guid.TryParseExact(id,"N",out guid)||guid==Guid.Empty||guid.ToString("N")!=id)
+                throw new IOException(MachineActions.Invalid);
+            using(var sha=SHA256.Create()) {
+                var stamp=sha.ComputeHash(Encoding.UTF8.GetBytes(sid+"|"+action+"|"+id));
+                return id+BitConverter.ToString(stamp,0,16).Replace("-","");
+            }
+        }
+        internal static string ReportId(string sid,string action,string token) {
+            if(token==null||token.Length!=64||token!=ReportToken(sid,action,token.Substring(0,32)))throw new IOException(MachineActions.Invalid);
+            return token.Substring(0,32);
+        }
         internal static bool IsWorker(string[] args) {
             Guid id;
-            return args.Length==3&&args[0]=="--system-action"&&(args[1]=="orphan"||SystemProtection.Authorized(args[1]))&&
+            return args.Length==3&&args[0]=="--system-action"&&(args[1]=="orphan"||FixedReport(args[1]))&&
                 Guid.TryParseExact(args[2],"N",out id)&&id!=Guid.Empty;
         }
         internal static int Serve(string[] args) {
@@ -159,16 +175,20 @@ namespace ClearSweep
                 if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out id))return 10;
                 HostFor(checked((int)id),System.Reflection.Assembly.GetExecutingAssembly().Location);
                 string fingerprint=Encoding.ASCII.GetString(Read(pipe,64,8000));
-                bool protection=SystemProtection.Authorized(args[1]);
-                if(!(protection?SystemProtection.Confirm(sid,args[1],fingerprint):ConfirmOrphan(Lookup(sid,fingerprint)))) {
+                string action=args[1];
+                bool confirm=action==SearchIndex.Inspect?SearchIndex.Confirm(sid,fingerprint):
+                    SystemProtection.Authorized(action)?SystemProtection.Confirm(sid,action,fingerprint):
+                    ConfirmOrphan(Lookup(sid,fingerprint));
+                if(!confirm) {
                     pipe.WriteByte(Declined);
                     return 0;
                 }
                 DesktopAccount.Require(sid);
                 pipe.WriteByte(Ready);
                 if(Read(pipe,1,60000)[0]!=Complete)return 10;
-                if(protection) {
-                    SendReport(pipe,SystemProtection.AuthorizedResult(sid,args[1],fingerprint));
+                if(FixedReport(action)) {
+                    SendReport(pipe,action==SearchIndex.Inspect?SearchIndex.AuthorizedResult(sid,fingerprint):
+                        SystemProtection.AuthorizedResult(sid,action,fingerprint));
                     return 0;
                 }
                 if(!CommitOrphan(sid,fingerprint))return 10;
@@ -193,13 +213,13 @@ namespace ClearSweep
             pipe.Write(data,0,data.Length);
         }
         internal static bool RequestReport(string sid,string action,string token,Action<byte[]> result) {
-            SystemProtection.RequestId(sid,action,token);
+            ReportId(sid,action,token);
             return Request(sid,token,commit=>commit(),action,result);
         }
         static bool Request(string sid,string fingerprint,Action<Action> prepare,string action="orphan",Action<byte[]> result=null) {
             DesktopAccount.Require(sid);
             if(Administrator()||fingerprint.Length!=64||
-               (action=="orphan"?result!=null:!SystemProtection.Authorized(action)||result==null))throw new IOException(Invalid);
+               (action=="orphan"?result!=null:!FixedReport(action)||result==null))throw new IOException(Invalid);
             string host=HostPath();
             using(var image=File.Open(host,FileMode.Open,FileAccess.Read,FileShare.Read)) {
                 if(Util.AttributesOrMissing(host+".config").HasValue||HostPath()!=host)throw new IOException(Unavailable);
