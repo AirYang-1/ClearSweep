@@ -49,6 +49,9 @@
 !/privacy_review.py
 !/scan_reminders.py
 !/test_scan_reminders.py
+!/activity_engine.py
+!/folder_activity.py
+!/test_folder_activity.py
 !/test_privacy_review.py
 !/test_windows_storage.py
 !/DesktopHost.manifest

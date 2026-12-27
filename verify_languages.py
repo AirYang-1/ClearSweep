@@ -2247,6 +2247,89 @@ def verify(root, temp, output, mode=""):
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
 
+    def folder_activity_flow():
+        import activity_engine as live
+        from test_folder_activity import frames
+        prefs.setOption("fontScale",1.15)
+        view=backend.folderActivity
+        folder=r"E:\Example\Build output"
+        scope=live.Scope(folder,(1,2,3),(),frozenset())
+        with patch("qt_app.QThreadPool.globalInstance") as pool,patch("activity_engine.root_id",return_value=scope.folder_id),\
+                patch("activity_engine.verify"),patch("qt_app.invoke",side_effect=AssertionError("unexpected native call")):
+            del backend._submit
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage0")
+                search("disk activity",prefs.ui_text("磁盘活动"))
+                assert backend.spaceSection==12 and not view.state["folder"]
+                assert not find("startActivity").isEnabled()
+                actions=pool.return_value.start
+                actions.reset_mock()
+                def fill(mode,title,callback,**kw):
+                    assert mode=="folder"
+                    callback(folder)
+                with patch.object(backend.picker,"request",side_effect=fill):
+                    click("chooseActivityFolder")
+                assert view.state["folder"]==folder
+                click("activityDuration")
+                click("activitySeconds1")
+                assert view.state["duration"]==30
+                capture(language+"-ready")
+                click("startActivity")
+                assert folder in prompts[-1][1] and "30 s" in prompts[-1][1]
+                click("confirmCancel")
+                assert not backend.busy and not actions.call_count
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(130)
+                click("confirmAccept")
+                job=actions.call_args.args[0]
+                assert job.action==live.OBSERVE and job.record is None
+                for sample in frames():
+                    job.signals.snapshot.emit(sample)
+                    QTest.qWait(20)
+                assert view.state["count"]==4 and find("activityFile0").property("text")=="preview.png  →  preview-final.png"
+                assert not find("activityTotal").property("truncated")
+                assert not any(i.objectName()=="cancelNativeScan" and i.isVisible() for i in visual_items(window.contentItem()))
+                capture(language+"-live-small")
+                window.resize(1280,720)
+                capture(language+"-live")
+                click("stopActivity")
+                assert job.stop.is_set()
+                job.signals.done.emit(live.OBSERVE,dict(scope=scope,cancelled=False,limited=False),"")
+                QTest.qWait(150)
+                assert view.state["message"]==live.STOPPED
+                assert find("operationStatus").property("text")==prefs.ui_text(live.STOPPED)
+                click("activityRow1")
+                assert not find("activityOwners").isEnabled()
+                click("activityRow0")
+                assert find("activityOwners").isEnabled()
+                click("activityOwners")
+                click("confirmAccept")
+                owner=actions.call_args.args[0]
+                assert owner.action==live.INSPECT and owner.record is None and actions.call_count==2
+                owner.signals.done.emit(live.INSPECT,dict(cancelled=False,owners=[dict(pid="200",image="Example.exe")]),"")
+                QTest.qWait(140)
+                assert "Example.exe" in find("activityMessage").property("text")
+                capture(language+"-owners")
+                click("activityFilter")
+                click("activityFilterKind4")
+                assert len(view.rows)==1 and view.state["kind"]==4
+                click("exportActivity")
+                target=temp/(language+"-test-changes.csv")
+                find("pickerFilename").setProperty("text",str(target))
+                click("pickerAccept")
+                result=target.read_text(encoding="utf-8-sig")
+                assert len(result.splitlines())==2 and "F001" in result and "preview" not in result and "Example" not in result
+                click("spaceReportAction")
+                assert not view.rows and not view.state["folder"] and backend.spaceSection==0
+                window.resize(840,700)
+                capture(language+"-entry")
+                click("spaceActivityAction")
+                assert backend.spaceSection==12
+                assert not requests
+
     def reminder_flow():
         from datetime import datetime,timedelta
         from test_scan_reminders import mockscan
@@ -3651,6 +3734,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--folder-activity":
+            folder_activity_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4-language folder activity, approvals, stop, occupants, filter and anonymized CSV")
+            return
         if mode=="--reminders":
             reminder_flow()
             assert not overflows, overflows
@@ -3986,4 +4075,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

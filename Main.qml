@@ -934,26 +934,39 @@ ApplicationWindow {
                         spacing:12
                         RowLayout {
                             Layout.fillWidth:true
-                            TitleText {text:win.uiText(backend.spaceSection===11?"扫描报告":"空间管理");Layout.fillWidth:true}
+                            TitleText {
+                                text:win.uiText(backend.spaceSection===11?"扫描报告":backend.spaceSection===12?"磁盘活动":"空间管理")
+                                Layout.fillWidth:true
+                            }
+                            GlassButton {
+                                objectName:"spaceActivityAction"
+                                visible:backend.spaceSection<11
+                                text:"磁盘活动";iconName:"pulse";quiet:true;implicitHeight:34;sideInset:9
+                                enabled:!backend.busy && !backend.uninstallQueue.running
+                                onClicked:backend.setSpaceSection(12)
+                            }
                             GlassButton {
                                 objectName: "spaceReportAction"
-                                text: backend.spaceSection===11 ? "返回空间管理" : "扫描报告"
-                                iconName: backend.spaceSection===11 ? "previous" : "clock"
+                                text: backend.spaceSection>=11 ? "返回空间管理" : "扫描报告"
+                                iconName: backend.spaceSection>=11 ? "previous" : "clock"
                                 quiet:true; implicitHeight:34; sideInset:10
                                 enabled: !backend.busy && !backend.uninstallQueue.running
-                                onClicked: backend.showScanPlan(backend.spaceSection!==11)
+                                onClicked: backend.showScanPlan(backend.spaceSection<11)
                             }
                             GlassButton {
                                 objectName:"windowsStorageAction"
                                 visible:backend.spaceSection===0
-                                text:"Windows 存储设置";iconName:"external";quiet:true;implicitHeight:34
+                                text:win.width<1010*appearance.fontScale ? "" : "Windows 存储设置"
+                                Accessible.name:win.uiText("Windows 存储设置")
+                                DarkTip {visible:parent.hovered && !parent.text;text:parent.Accessible.name}
+                                iconName:"external";quiet:true;implicitHeight:34
                                 enabled:!backend.busy;onClicked:backend.openSystemTool(1)
                             }
                         }
                         GlassTabBar {
                             id:storageTabs
                             objectName:"spaceTabs"
-                            visible:backend.spaceSection!==11
+                            visible:backend.spaceSection<11
                             readonly property bool compact: width < 835 * appearance.fontScale
                             Layout.fillWidth:true
                             GlassButton {objectName:"diskUsageTab";text:"磁盘占用";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
@@ -1011,11 +1024,12 @@ ApplicationWindow {
                             Layout.fillHeight:true
                             sourceComponent:backend.spaceSection===0?diskSection:backend.spaceSection===4?desktopCleanupSection:
                                 backend.spaceSection===9?managedStorageSection:backend.spaceSection===10?privacySection:
-                                backend.spaceSection===11?scanPlanSection:cacheSection
+                                backend.spaceSection===11?scanPlanSection:backend.spaceSection===12?activitySection:cacheSection
                         }
                         Component {id:managedStorageSection;WindowsStoragePane {}}
                         Component {id:privacySection;PrivacyReviewPane {}}
                         Component {id:scanPlanSection;ScanPlanPane { onSettingsRequested: win.openSettings("reminders") }}
+                        Component {id:activitySection;FolderActivityPage { onExclusionsRequested: win.openSettings("scan") }}
                         Component {id:diskSection;SpaceAnalysisPage {analysis:backend.space}}
                         Component {
                             id: cacheSection
@@ -1076,15 +1090,20 @@ ApplicationWindow {
                 id:operationStatus
                 objectName:"operationStatus";Layout.fillWidth:true;Layout.minimumWidth:0
                 maximumLineCount:1
-                text:historyLoader.item && historyLoader.item.filesOpen && !backend.busy
+                readonly property bool activityMode: backend.page===4 && backend.spaceSection===12
+                readonly property var activityState: activityMode ? backend.folderActivity.state : null
+                text:activityState && (!backend.busy || activityState.working)
+                    ? win.uiText(backend.scanStopping?"正在停止…":activityState.message&&!activityState.owners.length
+                        ? activityState.message : "磁盘活动 · 只观察明确选择的目录")
+                    : historyLoader.item && historyLoader.item.filesOpen && !backend.busy
                     ? win.uiText("备份文件 · 按 F5 重新查找") : appearance.localizedStatus(backend.status, appearance.language)
                 elide:Text.ElideRight;font.pixelSize:Math.round(11 * appearance.fontScale)
-                color:backend.scanActive?win.ink:win.muted
+                color:activityState?.problem ? appearance.palette.warning : backend.scanActive?win.ink:win.muted
                 HoverHandler {id:operationStatusHover}
                 DarkTip {visible:operationStatusHover.hovered&&operationStatus.truncated;text:operationStatus.text}
             }
             GlassButton {
-                objectName:"cancelNativeScan";visible:backend.scanActive
+                objectName:"cancelNativeScan";visible:backend.scanActive && !operationStatus.activityState?.observing
                 text:backend.scanStopping?"正在停止…":backend.registryBackupActive?"停止备份":"取消扫描";quiet:true;implicitHeight:26
                 enabled:!backend.scanStopping;onClicked:backend.cancelScan()
             }

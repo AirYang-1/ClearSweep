@@ -11,6 +11,8 @@ import search_index
 import windows_storage
 import privacy_review as privacy
 import scan_reminders as reminders
+import activity_engine as disk_events
+import folder_activity
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -271,9 +273,10 @@ def review_details(record, show_paths, tr):
 class Signals(QObject):
     done = Signal(str, object, str)
     progress = Signal(str, int)
+    snapshot = Signal(object)
 
 
-REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION,reminders.ACTION}
+REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION,reminders.ACTION} | disk_events.ACTIONS
 UNINSTALL_JOBS = MSI_OPERATIONS | {"uninstall", "uninstall-store"}
 # Configuration transfers create their own receipts under the settings lock.
 CONFIG_WRITES = ("import-config","undo-config")
@@ -304,6 +307,8 @@ class Job(QRunnable):
                 result = scan_batch(self.payload["targets"], self.stop, invoke, self.signals.progress.emit)
             elif self.action==reminders.ACTION:
                 result=reminders.collect(self.payload["scopes"],self.payload["sid"],self.stop,invoke,self.signals.progress.emit)
+            elif self.action in disk_events.ACTIONS:
+                result=folder_activity.run(self.action,self.payload["request"],sid,self.stop,invoke,self.signals.snapshot.emit)
             elif self.action == "drivers":
                 result = driver_inventory(self.stop, self.signals.progress.emit)
             elif self.action == "backup-registry-group":
@@ -426,6 +431,7 @@ class Backend(QObject):
         self._journal = OperationJournal()
         self._plan=reminders.ScanPlan(self,self._journal.root.parent/"ScanReminder.json")
         self._plan_return=0
+        self._folder_activity=folder_activity.FolderActivity(self)
         self._lock_review = LockReview(self)
         self._lock_open = False
         self._lock_back_page = 5
@@ -609,13 +615,16 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 11:
+        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 12:
             return
         if self._space_section==10:
             self._forget_privacy()
+        if self._space_section==12:
+            self._folder_activity.forget()
         if section==11:
             self._plan.ensure()
             self._plan.tick()
+        if section in (11,12) and self._space_section not in (11,12):
             self._plan_return=self._space_section
         self._space_section = section
         self._storage_focus = ""
@@ -628,7 +637,11 @@ class Backend(QObject):
 
     def _cache_section(self):
         return {2:"system",3:"models",5:"installers",6:"organize",7:"duplicates",8:"downloads",9:"managed",
-                10:"privacy",11:"report"}.get(self._space_section,"apps")
+                10:"privacy",11:"report",12:"activity"}.get(self._space_section,"apps")
+
+    @Property(QObject,constant=True)
+    def folderActivity(self):
+        return self._folder_activity
 
     @Property(QObject,constant=True)
     def scanPlan(self):
@@ -969,6 +982,9 @@ class Backend(QObject):
                 return
             if section=="report":
                 self._plan.preview()
+                return
+            if section=="activity":
+                self._folder_activity.preview()
                 return
             if section in self._cache_rules and not self._cache_rules[section]:
                 return
@@ -1810,6 +1826,7 @@ class Backend(QObject):
         self._clear_cache_results()
         self._forget_privacy()
         self._plan.invalidate()
+        self._folder_activity.forget()
         self._app_measurements.clear()
         self._space.invalidate_exclusions()
         self._batch_residuals.rules_changed()
@@ -1933,6 +1950,8 @@ class Backend(QObject):
             return "确认统计"
         if action==reminders.ACTION:
             return "生成报告"
+        if action in disk_events.ACTIONS:
+            return "开始观察" if action==disk_events.OBSERVE else "查询占用"
         if action == search_index.INSPECT:
             return search_index.LABELS[action]
         if action in protection.APPROVAL:
@@ -2012,6 +2031,8 @@ class Backend(QObject):
                 return privacy.CONTEXT
             if self._space_section == 11:
                 return reminders.IDLE
+            if self._space_section == 12:
+                return disk_events.IDLE
             if self._space_section and self._cache_interruption:
                 return self._cache_interruption
             return "空间管理 · 按文件大小统计"
@@ -2143,6 +2164,8 @@ class Backend(QObject):
         was_history = self._page == 5
         if page!=4 and self._space_section==10:
             self._forget_privacy()
+        if page!=4 and self._space_section==12:
+            self._folder_activity.forget()
         if page!=4 and self._space_section==11:
             if self._pending and self._pending[0]==reminders.ACTION:
                 self._pending=None
@@ -2276,6 +2299,8 @@ class Backend(QObject):
             self._pending = None
 
     def _scan_scope(self, action):
+        if action in disk_events.ACTIONS:
+            return self._scan_revision,self._page,self._space_section,self._folder_activity._serial
         if action==reminders.ACTION:
             return self._scan_revision,self._page,self._space_section,self._plan._approved
         if action==privacy.ACTION:
@@ -2309,6 +2334,8 @@ class Backend(QObject):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
         if action==reminders.ACTION and not self._plan.valid_job(payload):
+            return False
+        if action in disk_events.ACTIONS and not self._folder_activity.valid_job(action,payload):
             return False
         if action==privacy.ACTION:
             if (self._pending or self._page!=4 or self._space_section!=10
@@ -2404,6 +2431,8 @@ class Backend(QObject):
             self._status=privacy.BUSY
         if action==reminders.ACTION:
             self._status=reminders.BUSY
+        if action in disk_events.ACTIONS:
+            self._status=disk_events.RUNNING if action==disk_events.OBSERVE else disk_events.QUERYING
         if action == "cache-scan":
             self._status = {"installers": "正在核对安装包…", "organize": "正在检查快捷方式和空文件夹…",
                             "duplicates": "正在按大小和内容检查重复文件…", "downloads": "正在按修改日期审阅下载文件…",
@@ -2492,6 +2521,8 @@ class Backend(QObject):
             self._scan_job = job
             if action in REVIEW_SCANS:
                 job.scope = self._scan_scope(action)
+            if action==disk_events.OBSERVE:
+                job.signals.snapshot.connect(self._activity_sample)
             job.signals.progress.connect(self._scan_progress)
             job.signals.done.connect(self._scan_done)
         else:
@@ -2514,6 +2545,13 @@ class Backend(QObject):
         if job is not None and self.sender() is job.signals and action == job.action:
             self._completed(action, data, error)
 
+    @Slot(object)
+    def _activity_sample(self,sample):
+        job=self._scan_job
+        if (job and job.action==disk_events.OBSERVE and self.sender() is job.signals
+                and self._scope_matches(job) and not job.stop.is_set()):
+            self._folder_activity.sample(sample)
+
     @Slot(str, object, str)
     def _completed(self, action, data, error):
         # Read in parallel, but let the first frame render before replacing the list model.
@@ -2534,12 +2572,14 @@ class Backend(QObject):
                     self._post_uninstall_stage = None
                 if action==reminders.ACTION:
                     self._plan.invalidate()
+                if action in disk_events.ACTIONS:
+                    self._folder_activity.forget()
                 self._status = self._context_status()
                 self.changed.emit()
                 self._load_startup_if_needed()
                 return
             if not error and finished.stop.is_set():
-                if action==reminders.ACTION:
+                if action==reminders.ACTION or action in disk_events.ACTIONS:
                     data["cancelled"]=True
                 elif action == BATCH_RESIDUAL_ACTION:
                     # A stop between groups has no partial group. A late stop after
@@ -2551,6 +2591,13 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action in disk_events.ACTIONS:
+            if not finished:
+                return
+            self._status=self._folder_activity.finish(action,data,error,finished.stop.is_set())
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action==reminders.ACTION:
             self._status=self._plan.finish(data,error)
             self.changed.emit()
@@ -3251,6 +3298,10 @@ class Backend(QObject):
         if pending and pending[0] in explorer.WRITES and (
                 self._page!=3 or pending[0]!=explorer.available(self._explorer) or
                 self._explorer.get("revision")!=pending[1]["revision"]):
+            self.changed.emit()
+            return
+        if pending and pending[0] in disk_events.ACTIONS:
+            self._folder_activity.confirm(pending[0],pending[1].get("request"))
             self.changed.emit()
             return
         if pending and pending[0]==reminders.ACTION:

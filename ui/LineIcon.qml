@@ -40,6 +40,7 @@ Canvas {
         case "maximize": box(5,5,14,14,1);break
         case "restore": box(4,8,12,12,1);line([8,5,8,3,21,3,21,16,19,16]);break
         case "clock": circle(12,12,9);line([12,6,12,12,16,15]);break
+        case "pulse": line([2,12,6,12,9,4,14,20,17,9,19,12,22,12]);break
         case "store": box(3,7,18,15,2);c.beginPath();c.arc(12,7,5,Math.PI,Math.PI*2);c.stroke();break
         case "chip": box(6,6,12,12,2);box(9,9,6,6,1);for(var j=8;j<18;j+=4){line([j,2,j,5]);line([j,19,j,22]);line([2,j,5,j]);line([19,j,22,j]);}break
         case "eye": line([2,12,6,6,12,4,18,6,22,12,18,18,12,20,6,18,2,12]);circle(12,12,3);break
