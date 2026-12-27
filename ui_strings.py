@@ -2268,6 +2268,42 @@ LABELS.update({
     "共用文件不能按跟踪记录回收。": ("Shared files cannot be recycled from a log.", "共有ファイルは追跡記録からごみ箱に移動できません。"),
 })
 
+# Opt-in local foreground usage
+LABELS.update({
+    "低频使用": ("Low use", "低頻度"),
+    "本机使用观察": ("Local usage", "使用状況の観測"),
+    "正在观察": ("Observing", "観測中"),
+    "已暂停": ("Paused", "一時停止中"),
+    "观察已关闭": ("Observation off", "観測はオフ"),
+    "观察天数": ("Days observed", "観測日数"),
+    "有效样本": ("Valid samples", "有効サンプル"),
+    "近 30 天 · %1 至 %2": ("Last 30 days · %1 to %2", "過去 30 日 · %1 から %2"),
+    "近 30 天暂无有效样本": ("No valid samples in the past 30 days", "過去 30 日に有効なサンプルはありません"),
+    "只在 ClearSweep 运行时，每分钟核对一次活跃的前台程序。仅统计能唯一匹配安装目录的普通桌面软件。": ("While ClearSweep is running, it checks the active foreground app once a minute. Only desktop apps with a unique installation folder match count.", "ClearSweep の実行中のみ、操作中のアプリを毎分確認します。インストール先を一意に特定できる通常のデスクトップアプリだけを集計します。"),
+    "从首次观察到此版本起，至少覆盖 7 天、60 个有效样本。活跃天数占比不超过 25% 且样本占比不超过 10%，才列为低频。": ("Starting with the first sighting of this version, at least 7 observed days and 60 samples are needed. Low use means at most 25% of those days and 10% of the samples.", "このバージョンの初回観測から最低 7 日、60 サンプルが必要です。使用日数が 25% 以下、サンプルが 10% 以下の両方を満たすと低頻度です。"),
+    "没有观察到或样本不足时显示未知。只在本机保存编号和统计，不保存窗口标题、路径或输入内容。关闭观察可保留统计。": ("Unseen apps and small samples stay unknown. Only IDs and counts stay on this PC. No titles, paths or input content are saved. Stopping keeps the statistics.", "未観測やサンプル不足は不明と表示します。端末に識別子と統計のみを保存し、タイトル、パス、入力内容は保存しません。停止しても統計は残ります。"),
+    "将停止观察并清除本机使用统计。此操作无法撤销。": ("Stop observing and clear local usage statistics? This cannot be undone.", "観測を停止し、使用統計を消去します。この操作は取り消せません。"),
+    "启用后，以后打开 ClearSweep 也会观察，直到你主动关闭。": ("Observation will resume each time you open ClearSweep until you turn it off.", "オフにするまで、次回以降の ClearSweep 起動時も観測を再開します。"),
+    "清除统计": ("Clear stats", "統計を消去"),
+    "确认启用": ("Enable", "有効にする"),
+    "确认清除": ("Clear now", "消去する"),
+    "停止观察": ("Stop", "観測を停止"),
+    "启用观察": ("Set up", "観測を開始"),
+    "重试": ("Retry", "再試行"),
+    "使用情况未知": ("Usage unknown", "使用状況は不明"),
+    "已观察到使用": ("Usage observed", "使用を確認"),
+    "观察数据异常，已暂停。可重试或清除统计。": ("Invalid usage data. Observation paused. Retry or clear statistics.", "統計に問題があるため観測を停止しました。再試行するか統計を消去してください。"),
+    "另一窗口正在更新使用观察，请稍后重试。": ("Another window is updating usage. Try again shortly.", "別の画面が統計を更新中です。後でもう一度お試しください。"),
+    "使用观察已变化，请核对后重试。": ("Usage settings or data changed. Reload and try again.", "観測データが変わりました。再確認してください。"),
+    "无法读写使用统计，已在本窗口暂停，请重试。": ("Cannot access usage data. Paused in this window. Try again.", "統計にアクセスできません。この画面では観測を停止しました。再試行してください。"),
+    "软件清单不完整，已暂停采样。请刷新清单。": ("Sampling paused. Refresh the incomplete app list.", "アプリ一覧が不完全です。観測を一時停止しました。一覧を更新してください。"),
+    "近 30 天 · 观察 %1 天 · %2 个有效样本": ("Last 30 days · %1 observed days · %2 valid samples", "過去 30 日 · 観測 %1 日 · 有効サンプル %2 件"),
+    "请先启用本机使用观察。未观察到的软件保持未知。": ("Turn on local usage observation to start. Unseen apps stay unknown.", "使用状況の観測を開始してください。未観測のアプリは不明のままです。"),
+    "暂无符合条件的软件。未观察到或样本不足时保持未知。": ("No apps meet the criteria yet. Unseen apps and small samples stay unknown.", "条件を満たすアプリはまだありません。未観測やサンプル不足は不明と表示します。"),
+    "自 %1 起": ("Since %1", "%1 以降"),
+    "活跃 %1 / %2 天 · 样本 %3 / %4": ("Active %1/%2 days · %3/%4 samples", "使用 %1/%2 日 · サンプル %3/%4"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

@@ -44,6 +44,7 @@ from shell_catalog import ShellCatalog
 from diagnostic_report import DiagnosticReport
 from install_tracking import InstallTracking
 from tracking_browser import LogLibrary
+from usage_observation import UsageObservation
 import windows_tools
 import rescue_inputs
 import vendor_guides
@@ -76,6 +77,10 @@ IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE = BASE / "ClearSweep.Engine.exe"
+# Personal observations never become a CLI category or part of a configuration export.
+USAGE_CATEGORY = len(APP_CATEGORY_KEYS)
+GUI_CATEGORIES = (*APP_CATEGORY_KEYS, "low")
+GUI_LABELS = {**APP_CATEGORY_NAMES, "low":"低频使用"}
 
 
 def driver_inventory(stop=None, progress=None):
@@ -367,6 +372,7 @@ class Backend(QObject):
         self._space = SpaceAnalysis(self, picker=self._picker)
         self._all, self._filtered, self._startup, self._residuals, self._store = [], [], [], [], []
         self._inventory_incomplete = False
+        self._usage_hidden_ready = True
         self._registry_anchor = None
         self._category = 0
         self._store_loaded = False
@@ -476,6 +482,25 @@ class Backend(QObject):
         self._recycle_account = ""
         self._bin_status = ""
         self._clipboard_status = ""
+        self._usage = UsageObservation(self,self._journal.root.parent/"Usage.json",self._session.process)
+        self._usage.filterChanged.connect(self._usage_changed)
+
+    @Property(QObject,constant=True)
+    def usage(self):
+        return self._usage
+
+    @Property(int,constant=True)
+    def usageCategory(self):
+        return USAGE_CATEGORY
+
+    def _usage_changed(self):
+        if self._category==USAGE_CATEGORY:
+            self._filter()
+        else:
+            self.changed.emit()
+
+    def _usage_inventory(self):
+        self._usage.inventory(self._all,self._hidden_listings,self._usage_hidden_ready and not self._inventory_incomplete)
 
     @Property(int, notify=cachesChanged)
     def spaceSection(self):
@@ -1132,7 +1157,7 @@ class Backend(QObject):
     @Property(int, notify=changed)
     def categoryCount(self): return len(self._category_records())
     @Property(str, notify=changed)
-    def categoryLabel(self): return APP_CATEGORY_NAMES[APP_CATEGORY_KEYS[self._category]]
+    def categoryLabel(self): return GUI_LABELS[GUI_CATEGORIES[self._category]]
     @Property(int, notify=changed)
     def visibleCount(self): return len(self._filtered)
     @Property(str, notify=changed)
@@ -1167,8 +1192,9 @@ class Backend(QObject):
         counts['store']=len(self._store) if self._store_loaded else -1
         counts['favorites']=sum(self._listing_category(a)=='apps' and self._inventory_view.is_favorite(a) for a in self._all)
         counts['across']=len(self._all)-counts['hidden']+len(self._store)
-        return [dict(label=APP_CATEGORY_NAMES[key],category=APP_CATEGORY_KEYS.index(key),icon=icon,count=counts[key]) for key,icon in [
-            ('apps','apps'),('across','search'),('favorites','star'),('recent','clock'),('store','store'),
+        counts['low']=len(self._usage.low)
+        return [dict(label=GUI_LABELS[key],category=GUI_CATEGORIES.index(key),icon=icon,count=counts[key]) for key,icon in [
+            ('apps','apps'),('across','search'),('favorites','star'),('recent','clock'),('low','clock'),('store','store'),
             ('components','chip'),('system','layers'),('hidden','eye')]]
     @Property(int, notify=changed)
     def page(self): return self._page
@@ -1597,6 +1623,8 @@ class Backend(QObject):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
 
     def _category_records(self):
+        if self._category == USAGE_CATEGORY:
+            return [app for app in self._all if app["id"] in self._usage.low and self._listing_category(app)=="apps"]
         return category_records(self._all, self._store, APP_CATEGORY_KEYS[self._category],
                                 self._hidden_listings, self._inventory_view, date.today())
 
@@ -1678,7 +1706,7 @@ class Backend(QObject):
                 a['listTooltip'] = '\n'.join(filter(None, [a['name'], a['listCategory'], a['publisher'], f'版本：{version or "—"}', date_info,
                                                             a.get('location'), a.get('source'), a.get('view')]))
         self._filtered, visible_groups = filter_records(
-            records, APP_CATEGORY_KEYS[self._category], self._query, self._sort, self._inventory_view, today)
+            records, GUI_CATEGORIES[self._category], self._query, self._sort, self._inventory_view, today)
         grouped = any(visible_groups.values())
         previous_group = None
         for a in self._filtered:
@@ -1707,7 +1735,7 @@ class Backend(QObject):
     @Slot(int)
     def setCategory(self, category):
         if self._busy: return
-        next_category = max(0, min(len(APP_CATEGORY_KEYS) - 1, category))
+        next_category = max(0, min(len(GUI_CATEGORIES) - 1, category))
         if next_category == 3 and self._category != 3:
             self._sort = 3
         elif next_category == 4 and self._sort not in STORE_SORTS:
@@ -2080,6 +2108,10 @@ class Backend(QObject):
             return
         if action == "inventory":
             self._inventory_incomplete = bool(error) or data.get("warnings") != []
+            if error:
+                self._usage_inventory()
+                if self._category==USAGE_CATEGORY:
+                    self._filter()
         if action == "verify-download" and error == DEVELOPMENT_FILE:
             self._verification_status = self._status = DEVELOPMENT_FILE
             self.information.emit(self.ui_text("未进行官方校验"), self.ui_text(DEVELOPMENT_FILE))
@@ -2296,8 +2328,11 @@ class Backend(QObject):
             listing_warning = ""
             try:
                 self._hidden_listings.load()
+                self._usage_hidden_ready = True
             except (OSError, ValueError):
                 listing_warning = " · 无法读取隐藏条目记录"
+                self._usage_hidden_ready = False
+            self._usage_inventory()
             self._filter()
             warn = len(data.get("warnings", []))
             self._status = self._context_status() + (f" · {warn} 项读取受限" if warn else "") + listing_warning
@@ -2620,6 +2655,7 @@ class Backend(QObject):
             if finished:
                 identity = finished.payload["app"]["id"].casefold()
                 self._all = [app for app in self._all if app["id"].casefold() != identity]
+                self._usage_inventory()
                 self._filter()
                 self._status = data["message"] if isinstance(data, dict) else str(data)
                 if self._target.get("id", "").casefold() == identity:
@@ -3405,6 +3441,7 @@ class Backend(QObject):
         except (OSError, ValueError) as error:
             self.operationFailed.emit("未能保存清单显示设置", str(error))
             return
+        self._usage_inventory()
         self._filter()
         self._status = "已隐藏 · 可从「隐藏项目」恢复显示" if hidden else "已恢复清单显示"
         self.changed.emit()

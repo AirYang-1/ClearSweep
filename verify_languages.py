@@ -2433,6 +2433,68 @@ def verify(root, temp, output, mode=""):
             second_engine.deleteLater()
             QTest.qWait(100)
 
+    def usage_flow():
+        import json
+        stats = backend.usage
+        other = dict(fixture,id="other",name="Editor",location=r"C:\Tools\Editor",source="Other")
+        backend._all = [fixture,other]
+        backend._usage_inventory()
+        backend._filter()
+        assert not stats.path.exists() and not stats.stats["running"]
+        with patch("usage_observation.foreground_executable",return_value="") as sample:
+            for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),
+                                         ("en-US","smoke",1120),("ja-JP","sand",1120)):
+                prefs.setOption("language",language)
+                prefs.setOption("fontScale",1 if language=="zh-CN" else 1.15)
+                prefs.selectTheme(theme)
+                window.resize(width,700)
+                backend.setCategory(0)
+                QTest.qWait(100)
+                click("appCategory")
+                click("categoryTab"+str(backend.usageCategory))
+                assert backend.category==backend.usageCategory and not backend.visibleCount
+                click("usageAction")
+                click("usageToggle")
+                click("usageClose")
+                assert not stats.path.exists()
+                click("usageToggle")
+                capture(language+"-enable")
+                click("usageToggle")
+                assert stats.stats["running"]
+                click("usageClose")
+                data = json.loads(stats.path.read_bytes())
+                ids = stats._owners.keys
+                for day in range(8):
+                    data["days"][(date.today()-timedelta(days=day)).isoformat()] = {ids["other"]:10}
+                data["days"][min(data["days"])][ids["fixture"]] = 2
+                stats.path.write_text(json.dumps(data),encoding="utf8")
+                stats.reload()
+                QTest.qWait(120)
+                assert backend.visibleCount==1 and backend.selected["id"]=="fixture"
+                assert "2" in find("appUsageEvidence").property("text")
+                capture(language+"-low")
+                click("appExport")
+                click("inventoryCommandAction")
+                assert "--category apps" in find("cliExample").property("text")
+                click("closeCli")
+                backend.setCategory(0)
+                click("usageIndicator")
+                capture(language+"-stats")
+                click("usageToggle")
+                assert not stats.stats["running"] and stats.stats["total"]==82
+                click("usageClose")
+                search("usagehistory",prefs.ui_text("低频使用"))
+                assert backend.category==backend.usageCategory and not backend.visibleCount
+                click("usageClear")
+                click("usageClose")
+                assert stats.path.is_file()
+                click("usageClear")
+                click("usageToggle")
+                assert not stats.path.exists() and stats.stats["total"]==0
+                click("usageClose")
+            sample.assert_not_called()
+        assert not requests and not backend.picker.active
+
     def cli_flow():
         prefs.setOption("fontScale",1.15)
         backend.setCategory(3)
@@ -3013,6 +3075,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Shell source paging, filtering, diagnostic details and two cancelled archive previews in 4 languages")
             return
+        if mode == "--usage":
+            usage_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: foreground opt-in, low-use filter, private CLI boundary, disable and clear in 4 languages")
+            return
         if mode == "--cli":
             cli_flow()
             assert not overflows, overflows
@@ -3131,4 +3199,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

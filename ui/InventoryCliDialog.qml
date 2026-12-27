@@ -15,7 +15,7 @@ GlassDialog {
     width:Math.min(746,parent.width-42)
     height:Math.min(548,parent.height-38)
     padding:20
-    onAboutToShow:{format=0; copied=false; scope=backend.category; order=backend.sortMode}
+    onAboutToShow:{format=0; copied=false; scope=backend.category===backend.usageCategory?0:backend.category; order=backend.sortMode}
     Overlay.modal:Rectangle { color:"#99060609"; radius:18 }
     contentItem: Loader {
         active:dialog.visible
@@ -51,7 +51,7 @@ GlassDialog {
                 StartupFilter {
                     objectName:"cliScope"; itemPrefix:"cliScopeItem"
                     Layout.fillWidth:true; Layout.minimumWidth:0
-                    readonly property var scopes:backend.categoryItems
+                    readonly property var scopes:backend.categoryItems.filter(t=>t.category!==backend.usageCategory)
                     model:scopes.map(t=>t.label)
                     currentIndex:scopes.findIndex(t=>t.category===dialog.scope)
                     onActivated:index=>{

@@ -1476,7 +1476,8 @@ class FilterTests(unittest.TestCase):
 
     def test_sidebar_counts_keep_category_ids_and_store_unknown(self):
         counts={item['category']:item['count'] for item in self.backend.categoryItems}
-        self.assertEqual(set(counts), {0, 1, 2, 3, 4, 5, ALL_APPS_CATEGORY, FAVORITES_CATEGORY})
+        self.assertEqual(set(counts), {0, 1, 2, 3, 4, 5, ALL_APPS_CATEGORY, FAVORITES_CATEGORY, self.backend.usageCategory})
+        self.assertEqual(counts[self.backend.usageCategory],0)
         self.assertEqual(counts[0],2)
         self.assertEqual(counts[4],-1)
         self.backend._store_loaded=True

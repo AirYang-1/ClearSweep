@@ -12,6 +12,7 @@ ApplicationWindow {
     property string settingsSection:"general"
     property bool recoveryRequested:false
     property bool appDetailsOpen:true
+    readonly property bool usageView:backend.category===backend.usageCategory
     readonly property int currentWorkspace:backend.page===6||backend.page===8?0:backend.page
     readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具","软件管理"][backend.page]
     function uiText(value) { return appearance.localized(value, appearance.language) }
@@ -25,7 +26,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -44,7 +45,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible||usageDialog.visible||vendorDialog.visible?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -401,7 +402,7 @@ ApplicationWindow {
                                 highlighted:appCategory.highlightedIndex===index
                             }
                             popup:GlassPopup {
-                                y:appCategory.height+5;width:appCategory.width;padding:5;implicitHeight:Math.min(contentItem.implicitHeight+10,300)
+                                y:appCategory.height+5;width:appCategory.width;padding:5;implicitHeight:Math.min(contentItem.implicitHeight+10,330)
                                 contentItem:ListView {clip:true;implicitHeight:contentHeight;model:appCategory.delegateModel;currentIndex:appCategory.highlightedIndex}
                             }
                             onActivated:backend.setCategory(model[currentIndex].category)
@@ -452,6 +453,21 @@ ApplicationWindow {
                             }
                         }
                         GlassButton {objectName:"toggleAppDetails";visible:!backend.uninstallQueue.selecting;text:win.appDetailsOpen?"收起详情":"显示详情";quiet:true;implicitHeight:37;onClicked:win.appDetailsOpen=!win.appDetailsOpen}
+                    }
+                    RowLayout {
+                        Layout.fillWidth:true; spacing:10; visible:win.usageView
+                        LineIcon {name:"clock"; ink:win.accent; implicitWidth:17; implicitHeight:17}
+                        SmallText {
+                            objectName:"usageSummary"; Layout.fillWidth:true; Layout.minimumWidth:0; elide:Text.ElideRight
+                            color:usageDialog.stats.error?appearance.palette.warning:win.ink
+                            text:usageDialog.stats.error ? win.uiText(usageDialog.stats.error)
+                                : usageDialog.stats.running ? win.uiText("近 30 天 · 观察 %1 天 · %2 个有效样本").arg(usageDialog.stats.days).arg(usageDialog.stats.total)
+                                : win.uiText("观察已关闭")
+                        }
+                        GlassButton {
+                            objectName:"usageAction"; text:"本机使用观察"; iconName:"settings"; implicitHeight:32
+                            primary:!usageDialog.stats.running; quiet:!primary; onClicked:usageDialog.open()
+                        }
                     }
                     RowLayout {
                     Layout.fillWidth:true;Layout.fillHeight:true;spacing:13
@@ -618,7 +634,13 @@ ApplicationWindow {
                                 }
                                 }
                             }
-                            SmallText {visible:appList.count===0&&!backend.busy;anchors.centerIn:parent;text:appearance.localized("没有找到匹配的软件", appearance.language)}
+                            SmallText {
+                                visible:appList.count===0&&!backend.busy;anchors.centerIn:parent
+                                width:parent.width-42;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter
+                                text:win.uiText(!win.usageView || !!searchBox.text ? "没有找到匹配的软件"
+                                    : !usageDialog.stats.running ? "请先启用本机使用观察。未观察到的软件保持未知。"
+                                    : "暂无符合条件的软件。未观察到或样本不足时保持未知。")
+                            }
                         }
                         Rule {Layout.fillWidth:true;Layout.topMargin:9;Layout.bottomMargin:10}
                         RowLayout {
@@ -627,6 +649,12 @@ ApplicationWindow {
                                 text:backend.uninstallQueue.selecting
                                      ? win.uiText("已选 %1 项").arg(backend.uninstallQueue.markedCount)
                                      : win.uiText("显示 %1 / %2 项").arg(backend.visibleCount).arg(backend.categoryCount)
+                            }
+                            GlassButton {
+                                visible:!win.usageView&&!backend.uninstallQueue.selecting&&(usageDialog.stats.enabled||usageDialog.stats.retry)
+                                objectName:"usageIndicator";iconName:"clock";text:usageDialog.stateLabel
+                                quiet:true;implicitHeight:28;sideInset:7;onClicked:usageDialog.open()
+                                DarkTip {visible:parent.hovered;text:win.uiText("本机使用观察")}
                             }
                             SmallText {
                                 visible:!backend.uninstallQueue.selecting
@@ -686,6 +714,16 @@ ApplicationWindow {
                                     width:detailScroll.availableWidth;spacing:inspector.compact?12:18
                                     transform:MotionOffset {id:detailsMove;horizontal:false;distance:4}
                                     opacity:detailsMove.opacityFactor
+                                    SmallText {
+                                        objectName:"appUsageEvidence"
+                                        Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap
+                                        visible:backend.selected.category==="apps" && (win.usageView||usageDialog.stats.enabled)
+                                        readonly property var metric:usageDialog.stats.running && visible ? backend.usage.evidence(backend.selected.id||"") : null
+                                        text:metric && metric.days ? win.uiText(metric.status)+" · "+win.uiText("自 %1 起").arg(metric.since)+"\n"
+                                                +win.uiText("活跃 %1 / %2 天 · 样本 %3 / %4").arg(metric.active).arg(metric.days).arg(metric.hits).arg(metric.total)
+                                            : win.uiText("使用情况未知")
+                                        color:metric && metric.status==="低频使用" ? win.accent : win.muted
+                                    }
                                     MetaRow {label:"版本";value:backend.selected.version||"—";Layout.fillWidth:true}
                                     MetaRow {visible:!inspector.storeApp;label:"估算大小";value:backend.selected.size||"—";Layout.fillWidth:true}
                                     MetaRow {visible:!!backend.selected.measurement;label:"实测逻辑大小";value:backend.selected.measurement||"";Layout.fillWidth:true}
@@ -1218,11 +1256,13 @@ ApplicationWindow {
     }
     DiagnosticsDialog { id:reportDialog }
     InventoryCliDialog { id:cliDialog }
+    UsageDialog { id:usageDialog }
     VendorGuides { id:vendorDialog }
     FeatureSearch {
         id:featureDialog
         onRouteSelected:route=>{
             if (route.settings) win.openSettings(route.settings)
+            else if (route.usage) { backend.navigate(0); searchBox.clear(); backend.setCategory(backend.usageCategory) }
             else if (route.cli) backend.navigate(0)
             else if (route.guides) backend.navigate(6)
             else if (route.queue) backend.openUninstallQueue()
@@ -1242,6 +1282,7 @@ ApplicationWindow {
             }
             Qt.callLater(function() {
                 if (route.report) reportDialog.open()
+                else if (route.usage) usageDialog.open()
                 else if (route.cli) cliDialog.open()
                 else if (route.guides) vendorDialog.present("all")
                 else if (route.backupFiles && historyLoader.item) backend.showBackupFiles(true)
@@ -1270,7 +1311,7 @@ ApplicationWindow {
         interval:0
         running:!!backend.updates.version&&backend.updates.version!==updateDialog.shownVersion
             &&win.active&&win.visibility!==Window.Minimized&&!backend.busy
-            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible
+            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible
         onTriggered:{
             updateDialog.shownVersion=backend.updates.version
             updateDialog.open()
@@ -1314,10 +1355,10 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
-        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
@@ -1329,7 +1370,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
-        enabled:!reportDialog.visible&&!cliDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){

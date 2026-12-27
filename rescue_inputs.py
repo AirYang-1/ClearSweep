@@ -5,6 +5,7 @@ import ntpath
 import os
 
 from PySide6.QtCore import QUrl
+import desktop_account
 
 
 ONE_LOCAL = "一次只能定位一个本机 EXE、快捷方式或安装目录。"
@@ -54,6 +55,15 @@ _owner = _api(_user,"GetWindowThreadProcessId",w.DWORD,w.HWND,w.LPDWORD)
 _open = _api(_kernel,"OpenProcess",w.HANDLE,w.DWORD,w.BOOL,w.DWORD)
 _image = _api(_kernel,"QueryFullProcessImageNameW",w.BOOL,w.HANDLE,w.DWORD,w.LPWSTR,w.LPDWORD)
 _close = _api(_kernel,"CloseHandle",w.BOOL,w.HANDLE)
+_foreground = _api(_user,"GetForegroundWindow",w.HWND)
+_ticks = _api(_kernel,"GetTickCount",w.DWORD)
+
+
+class _LastInput(c.Structure):
+    _fields_ = [("cbSize", w.UINT), ("dwTime", w.DWORD)]
+
+
+_last_input = _api(_user,"GetLastInputInfo",w.BOOL,c.POINTER(_LastInput))
 
 
 def _process(window):
@@ -71,6 +81,24 @@ def pointed_executable():
     window = _root(hit,2) if hit else None  # GA_ROOT
     if not window or window in (_desktop(),_shell()):
         raise ValueError(NO_WINDOW)
+    return _window_path(window, lambda: _root(_at(point),2))
+
+
+def foreground_executable(sid):
+    """An explicit usage sample. Do not request any window text or input content."""
+    event = _LastInput(c.sizeof(_LastInput), 0)
+    if not sid or not _last_input(event) or (_ticks()-event.dwTime) % (1<<32) >= 60_000:
+        return ""
+    window = _foreground()
+    if not window or window in (_desktop(),_shell()):
+        return ""
+    try:
+        return _window_path(window, _foreground, sid)
+    except (ValueError, OSError):
+        return ""
+
+
+def _window_path(window, current, sid=None):
     thread, pid = _process(window)
     if not thread or not pid or pid == os.getpid():
         raise ValueError(NO_WINDOW)
@@ -78,11 +106,13 @@ def pointed_executable():
     if not handle:
         raise ValueError(UNREADABLE)
     try:
+        if sid and desktop_account._identity(handle) != sid:
+            raise ValueError(UNREADABLE)
         image = c.create_unicode_buffer(32768)
         length = w.DWORD(len(image))
         if not _image(handle,0,image,length):
             raise ValueError(UNREADABLE)
-        if _process(window) != (thread,pid) or _root(_at(point),2) != window:
+        if _process(window) != (thread,pid) or current() != window:
             raise ValueError(CHANGED)
         path = local_path(image.value)
         if not path.lower().endswith(".exe"):

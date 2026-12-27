@@ -49,7 +49,7 @@ def main():
     for module in ('appearance','ui_strings','app_meta','resources_rc','startup_feedback','bridge_client','desktop_account','file_dialogs','updates','space_analysis','operations','inventory_timeline','configuration','uninstall_queue','batch_residual','store_apps','lock_review',
                    'inventory_listing','inventory_cli','diagnostic_report','shell_catalog','windows_tools','rescue_inputs',
                    'vendor_guides','scan_explanation','cache_rules','backup_catalog','tracking_engine','install_tracking',
-                   'tracking_logs','tracking_browser','install_observation','tracking_recovery'):
+                   'tracking_logs','tracking_browser','install_observation','tracking_recovery','usage_observation'):
         packed=embedded.extract(module)
         assert packed==compile((root/(module+'.py')).read_bytes(),packed.co_filename,'exec',dont_inherit=True),f'Stale Python module: {module}'
     import resources_rc
