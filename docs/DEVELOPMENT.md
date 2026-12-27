@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 自选模型服务与逐次发送确认
+
+[F115](FEATURE_MATRIX.md#f115) 复用 [F075](FEATURE_MATRIX.md#f075) 的固定摘要。model_service.py 只接受用户提供的 HTTPS [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) 兼容接口。每次批准只消费一次，工作线程校验目标、账户和已存副本，再核对地址解析结果。连接固定到核准的公开地址，保留域名和 [TLS 证书校验](https://docs.python.org/3/library/ssl.html#ssl.create_default_context)。不跟随重定向，不记录请求。配置用[当前账户 DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 和独立用途标识，沿用配置历史的底层保护方法。
+
+可运行 `python -m unittest test_model_service test_qt.ExplanationBindingTests test_update_and_space.ScanExplanationTests` 和 `python verify_languages.py <输出目录> --model-service`。使用独立配置与模拟连接，不需要服务账号。
+
 ### 短时文件观察与逻辑卷速率
 
 [F091](FEATURE_MATRIX.md#f091) 由 activity_engine.py 使用同一个目录句柄和 [GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex) 读取首层文件标识。采样前后核对目录、账户和排除规则。只对完整样本做比较，跨越保护边界时忽略该项。通过 [PDH 的语言无关计数器](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw) 采集逻辑卷速率，首个样本保留空值。占用查询复用 WindowsFileLocks 的只读入口，前后验证同一文件。Qt 用任务身份、页面和代次隔离异步结果。
