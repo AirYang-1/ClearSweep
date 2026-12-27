@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 单文件启动诊断与快速命令行帮助
+
+[F019](FEATURE_MATRIX.md#f019) 与 [F020](FEATURE_MATRIX.md#f020) 合并验证。[PyInstaller 单文件](https://pyinstaller.org/en/stable/operating-mode.html)运行时仍使用新的私有目录。界面只从 [Qt 资源](https://doc.qt.io/qt-6/resources.html)加载，省掉重复 QML 和[供工具使用的类型说明](https://doc.qt.io/qt-6/qtqml-modules-qmldir.html)。保留所需的模块、插件、四语和软件渲染回退。帮助正文从 inventory_cli.USAGE 嵌入宿主并由 verify_package.py 核对。三种帮助参数严格匹配，其余仍由同一解析器判断。
+
+宿主用 [Windows 高精度计数器](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)与 [Python 计时器](https://docs.python.org/3/library/time.html#time.perf_counter)对齐，时间戳仅影响诊断，异常或超出三分钟回退到 Python 起点。没有观察资料时只创建未启用的显示状态，按原流程持锁后建立持久标识。联网请求和摘要算法不变。复测方法见[启动计时](#启动计时)。
+
 ### 自选模型服务与逐次发送确认
 
 [F115](FEATURE_MATRIX.md#f115) 复用 [F075](FEATURE_MATRIX.md#f075) 的固定摘要。model_service.py 只接受用户提供的 HTTPS [Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) 兼容接口。每次批准只消费一次，工作线程校验目标、账户和已存副本，再核对地址解析结果。连接固定到核准的公开地址，保留域名和 [TLS 证书校验](https://docs.python.org/3/library/ssl.html#ssl.create_default_context)。不跟随重定向，不记录请求。配置用[当前账户 DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 和独立用途标识，沿用配置历史的底层保护方法。
@@ -394,24 +400,17 @@ python verify_languages.py <截图目录> --review
 
 ### 启动计时
 
-先执行普通构建生成运行资源。再用 `CLEARSWEEP_DEV_BENCHMARK=1` 构建以当前权限启动的计时包。在同一台电脑上用 `benchmark_startup.py` 各运行三次对比变更前后，用中位数比较进入 Python、首帧和清单可用时间。
+先执行普通开发构建并静态核对单文件。用同一台机器、相同渲染方式和权限，在改动前后各运行三次，比较中位数。仅运行支持只读启动探测的本机开发包。
 
 ```powershell
-$previousBenchmark = $env:CLEARSWEEP_DEV_BENCHMARK
-$previousLayout = $env:CLEARSWEEP_LAYOUT
-try {
-    $env:CLEARSWEEP_DEV_BENCHMARK = '1'
-    $env:CLEARSWEEP_LAYOUT = 'onefile'
-    .\.venv-qt\Scripts\python.exe -m PyInstaller --noconfirm --distpath qt-dist --workpath .qt-build ClearSweepQt.spec
-    if ($LASTEXITCODE -ne 0) { throw 'Startup benchmark build failed' }
-} finally {
-    $env:CLEARSWEEP_DEV_BENCHMARK = $previousBenchmark
-    $env:CLEARSWEEP_LAYOUT = $previousLayout
-}
-.\.venv-qt\Scripts\python.exe benchmark_startup.py .\qt-dist\ClearSweep.StartupBench.exe
+.\BuildQt.ps1
+.\.venv-qt\Scripts\python.exe verify_package.py
+.\.venv-qt\Scripts\python.exe benchmark_startup.py --offscreen --check-tls
 ```
 
-报告写到 `startup-verification` 下的独立目录。外部计时包含启动和解包，到进入 Python 的时间合并记录。基准包仅测内层启动。单文件另测外层启动和清单，真实单项授权另在测试账户验收。用于计时的 EXE 只供开发。
+默认使用项目根目录的 `ClearSweep.exe`，可在脚本名后加路径和本批名称。脚本在 `startup-verification` 或 `--output` 指定目录下为每组创建独立的首选项、用户数据、QML 缓存和临时目录。使用只读清单并核对账户、普通权限和宿主响应，不写入安装时间和图标缓存。
+
+外部时钟从发起进程前开始。报告中的 `hostStartedMs` 是到外层入口的时间，`pythonStartedMs` 还包括准备文件和解包，`firstFrameMs` 和 `inventoryReadyMs` 均为累计值。界面从外层入口计时。移除 `--offscreen` 并确认没有继承离屏环境变量可另测真实启动卡片和显示器。根据 `--check-tls` 检查本地 TLS 后端可用性，不访问 GitHub。无需另发计时版 EXE。
 
 构建输出、测试截图、日志、本机软件清单和开发虚拟环境不提交。`.gitignore` 使用源码白名单。新增需要发布的源码或文档时同步更新发布清单。
 
