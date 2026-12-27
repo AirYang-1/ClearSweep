@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 失效程序路径、应用图标和打开方式
+
+[F051](FEATURE_MATRIX.md#f051) 把程序引用审阅独立到 `BrokenReferences.cs`。依据微软的[应用注册](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration)、[图标登记](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-assign-a-custom-icon-to-a-file-type)和 [WOW64 共享键](https://learn.microsoft.com/en-us/windows/win32/winprog64/shared-registry-keys)分别枚举 HKCU 与 HKLM 原生视图。先识别 App Paths、Applications 下的 DefaultIcon 和 open 命令，再检查固定盘、路径保护、归属、同名项及扩展名引用。只解析目标文件，界面不接收命令参数。链接、格式不明和访问不完整时不推断失效。
+
+可写项只接受两个固定叶子类型。按 [RegQueryValueExW](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regqueryvalueexw) 的长度、类型和字符串终止符核对值。修订绑定类型、路径、视图、时间、原始值和展开目标。使用 [reg export](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/reg-export) 后锁住备份核对单键及精确值，重新读清单，在排除规则锁内用[事务打开](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regopenkeytransactedw)复查并[删除单个叶子](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regdeletekeytransactedw)。历史回执分别核对账户、完整路径、视图及摘要。没有通用删除接口。
+
+定向验证命令为 `VerifyInventory.ps1 -BrokenReferencesOnly`、`python -m unittest test_broken_references` 和 `python verify_languages.py --references`。本机只读扫描另测。测试登记仅在随机测试路径的未提交事务内暂存。
+
 ### 按症状查找系统工具并对照读数
 
 [F116](FEATURE_MATRIX.md#f116) 将症状、检查范围、操作说明、复核方式与固定目标绑定，不接受任意程序、服务名或参数。Windows 桌面版本不足时关闭执行入口。以 [SERVICE_QUERY_STATUS](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryservicestatus) 和 [SERVICE_QUERY_CONFIG](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryserviceconfigw) 分开读取 8 个固定服务，按需服务停止不推断为错误。用 [GetDiskFreeSpaceEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw) 读取账户可用容量。网络、Hosts 和 PATH 沿用现有只读逻辑，返回计数，不向持有会话读数的组件传递地址、原文和路径。
