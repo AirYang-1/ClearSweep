@@ -10,6 +10,7 @@ import system_protection as protection
 import search_index
 import windows_storage
 import privacy_review as privacy
+import scan_reminders as reminders
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -272,7 +273,7 @@ class Signals(QObject):
     progress = Signal(str, int)
 
 
-REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION}
+REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION,reminders.ACTION}
 UNINSTALL_JOBS = MSI_OPERATIONS | {"uninstall", "uninstall-store"}
 # Configuration transfers create their own receipts under the settings lock.
 CONFIG_WRITES = ("import-config","undo-config")
@@ -301,6 +302,8 @@ class Job(QRunnable):
                 result = invoke(self.action, scan_stop=self.stop, scan_progress=self.signals.progress.emit, **self.payload)
             elif self.action == BATCH_RESIDUAL_ACTION:
                 result = scan_batch(self.payload["targets"], self.stop, invoke, self.signals.progress.emit)
+            elif self.action==reminders.ACTION:
+                result=reminders.collect(self.payload["scopes"],self.payload["sid"],self.stop,invoke,self.signals.progress.emit)
             elif self.action == "drivers":
                 result = driver_inventory(self.stop, self.signals.progress.emit)
             elif self.action == "backup-registry-group":
@@ -421,6 +424,8 @@ class Backend(QObject):
         self._msi_result = {}
         self._app_measurements = {}
         self._journal = OperationJournal()
+        self._plan=reminders.ScanPlan(self,self._journal.root.parent/"ScanReminder.json")
+        self._plan_return=0
         self._lock_review = LockReview(self)
         self._lock_open = False
         self._lock_back_page = 5
@@ -604,10 +609,14 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 10:
+        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 11:
             return
         if self._space_section==10:
             self._forget_privacy()
+        if section==11:
+            self._plan.ensure()
+            self._plan.tick()
+            self._plan_return=self._space_section
         self._space_section = section
         self._storage_focus = ""
         self._clear_cache_results()
@@ -619,7 +628,20 @@ class Backend(QObject):
 
     def _cache_section(self):
         return {2:"system",3:"models",5:"installers",6:"organize",7:"duplicates",8:"downloads",9:"managed",
-                10:"privacy"}.get(self._space_section,"apps")
+                10:"privacy",11:"report"}.get(self._space_section,"apps")
+
+    @Property(QObject,constant=True)
+    def scanPlan(self):
+        return self._plan
+
+    @Slot(bool)
+    def showScanPlan(self,opened):
+        if self._busy or self._pending or self._picker.active or self._uninstall_queue.running:
+            return
+        if self._page!=4 and opened:
+            self.navigate(4)
+        if self._page==4:
+            self.setSpaceSection(11 if opened else self._plan_return)
 
     def _forget_privacy(self):
         if self._pending and self._pending[0]==privacy.ACTION:
@@ -944,6 +966,9 @@ class Backend(QObject):
             section = self._cache_section()
             if section=="privacy":
                 self.reviewPrivacy()
+                return
+            if section=="report":
+                self._plan.preview()
                 return
             if section in self._cache_rules and not self._cache_rules[section]:
                 return
@@ -1784,6 +1809,7 @@ class Backend(QObject):
         self._maintenance_notice = ""
         self._clear_cache_results()
         self._forget_privacy()
+        self._plan.invalidate()
         self._app_measurements.clear()
         self._space.invalidate_exclusions()
         self._batch_residuals.rules_changed()
@@ -1825,6 +1851,8 @@ class Backend(QObject):
     def _scan_progress(self, stage, count):
         if (self.scanActive and not self.scanStopping and self.sender() is self._scan_job.signals
                 and (not self._scan_job.scope or self._scan_job.scope[0] == self._scan_revision)):
+            if self._scan_job.action==reminders.ACTION:
+                self._plan.progress(stage)
             if self.registryBackupActive:
                 self._registry_backup_count = count
                 self._status = f"{stage} · {count}/{self.registryBackupTotal}"
@@ -1903,6 +1931,8 @@ class Backend(QObject):
         action = self._pending[0] if self._pending else ''
         if action==privacy.ACTION:
             return "确认统计"
+        if action==reminders.ACTION:
+            return "生成报告"
         if action == search_index.INSPECT:
             return search_index.LABELS[action]
         if action in protection.APPROVAL:
@@ -1980,6 +2010,8 @@ class Backend(QObject):
                 return "系统存储 · 仅统计，交由 Windows 处理"
             if self._space_section == 10:
                 return privacy.CONTEXT
+            if self._space_section == 11:
+                return reminders.IDLE
             if self._space_section and self._cache_interruption:
                 return self._cache_interruption
             return "空间管理 · 按文件大小统计"
@@ -2111,6 +2143,12 @@ class Backend(QObject):
         was_history = self._page == 5
         if page!=4 and self._space_section==10:
             self._forget_privacy()
+        if page!=4 and self._space_section==11:
+            if self._pending and self._pending[0]==reminders.ACTION:
+                self._pending=None
+            if self._scan_job and self._scan_job.action==reminders.ACTION:
+                self._scan_job.stop.set()
+                self._plan.invalidate()
         self._clear_index()
         self.showSystemProtection(False)
         if page != 5 or locks:
@@ -2238,6 +2276,8 @@ class Backend(QObject):
             self._pending = None
 
     def _scan_scope(self, action):
+        if action==reminders.ACTION:
+            return self._scan_revision,self._page,self._space_section,self._plan._approved
         if action==privacy.ACTION:
             return (self._scan_revision,self._page,self._space_section,self._privacy_source,
                     self._privacy_category,self._privacy_request)
@@ -2267,6 +2307,8 @@ class Backend(QObject):
 
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
+            return False
+        if action==reminders.ACTION and not self._plan.valid_job(payload):
             return False
         if action==privacy.ACTION:
             if (self._pending or self._page!=4 or self._space_section!=10
@@ -2360,6 +2402,8 @@ class Backend(QObject):
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action==privacy.ACTION:
             self._status=privacy.BUSY
+        if action==reminders.ACTION:
+            self._status=reminders.BUSY
         if action == "cache-scan":
             self._status = {"installers": "正在核对安装包…", "organize": "正在检查快捷方式和空文件夹…",
                             "duplicates": "正在按大小和内容检查重复文件…", "downloads": "正在按修改日期审阅下载文件…",
@@ -2488,12 +2532,16 @@ class Backend(QObject):
             if not self._scope_matches(finished):
                 if action == "cleanup":
                     self._post_uninstall_stage = None
+                if action==reminders.ACTION:
+                    self._plan.invalidate()
                 self._status = self._context_status()
                 self.changed.emit()
                 self._load_startup_if_needed()
                 return
             if not error and finished.stop.is_set():
-                if action == BATCH_RESIDUAL_ACTION:
+                if action==reminders.ACTION:
+                    data["cancelled"]=True
+                elif action == BATCH_RESIDUAL_ACTION:
                     # A stop between groups has no partial group. A late stop after
                     # the worker queued success invalidates just the last group.
                     if not data["cancelled"] and data["reports"]:
@@ -2503,6 +2551,11 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action==reminders.ACTION:
+            self._status=self._plan.finish(data,error)
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action==privacy.ACTION:
             request,self._privacy_request=self._privacy_request,None
             self._privacy_report={}
@@ -3198,6 +3251,10 @@ class Backend(QObject):
         if pending and pending[0] in explorer.WRITES and (
                 self._page!=3 or pending[0]!=explorer.available(self._explorer) or
                 self._explorer.get("revision")!=pending[1]["revision"]):
+            self.changed.emit()
+            return
+        if pending and pending[0]==reminders.ACTION:
+            self._plan.confirm(pending[1])
             self.changed.emit()
             return
         if pending and pending[0]==privacy.ACTION:
@@ -4589,6 +4646,7 @@ class Startup(QObject):
             self.backend._completed(*result)
         if "--exit-after-startup" not in sys.argv and "--smoke" not in sys.argv:
             QTimer.singleShot(1500, self.backend.updates, self.backend.updates.checkOnStartup)
+            QTimer.singleShot(1800,self.backend.scanPlan,self.backend.scanPlan.activate)
 
     @Slot()
     def inventory_ready(self):

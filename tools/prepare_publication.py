@@ -74,6 +74,7 @@ PUBLIC_FILES = (
     "StorageMetadata.cs",
     "WindowsStorage.cs", "windows_storage.py", "test_windows_storage.py", "ui/WindowsStoragePane.qml",
     "PrivacyReview.cs", "privacy_review.py", "test_privacy_review.py", "ui/PrivacyReviewPane.qml",
+    "scan_reminders.py", "test_scan_reminders.py", "ui/ReminderSettings.qml", "ui/ScanPlanPane.qml",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )

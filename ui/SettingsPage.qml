@@ -6,6 +6,7 @@ Item {
     id: page
     objectName: "settingsPage"
     required property string section
+    readonly property bool planning: section==="reminders"
     signal sectionRequested(string section)
     signal recoveryRequested()
     signal reportRequested()
@@ -14,12 +15,12 @@ Item {
     readonly property var categories: [
         { key: "general", title: "常规", icon: "settings", summary: "界面语言、列表密度和快捷键" },
         { key: "appearance", title: "外观", icon: "sparkles", summary: "主题、玻璃效果、动效和壁纸" },
-        { key: "scan", title: "扫描规则", icon: "search", summary: "保护需要保留的文件、目录和注册表登记" },
+        { key: "scan", title: "扫描规则", icon: "search", summary: "管理扫描排除项和本机提醒" },
         { key: "data", title: "数据与备份", icon: "folder", summary: "迁移配置、查看本机数据与恢复备份" },
         { key: "integration", title: "系统集成", icon: "chip", summary: "ClearSweep 与 Windows 的集成" },
         { key: "about", title: "更新与关于", icon: "info", summary: "版本、下载校验和启动诊断" }
     ]
-    readonly property var currentCategory: categories.find(item => item.key === section) || categories[0]
+    readonly property var currentCategory: categories.find(item => item.key === (planning?"scan":section)) || categories[0]
 
     function focusCurrentCategory() {
         const index = categories.indexOf(currentCategory)
@@ -145,7 +146,7 @@ Item {
                         id: categoryButton
                         required property int index
                         required property var modelData
-                        selected: modelData.key === page.section
+                        selected: modelData.key === page.currentCategory.key
                         objectName: "settingsCategory-" + modelData.key
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
@@ -184,7 +185,7 @@ Item {
                     Text {
                         objectName: "settingsSectionTitle"
                         Layout.fillWidth: true
-                        text: appearance.localized(page.currentCategory.title, appearance.language)
+                        text: appearance.localized(page.planning ? "扫描提醒" : page.currentCategory.title, appearance.language)
                         color: appearance.palette.text
                         font.pixelSize: Math.round(24 * appearance.fontScale)
                         font.weight: Font.DemiBold
@@ -192,8 +193,17 @@ Item {
                     Caption {
                         objectName: "settingsSectionSummary"
                         Layout.fillWidth: true
-                        text: appearance.localized(page.currentCategory.summary, appearance.language)
+                        text: appearance.localized(page.planning ? "选择提醒时间与只读报告范围" : page.currentCategory.summary, appearance.language)
                     }
+                }
+                GlassButton {
+                    objectName: "settingsReminderAction"
+                    visible: page.section==="scan" || page.planning
+                    text: page.planning ? "排除项" : "扫描提醒"
+                    iconName: page.planning ? "previous" : "clock"
+                    implicitHeight: 35; sideInset: 11
+                    enabled: !backend.busy
+                    onClicked: page.sectionRequested(page.planning ? "scan" : "reminders")
                 }
                 Caption {
                     id: saveStatus
@@ -237,7 +247,7 @@ Item {
                     previousIndex = sectionIndex
                 }
                 sourceComponent: ({
-                    general: generalPage, appearance: appearancePage, scan: scanPage,
+                    general: generalPage, appearance: appearancePage, scan: scanPage, reminders: reminderPage,
                     data: dataPage, integration: integrationPage, about: aboutPage
                 })[page.section] || generalPage
             }
@@ -341,6 +351,7 @@ Item {
 
     Component { id: appearancePage; AppearancePage {} }
     Component { id: scanPage; ScanExclusionsPage {} }
+    Component { id: reminderPage; ReminderSettings {} }
 
     Component {
         id: dataPage

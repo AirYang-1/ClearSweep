@@ -2247,6 +2247,104 @@ def verify(root, temp, output, mode=""):
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
 
+    def reminder_flow():
+        from datetime import datetime,timedelta
+        from test_scan_reminders import mockscan
+        import scan_reminders as reminders
+        prefs.setOption("fontScale",1.15)
+        plan=backend.scanPlan
+        with patch("qt_app.QThreadPool.globalInstance") as pool,patch("qt_app.invoke",side_effect=mockscan):
+            del backend._submit
+            launches=0
+            def complete(stop=False):
+                nonlocal launches
+                click("confirmAccept")
+                launches+=1
+                assert pool.return_value.start.call_count==launches,pool.return_value.start.call_args_list
+                job=pool.return_value.start.call_args.args[0]
+                assert job.action==reminders.ACTION
+                if stop:
+                    click("cancelNativeScan")
+                job.run()
+                QTest.qWait(135)
+                assert not backend.busy
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                now=datetime(2026,12,25,17,35)
+                plan.path=temp/(language+"-test-reminder.json")
+                plan.now=lambda:now
+                plan.reload()
+                window.resize(840,700)
+                click("navPage0")
+                search("scan reminder",prefs.ui_text("扫描提醒"))
+                assert not find("reminderEnabled").property("checked")
+                assert not plan.path.exists() and not plan.due
+                assert find("settingsCategory-scan").property("selected")
+                click("reminderEnabled")
+                click("reminderDay")
+                click("reminderWeekday1")
+                assert find("reminderDay").property("currentIndex")==1
+                scroll=find("reminderScroll")
+                scroll.setProperty("contentY",max(0,scroll.property("contentHeight")-scroll.height()))
+                QTest.qWait(140)
+                click("planPick_managed")
+                click("planPick_browser")
+                assert find("saveReminder").isEnabled()
+                capture(language+"-rules-small")
+                click("saveReminder")
+                assert plan.settings["enabled"] and plan.settings["scopes"]==["browser","temp","shader","thumbnails","managed"],plan.settings
+                assert plan.settings["next"]=="2026-12-28 18:00",plan.settings
+                assert not find("saveReminder").isEnabled()
+                window.resize(1280,720)
+                scroll.setProperty("contentY",0)
+                capture(language+"-rules")
+                click("navPage0")
+                now+=timedelta(days=5)
+                plan.tick()
+                QTest.qWait(140)
+                assert plan.due and not backend.busy
+                click("dueScanReminder")
+                assert backend.spaceSection==11 and not plan.report["ready"]
+                window.resize(840,700)
+                capture(language+"-due")
+                click("deferReport")
+                assert not plan.due
+                now+=timedelta(minutes=30)
+                plan.tick()
+                QTest.qWait(140)
+                click("runReport")
+                assert prefs.ui_text("浏览器缓存") in prompts[-1][1] and "HiddenAccount" not in prompts[-1][1]
+                click("confirmCancel")
+                assert plan.due and pool.return_value.start.call_count==launches
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(125)
+                complete(True)
+                assert plan.report["stopped"] and plan.due
+                click("runReport")
+                complete()
+                assert not plan.report["stopped"] and not plan.due
+                assert find("planAmount0_0").property("text")=="8.0 KiB"
+                assert find("planAmount1_0").property("text")=="0.0 B"
+                capture(language+"-report-small")
+                window.resize(1280,720)
+                capture(language+"-report")
+                click("exportScanReport")
+                target=temp/(language+"-test-report.csv")
+                find("pickerFilename").setProperty("text",str(target))
+                click("pickerAccept")
+                output=target.read_text(encoding="utf-8-sig")
+                assert prefs.ui_text("浏览器缓存") in output and "HiddenAccount" not in output
+                click("reportSettings")
+                assert find("reminderEnabled").property("checked")
+                click("reminderEnabled")
+                click("saveReminder")
+                assert not plan.settings["enabled"]
+                click("reminderReview")
+                click("spaceReportAction")
+                assert backend.spaceSection==0
+                assert not requests
+
     def privacy_flow():
         import re
         import privacy_review as privacy
@@ -3553,6 +3651,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--reminders":
+            reminder_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4-language reminder controls, due badge, stop, queue, report and redacted export")
+            return
         if mode=="--privacy":
             privacy_flow()
             assert not overflows, overflows
@@ -3882,4 +3986,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

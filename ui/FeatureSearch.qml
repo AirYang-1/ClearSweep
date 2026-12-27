@@ -65,6 +65,8 @@ GlassDialog {
         {title:"外观", area:"设置", aliases:"themes colors glow motion animation font opacity テーマ 光 色 フォント", terms:"主题 光效 透明度 动效 字体", settings:"appearance"},
         {title:"主题壁纸", area:"设置 · 外观", aliases:"wallpaper background image 壁紙 背景", terms:"共用壁纸 独立壁纸 仅此主题 背景图片 填充 完整显示 强度 墙纸", settings:"appearance", wallpaper:true},
         {title:"扫描规则", area:"设置", aliases:"exclusions ignore rules 除外 ルール", terms:"排除项 路径保护 忽略 登记 导入规则 导出规则 配置", settings:"scan"},
+        {title:"扫描提醒", area:"设置 · 扫描规则", aliases:"scan reminder schedule weekly daily リマインダー", terms:"定时 扫描时间 周期 提醒时间",settings:"reminders"},
+        {title:"扫描报告", area:"空间管理", aliases:"scan report read only csv スキャンレポート", terms:"维护计划 只读报告 扫描队列",page:4,section:11},
         {title:"数据与备份", area:"设置", aliases:"preferences backup settings import export configuration migration 設定 移行 バックアップ", terms:"备份目录 用户数据 配置导入导出 导入配置 导出配置 预览导入 配置迁移 列与分组显示 分组与收藏 扫描排除规则 JSON", settings:"data"},
         {title:"系统集成", area:"设置", terms:"系统集成 权限 管理员", aliases:"integration explorer permissions admin 権限", settings:"integration"},
         {title:"资源管理器右键入口", area:"设置 · 系统集成", terms:"启用右键定位 撤回右键定位 菜单 定位软件 快捷方式 目录", aliases:"explorer locate context menu エクスプローラー 右クリック", settings:"integration"},

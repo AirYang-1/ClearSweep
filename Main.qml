@@ -278,6 +278,16 @@ ApplicationWindow {
                     id:commandActions
                     spacing:7
                     GlassButton {
+                        objectName: "dueScanReminder"
+                        visible: backend.scanPlan.due && !(backend.page===4 && backend.spaceSection===11)
+                        text: win.width>=1080 ? "扫描提醒" : ""
+                        Accessible.name: win.uiText("扫描提醒")
+                        iconName: "clock"; implicitHeight: 35; sideInset: 10; selected: true
+                        enabled: !backend.busy && !backend.picker.active && !backend.uninstallQueue.running
+                        onClicked: backend.showScanPlan(true)
+                        DarkTip { visible: parent.hovered; text: win.uiText("扫描提醒") + " · " + backend.scanPlan.settings.due }
+                    }
+                    GlassButton {
                         objectName:"featureSearchAction"
                         text:win.width>=1120?"找功能  ·  Ctrl+K":"找功能";iconName:"search"
                         quiet:true;implicitHeight:36
@@ -924,7 +934,15 @@ ApplicationWindow {
                         spacing:12
                         RowLayout {
                             Layout.fillWidth:true
-                            TitleText {text:win.uiText("空间管理");Layout.fillWidth:true}
+                            TitleText {text:win.uiText(backend.spaceSection===11?"扫描报告":"空间管理");Layout.fillWidth:true}
+                            GlassButton {
+                                objectName: "spaceReportAction"
+                                text: backend.spaceSection===11 ? "返回空间管理" : "扫描报告"
+                                iconName: backend.spaceSection===11 ? "previous" : "clock"
+                                quiet:true; implicitHeight:34; sideInset:10
+                                enabled: !backend.busy && !backend.uninstallQueue.running
+                                onClicked: backend.showScanPlan(backend.spaceSection!==11)
+                            }
                             GlassButton {
                                 objectName:"windowsStorageAction"
                                 visible:backend.spaceSection===0
@@ -935,6 +953,7 @@ ApplicationWindow {
                         GlassTabBar {
                             id:storageTabs
                             objectName:"spaceTabs"
+                            visible:backend.spaceSection!==11
                             readonly property bool compact: width < 835 * appearance.fontScale
                             Layout.fillWidth:true
                             GlassButton {objectName:"diskUsageTab";text:"磁盘占用";sideInset:storageTabs.compact?9:14;iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
@@ -991,10 +1010,12 @@ ApplicationWindow {
                             Layout.fillWidth:true
                             Layout.fillHeight:true
                             sourceComponent:backend.spaceSection===0?diskSection:backend.spaceSection===4?desktopCleanupSection:
-                                backend.spaceSection===9?managedStorageSection:backend.spaceSection===10?privacySection:cacheSection
+                                backend.spaceSection===9?managedStorageSection:backend.spaceSection===10?privacySection:
+                                backend.spaceSection===11?scanPlanSection:cacheSection
                         }
                         Component {id:managedStorageSection;WindowsStoragePane {}}
                         Component {id:privacySection;PrivacyReviewPane {}}
+                        Component {id:scanPlanSection;ScanPlanPane { onSettingsRequested: win.openSettings("reminders") }}
                         Component {id:diskSection;SpaceAnalysisPage {analysis:backend.space}}
                         Component {
                             id: cacheSection
@@ -1402,7 +1423,10 @@ ApplicationWindow {
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
-            } else if(backend.page===3&&win.settingsSection==="scan")
+            } else if(backend.page===3&&win.settingsSection==="reminders") {
+                if(!backend.busy && !backend.picker.active && !confirmDialog.visible) backend.scanPlan.reload()
+            }
+            else if(backend.page===3&&win.settingsSection==="scan")
                 backend.reloadExclusions()
             else if(backend.page===3&&win.settingsSection==="integration")
                 backend.readExplorerMenu(appearance.language)
