@@ -65,6 +65,7 @@ PUBLIC_FILES = (
     "ServiceTasks.cs", "ui/ServiceTaskDetails.qml",
     "AdvancedEvidence.cs", "ui/AdvancedEvidencePage.qml",
     "ReleaseProof.cs", "ui/VerificationDialog.qml",
+    "ExplorerMenu.cs", "explorer_integration.py", "test_explorer.py",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )

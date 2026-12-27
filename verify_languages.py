@@ -2243,6 +2243,72 @@ def verify(root, temp, output, mode=""):
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
 
+    def explorer_flow():
+        from test_explorer import fixture as registration
+        import explorer_integration as menu
+        exe=r"D:\Apps & Tools\ClearSweep.exe"
+        backend._build=dict(backend._build,channel="development")
+        with patch.object(sys,"frozen",True,create=True):
+            for language in ("zh-CN","zh-TW","en-US","ja-JP"):
+                backend.navigate(0)
+                window.setProperty("settingsSection","general")
+                prefs.setOption("language",language)
+                prefs.setOption("fontScale",1.15)
+                window.resize(1120,700)
+                QTest.qWait(180)
+                search("explorer locate",prefs.ui_text("资源管理器右键入口"))
+                assert backend.page==3 and window.property("settingsSection")=="integration"
+                assert requests==[menu.READ],requests
+                requests.clear()
+                def show(states,action=menu.READ):
+                    backend._completed(action,registration(session.process,states,language,exe),"")
+                    QTest.qWait(110)
+                show(("off",)*3)
+                assert find("explorerCommand").property("text")==menu._command(exe)
+                assert find("explorerState_exe").property("text")==prefs.ui_text("未启用")
+                capture(language+"-off")
+                click("changeExplorerMenu")
+                assert menu._command(exe) in prompts[-1][1] and menu._key("lnk") in prompts[-1][1]
+                assert backend.accountLabel not in prompts[-1][1]
+                assert backend.accountLabel in find("confirmationAccount").property("text")
+                capture(language+"-approval")
+                click("confirmCancel")
+                assert backend._pending is None and not requests
+                click("changeExplorerMenu")
+                click("confirmAccept")
+                assert requests==[menu.ENABLE],requests
+                requests.clear()
+                show(("active",)*3,menu.ENABLE)
+                assert find("explorerState_lnk").property("text")==prefs.ui_text("已启用")
+                capture(language+"-active")
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(130)
+                assert requests==[menu.READ],requests
+                requests.clear()
+                window.resize(840,700)
+                show(("moved","active","conflict"))
+                assert find("explorerMenuIssue").property("text")
+                capture(language+"-conflict")
+                click("changeExplorerMenu")
+                assert menu._key("exe") in prompts[-1][1] and menu._key("directory") not in prompts[-1][1]
+                click("confirmAccept")
+                assert requests==[menu.DISABLE]
+                requests.clear()
+                show(("off","off","conflict"),menu.DISABLE)
+                assert not backend.explorerMenu["action"]
+                assert find("explorerState_directory").property("text")==prefs.ui_text("登记冲突")
+                click("refreshExplorerMenu")
+                assert requests==[menu.READ]
+                requests.clear()
+                show(("off",)*3)
+                backend.prime_location(r"D:\Apps & Tools\sample.lnk")
+                backend._completed("inventory",dict(apps=[dict(fixture,icon="")],warnings=[]),"")
+                QTest.qWait(130)
+                assert requests==["rescue"] and backend.page==6
+                requests.clear()
+                assert find("rescuePathField").property("text")==r"D:\Apps & Tools\sample.lnk"
+                assert not backend.rescueSelected and backend._pending is None
+
     def channel_flow():
         dev = mode == "--build"
         backend._updates._status = "没有更高版本的正式发行包" if dev else "已是最新版本"
@@ -3089,6 +3155,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--explorer":
+            explorer_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4 languages, Explorer locate settings, preview, cancellation, conflict, withdrawal and rescue handoff")
+            return
         if mode in ("--build", "--release-build"):
             channel_flow()
             assert not overflows, overflows
@@ -3382,4 +3454,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

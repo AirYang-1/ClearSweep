@@ -461,10 +461,98 @@ Item {
         id: integrationPage
         SettingsScroll {
             id: integration
+            readonly property var menu: backend.explorerMenu
+            readonly property bool conflict: menu.rows.some(row=>["conflict","overlap"].includes(row.state))
+            readonly property bool moved: menu.rows.some(row=>row.state==="moved")
+            readonly property bool removing: menu.action==="disable-menu"
+            readonly property var commands: [...new Set(menu.rows.filter(row=>!!row.command).map(row=>row.command))]
+            function trLabel(text){return appearance.localized(text||"",appearance.language)}
+            function refresh(){if(visible&&backend.menuSupported)backend.readExplorerMenu(appearance.language)}
+            onVisibleChanged: if(visible)Qt.callLater(refresh)
+            Component.onCompleted:Qt.callLater(refresh)
             ColumnLayout {
                 width: integration.availableWidth
                 spacing: 10
-                SectionHeading { text: appearance.localized("资源管理器与权限", appearance.language) }
+                SectionHeading { text: integration.trLabel("资源管理器右键入口") }
+                SettingsBlock {
+                    SettingRow {
+                        title: "定位软件"
+                        detail: integration.trLabel(backend.menuSupported?
+                            "只打开卸载救援，核对登记后再选操作。":"请从本机固定磁盘上的 ClearSweep EXE 管理右键入口。")
+                        GlassButton {
+                            objectName:"refreshExplorerMenu";visible:backend.menuSupported
+                            iconName:"refresh";implicitWidth:34;implicitHeight:34;quiet:true;enabled:!backend.busy
+                            Accessible.name:integration.trLabel("核对右键菜单")
+                            DarkTip {visible:parent.hovered;text:parent.Accessible.name+"  ·  F5"}
+                            onClicked:integration.refresh()
+                        }
+                        GlassButton {
+                            objectName:"changeExplorerMenu";visible:backend.menuSupported&&!!integration.menu.action
+                            text:integration.removing?"撤回入口":"启用入口"
+                            iconName:integration.removing?"restore":"check";primary:!integration.removing;implicitHeight:34
+                            enabled:backend.accountVerified&&!backend.busy
+                            onClicked:backend.changeExplorerMenu(appearance.language)
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth:true;Layout.topMargin:4;Layout.bottomMargin:9;spacing:8
+                        visible:integration.menu.rows.length>0
+                        Repeater {
+                            model:integration.menu.rows
+                            delegate:Rectangle {
+                                id:entry
+                                required property var modelData
+                                readonly property bool problem:["conflict","moved","overlap"].includes(modelData.state)
+                                Layout.fillWidth:true;Layout.preferredWidth:1;Layout.minimumWidth:0
+                                implicitHeight:menuItem.implicitHeight+18;radius:8
+                                color:Qt.alpha(appearance.palette.text,0.035);border.color:appearance.palette.line
+                                ColumnLayout {
+                                    id:menuItem; anchors.fill:parent;anchors.margins:9;spacing:3
+                                    Caption {
+                                        Layout.fillWidth:true;text:integration.trLabel(entry.modelData.scope)
+                                        color:appearance.palette.text;font.weight:Font.Medium
+                                    }
+                                    Caption {
+                                        Layout.fillWidth:true;objectName:"explorerState_"+entry.modelData.kind
+                                        text:integration.trLabel(entry.modelData.status)
+                                        color:entry.problem?appearance.palette.warning:entry.modelData.state==="active"?
+                                            appearance.palette.success:appearance.palette.muted
+                                    }
+                                }
+                                HoverHandler {id:menuHover}
+                                DarkTip {visible:menuHover.hovered;text:entry.modelData.key+
+                                    (entry.modelData.command?"\n"+entry.modelData.label+"\n"+entry.modelData.command:"")}
+                            }
+                        }
+                    }
+                    Caption {
+                        objectName:"explorerMenuIssue"; Layout.fillWidth:true;visible:!!text
+                        Layout.bottomMargin:7;color:appearance.palette.warning
+                        text:integration.conflict?integration.trLabel("同名或已改动的登记将保留。仅可撤回核对通过的入口。"):
+                            integration.moved?integration.trLabel("入口仍指向其他位置。如需换用本程序，请先撤回，再重新启用。"):""
+                    }
+                    Repeater {
+                        model:integration.commands.length?integration.commands:integration.menu.action?[integration.menu.command]:[]
+                        delegate:Caption {
+                            required property string modelData
+                            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.bottomMargin:7;objectName:"explorerCommand"
+                            text:modelData;maximumLineCount:2;elide:Text.ElideMiddle;wrapMode:Text.WrapAnywhere
+                            HoverHandler {id:commandHover}
+                            DarkTip {visible:commandHover.hovered&&parent.truncated;text:parent.text}
+                        }
+                    }
+                    Divider {}
+                    Caption {
+                        Layout.fillWidth:true;Layout.topMargin:9;Layout.bottomMargin:4
+                        text:integration.trLabel("只影响当前账户。右键单个项目，Windows 11 可在「显示更多选项」中查找。")
+                    }
+                    Caption {
+                        Layout.fillWidth:true;Layout.bottomMargin:4;objectName:"explorerHint";visible:!!text
+                        text:integration.trLabel(integration.menu.message)
+                        color:!integration.menu.rows.length&&!backend.busy?appearance.palette.warning:appearance.palette.muted
+                    }
+                }
+                SectionHeading { text: integration.trLabel("资源管理器与权限") }
                 SettingsBlock {
                     SettingRow {
                         title: "操作账户"
@@ -473,12 +561,6 @@ Item {
                             text: appearance.localized(backend.accountVerified ? "已核对桌面账户" : "无法核对操作账户", appearance.language)
                             color: backend.accountVerified ? appearance.palette.muted : appearance.palette.warning
                         }
-                    }
-                    Divider {}
-                    SettingRow {
-                        title: "资源管理器右键入口"
-                        detail: appearance.localized("从快捷方式或目录定位软件", appearance.language)
-                        Caption { text: appearance.localized("三期规划", appearance.language) }
                     }
                     Divider {}
                     SettingRow {

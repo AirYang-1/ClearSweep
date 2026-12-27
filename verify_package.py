@@ -46,7 +46,7 @@ def main():
         assert key in normalized and payload(key)==path.read_bytes(),f'Stale UI module: {key}'
     embedded=archive.open_embedded_archive('PYZ.pyz')
     assert all(name in embedded.toc for name in ('appearance','app_meta','ui_strings')),'Missing settings/version/translation module'
-    for module in ('config_history',
+    for module in ('config_history','explorer_integration',
                    'appearance','ui_strings','app_meta','resources_rc','startup_feedback','bridge_client','desktop_account','file_dialogs','updates','space_analysis','operations','inventory_timeline','configuration','uninstall_queue','batch_residual','store_apps','lock_review',
                    'inventory_listing','inventory_cli','diagnostic_report','shell_catalog','windows_tools','rescue_inputs',
                    'vendor_guides','scan_explanation','cache_rules','backup_catalog','tracking_engine','install_tracking',

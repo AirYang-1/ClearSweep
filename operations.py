@@ -18,6 +18,8 @@ from desktop_account import require_account
 
 
 TRACKED = {
+    "enable-menu": "启用右键定位",
+    "disable-menu": "撤回右键定位",
     "uninstall": "卸载软件",
     "uninstall-store": "卸载商店应用",
     "msi-uninstall": "MSI 卸载",
@@ -435,6 +437,9 @@ class OperationJournal:
     def start(self, action, payload, target, related):
         time = datetime.now().astimezone()
         identity = time.strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid4().hex
+        if action in ("enable-menu","disable-menu"):
+            target = {"name":"ClearSweep", "source":"HKCU\\Software\\Classes"}
+            related = ""
         if action in ACTIVITY_ACTIONS:
             target = {"name": activity_target(action, payload)}
             related = ""
@@ -447,6 +452,8 @@ class OperationJournal:
             "items": [], "requested": payload.get("paths", []),
             "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
         }
+        if action in ("enable-menu","disable-menu"):
+            record["account"]=payload["expectedAccount"]
         if action in ACTIVITY_ACTIONS:
             record.update(account=require_account(), requested=activity_paths(action, payload))
             if action == "cache-recycle" and "ruleVersion" in payload:

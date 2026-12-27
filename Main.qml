@@ -1123,7 +1123,7 @@ ApplicationWindow {
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
         readonly property bool config:!!backend.configReview.changes
-        modal:true;anchors.centerIn:parent;width:Math.min(config?760:630,win.width-80)
+        modal:true;anchors.centerIn:parent;width:Math.min(config||backend.confirmExplorerMenu?760:630,win.width-80)
         readonly property real preferredMinimum:backend.confirmMsiOperation?319:backend.confirmStoreUninstall?285:380
         height:Math.min(win.height-80, config?630:Math.max(preferredMinimum, implicitHeaderHeight+confirmBody.implicitHeight
                         +implicitFooterHeight+2*padding+2*spacing))
@@ -1386,6 +1386,8 @@ ApplicationWindow {
                 if(!backend.picker.active) backend.diagnostics.refresh()
             } else if(backend.page===3&&win.settingsSection==="scan")
                 backend.reloadExclusions()
+            else if(backend.page===3&&win.settingsSection==="integration")
+                backend.readExplorerMenu(appearance.language)
             else
                 backend.refresh()
         }

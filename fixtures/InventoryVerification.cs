@@ -28,6 +28,11 @@ internal static class InventoryVerification
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
             return;
         }
+        if(args.Length==1&&args[0]=="--explorer") {
+            try {VerifyExplorer();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--signature") {
             try {VerifySignature();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -769,6 +774,98 @@ internal static class InventoryVerification
                 }
             }
         }
+    }
+
+    static void VerifyExplorer()
+    {
+        string root=@"Software\ClearSweepMenuTest-"+Guid.NewGuid().ToString("N");
+        string user=root+@"\User",machine=root+@"\Machine";
+        string sid="S-1-5-21-129",exe=@"C:\Apps\工具 & Software\ClearSweep .exe";
+        const string verb=@"\Directory\shell\ClearSweep.Locate";
+        var hk=Registry.CurrentUser;
+        var menu=new ExplorerMenu(sid,exe,"zh-CN",root);
+        if(hk.OpenSubKey(root)!=null)throw new IOException("fixture already exists");
+        Func<ExplorerMenu.Report> read=()=>menu.Run("explorer-menu","");
+        Action<Action,string> blocked=(task,label)=>{
+            bool denied=false;try{task();}catch(IOException){denied=true;}
+            Check(denied,label);
+        };
+        try {
+            using(hk.CreateSubKey(user)){}
+            using(hk.CreateSubKey(machine)){}
+            var preview=ExplorerMenu.LivePreview();
+            Check(preview.rows.Length==3&&preview.account==DesktopAccount.Require(),"read actual current account classes without writing");
+            var off=read();
+            Check(off.rows.All(r=>r.state=="off")&&off.rows.Length==3,"starts off without changing user settings");
+            using(var key=hk.OpenSubKey(user))Check(key.SubKeyCount==0,"read does not create parents");
+            blocked(()=>menu.Run("enable-menu",""),"missing approval rejected");
+            menu.AfterFirst=()=>{throw new IOException("cancel");};
+            blocked(()=>menu.Run("enable-menu",off.revision),"interrupted after first verb");
+            menu.AfterFirst=null;
+            using(var key=hk.OpenSubKey(user))Check(key.SubKeyCount==0,"mid-write rollback removes partial hierarchy");
+            menu.BeforeCommit=()=>{throw new IOException("cancel");};
+            blocked(()=>menu.Run("enable-menu",off.revision),"interrupted transaction fails");
+            menu.BeforeCommit=null;
+            using(var key=hk.OpenSubKey(user))Check(key.SubKeyCount==0,"rollback preserves empty root");
+            var on=menu.Run("enable-menu",off.revision);
+            Check(on.rows.All(r=>r.state=="active"&&r.command=="\""+exe+"\" --locate \"%1\""),
+                  "all verbs use one quoted local path and no execution flags");
+            using(var key=hk.OpenSubKey(user+verb)) {
+                Check((string)key.GetValue("MultiSelectModel")=="Single"&&(string)key.GetValue("NeverDefault")=="",
+                      "single selection never becomes default");
+                Check((string)key.GetValue("MUIVerb")=="用 ClearSweep 定位软件","localized menu caption");
+            }
+            blocked(()=>menu.Run("enable-menu",off.revision),"stale approval rejected");
+            var different=new ExplorerMenu("S-1-5-21-500",exe,"zh-CN",root);
+            Check(different.Run("explorer-menu","").rows.All(r=>r.state=="conflict"),"another account cannot own an existing verb");
+            var moved=new ExplorerMenu(sid,@"D:\New\ClearSweep.exe","en-US",root);
+            var old=moved.Run("explorer-menu","");
+            Check(old.rows.All(r=>r.state=="moved"&&r.command==on.command),"old EXE path is visible and removable");
+            blocked(()=>moved.Run("enable-menu",old.revision),"moved EXE never overwrites a previous registration");
+            menu.BeforeCommit=()=>{throw new IOException("cancel");};
+            blocked(()=>menu.Run("disable-menu",on.revision),"rollback on interruption during removal");
+            menu.BeforeCommit=null;
+            Check(read().revision==on.revision,"original verbs survived interrupted removal");
+            moved.Run("disable-menu",old.revision);
+            using(var key=hk.OpenSubKey(user))Check(key.SubKeyCount==0,"fresh hierarchy removed including created parents");
+            using(var key=hk.CreateSubKey(machine+verb))key.SetValue("MUIVerb","machine");
+            var conflict=read();
+            Check(conflict.rows[2].state=="conflict","conflict in machine scope visible");
+            blocked(()=>menu.Run("enable-menu",conflict.revision),"machine conflict blocks registration");
+            hk.DeleteSubKey(machine+verb);
+            using(var key=hk.CreateSubKey(user+@"\Directory\shell\Other"))key.SetValue("MUIVerb","other");
+            on=menu.Run("enable-menu",read().revision);
+            using(var key=hk.OpenSubKey(user+verb+@"\command",true))key.SetValue("","changed");
+            blocked(()=>menu.Run("disable-menu",on.revision),"changed command invalidates removal confirmation");
+            conflict=read();
+            Check(conflict.rows[2].state=="conflict"&&conflict.rows[2].command=="","tampered verb not attributed to application");
+            var kept=menu.Run("disable-menu",conflict.revision);
+            Check(kept.rows.Count(r=>r.state=="off")==2&&kept.rows[2].state=="conflict","only intact entries are removed");
+            using(var key=hk.OpenSubKey(user+verb+@"\command"))Check((string)key.GetValue("")=="changed","changed command preserved");
+            using(var key=hk.OpenSubKey(user+@"\Directory\shell\Other"))Check((string)key.GetValue("MUIVerb")=="other","sibling menu preserved");
+            using(var key=hk.OpenSubKey(user+verb+@"\command",true))key.SetValue("",on.command);
+            using(var key=hk.CreateSubKey(user+verb+@"\extra"))key.SetValue("x",7);
+            Check(read().rows[2].state=="conflict","unknown child protects verb");
+            hk.DeleteSubKey(user+verb+@"\extra");
+            using(var key=hk.OpenSubKey(user+verb,true))key.SetValue("CreatedParents","3");
+            Check(read().rows[2].state=="conflict","changed parent ownership is not trusted");
+            using(var key=hk.OpenSubKey(user+verb,true))key.SetValue("CreatedParents","0");
+            Check(read().rows[2].state=="active","restored original parent data rechecks");
+            using(var key=hk.OpenSubKey(user+verb,true))key.SetValue("MUIVerb",on.caption,RegistryValueKind.ExpandString);
+            Check(read().rows[2].state=="conflict","registry value type included in ownership check");
+            using(var key=hk.OpenSubKey(user+verb,true))key.SetValue("MUIVerb",on.caption,RegistryValueKind.String);
+            using(hk.CreateSubKey(machine+verb)){}
+            conflict=read();
+            Check(conflict.rows[2].state=="overlap","late machine overlap does not hide owned entry");
+            menu.Run("disable-menu",conflict.revision);
+            using(var key=hk.OpenSubKey(machine+verb))Check(key!=null,"removal never touches the machine tree");
+            foreach(string invalid in new[]{@"\\host\app.exe",@"C:\Test%1\App.exe",@"C:\Test\bad.exe:stream",@"C:\A\..\app.exe"})
+                blocked(()=>new ExplorerMenu(sid,invalid,"en-US",root),"unsupported executable path rejected");
+        } finally {
+            if(System.Text.RegularExpressions.Regex.IsMatch(root,@"^Software\\ClearSweepMenuTest-[0-9a-f]{32}$"))
+                hk.DeleteSubKeyTree(root,false);
+        }
+        Check(hk.OpenSubKey(root)==null,"removed isolated test keys");
     }
 
     static void VerifySignature()

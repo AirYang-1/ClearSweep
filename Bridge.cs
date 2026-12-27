@@ -423,6 +423,8 @@ namespace ClearSweep
                         S(input,"revision"),input.ContainsKey("profile") ? S(input,"profile") : null,
                         input.ContainsKey("selection") ? S(input,"selection") : null,
                         action=="preview-undo-exclusions"||action=="undo-exclusions");
+                } else if(action=="explorer-menu"||action=="enable-menu"||action=="disable-menu") {
+                    data=ExplorerMenu.Execute(action,DesktopAccount.VerifiedSid(),S(input,"language"),S(input,"revision"));
                 } else if(action=="release-evidence") {
                     data=ReleaseProof.Inspect(S(input,"filename"),S(input,"manifest"),S(input,"signature"));
                 } else if(action=="rescue") {

@@ -40,6 +40,7 @@
 !/ServiceTasks.cs
 !/AdvancedEvidence.cs
 !/ReleaseProof.cs
+!/ExplorerMenu.cs
 !/ReviewSnapshot.cs
 !/ShellRecycle.cs
 !/DesktopCleanup.cs
@@ -51,6 +52,8 @@
 !/FileBackups.cs
 !/Rescue.cs
 !/rescue_inputs.py
+!/explorer_integration.py
+!/test_explorer.py
 !/vendor_guides.py
 !/scan_explanation.py
 !/cache_rules.py

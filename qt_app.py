@@ -5,8 +5,11 @@ from time import perf_counter
 PYTHON_STARTED = perf_counter()
 
 from startup_feedback import report_stage, close_splash
+import explorer_integration as explorer
+LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
+    LAUNCH_LOCATION = explorer.take_launch(sys.argv)
     if sys.argv[1:] and sys.argv[1] in ("--list","--help","-h","--output","--category","--search","--sort"):
         close_splash()
         from inventory_cli import main as inventory_main
@@ -300,7 +303,7 @@ class Job(QRunnable):
                 result = native(self.action, **self.payload)
             self.signals.done.emit(self.action, result, "")
         except Exception as error:
-            uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS and isinstance(error, UnverifiedResult)
+            uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS | explorer.WRITES and isinstance(error, UnverifiedResult)
             self.signals.done.emit(self.action, {"unverified": True} if uncertain else None, str(error))
 
 
@@ -388,6 +391,9 @@ class Backend(QObject):
         self._rescue_path = ""
         self._rescue_feedback = ""
         self._rescue_selected = ""
+        self._launch_path = ""
+        self._explorer = {}
+        self._explorer_status = ""
         self._msi_open = False
         self._msi_back_page = 6
         self._msi_target = {}
@@ -1725,6 +1731,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action in explorer.WRITES:
+            return "启用右键定位" if action==explorer.ENABLE else "撤回右键定位"
         if action in ("tracking-launch","tracking-discard"):
             return "打开安装包" if action=="tracking-launch" else "放弃跟踪"
         if action=="tracking-export":
@@ -1755,6 +1763,9 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def confirmMsiOperation(self):
         return bool(self._pending and self._pending[0] in MSI_OPERATIONS)
+    @Property(bool, notify=changed)
+    def confirmExplorerMenu(self):
+        return bool(self._pending and self._pending[0] in explorer.WRITES)
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -1903,6 +1914,8 @@ class Backend(QObject):
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
         self.dismissExplanation()
+        if page!=6 or msi:
+            self._launch_path = ""
         page = max(0, min(8, page))
         if page!=8 and self._tracking_logs.visible:
             self._tracking_logs.dismiss()
@@ -2156,6 +2169,9 @@ class Backend(QObject):
             self._status = "正在核对安装目录并统计文件大小…"
         if action == "rescue":
             self._status = "正在核对路径、签名与卸载登记…"
+        if action in explorer.ACTIONS:
+            self._explorer = {}
+            self._explorer_status = self._status = "正在核对资源管理器菜单…"
         if action == "msi-inspect":
             self._status = "正在读取 Windows Installer 的登记和组件…"
         if action in MSI_OPERATIONS:
@@ -2341,6 +2357,11 @@ class Backend(QObject):
             return
         if error:
             self._post_uninstall_stage = None
+            if action=="inventory":
+                self._launch_path = ""
+            if action in explorer.ACTIONS:
+                self._explorer = {}
+                self._explorer_status = explorer.INVALID
             if action == "restore" and finished:
                 for entry in self._startup:
                     if entry.get("disabled") and entry.get("record") == finished.payload["item"].get("record"):
@@ -2412,7 +2433,7 @@ class Backend(QObject):
             if action == "space-recycle":
                 title = "移入回收站未完成"
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
-                action in ("disable", "restore","shell-catalog","shell-backup") or
+                action in explorer.ACTIONS or action in ("disable", "restore","shell-catalog","shell-backup") or
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
@@ -2540,6 +2561,11 @@ class Backend(QObject):
                 label = size_text(data["total"]) + " · " + detail
                 self._app_measurements[key] = label
                 self._status = "目录逻辑大小：" + label
+        elif action in explorer.ACTIONS:
+            self._explorer = data
+            self._explorer_status = self._status = explorer.DONE.get(action,"已核对资源管理器菜单")
+            if action in explorer.WRITES:
+                self._shell_catalog.reset()
         elif action == "rescue":
             icons = {app["id"]: app.get("iconUrl", "") for app in self._all}
             self._rescue = data
@@ -2808,6 +2834,11 @@ class Backend(QObject):
                 message += "\n\n" + review_text(history_error, self.ui_text)
             self.information.emit(self.ui_text("目录恢复完成"), message)
         self.changed.emit()
+        if action=="inventory" and self._launch_path:
+            path,self._launch_path=self._launch_path,""
+            if self._rescue_path==path:
+                self._locate_input(lambda:path)
+            return
         if action == 'cleanup' and self._post_uninstall_stage == 'scanning':
             self._post_uninstall_stage = 'refreshing'
             self._submit('inventory')
@@ -2863,6 +2894,11 @@ class Backend(QObject):
             self.changed.emit()
             return
         if pending and not self._account_ok(*pending):
+            return
+        if pending and pending[0] in explorer.WRITES and (
+                self._page!=3 or pending[0]!=explorer.available(self._explorer) or
+                self._explorer.get("revision")!=pending[1]["revision"]):
+            self.changed.emit()
             return
         if pending and pending[0] in ("tracking-launch","tracking-discard"):
             self._tracking.confirmed(pending[0],pending[1]["session"])
@@ -3119,6 +3155,48 @@ class Backend(QObject):
         if self._can_locate():
             self._picker.request("folder" if folder else "open", "选择安装目录" if folder else "选择 EXE 或快捷方式",
                                  self.locateRescuePath, extensions=(".exe", ".lnk"))
+
+    @Property(bool, constant=True)
+    def menuSupported(self):
+        return self._build["channel"] in ("release","development") and bool(getattr(sys,"frozen",False))
+
+    @Property("QVariantMap", notify=changed)
+    def explorerMenu(self):
+        report=self._explorer
+        if not report:
+            return dict(message=self._explorer_status,rows=[],action="")
+        return dict(message=self._explorer_status,command=report["command"],caption=report["caption"],
+                    action=explorer.available(report),rows=[
+                        dict(row,scope=explorer.SCOPES[row["kind"]],status=explorer.MARKS[row["state"]])
+                        for row in report["rows"]])
+
+    @Slot(str)
+    def readExplorerMenu(self, language):
+        if (self.menuSupported and self._page==3 and language in explorer.LANGUAGES
+                and not self._busy and not self._pending and not self._uninstall_queue.running):
+            self._submit(explorer.READ,language=language,expectedAccount=self._session.process)
+
+    @Slot(str)
+    def changeExplorerMenu(self, language):
+        report=self._explorer
+        action=explorer.available(report)
+        if (not self.menuSupported or self._page!=3 or not action or self._busy or self._pending
+                or self._uninstall_queue.running or report["account"]!=self._session.process):
+            return
+        if explorer.LANGUAGES.get(language)!=report["caption"]:
+            self.readExplorerMenu(language)
+            return
+        title,message=explorer.preview(report,self.ui_text)
+        self._confirm(action,title,message,language=language,expectedAccount=self._session.process,
+                      revision=report["revision"])
+
+    def prime_location(self, path):
+        self.navigate(6)
+        try:
+            self._launch_path=rescue_inputs.local_path(path)
+        except ValueError:
+            self._launch_path=""
+        self._new_rescue_input(self._launch_path,"" if self._launch_path else rescue_inputs.ONE_LOCAL)
 
     def _can_locate(self):
         return (self._page == 6 and not self.msiPage and not self._busy and not self._pending
@@ -4211,6 +4289,8 @@ def main():
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("appearance", appearance)
     startup = Startup(backend)
+    if LAUNCH_LOCATION is not None:
+        backend.prime_location(LAUNCH_LOCATION)
     if "--smoke" not in sys.argv:
         startup.start_inventory()
     qml_started = perf_counter()

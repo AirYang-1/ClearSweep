@@ -7,6 +7,7 @@ from threading import Thread
 from time import monotonic
 from desktop_account import require_account
 import cache_rules
+import explorer_integration as explorer
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -34,6 +35,7 @@ LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进�
 LABELS.update({"startup-origins": "核对启动来源", "shell-catalog": "核对桌面集成", "shell-backup": "备份桌面集成"})
 LABELS["advanced-evidence"] = "核对高级残留证据"
 LABELS["release-evidence"] = "核对本机 EXE 与发布签名"
+LABELS.update({explorer.READ:"核对右键菜单",explorer.ENABLE:"启用右键定位",explorer.DISABLE:"撤回右键定位"})
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle", "tracking-recycle"))
@@ -293,6 +295,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
         if action in ('rescue', 'startup-origins', 'shell-catalog', 'tracking-snapshot','tracking-proof','tracking-inspect'):
             timeout = 25
+        if action in explorer.ACTIONS:
+            timeout = 20
         if action in DIAGNOSTIC_QUERIES:
             timeout = 12
         if action == "advanced-evidence":
@@ -329,6 +333,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in explorer.ACTIONS:
+        if not explorer.valid_report(data,action,payload):
+            raise UnverifiedResult(explorer.INVALID)
+        if action in explorer.WRITES:
+            data["message"] = explorer.DONE[action]
     if action=="release-evidence":
         fields = {"digest","windows","publisher","publisherId","signature","signerId"}
         def digest(value):

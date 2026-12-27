@@ -2533,6 +2533,35 @@ LABELS.update({
     "查看上次结果。文件变化后请重新选择校验。": ("View the last check. Select the file again if it has changed.", "前回の結果を表示します。変更後はファイルを再選択して検証してください。"),
 })
 
+# Explorer locate-only verbs
+LABELS.update({
+    "定位软件": ("Locate an app", "アプリを特定"),
+    "核对右键菜单": ("Check context menu", "メニューを確認"),
+    "启用入口": ("Enable", "有効にする"),
+    "撤回入口": ("Remove", "解除する"),
+    "其他位置": ("Other location", "別の場所"),
+    "登记冲突": ("Conflict", "登録が競合"),
+    "系统同名": ("System overlap", "システムと重複"),
+    "未启用": ("Off", "無効"),
+    "启用右键定位？": ("Enable the Explorer command?", "右クリックでの特定を有効にしますか？"),
+    "撤回右键定位？": ("Remove the Explorer command?", "右クリックでの特定を解除しますか？"),
+    "启用右键定位": ("Enable command", "メニューを有効化"),
+    "撤回右键定位": ("Remove command", "メニューを解除"),
+    "只打开卸载救援，核对登记后再选操作。": ("Open Uninstall Rescue to review matches before choosing an action.", "アンインストール支援で登録を確認してから操作を選択します。"),
+    "只添加下列菜单。选择后打开卸载救援，不会运行或卸载所选文件。": ("Only the listed commands will be added. They open Uninstall Rescue without running or uninstalling the selected item.", "以下のメニューだけを追加します。アンインストール支援を開きます。選択した項目の実行や削除は行いません。"),
+    "只撤回所列菜单。保留冲突项、其他命令和所有文件。": ("Remove only the listed commands. Conflicting entries, other commands and all files are kept.", "以下のメニューだけを解除します。競合項目、ほかのコマンドとすべてのファイルは保持されます。"),
+    "已启用资源管理器定位入口。": ("Explorer commands enabled.", "メニューを有効にしました。"),
+    "已撤回核对通过的定位入口。": ("Verified commands removed.", "確認済みのメニューを解除しました。"),
+    "无法核对资源管理器菜单。请刷新检查登记状态。": ("Could not verify the Explorer menu. Refresh to check its state.", "メニューを確認できません。更新して登録状態を確認してください。"),
+    "资源管理器菜单已变化。请重新核对后再操作。": ("Explorer commands have changed. Refresh and review them before continuing.", "登録が変更されました。更新して再確認してください。"),
+    "请从本机固定磁盘上的 ClearSweep EXE 管理右键入口。": ("Run the ClearSweep EXE from a local fixed drive to manage this menu.", "ローカル固定ドライブ上の ClearSweep EXE から設定してください。"),
+    "同名或已改动的登记将保留。仅可撤回核对通过的入口。": ("Conflicting or modified commands stay in place. Only verified entries can be removed.", "同名または変更済みの項目は保持されます。確認できた登録のみ解除できます。"),
+    "入口仍指向其他位置。如需换用本程序，请先撤回，再重新启用。": ("The menu points elsewhere. Remove it, then enable it again to use this copy.", "別の場所が登録されています。このアプリに切り替えるには、解除してから再度有効にします。"),
+    "只影响当前账户。右键单个项目，Windows 11 可在「显示更多选项」中查找。": ("Current account only. Right-click one item. On Windows 11, check Show more options.", "現在のアカウントのみが対象です。1 件を右クリックします。Windows 11 では「その他のオプションを確認」もご確認ください。"),
+    "正在核对资源管理器菜单…": ("Checking Explorer commands…", "メニューを確認中…"),
+    "已核对资源管理器菜单": ("Explorer commands checked", "メニューを確認しました"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

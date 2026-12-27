@@ -39,6 +39,9 @@ namespace ClearSweep
             }finally{CloseHandle(handle);}
             return result;
         }
+        internal static int ParentOf(int pid) {
+            return checked((int)Snapshot().FirstOrDefault(entry=>entry.Id==pid).Parent);
+        }
         public static int Wait(Process root) {
             if(root==null)throw new InvalidOperationException("无法取得卸载程序的进程句柄。");
             var tracked=new Dictionary<int,Process>{{root.Id,root}};
