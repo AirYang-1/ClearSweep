@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 跟踪日志库与合并审阅
+
+[F035](FEATURE_MATRIX.md#f035) `tracking_logs.py` 对本机与导入 JSON 分别校验类型、字段、数量、体积和对象身份。拒绝重复键、路径穿越、无效视图和混入指令的记录。合并保留全部会话，按对象归组显示，不覆盖冲突。导出封装原始会话和来源文件名。导入源只作为显示文本，不能用于启动、定位或回退。
+
+`tracking_browser.py` 在后台读取列表、重验本机文件和写入新文件。离开时清空预览、丢弃晚到的回复。导出只使用审阅时的内容，目录和记录在确认框中可见。定向测试 `test_tracking_logs`、`test_install_tracking`、`test_qt.WindowCloseTests`，界面入口为 `verify_languages.py 输出目录 --tracking-logs` 和 `--tracking`。
+
 ### 安装前后变化跟踪
 
 [F008](FEATURE_MATRIX.md#f008) `tracking_engine.py` 比较受限目录快照及四个[卸载登记来源](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key)，保留视图、身份和缺口。前后账户、范围与规则须一致。读取失败、数量或时间截断的范围内不宣称项目消失。会话日志按随机编号独立写入，原记录不覆盖。
