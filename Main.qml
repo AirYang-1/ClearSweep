@@ -14,8 +14,8 @@ ApplicationWindow {
     property bool appDetailsOpen:true
     readonly property bool usageView:backend.category===backend.usageCategory
     readonly property bool serviceDetailOpen: !!startupLoader.item && startupLoader.item.detailOpen
-    readonly property int currentWorkspace:backend.page===6||backend.page===8?0:backend.page
-    readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具","软件管理"][backend.page]
+    readonly property int currentWorkspace:backend.page===6||backend.page===8||backend.page===9?0:backend.page
+    readonly property string workspaceTitle:["软件管理","残留审阅","启动管理","设置","空间管理","操作与恢复","软件管理","系统工具","软件管理","软件管理"][backend.page]
     function uiText(value) { return appearance.localized(value, appearance.language) }
     function openRecords(recovery, currentApp) {
         recoveryRequested = recovery
@@ -319,7 +319,7 @@ ApplicationWindow {
                 id:content;x:0;y:84;width:parent.width;height:parent.height-84
                 property int currentPage:backend.page
                 property int previousPage:currentPage
-                readonly property var navigationOrder:[0,6,8,1,4,2,7,5,3]
+                readonly property var navigationOrder:[0,6,8,9,1,4,2,7,5,3]
                 transform: MotionOffset { id: pageEnter; distance: 12 }
                 opacity: pageEnter.opacityFactor
                 onCurrentPageChanged: {
@@ -332,7 +332,7 @@ ApplicationWindow {
                     readonly property bool narrow: width < 760 * appearance.fontScale
                     anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
                     spacing:12
-                    visible:backend.page===0||backend.page===6||backend.page===8
+                    visible:backend.page===0||backend.page===6||backend.page===8||backend.page===9
                     TitleText {text:appearance.localized("软件管理", appearance.language)}
                     GlassTabBar {
                         objectName:"softwareTabs";spacing:6
@@ -360,6 +360,16 @@ ApplicationWindow {
                             text:win.uiText("安装跟踪")+(backend.tracking.active?" ·":"")
                             iconName:softwareHeader.compact?"":"layers";selected:backend.page===8
                             quiet:true;selectionRail:true;implicitHeight:34;onClicked:backend.navigate(8)
+                        }
+                        GlassButton {
+                            objectName:"softwareSourcesTab"
+                            sideInset:softwareHeader.narrow?7:13
+                            text:softwareHeader.narrow?"软件库":"软件来源"
+                            iconName:softwareHeader.compact?"":"store";selected:backend.page===9
+                            quiet:true;selectionRail:true;implicitHeight:34
+                            enabled:!backend.busy&&!backend.uninstallQueue.running
+                            onClicked:backend.openSources("library")
+                            DarkTip {visible:parent.hovered;text:win.uiText("软件来源、装机清单和打开方式")}
                         }
                         Item {Layout.fillWidth:true}
                         InventoryViewMenu {
@@ -1064,6 +1074,11 @@ ApplicationWindow {
                     }
                 }
                 Loader {
+                    id:sourcesLoader
+                    anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===9
+                    sourceComponent:SoftwareSources {}
+                }
+                Loader {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===8
                     sourceComponent:backend.trackingLogs.visible?libraryComponent:trackingComponent
                     Component {id:trackingComponent; InstallTrackingPage {}}
@@ -1364,6 +1379,7 @@ ApplicationWindow {
             else if (route.usage) { backend.navigate(0); searchBox.clear(); backend.setCategory(backend.usageCategory) }
             else if (route.cli) backend.navigate(0)
             else if (route.guides) backend.navigate(6)
+            else if (route.sources) backend.openSources(route.sources)
             else if (route.queue) backend.openUninstallQueue()
             else if (route.msi) backend.openMsi("list")
             else if (route.locks) backend.openLocks("overview")
@@ -1459,7 +1475,18 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {
+        sequences:[StandardKey.Find]
+        enabled:!reportDialog.visible&&!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible&&!backend.picker.active&&!confirmDialog.visible
+        onActivated:{
+            if (backend.page===9 && sourcesLoader.item) {
+                if (!backend.sources.info.pending) sourcesLoader.item.focusSearch()
+            } else {
+                backend.navigate(0)
+                searchBox.forceActiveFocus()
+            }
+        }
+    }
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
         sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible&&!familyDialog.visible&&!verificationDialog.visible&&!serviceDetailOpen&&!usageDialog.visible&&!vendorDialog.visible&&!assistantDialog.visible

@@ -71,7 +71,7 @@ class FilePicker(QObject):
     def overwriting(self):
         return self._overwrite is not None
 
-    def request(self, mode, title, callback, *, extension="", extensions=(), filename="", folder=""):
+    def request(self, mode, title, callback, *, extension="", extensions=(), filename="", folder="", exists_notice=""):
         if self.active:
             return
         desktop = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
@@ -83,6 +83,7 @@ class FilePicker(QObject):
                              if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(drive)) in (2, 3, 5, 6))
         self._shortcuts = [dict(label=label, path=path) for label, path in locations if path]
         self._mode, self._title = mode, title
+        self._exists_notice = exists_notice
         self._extension, self._filename = extension, filename
         self._extensions = tuple(extensions) if mode == "open" and extensions else ((extension,) if extension else ())
         self._notice = ""
@@ -153,6 +154,8 @@ class FilePicker(QObject):
                     if not target.parent.is_dir() or target.is_dir() or target.is_symlink():
                         raise ValueError("请选择有效的保存路径。")
                     if target.exists() and target != self._overwrite:
+                        if self._exists_notice:
+                            raise ValueError(self._exists_notice)
                         self._overwrite = target
                         self._notice = f"文件「{target.name}」已存在。确认替换？"
                         self.changed.emit()

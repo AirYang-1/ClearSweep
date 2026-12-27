@@ -56,6 +56,7 @@ PUBLIC_FILES = (
     "inventory_cli.py", "inventory_listing.py", "test_inventory_cli.py", "ui/InventoryCliDialog.qml",
     "rescue_inputs.py", "ui/RescueDrop.qml",
     "vendor_guides.py", "ui/VendorGuides.qml",
+    "source_catalog.py", "source_review.py", "test_source_review.py", "ui/SoftwareSources.qml",
     "scan_explanation.py", "ui/ScanExplanation.qml",
     "cache_rules.py",
     "backup_catalog.py", "ui/BackupFilesPane.qml",

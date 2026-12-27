@@ -64,6 +64,7 @@ import windows_tools
 from portable_profile import PortableProfile
 import rescue_inputs
 import vendor_guides
+import source_review
 import scan_explanation
 import model_service
 import cache_rules
@@ -492,6 +493,18 @@ class Backend(QObject):
         self._usage.filterChanged.connect(self._usage_changed)
         self._system_review=system_review.SystemReview(self)
         self._portable=PortableProfile(self)
+        self._sources=source_review.SourceReview(self)
+
+    @Property(QObject,constant=True)
+    def sources(self):
+        return self._sources
+
+    @Slot(str)
+    def openSources(self,mode):
+        if (mode in ("library","setup","opener") and not self._busy and not self._pending
+                and not self._picker.active and not self._uninstall_queue.running):
+            self.navigate(source_review.PAGE)
+            self._sources.show(mode)
 
     @Property(QObject,constant=True)
     def portableProfile(self):
@@ -1994,6 +2007,8 @@ class Backend(QObject):
             return "卸载队列 · 按加入顺序运行"
         if self._page == 8:
             return "安装跟踪 · 仅比较选定范围，不自动撤销"
+        if self._page == source_review.PAGE:
+            return source_review.IDLE
         if self._page == 6:
             return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
@@ -2135,7 +2150,9 @@ class Backend(QObject):
             self._portable.cancel()
         if page!=6 or msi:
             self._launch_path = ""
-        page = max(0, min(8, page))
+        page = max(0, min(source_review.PAGE, page))
+        if self._page==source_review.PAGE and page!=source_review.PAGE:
+            self._sources.clear_session()
         if page!=8 and self._tracking_logs.visible:
             self._tracking_logs.dismiss()
         mode = self._last_maintenance_mode.get(page)
@@ -2201,6 +2218,9 @@ class Backend(QObject):
     @Slot()
     def refresh(self):
         if self._busy or self._pending:
+            return
+        if self._page==source_review.PAGE:
+            self._sources.refresh()
             return
         if self._page == 8:
             if self._tracking_logs.visible:

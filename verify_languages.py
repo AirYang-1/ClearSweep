@@ -3165,6 +3165,107 @@ def verify(root, temp, output, mode=""):
                 click("portableConfirm")
                 assert not service.connected
 
+    def sources_flow():
+        import source_review
+        import source_catalog as catalog
+        import windows_tools
+        backend._journal=OperationJournal(temp/"ClearSweep"/"Operations")
+        service=backend.sources
+        prefs.setOption("fontScale",1.15)
+        def association(ext,sid):
+            return dict(extension=ext,default="Example Reader",identifier="Reader.Document.1",executable="Reader.exe",
+                        others=["Other.Reader","Example.PDF"],partial=False)
+        with (patch("source_review.QThreadPool.globalInstance") as pool,
+              patch("source_catalog.query",side_effect=association) as query,
+              patch("source_review.QDesktopServices.openUrl",return_value=True) as website,
+              patch("windows_tools.launch") as launch):
+            pool.return_value.start.side_effect=lambda job:job.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                root=temp/("Lists-"+language)
+                root.mkdir()
+                backend.picker.browse(str(root))
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                prefs.save()
+                window.resize(840,700)
+                click("navPage0")
+                capture(language+"-tabs")
+                for width in (930,1030,1100,1120,1200,1280,840):
+                    window.resize(width,700)
+                    QTest.qWait(75)
+                    inspect_buttons(language+"-tabs-"+str(width))
+                click("softwareSourcesTab")
+                assert backend.page==source_review.PAGE and service.mode=="library"
+                QTest.keyClick(window,Qt.Key_F,Qt.ControlModifier)
+                QTest.qWait(80)
+                assert find("catalogSearch").hasActiveFocus()
+                click("sourceToggle")
+                click("sourceProduct_pdf")
+                click("sourceToggle")
+                assert service.plan==["zip","pdf"],service.plan
+                click("sourceFilter")
+                click("sourceGroup_media")
+                assert find("sourceProducts").property("count")==2
+                capture(language+"-library")
+                find("catalogSearch").setProperty("text","impossible")
+                QTest.qWait(100)
+                click("sourceAll")
+                assert find("sourceProducts").property("count")==len(catalog.CATALOG)
+                click("sourceSetup")
+                click("moveSourceDown")
+                assert service.plan==["pdf","zip"]
+                capture(language+"-setup")
+                marker=find("sourceMarker")
+                row=find("sourceProduct_zip")
+                assert abs(marker.mapToScene(QPointF(0,marker.height()/2)).y() -
+                           row.mapToScene(QPointF(0,row.height()/2)).y())<=1,language
+                click("exportSetup")
+                assert backend.picker.active
+                backend.picker.accept("order.json")
+                QTest.qWait(160)
+                assert (root/"order.json").exists(),service.info
+                click("sourceToggle")
+                assert service.plan==["pdf"],service.plan
+                click("importSetup")
+                backend.picker.accept("order.json")
+                QTest.qWait(160)
+                assert service.info["pending"] and service.info["additions"]==1,service.info
+                capture(language+"-merge")
+                click("confirmSetup")
+                assert service.plan==["pdf","zip"]
+                click("sourceOpener")
+                click("extensionQuery")
+                for key in (Qt.Key_P,Qt.Key_D,Qt.Key_F):
+                    QTest.keyClick(window,key)
+                click("checkExtension")
+                query.assert_called_with(".pdf",session.process)
+                assert service.info["canSuggest"]
+                capture(language+"-opener")
+                click("sourceDefaults")
+                launch.assert_called_with(windows_tools.KEYS.index("defaults"))
+                click("sourceSuggest")
+                capture(language+"-matches")
+                click("sourceWebsite")
+                assert website.call_args.args[0].toString()==catalog.BY_ID["pdf"].website
+                click("backToAssociation")
+                click("extensionQuery")
+                QTest.keyClick(window,Qt.Key_A,Qt.ControlModifier)
+                QTest.keyClick(window,Qt.Key_X)
+                assert not service.info["answer"]
+                window.resize(1280,720)
+                click("sourceLibrary")
+                capture(language+"-desktop")
+                click("sourceSetup")
+                click("sourceToggle")
+                click("sourceToggle")
+                assert not service.plan
+                click("installedAppsTab")
+                search("openwith",prefs.ui_text("打开方式"))
+                assert service.mode=="opener" and backend.page==source_review.PAGE
+                click("installedAppsTab")
+            assert website.call_count==4 and launch.call_count==4
+            assert not prompts and not requests,(prompts,requests)
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4366,6 +4467,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: portable profile creation, reuse, previous copy, reset and navigation in four languages")
             return
+        if mode == "--sources":
+            sources_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Software sources, ordered setup lists, import review and local extension matches at both widths")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4683,4 +4790,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

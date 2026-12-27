@@ -99,6 +99,7 @@ def main():
                    'component_review','system_review','update_review','system_options','system_cards',
                    'app_permissions',
                    'pinned_paths','portable_profile',
+                   'source_catalog','source_review',
                    'driver_packages','driver_backups','driver_review',
                    'activity_engine','folder_activity',
                    'model_service',
