@@ -13,6 +13,7 @@ import system_protection as protection
 import search_index
 import component_review
 import update_review as windows_updates
+import system_options
 import windows_storage
 import privacy_review as privacy
 
@@ -46,6 +47,7 @@ LABELS.update({explorer.READ:"核对右键菜单",explorer.ENABLE:"启用右键�
 LABELS.update(protection.LABELS)
 LABELS.update(search_index.LABELS)
 LABELS[component_review.INSPECT]=component_review.AUTH
+LABELS[system_options.ACTION]="读取系统空间与行为"
 LABELS.update({windows_updates.BASE:"读取系统补丁与防护摘要",windows_updates.HISTORY:"读取更新历史",
                windows_updates.CATALOG:"读取本机更新目录"})
 LABELS[privacy.ACTION]="隐私审阅"
@@ -349,6 +351,10 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                     payload["source"],payload["category"],payload["request"]):
                 raise RuntimeError(privacy.INVALID)
             timeout=22
+        if action==system_options.ACTION:
+            if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
+                raise RuntimeError(system_options.INVALID)
+            timeout=12
         if action in windows_updates.ACTIONS:
             if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
                 raise RuntimeError(windows_updates.INVALID)
@@ -399,6 +405,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action==system_options.ACTION:
+        if not system_options.valid_report(data,payload):
+            raise UnverifiedResult(system_options.INVALID)
+        require_account(payload["desktopSid"])
+        return data
     if action in windows_updates.ACTIONS:
         if not windows_updates.valid_report(data,action,payload):
             raise UnverifiedResult(windows_updates.INVALID)

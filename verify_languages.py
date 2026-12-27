@@ -2856,6 +2856,81 @@ def verify(root, temp, output, mode=""):
                 assert not view.ready and not view.catalog and not view.rows
                 click("navPage0")
 
+    def system_options_flow():
+        import system_options as options
+        import system_review as system
+        from test_system_options import snapshot,file,sample
+        prefs.setOption("fontScale",1.15)
+        view=backend.systemReview
+        with patch("qt_app.QThreadPool.globalInstance") as pool,patch("system_options.collect") as collect,\
+                patch("system_options.open_settings") as launch,patch("windows_tools.launch") as tool,\
+                patch("bridge_client.invoke",side_effect=AssertionError("real query")),\
+                patch("qt_app.invoke",side_effect=AssertionError("real query")):
+            del backend._submit
+            jobs=pool.return_value.start
+            def resolve(data):
+                job=jobs.call_args.args[0]
+                assert job.action==system.READ and job.record is None
+                collect.return_value=data
+                job.run()
+                QTest.qWait(155)
+                assert view.ready and not backend.busy and len(view.rows)==11
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage0")
+                jobs.reset_mock()
+                search("hiberfil.sys",prefs.ui_text(options.TITLE))
+                assert backend.page==7 and backend.maintenanceMode==8 and not view.ready
+                jobs.assert_not_called()
+                assert view.current=="options"
+                click("readSystemReview")
+                resolve(snapshot())
+                assert view.selected["id"]=="volume" and not view.selected["canCopy"]
+                capture(language+"-small")
+                click("reviewLinks")
+                click("reviewRelation_0")
+                assert view.selected["id"]=="hibernate"
+                capture(language+"-file")
+                click("systemReviewTool_power-panel")
+                launch.assert_called_once_with("power-panel")
+                launch.reset_mock()
+                click("systemReviewFilter")
+                click("systemFilter_power")
+                assert len(view.rows)==2
+                click("systemReviewRow_1")
+                assert view.selected["id"]=="fast"
+                click("reviewLinks")
+                click("reviewRelation_0")
+                assert view.selected["id"]=="hibernate" and view.category=="all"
+                click("systemReviewSearch")
+                for code in (Qt.Key_O,Qt.Key_N,Qt.Key_E,Qt.Key_D):
+                    QTest.keyClick(window,code)
+                QTest.qWait(100)
+                assert len(view.rows)==1 and view.selected["id"]=="cloud"
+                capture(language+"-cloud")
+                click("clearSystemReview")
+                window.resize(1280,720)
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(120)
+                resolve(snapshot(fileType="reduced",s4=False,files=[file("hiberfil.sys","logical"),*sample()["files"][1:]]))
+                assert view.hasWarning
+                click("systemReviewFilter")
+                click("systemFilter_limited")
+                assert len(view.rows)==1
+                capture(language+"-desktop")
+                click("systemReviewFilter")
+                click("systemFilter_integrations")
+                click("systemReviewRow_1")
+                click("systemReviewTool_index")
+                tool.assert_called_once()
+                tool.reset_mock()
+                click("systemTopic")
+                click("topic_updates")
+                assert not view.ready and view.current=="updates"
+                click("navPage0")
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4033,6 +4108,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: update status and consent, filters, KB and error search, read-only settings handoff, F5 and topic switches")
             return
+        if mode == "--system-options":
+            system_options_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Windows options in four languages, power links, filters, search, limited metadata, destinations and F5")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4350,4 +4431,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

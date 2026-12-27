@@ -7,13 +7,14 @@ from PySide6.QtGui import QGuiApplication
 
 import component_review as packages
 import update_review as updates
+import system_options as options
 import desktop_account
 import windows_tools
 
 READ = "system-review"
 EXTRA = "review-update-catalog"
 ACTIONS = {READ, packages.INSPECT, EXTRA}
-TOPICS = {"components":packages,"updates":updates}
+TOPICS = {"components":packages,"updates":updates,"options":options}
 IDLE = "系统检查 · 按 F5 重新核对当前范围"
 INVALID = "未取得完整的系统检查结果。请重试或打开 Windows 设置。"
 
@@ -82,7 +83,7 @@ class SystemReview(QObject):
 
     @Property("QVariantList",constant=True)
     def topics(self):
-        return [dict(key=k,title=m.TITLE) for k,m in TOPICS.items()]
+        return [dict(key=k,title=m.TITLE,hint=m.PLACEHOLDER,glyph=m.GLYPH) for k,m in TOPICS.items()]
 
     @Property(str,notify=changed)
     def current(self):
@@ -237,12 +238,20 @@ class SystemReview(QObject):
         words=self.query.casefold().split()
         self._visible=[r for r in self._rows if
                        (group=="all" or group==r["group"] or group in r.get("categories",()) or group=="provisioned" and r.get("planned"))
-                       and all(w in r["keywords"].casefold() for w in words)]
+                       and (not words or self._matches(r,words))]
         self._selected=next((r for r in self._visible if old and r["id"]==old["id"]),
                             self._visible[0] if self._visible else None)
         self.resultsChanged.emit()
         self.selectionChanged.emit()
         self.changed.emit()
+
+    def _matches(self,row,words):
+        terms=row["keywords"]
+        if row.get("localizeTitle"):
+            tr=self.backend.ui_text
+            terms+=" "+" ".join((tr(row["title"]),tr(row["tag"]),tr(row["reason"])))
+        terms=terms.casefold()
+        return all(word in terms for word in words)
 
     @Property("QVariantList",notify=changed)
     def filters(self):
@@ -263,7 +272,8 @@ class SystemReview(QObject):
     @Property("QVariantList",notify=resultsChanged)
     def rows(self):
         return [dict(id=r["id"],title=r["title"],subtitle=r["subtitle"],icon=r["icon"],
-                     tag=r["tag"],glyph=r.get("glyph","layers")) for r in self._visible]
+                     tag=r["tag"],glyph=r.get("glyph","layers"),localizeTitle=r.get("localizeTitle",False))
+                for r in self._visible]
 
     @Property("QVariantMap",notify=selectionChanged)
     def selected(self):
@@ -272,6 +282,7 @@ class SystemReview(QObject):
             return {}
         fields,links=self.module.detail(row,self.catalog if self.key=="updates" else self.provisioned)
         return dict(id=row["id"],title=row["title"],tag=row["tag"],reason=row["reason"],canCopy=bool(row.get("copy",row["id"])),
+                    localizeTitle=row.get("localizeTitle",False),
                     fields=[dict(name=k,value=v,localize=t) for k,v,t in fields],
                     links=[dict(x,found=x["target"].casefold() in self._by_id) for x in links])
 
@@ -338,3 +349,10 @@ class SystemReview(QObject):
                                                   tr("请在 Windows 设置中查找更新历史或 Windows 安全中心。"))
         elif key in windows_tools.KEYS:
             self.backend.openSystemTool(windows_tools.KEYS.index(key))
+        elif self.key=="options":
+            try:
+                options.open_settings(key)
+            except OSError:
+                tr=self.backend.ui_text
+                self.backend.operationFailed.emit(tr("无法打开 Windows 维护入口"),
+                                                  tr("请在 Windows 设置或控制面板中核对此项。"))

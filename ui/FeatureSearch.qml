@@ -63,6 +63,7 @@ GlassDialog {
         {title:"Windows 工具", area:"系统工具", aliases:"windows tools", terms:"维护工具 工具收藏", mode:4},
         {title:"Windows 组件", area:"系统工具 · 系统检查", aliases:"packages provisioned preinstalled system components Appx MSIX dependencies パッケージ 依存", terms:"系统组件 预装应用 整机精简 系统签名 新用户 框架 共享 依赖", check:"components"},
         {title:"更新与防护", area:"系统工具 · 系统检查", aliases:"wua kb patches update history security Defender antivirus policy Windows Update 更新プログラム セキュリティ", terms:"补丁 更新历史 卸载更新 防护 安全中心 策略 防病毒", check:"updates"},
+        {title:"系统空间与行为", area:"系统工具 · 系统检查", aliases:"hiberfil.sys pagefile.sys swapfile.sys hibernation fast startup Windows options effects OneDrive game DVR long paths 休止状態 高速スタートアップ", terms:"休眠文件 快速启动 系统盘 分页文件 交换文件 系统动画 游戏录制 长路径 同步", check:"options"},
         {title:"常规设置", area:"设置", aliases:"language languages english japanese chinese shortcuts lang 日本語 英語 中国語 言語 言语 英文 日文 日语 語言 语言", terms:"语言 列表密度 快捷键", settings:"general"},
         {title:"外观", area:"设置", aliases:"themes colors glow motion animation font opacity テーマ 光 色 フォント", terms:"主题 光效 透明度 动效 字体", settings:"appearance"},
         {title:"主题壁纸", area:"设置 · 外观", aliases:"wallpaper background image 壁紙 背景", terms:"共用壁纸 独立壁纸 仅此主题 背景图片 填充 完整显示 强度 墙纸", settings:"appearance", wallpaper:true},

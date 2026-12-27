@@ -55,6 +55,8 @@ class Packages:
     partial: bool
 
 
+PLACEHOLDER = "搜索名称、版本或软件包系列"
+GLYPH = "layers"
 PARTIAL = "部分记录或依赖无法核对。未将未知项目归为普通应用。"
 SNAPSHOT = Packages
 

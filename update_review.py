@@ -5,8 +5,11 @@ import re
 from uuid import uuid4
 
 import desktop_account
+from system_cards import Cards as Summary, card as _card, detail
 
 TITLE = "更新与防护"
+PLACEHOLDER = "搜索 KB、更新名称或错误码"
+GLYPH = "pulse"
 ABOUT = "读取本机系统补丁、Microsoft Defender 摘要及指定策略记录。更新历史与离线目录可稍后单独核对。"
 CURRENT = "正在读取系统补丁和防护摘要…"
 MORE = "正在读取本机更新历史与离线目录…"
@@ -93,12 +96,6 @@ def valid_report(data,action,payload):
 
 
 @dataclass(frozen=True)
-class Summary:
-    rows: tuple
-    partial: bool
-
-
-@dataclass(frozen=True)
 class Catalog:
     history: dict | None
     installed: dict | None
@@ -140,12 +137,6 @@ def expand(account):
 
 def _switch(value):
     return "已启用" if value is True else "已关闭" if value is False else "未知"
-
-
-def _card(identity,title,tag,subtitle,group,glyph,reason,fields,copy="",categories=(),extra=""):
-    keywords=" ".join((identity,title,subtitle,tag,extra,*(str(v) for _,v,_ in fields)))
-    return dict(id=identity,title=title,tag=tag,subtitle=subtitle,group=group,glyph=glyph,icon="",reason=reason,
-                fields=tuple(fields),copy=copy,categories=categories,keywords=keywords)
 
 
 def collect(account):
@@ -258,10 +249,6 @@ def present(snapshot, catalog):
                   for key in dict.fromkeys((*history,*installed)))
     result.extend(r for r in snapshot.rows if r["group"]=="installed" and r["title"] not in matched)
     return result
-
-
-def detail(row,catalog):
-    return row["fields"],[]
 
 
 def tools(row):

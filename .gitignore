@@ -40,6 +40,7 @@
 !/SearchIndex.cs
 !/ProvisionedApps.cs
 !/WindowsUpdates.cs
+!/SystemOptions.cs
 !/StorageMetadata.cs
 !/WindowsStorage.cs
 !/PrivacyReview.cs
@@ -52,6 +53,9 @@
 !/test_component_review.py
 !/update_review.py
 !/test_update_review.py
+!/system_options.py
+!/system_cards.py
+!/test_system_options.py
 !/windows_storage.py
 !/privacy_review.py
 !/scan_reminders.py

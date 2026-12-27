@@ -14,6 +14,7 @@ ColumnLayout {
     readonly property bool updates: review.current === "updates"
     readonly property var filter: review.filters.find(f => f.key === review.category) || ({})
     function label(key) { return appearance.localized(key || "", appearance.language) }
+    function rowTitle(row) { return row.localizeTitle ? label(row.title) : (row.title || "") }
     function pick(index) {
         if (index < 0 || index >= entries.length || backend.busy) return
         review.select(entries[index].id)
@@ -121,7 +122,7 @@ ColumnLayout {
                 border.color: Qt.alpha(appearance.accentColor,.24)
                 LineIcon {
                     anchors.centerIn: parent
-                    name: backend.busy ? "refresh" : page.updates ? "pulse" : "layers"
+                    name: backend.busy ? "refresh" : (page.topic.glyph || "layers")
                     width: 25; height: 25; ink: appearance.primaryForeground
                     RotationAnimator on rotation {
                         running: page.visible && backend.busy && appearance.motionScale > 0
@@ -157,7 +158,7 @@ ColumnLayout {
             objectName: "systemReviewSearch"
             Layout.fillWidth: true; Layout.minimumWidth: 30; implicitHeight: 36
             color: appearance.palette.text; placeholderTextColor: appearance.palette.muted
-            placeholderText: page.label(page.updates ? "搜索 KB、更新名称或错误码" : "搜索名称、版本或软件包系列")
+            placeholderText: page.label(page.topic.hint)
             font.pixelSize: Math.round(13 * appearance.fontScale)
             enabled: !backend.busy; maximumLength: 180; selectByMouse: true
             leftPadding: 36; rightPadding: 34
@@ -240,7 +241,7 @@ ColumnLayout {
                     objectName: "systemReviewRow_"+index
                     width: Math.max(0,list.width-7); height: Math.ceil(58 * appearance.fontScale)
                     quiet:true; selected: modelData.id === page.chosen.id; focusPolicy: Qt.NoFocus
-                    Accessible.name: modelData.title + " · " + page.label(modelData.tag) + "\n" + modelData.id
+                    Accessible.name: page.rowTitle(modelData) + " · " + page.label(modelData.tag) + "\n" + modelData.subtitle
                     onClicked: page.pick(index)
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9; spacing: 9
@@ -261,7 +262,7 @@ ColumnLayout {
                             spacing: 3; Layout.fillWidth: true; Layout.minimumWidth: 0
                             Copy {
                                 id: name
-                                text: record.modelData.title
+                                text: page.rowTitle(record.modelData)
                                 color: record.selected ? appearance.primaryForeground : appearance.palette.text
                                 font.pixelSize: Math.round(13 * appearance.fontScale)
                                 font.weight: record.selected ? Font.DemiBold : Font.Normal
@@ -308,7 +309,7 @@ ColumnLayout {
                     RowLayout {
                         Layout.fillWidth: true
                         Copy {
-                            text: page.chosen.title || ""
+                            text: page.rowTitle(page.chosen)
                             color: appearance.palette.text; font.weight: Font.DemiBold
                             font.pixelSize: Math.round(15 * appearance.fontScale)
                         }
@@ -323,7 +324,9 @@ ColumnLayout {
                         }
                     }
                     Copy {
-                        text: page.label(page.showLinks?"仅显示已读取的直接引用，点击已匹配项可跳转。":page.chosen.reason)
+                        text: page.label(page.showLinks ? (page.review.current==="components"
+                                                ? "仅显示已读取的直接引用，点击已匹配项可跳转。"
+                                                : "选择关联项查看同一次核对的结果。") : page.chosen.reason)
                         color: appearance.primaryForeground; lineHeight: 1.16
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: appearance.palette.line }

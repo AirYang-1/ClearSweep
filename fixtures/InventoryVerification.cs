@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--system-options") {
+            try {VerifySystemOptions();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--update-review") {
             try {VerifyUpdateReview();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -470,6 +475,35 @@ internal static class InventoryVerification
             Asked=true;
             return new {ResultCode=Result,Updates=Current.ToList()};
         }
+    }
+
+    static void VerifySystemOptions()
+    {
+        var p=new SystemOptions.PowerCaps{S4=1,HasFile=1,FileType=2};
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(p)==76,"power capability size matches the Windows 10 SDK");
+        Check((int)System.Runtime.InteropServices.Marshal.OffsetOf(p.GetType(),"S4")==6,"system S4 field offset");
+        Check((int)System.Runtime.InteropServices.Marshal.OffsetOf(p.GetType(),"HasFile")==8,"hibernation file flag offset");
+        Check((int)System.Runtime.InteropServices.Marshal.OffsetOf(p.GetType(),"FileType")==22,"hibernation file kind offset");
+        var data=new SystemOptions.Data();
+        SystemOptions.Apply(data,false,p);
+        Check(!data.s4.HasValue&&data.fileType=="unknown","failed capabilities never become off");
+        SystemOptions.Apply(data,true,p);
+        Check(data.s4==true&&data.fileType=="full","full file and S4");
+        Check(SystemOptions.Hibernation(1,1)=="reduced","reduced is not full");
+        Check(SystemOptions.Hibernation(0,0)=="none","no hibernation file");
+        Check(SystemOptions.Hibernation(1,0)=="unknown"&&SystemOptions.Hibernation(0,2)=="unknown","conflicting file reports");
+        Check(SystemOptions.Hibernation(1,3)=="unknown"&&SystemOptions.Hibernation(2,1)=="unknown","unknown byte values");
+        Check(SystemOptions.Bit(0)=="off"&&SystemOptions.Bit(1)=="on","exact DWORD switches");
+        foreach(object bad in new object[]{"1",null,2,true,1L})
+            Check(SystemOptions.Bit(bad)=="unknown","non-DWORD or invalid data stays unknown");
+        foreach(string name in new string[]{"hiberfil.sys","swapfile.sys","pagefile.sys"})
+            Check(SystemOptions.StandardFile(name,FileAttributes.System|FileAttributes.Hidden),"fixed system file name");
+        foreach(var flags in new[]{FileAttributes.Directory,FileAttributes.ReparsePoint,FileAttributes.Offline})
+            Check(!SystemOptions.StandardFile("hiberfil.sys",flags),"skip linked and offline files");
+        Check(!SystemOptions.StandardFile("random.dat",FileAttributes.Normal),"no arbitrary file scope");
+        bool invalid=false;
+        try{SystemOptions.Read("account",new string('0',32));}catch(InvalidDataException){invalid=true;}
+        Check(invalid,"request identity required before any lookup");
     }
 
     static void VerifyUpdateReview()
