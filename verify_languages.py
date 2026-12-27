@@ -3789,6 +3789,70 @@ def verify(root, temp, output, mode=""):
                 capture(language+"-desktop")
             assert not prompts and launch.call_count==8 and copy.call_count==4
 
+    def repair_flow():
+        import repair_guides as guides
+        service=backend.configuration.repairs
+        prefs.setOption("fontScale",1.15)
+        snapshots=[]
+        def observe(sid,key):
+            assert sid==session.process
+            snapshots.append(key)
+            complete=key!="update"
+            state="正在运行" if snapshots.count(key)%2==0 else "已停止"
+            rows=[("Spooler","运行状态",state),("Spooler","启动方式","按需启动")] if complete else [
+                ("wuauserv","运行状态",None),("BITS","运行状态","正在运行"),("","账户可用空间 (MiB)",30689)]
+            return guides.Reading(key,"14:3"+str(len(snapshots)%10)+":00",tuple(rows),complete)
+        with (patch.object(guides,"check",side_effect=observe),patch.object(guides,"supported",return_value=True),
+              patch("diagnostic_tools.QThreadPool.globalInstance") as pool,
+              patch.object(guides,"open_tool") as launch,patch("windows_tools.launch_console") as console,
+              patch("bridge_client.invoke",side_effect=AssertionError())):
+            pool.return_value.start.side_effect=lambda task:task.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                backend.openMaintenance(4)
+                QTest.qWait(125)
+                search("Spooler",prefs.ui_text("打印任务卡住"))
+                assert service.info["row"]["key"]=="print" and len(snapshots)==n*3
+                capture(language+"-guide")
+                click("repairCheck")
+                assert service.info["baseline"]
+                click("repairTool")
+                launch.assert_called_with(session.process,"print")
+                click("repairDetail")
+                console.assert_called_with("service")
+                backend.navigate(0)
+                QTest.qWait(110)
+                backend.navigate(7)
+                QTest.qWait(150)
+                assert service.info["row"]["key"]=="print" and service.info["baseline"]
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(150)
+                assert service.info["paired"] and service.info["count"]==1
+                capture(language+"-compare")
+                click("repairReset")
+                assert not service.info["baseline"]
+                click("repairSystem")
+                click("guide_update")
+                click("repairCheck")
+                assert service.info["warning"] and not service.info["paired"]
+                capture(language+"-incomplete")
+                click("repairReset")
+                click("repairNetwork")
+                click("guide_names")
+                assert service.info["row"]["key"]=="names" and not service.info["baseline"]
+                click("repairAll")
+                click("repairQuery")
+                for letter in (Qt.Key_M,Qt.Key_S,Qt.Key_I):
+                    QTest.keyClick(window,letter)
+                assert service.info["row"]["key"]=="setup"
+                click("repairClear")
+                assert len(service.info["items"])==10
+                window.resize(1280,720)
+                capture(language+"-desktop")
+            assert not prompts and len(snapshots)==12 and launch.call_count==4 and console.call_count==4
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -5038,6 +5102,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Privacy policy scope, exception indicators, address copying, official destinations and F5")
             return
+        if mode == "--repair":
+            repair_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Symptom search, readings, tool handoff, re-entry, F5 comparison and partial probes")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5355,4 +5425,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

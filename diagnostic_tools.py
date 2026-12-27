@@ -10,6 +10,8 @@ import path_review as paths
 import network_review as network
 import hosts_review as hosts
 import privacy_policy as policy
+import repair_guides as repairs
+import windows_tools
 
 MODE=9
 IDLE="配置诊断 · 按 F5 重新核对当前范围"
@@ -697,6 +699,166 @@ class PrivacyPolicies(Section):
         self.changed.emit()
 
 
+class RepairGuides(Section):
+    """Only numeric readings and fixed status names survive a trip to another tool."""
+    def __init__(self,parent):
+        super().__init__(parent,"repair")
+        self.baselines={}
+        self.recent={}
+        self.failed=set()
+        self.last=repairs.GUIDES[0].key
+        self.clear()
+
+    def clear(self):
+        if not self.b.accountVerified:
+            self.baselines.clear()
+            self.recent.clear()
+            self.failed.clear()
+        self.group="all"
+        self.entries=[]
+        self.selected=""
+
+    @Slot()
+    def resume(self):
+        if not self.entries and not self.selected:
+            self.opened("")
+
+    def opened(self,key):
+        if not self.available():
+            return
+        if not self.b._account_ok("configuration-tools",{}):
+            self.forget()
+            return
+        self.selected=self.last=key or self.last
+        self.resetSearch.emit()
+        self.filter("all","")
+
+    def _info(self):
+        item=repairs.BY_ID.get(self.selected)
+        row={}
+        first=self.baselines.get(self.selected)
+        latest=self.recent.get(self.selected)
+        if item:
+            row=dict(key=item.key,title=item.title,summary=item.summary,step=item.step,verify=item.verify,
+                     detail=repairs.DETAILS[item.detail],tool=repairs.TOOLS[item.tool],
+                     services=bool(item.services),supported=repairs.supported(item),build=item.minimum)
+        readings,paired=repairs.comparison(first,latest)
+        return dict(items=[dict(key=g.key,title=g.title,tool=repairs.TOOLS[g.tool],
+                                checked=g.key in self.baselines,warning=g.key in self.failed or
+                                (g.key in self.recent and not self.recent[g.key].complete)) for g in self.entries],
+                    row=row,group=self.group,readings=readings,paired=paired,
+                    baseline=first.time if first else "",latest=latest.time if latest else "",
+                    count=sum(r["changed"] for r in readings),message=self.message,warning=self.warning)
+
+    def idle(self):
+        first=self.baselines.get(self.selected)
+        last=self.recent.get(self.selected)
+        self.warning=False
+        self.message=repairs.IDLE
+        if not self.selected:
+            return
+        if not repairs.supported(repairs.BY_ID[self.selected]):
+            self.message=repairs.UNSUPPORTED
+            self.warning=True
+        elif self.selected in self.failed:
+            self.warning=True
+            self.message=repairs.FAILED
+        elif last and not last.complete:
+            self.warning=True
+            self.message=repairs.PARTIAL
+        elif first:
+            self.message=repairs.ONCE if last is first else repairs.AGAIN
+
+    @Slot(str,str)
+    def filter(self,group,query):
+        if not self.available() or group not in ("all","system","device","apps","network"):
+            return
+        self.group=group
+        words=query[:160].casefold().split()
+        def matches(g):
+            if group!="all" and g.group!=group:
+                return False
+            raw=" ".join((g.title,g.summary,self.b.ui_text(g.title),self.b.ui_text(g.summary),
+                          self.b.ui_text(repairs.TOOLS[g.tool]),g.aliases,*g.services)).casefold()
+            return all(word in raw for word in words)
+        self.entries=[g for g in repairs.GUIDES if matches(g)]
+        if not any(g.key==self.selected for g in self.entries):
+            self.selected=self.entries[0].key if self.entries else ""
+        self.idle()
+        self.changed.emit()
+
+    @Slot(str)
+    def select(self,key):
+        if self.available() and any(g.key==key for g in self.entries):
+            self.last=self.selected=key
+            self.idle()
+            self.changed.emit()
+
+    def refresh(self):
+        if not self.available() or not self.selected:
+            return
+        item=repairs.BY_ID[self.selected]
+        if repairs.supported(item):
+            self.last=item.key
+            self.start("repair",repairs.PROGRESS,repairs.check,item.key)
+        else:
+            self.idle()
+            self.changed.emit()
+
+    def receive(self,task,result,error):
+        key=task.args[0]
+        if key!=self.selected:
+            return
+        if error or not isinstance(result,repairs.Reading) or result.case!=key:
+            self.recent.pop(key,None)
+            self.failed.add(key)
+        else:
+            self.failed.discard(key)
+            self.recent[key]=result
+            if result.complete:
+                self.baselines.setdefault(key,result)
+        self.idle()
+
+    @Slot(str,str)
+    def act(self,key,action):
+        if (not self.available() or key!=self.selected or key not in repairs.BY_ID or
+                action not in ("reset","system","detail")):
+            return
+        if not self.b._account_ok("configuration-tools",{}):
+            self.forget()
+            return
+        self.last=key
+        item=repairs.BY_ID[key]
+        if action=="reset":
+            self.baselines.pop(key,None)
+            self.recent.pop(key,None)
+            self.failed.discard(key)
+            self.idle()
+        elif repairs.supported(item):
+            try:
+                if action=="system":
+                    repairs.open_tool(self.sid,key)
+                elif item.detail in ("path","network","hosts"):
+                    self.manager.open(item.detail)
+                    return
+                elif item.detail in ("updates","options"):
+                    self.b.openSystemReview(item.detail)
+                    return
+                elif item.detail=="index":
+                    self.b.locateSystemTool(windows_tools.KEYS.index("index"))
+                    return
+                elif item.detail=="services":
+                    windows_tools.launch_console("service")
+                else:
+                    return
+                self.message=repairs.OPENED
+                self.warning=False
+            except (OSError,ValueError):
+                self.message=repairs.NO_LAUNCH
+                self.warning=True
+        self.changed.emit()
+
+
 class ConfigurationTools(QObject):
     changed=Signal()
 
@@ -705,7 +867,7 @@ class ConfigurationTools(QObject):
         self.b=backend
         self.key="path"
         self.sections={"path":PathReview(self),"network":Network(self),"hosts":Hosts(self),
-                       "policy":PrivacyPolicies(self)}
+                       "policy":PrivacyPolicies(self),"repair":RepairGuides(self)}
 
     @Property(QObject,constant=True)
     def paths(self):
@@ -722,6 +884,16 @@ class ConfigurationTools(QObject):
     @Property(QObject,constant=True)
     def privacyPolicy(self):
         return self.sections["policy"]
+
+    @Property(QObject,constant=True)
+    def repairs(self):
+        return self.sections["repair"]
+
+    @Property("QVariantList",constant=True)
+    def guideRoutes(self):
+        return [dict(title=g.title,area="系统工具 · 修复指引",terms=g.summary,
+                     aliases=" ".join([g.aliases,*g.services]),configuration="repair:"+g.key)
+                for g in repairs.GUIDES]
 
     @Property(str,notify=changed)
     def current(self):
@@ -744,6 +916,9 @@ class ConfigurationTools(QObject):
 
     @Slot(str)
     def open(self,key):
+        guide=key[7:] if key.startswith("repair:") else ""
+        if guide in repairs.BY_ID:
+            key="repair"
         lookup=key=="lookup"
         if lookup:
             key="network"
@@ -758,6 +933,9 @@ class ConfigurationTools(QObject):
             self.forget()
             self.key=key
             self.changed.emit()
+        if key=="repair":
+            self.active.opened(guide)
+            return
         if key=="network" and self.active.detail!=("lookup" if lookup else "adapters"):
             self.active.show("lookup" if lookup else "adapters")
             return

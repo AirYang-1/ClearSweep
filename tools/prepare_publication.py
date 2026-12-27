@@ -83,6 +83,7 @@ PUBLIC_FILES = (
     "HostsReview.cs", "hosts_review.py", "test_hosts_review.py", "ui/HostsReviewPage.qml",
     "app_permissions.py", "test_app_permissions.py",
     "privacy_policy.py", "test_privacy_policy.py", "ui/PrivacyPolicyPage.qml",
+    "repair_guides.py", "test_repair_guides.py", "ui/RepairGuidePage.qml",
     "pinned_paths.py", "portable_profile.py", "test_portable_profile.py", "ui/PortablePane.qml",
     "driver_packages.py", "driver_backups.py", "driver_review.py", "test_driver_review.py", "ui/DriverReviewBar.qml",
     "StorageMetadata.cs",

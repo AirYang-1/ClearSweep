@@ -83,6 +83,8 @@
 !/test_hosts_review.py
 !/privacy_policy.py
 !/test_privacy_policy.py
+!/repair_guides.py
+!/test_repair_guides.py
 !/startup_entries.py
 !/entry_review.py
 !/test_entry_review.py

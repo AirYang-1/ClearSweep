@@ -15,7 +15,7 @@ ColumnLayout {
             selected: page.tools.current===section
             quiet: !selected
             implicitHeight: 35
-            sideInset: page.compact ? 10 : 14
+            sideInset: page.compact ? 8 : 14
             enabled: !backend.busy
             onClicked: page.tools.open(section)
         }
@@ -23,6 +23,7 @@ ColumnLayout {
         Tab { objectName:"diagnosticNetwork";section:"network";text:"网络诊断"
               selected:page.tools.current==="network"||page.tools.current==="hosts" }
         Tab { objectName:"diagnosticPolicy";section:"policy";text:"隐私策略" }
+        Tab { objectName:"diagnosticRepair";section:"repair";text:"修复指引" }
         Item { Layout.fillWidth:true;Layout.minimumWidth:0 }
         GlassButton {
             objectName:"diagnosticRefresh"
@@ -30,6 +31,7 @@ ColumnLayout {
             text:page.compact?"":"重新核对";quiet:true
             Accessible.name:appearance.localized("重新核对",appearance.language)
             enabled:!backend.busy&&!page.tools.active.loading
+            visible:page.tools.current!=="repair"
             onClicked:page.tools.refresh()
             DarkTip { visible:parent.hovered;text:parent.Accessible.name+"  ·  F5" }
         }
@@ -48,5 +50,10 @@ ColumnLayout {
         active:page.tools.current==="policy";visible:active
         Layout.fillWidth:true;Layout.fillHeight:true
         sourceComponent:PrivacyPolicyPage {}
+    }
+    Loader {
+        active:page.tools.current==="repair";visible:active
+        Layout.fillWidth:true;Layout.fillHeight:true
+        sourceComponent:RepairGuidePage {}
     }
 }

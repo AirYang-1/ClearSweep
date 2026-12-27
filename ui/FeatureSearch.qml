@@ -24,6 +24,7 @@ GlassDialog {
         {title:"桌面右键入口", area:"系统工具 · 桌面集成", aliases:"desktop background menu context デスクトップ 右クリック", terms:"应用入口 桌面背景 右键命令 添加菜单",entry:"menu"},
         {title:"运行别名", area:"系统工具 · 桌面集成", aliases:"Win+R run alias Windows Terminal 実行 ターミナル", terms:"应用入口 运行框 别名 打开终端 命令",entry:"alias"},
         {title:"环境变量",area:"系统工具 · 配置诊断",aliases:"environment PATH duplicate folder 環境変数 重複",terms:"用户 PATH 系统 PATH 缺失目录 重复路径 变量展开 还原备份",configuration:"path"},
+        {title:"修复指引",area:"系统工具 · 配置诊断",aliases:"repair troubleshoot guide Windows 診断 トラブルシューティング",terms:"系统修复 项目库 故障 自检 症状",configuration:"repair"},
         {title:"网络诊断",area:"系统工具 · 配置诊断",aliases:"network adapter interface gateway ethernet IP DHCP アダプター",terms:"网卡 适配器 网络设置 网关 网络连接",configuration:"network"},
         {title:"名称解析",area:"系统工具 · 网络诊断",aliases:"DNS domain delay echo ping lookup ICMP キャッシュ",terms:"域名 网络延迟 刷新 DNS 缓存",configuration:"lookup"},
         {title:"Hosts",area:"系统工具 · 网络诊断",aliases:"hosts mapping domain backup duplicate 重複",terms:"域名 映射 重复行 地址 备份",configuration:"hosts"},
@@ -90,7 +91,7 @@ GlassDialog {
         {title:"更新与关于", area:"设置", aliases:"updates about verify version startup diagnostics exe SHA256 signature Authenticode 署名 更新 バージョン", terms:"检查更新 下载版本 EXE 校验 启动诊断 哈希 发布者 独立发布签名", settings:"about"},
         {title:"本机诊断报告", area:"设置 · 更新与关于", aliases:"hardware diagnostic report CPU RAM GPU SSD HDD disks ハードウェア 診断レポート", terms:"硬件盘点 设备摘要 启动耗时 权限 磁盘与卷 操作统计 预览 导出", settings:"about", report:true}
     ].concat(backend.windowsTools.catalog.map(t => ({title:t.title, area:"系统工具 · Windows 工具",
-        aliases:t.destination + " " + t.keywords, terms:t.hint, tool:t.index})))
+        aliases:t.destination + " " + t.keywords, terms:t.hint, tool:t.index}))).concat(backend.configuration.guideRoutes)
 
     function areaLabel(area, language) {
         return area.split(" · ").map(part => appearance.localized(part, language)).join(" · ")

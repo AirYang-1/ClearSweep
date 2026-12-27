@@ -233,8 +233,12 @@ def _catalog(journal):
         return [],True
 
 
+def read_snapshot(sid):
+    return Snapshot(*_read(sid))
+
+
 def collect(sid,journal):
-    snapshot=Snapshot(*_read(sid))
+    snapshot=read_snapshot(sid)
     rows=classify(snapshot.raw)
     names,partial=_catalog(journal)
     guard(sid)
