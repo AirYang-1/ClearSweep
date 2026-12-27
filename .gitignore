@@ -56,6 +56,10 @@
 !/system_options.py
 !/system_cards.py
 !/test_system_options.py
+!/driver_packages.py
+!/driver_backups.py
+!/driver_review.py
+!/test_driver_review.py
 !/windows_storage.py
 !/privacy_review.py
 !/scan_reminders.py

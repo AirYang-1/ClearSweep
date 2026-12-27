@@ -2248,7 +2248,8 @@ def verify(root, temp, output, mode=""):
             assert find("maintenanceDiagnostics").property("selected") and len(backend.maintenanceRows) == 1
             click("driverToolsTab")
             driver = dict(ref, kind="第三方驱动包", name="oem3.inf · 设置", id="oem3.inf",
-                          canRemove=False, canExport=True, scope="未在当前设备清单中关联", reason="")
+                          canRemove=False, canExport=True, scope="未在当前设备清单中关联", reason="",
+                          deviceCount=0,stamp="a"*64,original="example.inf")
             backend._completed("drivers", dict(items=[driver]), "")
             capture(language + "-drivers")
             assert prefs.ui_text(driver["scope"]) in find("maintenanceRowScope").property("text")
@@ -2929,6 +2930,92 @@ def verify(root, temp, output, mode=""):
                 click("systemTopic")
                 click("topic_updates")
                 assert not view.ready and view.current=="updates"
+                click("navPage0")
+
+    def drivers_flow():
+        import driver_backups as backup
+        from test_driver_review import rows,result
+        prefs.setOption("fontScale",1.15)
+        view=backend.driverReview
+        backend.picker.browse(str(temp))
+        with patch("qt_app.QThreadPool.globalInstance") as pool,patch("activity_engine.root_id",return_value=(1,2,3)), \
+                patch("driver_backups.run",side_effect=AssertionError("actual backup")), \
+                patch("qt_app.driver_inventory",side_effect=lambda *args:dict(items=rows())), \
+                patch("driver_review.subprocess.Popen") as launch:
+            del backend._submit
+            jobs=pool.return_value.start
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage0")
+                jobs.reset_mock()
+                search("pnputil",prefs.ui_text("驱动包"))
+                assert backend.page==7 and backend.maintenanceMode==3 and not backend.maintenanceRows
+                click("maintenanceScan")
+                job=jobs.call_args.args[0]
+                assert job.action=="drivers"
+                job.run()
+                QTest.qWait(140)
+                assert len(backend.maintenanceRows)==5
+                capture(language+"-small")
+                click("driverFilter")
+                click("driverGroup_shared")
+                assert len(backend.maintenanceRows)==1
+                assert "3" in find("maintenanceRowScope").property("text")
+                click("driverFilter")
+                click("driverGroup_older")
+                assert len(backend.maintenanceRows)==1
+                capture(language+"-older")
+                click("driverCheck_0")
+                assert backend.picker.active
+                click("pickerAccept")
+                assert prompts[-1][0]==prefs.ui_text("核对选定的驱动备份？")
+                capture(language+"-approval")
+                click("confirmCancel")
+                assert not view.approval and jobs.call_count==1
+                click("driverCheck_0")
+                click("pickerAccept")
+                click("confirmAccept")
+                job=jobs.call_args.args[0]
+                assert job.action==backup.VERIFY and job.stop is not None
+                sample=dict(result(temp),matched=2,missing=1,different=1,extra=1,equal=False,
+                            examples=["media.cat","nested\\audio.bin"])
+                job.signals.done.emit(job.action,sample,"")
+                QTest.qWait(145)
+                assert view.lastReport==backup.DIFFERENT
+                capture(language+"-mismatch")
+                click("informationClose")
+                click("driverReport")
+                click("informationClose")
+                click("removeAppPath")
+                click("pickerAccept")
+                assert prompts[-1][0]==prefs.ui_text("备份并核对驱动包？")
+                assert "ClearSweep-oem1-" in prompts[-1][1]
+                click("confirmCancel")
+                assert jobs.call_count==2
+                click("driverGuide")
+                capture(language+"-guide")
+                click("informationClose")
+                click("driverDevices")
+                launch.assert_called_once()
+                launch.reset_mock()
+                click("driverFilter")
+                click("driverGroup_all")
+                click("driverQuery")
+                for code in (Qt.Key_O,Qt.Key_E,Qt.Key_M,Qt.Key_2):
+                    QTest.keyClick(window,code)
+                QTest.qWait(100)
+                assert len(backend.maintenanceRows)==2
+                click("driverClear")
+                window.resize(1280,720)
+                capture(language+"-desktop")
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(110)
+                assert jobs.call_count==3 and not view.lastReport
+                jobs.call_args.args[0].run()
+                click("windowsToolsTab")
+                assert not backend.maintenanceRows
                 click("navPage0")
 
     def index_flow():
@@ -4114,6 +4201,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Windows options in four languages, power links, filters, search, limited metadata, destinations and F5")
             return
+        if mode == "--drivers":
+            drivers_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four-language driver evidence, verification, mismatches, cancellation and Windows recovery handoff")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4431,4 +4524,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

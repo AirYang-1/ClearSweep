@@ -22,7 +22,7 @@ GlassDialog {
         {title:"备份文件", area:"操作与恢复", aliases:"backup files unlinked archive バックアップファイル", terms:"未关联备份 旧备份 查找备份", page:5, recovery:true, backupFiles:true},
         {title:"右键菜单", area:"系统工具 · 桌面集成", aliases:"shell explorer right click メニュー", terms:"外壳 菜单 资源管理器", mode:1},
         {title:"发送到与扩展", area:"系统工具 · 桌面集成", aliases:"send to sendto shell extensions handlers CLSID 送る 拡張", terms:"发送到 右键命令 外壳扩展 关联备份 来源与备份", mode:7},
-        {title:"驱动包", area:"系统工具", aliases:"driver backup ドライバ", terms:"驱动设备 驱动备份", mode:3},
+        {title:"驱动包", area:"系统工具", aliases:"driver backup pnputil rollback oem inf ドライバ", terms:"驱动设备 驱动备份 核对备份 恢复驱动 同类旧版 设备管理器", mode:3},
         {title:"软件清单", area:"软件管理", aliases:"installed apps list favorites group columns export ソフト 一覧 お気に入り", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},
         {title:"低频使用", area:"软件管理", aliases:"low use usage observation inactive usagehistory 使用頻度 観測", terms:"本机使用观察 活跃天数 前台样本 使用情况 低频使用 观察设置", usage:true},
         {title:"命令行用法", area:"软件管理", aliases:"CLI powershell command line --list json csv html コマンドライン", terms:"命令行只读清单 导出", cli:true},

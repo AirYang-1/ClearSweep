@@ -48,6 +48,9 @@ import windows_storage
 import privacy_review as privacy
 import scan_reminders as reminders
 import activity_engine as disk_events
+import driver_backups
+from driver_packages import inventory as driver_inventory
+from driver_review import DriverReview
 import folder_activity
 from file_dialogs import FilePicker
 import desktop_account
@@ -97,79 +100,6 @@ GUI_CATEGORIES = (*APP_CATEGORY_KEYS, "low")
 GUI_LABELS = {**APP_CATEGORY_NAMES, "low":"低频使用"}
 
 
-def driver_inventory(stop=None, progress=None):
-    command = r"""
-    $ErrorActionPreference='Stop'
-    [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
-    $devices=@(Get-CimInstance Win32_PnPSignedDriver)
-    $used=@($devices | ForEach-Object { $_.InfName })
-    try {
-      $rows=@(Get-WindowsDriver -Online | ForEach-Object {
-        [pscustomobject]@{ inf=$_.Driver; provider=$_.ProviderName; type=$_.ClassName; file=$_.OriginalFileName
-                           version=[string]$_.Version; referenced=($used -contains $_.Driver) }
-      })
-    } catch {
-      $listed=& (Join-Path $env:WINDIR 'System32/pnputil.exe') /enum-drivers
-      if($LASTEXITCODE -ne 0) { throw 'PnPUtil could not enumerate driver packages.' }
-      $names=@([regex]::Matches(($listed -join "`n"), '(?i)\boem[0-9]+\.inf\b') |
-          ForEach-Object { $_.Value.ToLowerInvariant() } | Sort-Object -Unique)
-      $rows=@(foreach($name in $names) {
-        $driver=$devices | Where-Object InfName -eq $name | Select-Object -First 1
-        [pscustomobject]@{ inf=$name; provider=$driver.DriverProviderName; type=$driver.DeviceClass
-                           file=(Join-Path $env:WINDIR ('INF/'+$name)); version=[string]$driver.DriverVersion
-                           referenced=($used -contains $name) }
-      })
-    }
-    ConvertTo-Json -InputObject $rows -Depth 3 -Compress
-    """
-    powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    args = [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command]
-    options = dict(encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
-    if stop is None:
-        process = subprocess.run(args, capture_output=True, timeout=100, **options)
-    else:
-        stage = "等待 Windows 返回驱动包和设备关联"
-        if stop.is_set():
-            return dict(items=[], scan=dict(cancelled=True, stage="", count=0, reason="已取消"))
-        if progress is not None:
-            progress(stage, 0)
-        deadline = monotonic() + 100
-        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as worker:
-            while not stop.is_set() and monotonic() < deadline:
-                try:
-                    stdout, stderr = worker.communicate(timeout=0.15)
-                except subprocess.TimeoutExpired:
-                    continue
-                process = subprocess.CompletedProcess(args, worker.returncode, stdout, stderr)
-                break
-            else:
-                if worker.poll() is None:
-                    worker.kill()
-                reason = "已取消" if stop.is_set() else "已达扫描时间上限"
-                return dict(items=[], scan=dict(cancelled=True, stage=stage, count=0, reason=reason))
-    if process.returncode:
-        raise RuntimeError("未能核对第三方驱动包和设备关联。\n"+process.stderr[-1500:])
-    drivers = json.loads(process.stdout.lstrip("\ufeff") or "[]")
-    if isinstance(drivers, dict):
-        drivers = [drivers]
-    return dict(items=[dict(kind="第三方驱动包", id=a["inf"], name=a["inf"]+" · "+(a["provider"] or ""),
-                            path=a["file"] or "", target=(a["type"] or "")+" · "+a["version"],
-                            scope="已关联设备" if a["referenced"] else "未在当前设备清单中关联",
-                            canReview=False, canRemove=False, revision="", canExport=True)
-                       for a in drivers if re.fullmatch(r"oem[0-9]+\.inf", a.get("inf") or "", re.IGNORECASE)])
-
-
-def export_driver(inf, folder):
-    if not re.fullmatch(r"oem[0-9]+\.inf", inf, re.IGNORECASE):
-        raise ValueError("驱动包编号无效。")
-    executable = Path(os.environ["WINDIR"]) / "System32/pnputil.exe"
-    process = subprocess.run([str(executable), "/export-driver", inf, str(Path(folder).resolve(strict=True))],
-                             capture_output=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
-    if process.returncode:
-        raise RuntimeError(f"Windows 未能备份 {inf}（退出代码 {process.returncode}）。")
-    return "已备份驱动包 "+inf
-
-
 def product_url(value):
     url = QUrl((value or "").strip(), QUrl.StrictMode)
     return url if url.isValid() and url.scheme() in ("https", "http") and url.host() and not url.userInfo() else QUrl()
@@ -210,7 +140,6 @@ def native(action: str, **payload):
         return {**scope, "total": result["total"], "skipped": result["skipped"],
                 "excluded": result["excluded"], "reason": result["reason"]}
     if action == "drivers": return driver_inventory()
-    if action == "export-driver": return export_driver(**payload)
     if action == "verify-download": return verification_report(**payload)
     if action == "ask-local-model": return ask_local_model(**payload)
     return invoke(action,**payload)
@@ -283,7 +212,7 @@ class Signals(QObject):
     snapshot = Signal(object)
 
 
-REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION,reminders.ACTION} | disk_events.ACTIONS
+REVIEW_SCANS = NATIVE_SCANS | {"drivers",driver_backups.VERIFY,BATCH_RESIDUAL_ACTION,reminders.ACTION} | disk_events.ACTIONS
 UNINSTALL_JOBS = MSI_OPERATIONS | {"uninstall", "uninstall-store"}
 # Configuration transfers create their own receipts under the settings lock.
 CONFIG_WRITES = ("import-config","undo-config")
@@ -320,6 +249,9 @@ class Job(QRunnable):
                 result=model_service.ask(self.payload["ticket"])
             elif self.action == "drivers":
                 result = driver_inventory(self.stop, self.signals.progress.emit)
+            elif self.action in driver_backups.ACTIONS:
+                result=driver_backups.run(self.action,self.payload["ticket"],sid,self.stop,
+                                          self.signals.progress.emit if self.stop else None)
             elif self.action == "backup-registry-group":
                 result = self.journal.backup_registrations(
                     self.record, self.payload["anchor"], self.payload["registrations"],
@@ -526,6 +458,7 @@ class Backend(QObject):
         self._maintenance_rows = []
         self._maintenance_message = ""
         self._maintenance_mode = 0
+        self._driver_review=DriverReview(self)
         self._shell_catalog = ShellCatalog(self)
         self._windows_tools = windows_tools.WindowsTools(self, self._journal.root.parent / "WindowsTools.json")
         self._last_maintenance_mode = {1: 0, 7: 4}
@@ -1293,6 +1226,8 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=changed)
     def maintenanceRows(self):
+        if self._maintenance_mode==3:
+            return self._driver_review.subset(self._maintenance_rows)
         if self._maintenance_mode == 5:
             return self._maintenance_rows
         return [row for row in self._maintenance_rows
@@ -1327,6 +1262,9 @@ class Backend(QObject):
 
     @Property(int, notify=changed)
     def maintenanceMode(self): return self._maintenance_mode
+
+    @Property(QObject,constant=True)
+    def driverReview(self): return self._driver_review
 
     @Property("QVariantMap", notify=changed)
     def keywordRequest(self): return self._keyword_request
@@ -1983,6 +1921,8 @@ class Backend(QObject):
             return "授权读取"
         if action==system_review.EXTRA:
             return "读取历史"
+        if action in driver_backups.ACTIONS:
+            return "备份并核对" if action==driver_backups.EXPORT else "核对备份"
         if action == search_index.INSPECT:
             return search_index.LABELS[action]
         if action in protection.APPROVAL:
@@ -2196,6 +2136,12 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        if page!=7 and self._maintenance_mode==3:
+            self._driver_review.reset()
+            self._maintenance_rows=[]
+            self._maintenance_message=self._maintenance_notice=""
+            if self._pending and self._pending[0] in driver_backups.ACTIONS:
+                self._pending=None
         if page!=7 and self._maintenance_mode==8:
             self._system_review.forget()
             if self._pending and self._pending[0] in system_review.ACTIONS:
@@ -2337,6 +2283,8 @@ class Backend(QObject):
             self._pending = None
 
     def _scan_scope(self, action):
+        if action in ("drivers",driver_backups.VERIFY):
+            return self._scan_revision,self._page,self._maintenance_mode,self._driver_review.generation
         if action in disk_events.ACTIONS:
             return self._scan_revision,self._page,self._space_section,self._folder_activity._serial
         if action==reminders.ACTION:
@@ -2370,6 +2318,8 @@ class Backend(QObject):
 
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
+            return False
+        if action in driver_backups.ACTIONS and not self._driver_review.permit(action,payload):
             return False
         if action in system_review.ACTIONS:
             if not self._system_review.permit(action,payload):
@@ -2513,6 +2463,10 @@ class Backend(QObject):
             self._status = "正在核对指定目录和历史安装记录…"
         if action == "drivers":
             self._status = "正在读取第三方驱动和设备关联…"
+        if action in driver_backups.ACTIONS:
+            self._driver_review.report=None
+            self._driver_review.changed.emit()
+            self._status=driver_backups.VERIFYING if action==driver_backups.VERIFY else driver_backups.EXPORTING
         if action == "app-size":
             self._status = "正在核对安装目录并统计文件大小…"
         if action == "rescue":
@@ -2631,7 +2585,7 @@ class Backend(QObject):
                 self._load_startup_if_needed()
                 return
             if not error and finished.stop.is_set():
-                if action==reminders.ACTION or action in disk_events.ACTIONS:
+                if action==reminders.ACTION or action in disk_events.ACTIONS or action==driver_backups.VERIFY:
                     data["cancelled"]=True
                 elif action == BATCH_RESIDUAL_ACTION:
                     # A stop between groups has no partial group. A late stop after
@@ -2643,6 +2597,13 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action in driver_backups.ACTIONS:
+            if finished:
+                cancelled=bool(finished.stop and finished.stop.is_set())
+                self._status=self._driver_review.finish(finished.payload["ticket"],data,error,cancelled)
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action in system_review.ACTIONS:
             if self._page==7 and self._maintenance_mode==8:
                 self._system_review.finish(action,data,error)
@@ -2884,7 +2845,7 @@ class Backend(QObject):
             if action == "space-recycle":
                 title = "移入回收站未完成"
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
-                action in explorer.ACTIONS or action in ("disable","restore","shell-catalog","shell-backup","remove-registry") or
+                action in explorer.ACTIONS or action in ("disable","restore","shell-catalog","shell-backup","remove-registry","drivers") or
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
@@ -3136,6 +3097,8 @@ class Backend(QObject):
             self._maintenance_diagnostics = bool(self._maintenance_rows) and not self.maintenanceActionCount
             if interruption:
                 self._maintenance_message = interruption
+            elif action=="drivers":
+                self._maintenance_message="驱动包核对已完成"
             self._status = self._maintenance_message
         elif action in ("remove-reference", "shell-change"):
             if finished and action == "shell-change":
@@ -3357,6 +3320,8 @@ class Backend(QObject):
             self.changed.emit()
             return
         if pending and not self._account_ok(*pending):
+            if pending[0] in driver_backups.ACTIONS:
+                self._driver_review.approval=None
             if pending[0] in system_review.ACTIONS:
                 self._system_review.forget()
             self._protection_approval=None
@@ -3440,6 +3405,7 @@ class Backend(QObject):
     @Slot()
     def cancel(self):
         self._close_config_review()
+        self._driver_review.approval=None
         self._system_review.approval=None
         self._protection_approval = None
         self._index_approval = None
@@ -3862,6 +3828,8 @@ class Backend(QObject):
 
     @Slot()
     def scanMaintenance(self):
+        if self._maintenance_mode==3 and (self._pending or self._picker.active):
+            return
         if self._maintenance_mode == 5:
             # The user may have edited the scope, registry view or query since the last scan.
             if not self._busy and self._page == 1 and self._maintenance_view:
@@ -3878,6 +3846,8 @@ class Backend(QObject):
             elif self._maintenance_mode in (1, 2):
                 self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
             elif self._maintenance_mode == 3:
+                self._driver_review.reset()
+                self._maintenance_notice=""
                 self._submit("drivers")
             elif self._maintenance_mode == 4:
                 if self._index_report:
@@ -3927,6 +3897,8 @@ class Backend(QObject):
             self._clear_index()
             if self._maintenance_mode==8:
                 self._system_review.forget()
+            if self._maintenance_mode==3:
+                self._driver_review.reset()
             self._last_maintenance_mode[7 if mode in (1,2,3,4,7,8) else 1] = mode
             if mode == 7 or self._maintenance_mode == 7:
                 self._shell_catalog.reset()
@@ -3993,6 +3965,12 @@ class Backend(QObject):
             self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"), self._last_error)
 
     @Slot(int)
+    def verifyDriverBackup(self,index):
+        rows=self.maintenanceRows
+        if self._maintenance_mode==3 and 0<=index<len(rows):
+            self._driver_review.choose(rows[index],driver_backups.VERIFY)
+
+    @Slot(int)
     def reviewMaintenanceRow(self, index):
         rows = self.maintenanceRows
         if self._busy or not 0 <= index < len(rows): return
@@ -4008,9 +3986,8 @@ class Backend(QObject):
                 if owner:
                     self._begin_residual_review(owner, fromRescue=True)
             return
-        if row.get("canExport"):
-            self._picker.request("folder","选择驱动包备份目录",
-                                 lambda folder:self._submit("export-driver",inf=row["id"],folder=folder))
+        if self._maintenance_mode==3:
+            self._driver_review.choose(row,driver_backups.EXPORT)
         elif row["canReview"]:
             self._set_cleanup_target({"name": row["name"], "historyId": row["id"], "location": row["path"]})
             self._submit("cleanup", **self._cleanup_payload())
@@ -4048,6 +4025,12 @@ class Backend(QObject):
         row = self._maintenance_detail = dict(rows[index])
         tr = self.ui_text
         facts = [tr(row["kind"]) + " · " + maintenance_text(row["scope"], tr)]
+        if self._maintenance_mode==3:
+            if row.get("deviceCount",-1)>=0:
+                facts.append(tr("关联设备数")+" · "+str(row["deviceCount"]))
+            if row.get("olderThan"):
+                facts.append(tr("较新关联包")+" · "+row["olderThan"])
+            facts.append(tr("未匹配的驱动仍可能供断开的设备使用。这里不删除或安装驱动。"))
         if row.get("reason"):
             facts.append(maintenance_text(row["reason"], tr))
         facts.append(tr("位置") + "\n" + row["path"])

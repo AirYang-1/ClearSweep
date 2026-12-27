@@ -6,6 +6,8 @@ ColumnLayout {
     id:page
     spacing:13
     readonly property bool keywordMode: backend.maintenanceMode===5
+    readonly property bool driverMode: backend.maintenanceMode===3
+    readonly property bool narrowDrivers: driverMode && width<810*appearance.fontScale
     readonly property bool catalogMode: backend.maintenanceMode===7
     readonly property bool desktopMode: catalogMode || backend.maintenanceMode===1 || backend.maintenanceMode===2
     readonly property bool compactShell: desktopMode && width < 690 * appearance.fontScale
@@ -30,6 +32,8 @@ ColumnLayout {
             return label(canSearch ? "查找条件已更改，请重新查找。" : "输入范围和关键词后开始查找")
         if (!backend.maintenanceMessage)
             return label(keywordMode ? "输入范围和关键词后开始查找" : "点击「开始扫描」查找候选")
+        if (driverMode && backend.maintenanceMessage==="驱动包核对已完成")
+            return label("没有匹配项")
         if (keywordMode && backend.maintenanceNotice)
             return appearance.localizedStatus(backend.maintenanceNotice, appearance.language)
         if (backend.maintenanceDiagnosticCount && !backend.maintenanceDiagnostics)
@@ -74,7 +78,7 @@ ColumnLayout {
         GlassButton {objectName:"shellSourcesTab";visible:page.desktopMode;text:"发送到与扩展";selected:page.catalogMode;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(7)}
         Text {
             visible:!page.desktopMode
-            text:page.label(["核对卸载后留下的历史安装目录","","","查看设备关联并备份选定驱动包","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记",""][backend.maintenanceMode])
+            text:page.label(["核对卸载后留下的历史安装目录","","","对照设备关联、同类旧版与驱动备份","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记",""][backend.maintenanceMode])
             color:appearance.palette.muted;font.pixelSize:Math.round(13 * appearance.fontScale);wrapMode:Text.Wrap
             Layout.fillWidth:true
         }
@@ -84,6 +88,11 @@ ColumnLayout {
             text:appearance.localized("开始扫描", appearance.language);iconName:page.compactShell?"":"search";primary:true
             enabled:!backend.busy;onClicked:backend.scanMaintenance()
         }
+    }
+    Loader {
+        active:page.driverMode;visible:active
+        Layout.fillWidth:true
+        sourceComponent:DriverReviewBar {}
     }
     Loader {
         active:page.catalogMode; visible:active
@@ -162,7 +171,7 @@ ColumnLayout {
     }
     GlassTabBar {
         objectName:"maintenanceFilters"
-        visible:backend.maintenanceMode!==4&&!page.keywordMode&&!page.catalogMode&&backend.maintenanceDiagnosticCount>0
+        visible:backend.maintenanceMode!==4&&!page.keywordMode&&!page.catalogMode&&!page.driverMode&&backend.maintenanceDiagnosticCount>0
         Layout.fillWidth:true
         spacing:7
         GlassButton {
@@ -206,9 +215,9 @@ ColumnLayout {
                     id:rowContent
                     anchors.fill:parent
                     anchors.margins:12
-                    spacing:13
+                    spacing:page.narrowDrivers?6:13
                     LineIcon {
-                        name:entry.modelData.canReview||entry.modelData.directory?"folder":"layers"
+                        name:page.driverMode?"chip":entry.modelData.canReview||entry.modelData.directory?"folder":"layers"
                         Layout.preferredWidth:19;Layout.preferredHeight:19
                         ink:appearance.primaryForeground
                     }
@@ -229,24 +238,38 @@ ColumnLayout {
                         }
                         Text {
                             objectName:"maintenanceRowScope"
-                            text:page.label(entry.modelData.kind)+" · "+page.evidence(entry.modelData.scope)
+                            text:(page.driverMode?"":page.label(entry.modelData.kind)+" · ")+page.evidence(entry.modelData.scope)
+                                +(page.driverMode && entry.modelData.deviceCount>1?" × "+entry.modelData.deviceCount:"")
+                                +(page.driverMode && entry.modelData.olderThan?"  ·  "+page.label("同类旧版")+" → "+entry.modelData.olderThan:"")
+                                +(page.driverMode && !entry.modelData.stamp?"  ·  "+page.label("待核对"):"")
                                 +(entry.modelData.ownerName?" · "+page.label("关联")+" "+entry.modelData.ownerName:"")
-                            color:appearance.palette.muted;font.pixelSize:Math.round(11 * appearance.fontScale)
+                            color:page.driverMode && entry.modelData.olderThan?appearance.primaryForeground:appearance.palette.muted
+                            font.pixelSize:Math.round(11 * appearance.fontScale)
                             textFormat:Text.PlainText;elide:Text.ElideRight
                             Layout.fillWidth:true
                         }
                     }
                     GlassButton {
                         objectName:"maintenanceDetails"
-                        iconName:"info";text:appearance.localized("详情",appearance.language);quiet:true
+                        iconName:"info";text:page.narrowDrivers?"":"详情";quiet:true
+                        sideInset:page.narrowDrivers?8:16
+                        Accessible.name:page.label("详情")
                         onClicked:backend.showMaintenanceDetails(entry.index)
+                        DarkTip {visible:page.narrowDrivers && parent.hovered;text:page.label("详情")}
+                    }
+                    GlassButton {
+                        objectName:"driverCheck_"+entry.index
+                        visible:page.driverMode && !!entry.modelData.canExport
+                        enabled:!backend.busy;quiet:true;sideInset:page.narrowDrivers?8:12
+                        text:"核对备份";iconName:page.narrowDrivers?"":"check"
+                        onClicked:backend.verifyDriverBackup(entry.index)
                     }
                     GlassButton {
                         objectName:entry.modelData.searchReview?"reviewKeywordResult":entry.modelData.canReview?"reviewHistory":"removeAppPath"
                         visible:entry.modelData.canReview||entry.modelData.canRemove||!!entry.modelData.canExport||!!entry.modelData.searchReview
                         enabled:!backend.busy
                         text:entry.modelData.searchReview || (entry.modelData.canReview?"审阅目录":entry.modelData.canExport?"备份驱动…":"备份并移除…")
-                        quiet:true
+                        quiet:true;sideInset:page.narrowDrivers?8:16
                         onClicked:backend.reviewMaintenanceRow(entry.index)
                     }
                 }
@@ -272,7 +295,7 @@ ColumnLayout {
     }
     Text {
         objectName:"maintenanceNotice"
-        visible:page.keywordMode && !!backend.maintenanceNotice && results.count>0
+        visible:(page.keywordMode||page.driverMode) && !!backend.maintenanceNotice && results.count>0
         Layout.fillWidth:true
         color:appearance.palette.warning
         font.pixelSize:Math.round(12 * appearance.fontScale)
@@ -289,7 +312,7 @@ ColumnLayout {
              ? (page.registrySearch?"查找键和数值的名称。":"搜索子目录和文件名称，可用路径缩小匹配范围。")
              :backend.maintenanceMode===0
              ?"历史记录只用于定位目录，审阅时会重新核对归属。"
-             :backend.maintenanceMode===3?"驱动包可备份。「未关联」也可能供当前断开的设备使用。"
+             :backend.maintenanceMode===3?"未匹配的驱动仍可能供断开的设备使用。这里不删除或安装驱动。"
              :"在诊断详情中可以核对原因和复制登记信息。")
         wrapMode:Text.Wrap
     }

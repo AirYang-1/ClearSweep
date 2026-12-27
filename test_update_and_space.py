@@ -345,7 +345,7 @@ class MaintenanceTests(unittest.TestCase):
             dict(inf="oem42.inf",provider="Fixture",type="Display",file="",version="1.2",referenced=True),
             dict(inf="shell.inf",provider="Microsoft",type="System",file="",version="1.0",referenced=False),
         ]
-        with patch("qt_app.subprocess.run") as process:
+        with patch("qt_app.subprocess.run") as process,patch("driver_packages.describe",return_value={}):
             process.return_value.returncode=0
             process.return_value.stdout=json.dumps(rows)
             items=driver_inventory()["items"]

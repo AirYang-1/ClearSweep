@@ -74,6 +74,7 @@ PUBLIC_FILES = (
     "ProvisionedApps.cs", "system_review.py", "component_review.py", "test_component_review.py", "ui/SystemReviewPage.qml",
     "WindowsUpdates.cs", "update_review.py", "test_update_review.py",
     "SystemOptions.cs", "system_options.py", "system_cards.py", "test_system_options.py",
+    "driver_packages.py", "driver_backups.py", "driver_review.py", "test_driver_review.py", "ui/DriverReviewBar.qml",
     "StorageMetadata.cs",
     "WindowsStorage.cs", "windows_storage.py", "test_windows_storage.py", "ui/WindowsStoragePane.qml",
     "PrivacyReview.cs", "privacy_review.py", "test_privacy_review.py", "ui/PrivacyReviewPane.qml",
