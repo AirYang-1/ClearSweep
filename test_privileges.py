@@ -21,7 +21,7 @@ def registration(system=True):
     name="LocalMachine" if system else "CurrentUser"
     source=("HKEY_LOCAL_MACHINE" if system else "HKEY_CURRENT_USER")+"\\"+key
     return dict(id=name+"/Registry64/"+key,category="apps",hive=name,view="Registry64",
-                key=key,name="Scope Demo",version="2",publisher="Fixture",location=r"D:\Missing",
+                key=key,name="Scope Demo",version="2",publisher="Fixture",location=r"D:\Missing",date="未提供",sizeMB=0,
                 command=r"D:\Missing\Uninstall.exe",registryRevision="123",source=source,readOnly=False)
 
 
@@ -34,6 +34,9 @@ def receipt(entry, sid, *, cancelled=False, error="", uncertain=False, backup=Tr
 
 class PermissionTests(unittest.TestCase):
     def setUp(self):
+        errors=[]
+        self.enterContext(patch.object(sys,"excepthook",side_effect=lambda kind,error,tb:errors.append(error)))
+        self.addCleanup(self.assertEqual,errors,[],"unexpected Qt callback failure")
         self.b=Backend()
         self.sid=self.b._session.process
         self.b._build=dict(self.b._build,channel="development")

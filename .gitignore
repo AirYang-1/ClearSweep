@@ -45,6 +45,7 @@
 !/WindowsUpdates.cs
 !/SystemOptions.cs
 !/NetworkReview.cs
+!/HostsReview.cs
 !/StorageMetadata.cs
 !/WindowsStorage.cs
 !/PrivacyReview.cs
@@ -78,6 +79,8 @@
 !/test_path_review.py
 !/network_review.py
 !/test_network_review.py
+!/hosts_review.py
+!/test_hosts_review.py
 !/startup_entries.py
 !/entry_review.py
 !/test_entry_review.py

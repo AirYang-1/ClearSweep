@@ -3668,6 +3668,71 @@ def verify(root, temp, output, mode=""):
                 capture(language+"-empty")
             assert not prompts and lookup.call_count==4 and flush.call_count==4
 
+    def hosts_flow():
+        import hosts_review as hr
+        from hashlib import sha256
+        service=backend.configuration.hosts
+        prefs.setOption("fontScale",1.15)
+        backend._build=dict(backend._build,channel="development")
+        file=temp/"hosts-sample"
+        raw=(b"127.0.0.1   docs.example\r\n"*2+b"::1 mixed.example\n127.0.0.1 mixed.example\n# Notes\n")
+        def native(action,expectedAccount,request):
+            assert action in hr.ACTIONS and expectedAccount==session.process
+            plan=hr.pause(hr.Snapshot(raw,()),2)
+            data=plan.desired if action==hr.PAUSE else raw
+            assert file.read_bytes()==(raw if action==hr.PAUSE else plan.desired)
+            file.write_bytes(data)
+            return dict(account=expectedAccount,request=request,action=action,cancelled=False,digest=sha256(data).hexdigest())
+        with (patch.object(sys,"frozen",True,create=True),patch.dict(os.environ,CLEARSWEEP_HOST=r"D:\Test\ClearSweep.exe"),
+              patch("ctypes.windll.shell32.IsUserAnAdmin",return_value=False),
+              patch.object(hr,"_system_file",return_value=file),
+              patch("diagnostic_tools.QThreadPool.globalInstance") as pool,
+              patch("bridge_client.invoke",side_effect=native) as engine):
+            pool.return_value.start.side_effect=lambda job:job.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                backend._journal=OperationJournal(temp/language/"ClearSweep"/"Operations")
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                file.write_bytes(raw)
+                window.resize(840,700)
+                backend.openMaintenance(4)
+                QTest.qWait(125)
+                search("hosts mapping","Hosts")
+                assert service.info["issues"]==3,service.info
+                click("hostsBackup")
+                click("hostsConfirm")
+                assert service.info["backups"]==1,service.info
+                click("hostsIssues")
+                capture(language+"-issues")
+                click("hostsPause")
+                capture(language+"-preview")
+                click("hostsCancel")
+                assert engine.call_count==n*2
+                click("hostsPause")
+                click("hostsConfirm")
+                assert service.info["backups"]==2,service.info
+                click("hostsBackups")
+                assert service.info["undo"],service.info
+                capture(language+"-compare")
+                click("hostsResume")
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(170)
+                assert not service.info["plan"] and engine.call_count==n*2+1
+                click("hostsBackups")
+                window.resize(1280,720)
+                QTest.qWait(110)
+                click("hostsResume")
+                capture(language+"-resume")
+                click("hostsConfirm")
+                assert file.read_bytes()==raw and engine.call_count==n*2+2
+                click("resolverTab")
+                assert backend.configuration.current=="network" and not service.info["ready"]
+                click("hostsTab")
+                capture(language+"-desktop")
+                backend.navigate(0)
+                assert not service.info["rows"]
+            assert not prompts
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4905,6 +4970,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Network interface privacy, single lookup, timeout, F5 and cache confirmation")
             return
+        if mode == "--hosts":
+            hosts_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Hosts lines, review, protected backup comparison, cancellation and matched single-line restore")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5222,4 +5293,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

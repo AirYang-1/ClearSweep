@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--hosts-review") {
+            try {VerifyHostsReview();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--network-review") {
             try {VerifyNetworkReview();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -215,6 +220,18 @@ internal static class InventoryVerification
         Check(dated.Date=="未提供","invalid file time epoch rejected");
         Inventory.SetDate(dated,"",DateTime.Today);Inventory.SetDate(dated,"2024-02-03",null);
         Check(!dated.DateEstimated&&dated.DateSource=="安装器登记 InstallDate","reported date clears previous reference marker");
+        if(args.Length==1&&args[0]=="--inventory") {
+            var icon=Record(user,x64);
+            icon.Command="";
+            icon.Location="";
+            icon.IconLocation=Path.Combine(Environment.SystemDirectory,"shell32.dll")+",0";
+            Icons.Load(icon);
+            Check(icon.Icon!=null&&icon.Icon.IsFrozen&&icon.HasOwnIcon,"in-memory icon from local system resource");
+            icon.IconLocation="";
+            Icons.Load(icon);
+            Check(icon.Icon!=null&&icon.Icon.IsFrozen&&!icon.HasOwnIcon,"in-memory icon fallback without writing the cache");
+            return;
+        }
         VerifyShortcutBackup();
         VerifyResidualProtection();
         VerifyReviewSnapshots();
@@ -479,6 +496,65 @@ internal static class InventoryVerification
             if(Online||CanAutomaticallyUpgradeService||filter!="IsInstalled=1 and Type='Software'")throw new Exception();
             Asked=true;
             return new {ResultCode=Result,Updates=Current.ToList()};
+        }
+    }
+
+    static void VerifyHostsReview()
+    {
+        var utf8=System.Text.Encoding.UTF8;
+        string sid=DesktopAccount.Require(),pause=HostsReview.Pause,resume=HostsReview.Resume;
+        Func<byte[],int,string> stamp=(buffer,n)=>{
+            using(var sha=System.Security.Cryptography.SHA256.Create())
+                return n.ToString("x8")+BitConverter.ToString(sha.ComputeHash(buffer),0,12).Replace("-","").ToLowerInvariant();
+        };
+        string row="127.0.0.1\texample.test",prefix="\ufeff# 说明\r\n"+row+"\n";
+        var data=utf8.GetBytes(prefix+row+"\r\n# other");
+        string id=stamp(data,3);
+        var plan=HostsReview.Prepare(data,pause,id);
+        Check(plan.kept==2&&plan.number==3&&utf8.GetString(plan.bytes)==prefix+HostsReview.Marker+row+"\r\n# other","one exact redundant line, preserving BOM, EOLs and comments");
+        Check(HostsReview.Prepare(plan.bytes,resume,stamp(plan.bytes,3)).bytes.SequenceEqual(data),"resume restores byte for byte");
+        Action<Action,string> reject=(run,label)=>{
+            try {run();}catch(IOException){Check(true,label);return;}
+            throw new Exception(label);
+        };
+        reject(()=>HostsReview.Prepare(data,pause,stamp(data,2)),"must keep first active copy");
+        reject(()=>HostsReview.Prepare(data,resume,id),"resume requires exact marker");
+        reject(()=>HostsReview.Prepare(data,pause,stamp(utf8.GetBytes("other"),3)),"no stale snapshot");
+        reject(()=>HostsReview.Prepare(data,"edit",id),"no arbitrary host operation");
+        foreach(string line in new[]{"# "+row,row+" alias.test",row+" # note","127.1 example.test","invalid example.test","::1 localhost"}) {
+            byte[] bad=utf8.GetBytes(line+"\n"+line);
+            reject(()=>HostsReview.Prepare(bad,pause,stamp(bad,2)),"non-simple entries stay read-only");
+        }
+        foreach(string tail in new[]{"\n::1 EXAMPLE.test.","\n127.0.0.1 a.example example.test","\rmore","\0","\u202e"}) {
+            byte[] bad=utf8.GetBytes(prefix+row+tail);
+            reject(()=>HostsReview.Prepare(bad,pause,stamp(bad,3)),"ambiguous or malformed host records blocked");
+        }
+        string token=MachineActions.ReportToken(sid,pause,id);
+        Check(MachineActions.ReportId(sid,pause,token)==id&&MachineActions.IsWorker(new[]{"--system-action",pause,id})&&
+            !MachineActions.IsWorker(new[]{"--system-action",pause,id,"extra"}),"fixed worker switch, no extra argument");
+        reject(()=>MachineActions.ReportId(sid,resume,token),"action bound confirmation");
+        reject(()=>MachineActions.ReportId(sid+"1",pause,token),"desktop bound confirmation");
+        string folder=Path.Combine(Path.GetTempPath(),"cs-hosts-test-"+Guid.NewGuid().ToString("N"));
+        string file=Path.Combine(folder,"hosts");
+        Directory.CreateDirectory(folder);
+        try {
+            File.WriteAllBytes(file,data);
+            using(var held=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None))
+                reject(()=>HostsReview.TestCommit(folder,sid,pause,id),"busy file cannot change");
+            reject(()=>HostsReview.TestCommit(folder,sid+"1",pause,id),"foreign desktop cannot change");
+            using(var held=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                reject(()=>HostsReview.TestCommit(folder,sid,pause,id),"replacement denied by shared reader");
+                Check(File.ReadAllBytes(file).SequenceEqual(data)&&Directory.GetFiles(folder).Length==1,
+                    "discard only the staged copy on sharing failure");
+            }
+            HostsReview.TestCommit(folder,sid,pause,id);
+            Check(File.ReadAllBytes(file).SequenceEqual(plan.bytes),"replace in isolated NTFS fixture");
+            reject(()=>HostsReview.TestCommit(folder,sid,pause,id),"no repeat after success");
+            HostsReview.TestCommit(folder,sid,resume,stamp(plan.bytes,3));
+            Check(File.ReadAllBytes(file).SequenceEqual(data)&&Directory.GetFiles(folder).Length==1,"restore isolated file, no staging files");
+        } finally {
+            File.Delete(file);
+            Directory.Delete(folder);
         }
     }
 

@@ -145,7 +145,8 @@ namespace ClearSweep
             using(var key=hive.OpenSubKey(app.Key))return key==null;
         }
         static bool FixedReport(string action) {
-            return SystemProtection.Authorized(action)||action==SearchIndex.Inspect||action==ProvisionedApps.Inspect;
+            return SystemProtection.Authorized(action)||HostsReview.Authorized(action)||
+                action==SearchIndex.Inspect||action==ProvisionedApps.Inspect;
         }
         internal static string ReportToken(string sid,string action,string id) {
             Guid guid;
@@ -177,6 +178,7 @@ namespace ClearSweep
                 string fingerprint=Encoding.ASCII.GetString(Read(pipe,64,8000));
                 string action=args[1];
                 bool confirm=action==ProvisionedApps.Inspect?ProvisionedApps.Confirm(sid,fingerprint):
+                    HostsReview.Authorized(action)?HostsReview.Confirm(sid,action,fingerprint):
                     action==SearchIndex.Inspect?SearchIndex.Confirm(sid,fingerprint):
                     SystemProtection.Authorized(action)?SystemProtection.Confirm(sid,action,fingerprint):
                     ConfirmOrphan(Lookup(sid,fingerprint));
@@ -189,6 +191,7 @@ namespace ClearSweep
                 if(Read(pipe,1,60000)[0]!=Complete)return 10;
                 if(FixedReport(action)) {
                     SendReport(pipe,action==ProvisionedApps.Inspect?ProvisionedApps.AuthorizedResult(sid,fingerprint):
+                        HostsReview.Authorized(action)?HostsReview.AuthorizedResult(sid,action,fingerprint):
                         action==SearchIndex.Inspect?SearchIndex.AuthorizedResult(sid,fingerprint):
                         SystemProtection.AuthorizedResult(sid,action,fingerprint));
                     return 0;

@@ -26,6 +26,7 @@ GlassDialog {
         {title:"环境变量",area:"系统工具 · 配置诊断",aliases:"environment PATH duplicate folder 環境変数 重複",terms:"用户 PATH 系统 PATH 缺失目录 重复路径 变量展开 还原备份",configuration:"path"},
         {title:"网络诊断",area:"系统工具 · 配置诊断",aliases:"network adapter interface gateway ethernet IP DHCP アダプター",terms:"网卡 适配器 网络设置 网关 网络连接",configuration:"network"},
         {title:"名称解析",area:"系统工具 · 网络诊断",aliases:"DNS domain delay echo ping lookup ICMP キャッシュ",terms:"域名 网络延迟 刷新 DNS 缓存",configuration:"lookup"},
+        {title:"Hosts",area:"系统工具 · 网络诊断",aliases:"hosts mapping domain backup duplicate 重複",terms:"域名 映射 重复行 地址 备份",configuration:"hosts"},
         {title:"发送到与扩展", area:"系统工具 · 桌面集成", aliases:"send to sendto shell extensions handlers CLSID 送る 拡張", terms:"发送到 右键命令 外壳扩展 关联备份 来源与备份", mode:7},
         {title:"驱动包", area:"系统工具", aliases:"driver backup pnputil rollback oem inf ドライバ", terms:"驱动设备 驱动备份 核对备份 恢复驱动 同类旧版 设备管理器", mode:3},
         {title:"软件清单", area:"软件管理", aliases:"installed apps list favorites group columns export ソフト 一覧 お気に入り", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},

@@ -9,8 +9,9 @@ ColumnLayout {
     readonly property var stateView:service.info
     readonly property var selected:stateView.current
     readonly property var answer:stateView.report
-    readonly property bool lookup:stateView.detail==="lookup"
-    readonly property bool locked:service.loading||backend.busy||!!stateView.plan
+    readonly property bool hosts:backend.configuration.current==="hosts"
+    readonly property bool lookup:!hosts&&stateView.detail==="lookup"
+    readonly property bool locked:backend.busy||service.loading||!!stateView.plan
     readonly property bool compact:width<760*appearance.fontScale
     spacing:10
     function t(label) {return appearance.localized(label||"",appearance.language)}
@@ -53,22 +54,32 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth:true;spacing:7
         Action {
-            objectName:"adaptersTab";text:"网络接口";selected:!page.lookup;quiet:true
-            onClicked:page.service.show("adapters")
+            objectName:"adaptersTab";text:"网络接口";selected:!page.lookup&&!page.hosts;quiet:true
+            onClicked:if(!selected)backend.configuration.open("network")
         }
         Action {
             objectName:"resolverTab";text:"名称解析";selected:page.lookup;quiet:true
-            onClicked:page.service.show("lookup")
+            onClicked:if(!selected)backend.configuration.open("lookup")
+        }
+        Action {
+            objectName:"hostsTab";text:"Hosts";selected:page.hosts;quiet:true
+            onClicked:if(!selected)backend.configuration.open("hosts")
         }
         Item {Layout.fillWidth:true;Layout.minimumWidth:0}
         Action {
             objectName:"networkSettings";text:"网络设置";iconName:page.compact?"":"external";quiet:true
+            visible:!page.hosts
             onClicked:page.service.settings()
             DarkTip {visible:parent.hovered;text:page.t("打开 Windows 网络设置，在系统中选择网卡并核对 DNS。")}
         }
     }
+    Loader {
+        active:page.hosts;visible:active
+        Layout.fillWidth:true;Layout.fillHeight:true
+        sourceComponent:HostsReviewPage {}
+    }
     RowLayout {
-        visible:!page.lookup
+        visible:!page.lookup&&!page.hosts
         Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:150;spacing:12
         GlassPanel {
             Layout.preferredWidth:Math.round(page.width*.43);Layout.fillHeight:true;Layout.minimumWidth:0
@@ -267,6 +278,7 @@ ColumnLayout {
     }
     Copy {
         objectName:"networkMessage"
+        visible:!page.hosts
         text:page.t(page.stateView.message||"按 F5 重新读取本机接口。")
         color:page.stateView.warning?appearance.palette.warning:appearance.palette.muted
     }

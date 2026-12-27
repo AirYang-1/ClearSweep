@@ -105,6 +105,7 @@ def main():
                    'desktop_entries','user_registry','path_check',
                    'diagnostic_tools','path_review',
                    'network_review',
+                   'hosts_review',
                    'driver_packages','driver_backups','driver_review',
                    'activity_engine','folder_activity',
                    'model_service',

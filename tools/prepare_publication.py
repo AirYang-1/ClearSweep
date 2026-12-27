@@ -80,6 +80,7 @@ PUBLIC_FILES = (
     "WindowsUpdates.cs", "update_review.py", "test_update_review.py",
     "SystemOptions.cs", "system_options.py", "system_cards.py", "test_system_options.py",
     "NetworkReview.cs", "network_review.py", "test_network_review.py", "ui/NetworkReviewPage.qml",
+    "HostsReview.cs", "hosts_review.py", "test_hosts_review.py", "ui/HostsReviewPage.qml",
     "app_permissions.py", "test_app_permissions.py",
     "pinned_paths.py", "portable_profile.py", "test_portable_profile.py", "ui/PortablePane.qml",
     "driver_packages.py", "driver_backups.py", "driver_review.py", "test_driver_review.py", "ui/DriverReviewBar.qml",

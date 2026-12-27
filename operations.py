@@ -19,6 +19,9 @@ from desktop_account import require_account
 
 TRACKED = {
     "flush-dns": "刷新 DNS 缓存",
+    "hosts-backup": "备份 Hosts",
+    "hosts-pause": "暂停 Hosts 重复行",
+    "hosts-resume": "恢复 Hosts 重复行",
     "deduplicate-user-path": "移除用户 PATH 重复项",
     "restore-user-path": "恢复用户 PATH",
     "create-startup-link": "创建登录启动快捷方式",
@@ -562,7 +565,7 @@ class OperationJournal:
             error = error or result.get("error", "")
         state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
-        if action in ("package-download","package-open") and result.get("cancelled"):
+        if action in ("package-download","package-open","hosts-pause","hosts-resume") and result.get("cancelled"):
             state="已取消"
         if action==protection.CREATE:
             state = protection.history_state(result,error)

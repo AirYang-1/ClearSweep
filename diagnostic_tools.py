@@ -8,6 +8,7 @@ import desktop_account
 from operations import TRACKED
 import path_review as paths
 import network_review as network
+import hosts_review as hosts
 
 MODE=9
 IDLE="配置诊断 · 按 F5 重新核对当前范围"
@@ -38,7 +39,7 @@ class Task(QRunnable):
             if self.cancelled.is_set():
                 return
             outcome=self.callback(self.sid,*self.args)
-        except (paths.Issue,network.Issue) as exc:
+        except (paths.Issue,network.Issue,hosts.Issue) as exc:
             error=str(exc)
         except Exception as exc:
             error=desktop_account.BLOCKED if str(exc)==desktop_account.BLOCKED else ERROR
@@ -426,6 +427,172 @@ class Network(Section):
             self.changed.emit()
 
 
+HOSTS_IDLE="同名多地址可能是正常配置。仅可暂停仍有相同有效副本的简单重复行。"
+HOSTS_BACKUPS="备份按当前账户保存在本机。按行号对照，最多显示前 100 处差异。"
+HOSTS_PREVIEW={hosts.BACKUP:"备份完整原文，使用当前 Windows 账户保护。不会修改系统文件。",
+               hosts.PAUSE:"先备份当前文件，再申请管理员权限，仅在重复行前加注释标记。",
+               hosts.RESUME:"先备份当前文件，再申请管理员权限。仅移除本次暂停标记，恢复备份原文。"}
+
+
+def _hosts_save(sid,journal,plan):
+    message=hosts.commit(sid,journal,plan)
+    try:
+        return message,hosts.collect(sid,journal)
+    except (OSError,ValueError):
+        return message,None
+
+
+class Hosts(Section):
+    PAGE=100
+
+    def __init__(self,parent):
+        super().__init__(parent,"hosts")
+        self.clear()
+
+    def clear(self):
+        self.snapshot=None
+        self.rows=[]
+        self.problems=[]
+        self.labels=[]
+        self.filtered=[]
+        self.partial=False
+        self.mode="all"
+        self.query=""
+        self.offset=self.index=0
+        self.comparison={}
+        self.plan=self.undo=None
+
+    def idle(self):
+        self.warning=self.mode=="backups" and self.partial
+        self.message=(hosts.PARTIAL if self.warning else HOSTS_BACKUPS) if self.mode=="backups" else HOSTS_IDLE
+
+    def _info(self):
+        rows=self.filtered[self.offset:self.offset+self.PAGE]
+        active=self.selected()
+        plan=self.plan
+        preview={}
+        if plan:
+            preview=dict(action=plan.action,number=plan.number,first=plan.first,
+                         old=self.rows[plan.number-1]["text"] if plan.number else "",
+                         new=hosts._lines(plan.desired)[plan.number-1] if plan.number else "")
+        return dict(mode=self.mode,rows=[dict(r,text=r["text"][:250]) for r in rows],row=active,
+                    count=len(self.rows),issues=len(self.problems),backups=len(self.labels),
+                    number=self.offset//self.PAGE+1,pages=(len(self.filtered)+self.PAGE-1)//self.PAGE,
+                    selected=self.index-self.offset,ready=self.snapshot is not None,comparison=self.comparison,
+                    undo=self.undo is not None,plan=preview,message=self.message,warning=self.warning)
+
+    def selected(self):
+        return self.filtered[self.index] if 0<=self.index<len(self.filtered) else {}
+
+    def refresh(self):
+        if not self.available():
+            return
+        self.clear()
+        self.resetSearch.emit()
+        self.start("read-hosts","正在核对 Hosts 和本机备份…",hosts.collect,self.b._journal)
+
+    def receive(self,task,result,error):
+        if error:
+            if task.action!="compare":
+                self.clear()
+                self.resetSearch.emit()
+            self.warning=True
+            self.message=error
+            return
+        if task.action=="compare":
+            self.comparison,self.undo=result
+            self.idle()
+            return
+        if task.action=="preview":
+            self.plan=result
+            self.message=HOSTS_PREVIEW[self.plan.action]
+            self.warning=False
+            return
+        self.clear()
+        self.resetSearch.emit()
+        message=HOSTS_IDLE
+        if task.write:
+            message,result=result
+        if result is None:
+            self.warning=True
+            self.message=hosts.PENDING
+            return
+        self.snapshot,self.rows,labels,self.partial=result
+        self.problems=[r for r in self.rows if r["state"] in ("完全重复","同名多地址","格式待核对","带暂停标记")]
+        self.labels=[dict(identity=key,number=0,state=label,text=(
+            f"{key[:4]}-{key[4:6]}-{key[6:8]}  {key[9:11]}:{key[11:13]}:{key[13:15]}"))
+            for key,label in labels]
+        self.filtered=self.rows
+        self.message=message
+        self.warning=False
+        if task.write and task.args[1].number:
+            self.index=min(len(self.rows)-1,task.args[1].number-1)
+            self.offset=max(0,self.index//self.PAGE)*self.PAGE
+
+    def _position(self,index):
+        self.index=index
+        self.offset=index//self.PAGE*self.PAGE
+        self.comparison={}
+        self.undo=None
+        self.idle()
+        if self.mode=="backups" and self.selected():
+            self.start("compare","正在核对原值和恢复条件…",hosts.compare,self.b._journal,
+                       self.snapshot,self.selected()["identity"])
+        else:
+            self.changed.emit()
+
+    @Slot(str,str)
+    def filter(self,mode,query):
+        if (not self.available() or self.plan or not self.snapshot
+                or mode not in ("all","issues","backups")):
+            return
+        self.mode=mode
+        self.query=query[:256].casefold() if mode!="backups" else ""
+        items={"all":self.rows,"issues":self.problems,"backups":self.labels}[mode]
+        self.filtered=[r for r in items if self.query in r["text"].casefold()] if self.query else items
+        self._position(0)
+
+    @Slot(int)
+    def choose(self,index):
+        if (self.available() and not self.plan and 0<=index<self.PAGE
+                and self.offset+index<len(self.filtered)):
+            self._position(self.offset+index)
+
+    @Slot(int)
+    def step(self,direction):
+        index=self.offset+direction*self.PAGE
+        if self.available() and not self.plan and direction in (-1,1) and 0<=index<len(self.filtered):
+            self._position(index)
+
+    @Slot(str)
+    def preview(self,action):
+        if not self.available() or self.plan or not self.snapshot:
+            return
+        if action==hosts.BACKUP:
+            self.start("preview",CHECKING,hosts.preview,self.snapshot,0)
+        elif self.b.machineActionsAvailable:
+            if action==hosts.PAUSE and self.selected().get("editable"):
+                self.start("preview",CHECKING,hosts.preview,self.snapshot,self.selected()["number"])
+            elif action==hosts.RESUME and self.undo and self.selected().get("identity")==self.undo.backup:
+                self.plan=self.undo
+                self.message=HOSTS_PREVIEW[action]
+                self.warning=False
+                self.changed.emit()
+
+    @Slot(bool)
+    def confirm(self,yes):
+        if not self.plan or self.job:
+            return
+        plan,self.plan=self.plan,None
+        if (not yes or not self.available() or plan.snapshot is not self.snapshot
+                or (plan.action!=hosts.BACKUP and not self.b.machineActionsAvailable)):
+            self.idle()
+            self.changed.emit()
+            return
+        label=TRACKED[plan.action]
+        self.start(plan.action,label,_hosts_save,self.b._journal,plan,write=label)
+
+
 class ConfigurationTools(QObject):
     changed=Signal()
 
@@ -433,7 +600,7 @@ class ConfigurationTools(QObject):
         super().__init__(backend)
         self.b=backend
         self.key="path"
-        self.sections={"path":PathReview(self),"network":Network(self)}
+        self.sections={"path":PathReview(self),"network":Network(self),"hosts":Hosts(self)}
 
     @Property(QObject,constant=True)
     def paths(self):
@@ -442,6 +609,10 @@ class ConfigurationTools(QObject):
     @Property(QObject,constant=True)
     def network(self):
         return self.sections["network"]
+
+    @Property(QObject,constant=True)
+    def hosts(self):
+        return self.sections["hosts"]
 
     @Property(str,notify=changed)
     def current(self):

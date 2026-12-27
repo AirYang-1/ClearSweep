@@ -20,7 +20,8 @@ ColumnLayout {
             onClicked: page.tools.open(section)
         }
         Tab { objectName:"diagnosticPaths";section:"path";text:"环境变量" }
-        Tab { objectName:"diagnosticNetwork";section:"network";text:"网络诊断" }
+        Tab { objectName:"diagnosticNetwork";section:"network";text:"网络诊断"
+              selected:page.tools.current==="network"||page.tools.current==="hosts" }
         Item { Layout.fillWidth:true;Layout.minimumWidth:0 }
         GlassButton {
             objectName:"diagnosticRefresh"
@@ -38,7 +39,7 @@ ColumnLayout {
         sourceComponent:PathReviewPage {}
     }
     Loader {
-        active:page.tools.current==="network";visible:active
+        active:page.tools.current==="network"||page.tools.current==="hosts";visible:active
         Layout.fillWidth:true;Layout.fillHeight:true
         sourceComponent:NetworkReviewPage {}
     }

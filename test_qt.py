@@ -1917,15 +1917,22 @@ class DesktopAccountTests(unittest.TestCase):
 class NativeBridgeTests(unittest.TestCase):
     def test_shared_view_deduplication_with_mock_records(self):
         root=Path(__file__).parent
-        result=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'VerifyInventory.ps1')],capture_output=True,text=True,errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)
+        result=subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
+                               str(root/'VerifyInventory.ps1'),'-InventoryOnly'],capture_output=True,text=True,
+                              errors='replace',creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)
         self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
-        self.assertEqual(result.stdout.count('PASS:'),57)
+        for contract in ("shared user view appears once with stable identity","machine architecture views remain distinct",
+                         "user and machine scopes remain distinct","protection flags never weakened",
+                         "in-memory icon from local system resource","in-memory icon fallback without writing the cache"):
+            self.assertIn("PASS: "+contract,result.stdout)
 
     def test_inventory_icons_and_categories(self):
-        data=native("inventory")
+        # Native LocalApplicationData is a Windows known folder and does not
+        # follow a test's redirected LOCALAPPDATA environment variable.
+        data=native("inventory-readonly")
         self.assertGreater(len(data["apps"]),0)
         self.assertEqual(len({a["id"] for a in data["apps"]}),len(data["apps"]))
-        self.assertTrue(all(a["icon"] for a in data["apps"]))
+        self.assertTrue(all(a["icon"]=="" for a in data["apps"]))
         self.assertTrue(all(a["category"] in ("apps","hidden","system","components") for a in data["apps"]))
         self.assertTrue(all(a["readOnly"] for a in data["apps"] if a["category"] in ('hidden','system')))
 

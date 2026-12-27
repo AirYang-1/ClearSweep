@@ -3763,6 +3763,66 @@ LABELS.update({
     "网络诊断": ("Network", "ネットワーク診断"),
 })
 
+# Hosts line review and account-protected recovery
+LABELS.update({
+    "同名多地址可能是正常配置。仅可暂停仍有相同有效副本的简单重复行。": ("Multiple addresses can be valid. Only an exact duplicate with another active copy can be paused.", "複数のアドレスが有効な場合があります。有効な同一行が残る単純な重複行のみ停止できます。"),
+    "备份按当前账户保存在本机。按行号对照，最多显示前 100 处差异。": ("Backups stay local to this account. The first 100 differences are shown by line number.", "バックアップは現アカウントでローカルに保存します。行番号順に最初の 100 件の差分を表示します。"),
+    "备份完整原文，使用当前 Windows 账户保护。不会修改系统文件。": ("Save the entire file under Windows account protection. The system file stays unchanged.", "現在の Windows アカウントで全文を保護して保存します。システムファイルは変更しません。"),
+    "先备份当前文件，再申请管理员权限，仅在重复行前加注释标记。": ("Back up the file and request administrator approval to comment out only the duplicate.", "現在のファイルを保存し、管理者の承認後に重複行だけをコメントにします。"),
+    "先备份当前文件，再申请管理员权限。仅移除本次暂停标记，恢复备份原文。": ("Back up the file and request administrator approval to remove this marker and restore the original text.", "現在のファイルを保存し、管理者の承認後にこの停止マークだけを削除して原文を復元します。"),
+    "正在核对 Hosts 和本机备份…": ("Checking Hosts and local backups…", "Hosts とローカルのバックアップを確認中…"),
+    "完全重复": ("Exact duplicate", "完全な重複"),
+    "同名多地址": ("Multiple addresses", "同一名に複数アドレス"),
+    "格式待核对": ("Check format", "要書式確認"),
+    "带暂停标记": ("Pause marker", "停止マークあり"),
+    "账户备份": ("Account backup", "アカウントのバックアップ"),
+    "无法核对 Hosts 操作，请刷新后重试。": ("Unable to verify this Hosts action. Refresh and try again.", "Hosts 操作を確認できません。更新して再試行してください。"),
+    "无法安全读取系统 Hosts。请检查权限、占用和文件类型。": ("Cannot read Hosts safely. Check access, file locks and type.", "Hosts を安全に読み取れません。権限、使用状況と形式を確認してください。"),
+    "仅支持 1 MiB、2 万行以内的 UTF-8 或 ASCII 文本。": ("Supports UTF-8 or ASCII up to 1 MiB and 20,000 lines.", "1 MiB、2 万行までの UTF-8 または ASCII テキストに対応します。"),
+    "未能登记操作或核对备份，未请求修改 Hosts。": ("History or backup verification failed. No Hosts change was requested.", "操作の記録またはバックアップ確認に失敗したため、変更を要求していません。"),
+    "Hosts 已变化，请重新核对后再操作。": ("Hosts has changed. Review it again before proceeding.", "Hosts が変更されました。もう一度確認してください。"),
+    "无法核对这份备份，请确认账户和备份完整性。": ("Cannot verify this backup. Check the account and backup integrity.", "バックアップを確認できません。アカウントと整合性を確認してください。"),
+    "未能列出全部备份。请检查备份目录和权限。": ("Some backups were not listed. Check folder access and backup limits.", "一部のバックアップを表示できません。フォルダーの権限と件数を確認してください。"),
+    "无法确认操作结果，请重新核对 Hosts 和账户备份。": ("Result unconfirmed. Check Hosts and your account backups again.", "結果が未確認です。Hosts とアカウントのバックアップを再確認してください。"),
+    "已取消授权，备份已保留。": ("Authorization cancelled. The backup was kept.", "承認をキャンセルしました。バックアップは保存済みです。"),
+    "已保存并核对当前账户的 Hosts 备份。": ("Hosts backup saved and verified for this account.", "現アカウントの Hosts バックアップを保存し、確認しました。"),
+    "已暂停一条重复记录，原有映射仍保留。": ("One duplicate paused. The original mapping remains active.", "重複行を 1 行停止しました。元の対応は有効です。"),
+    "已逐字节核对恢复后的 Hosts。": ("Restored Hosts matches the original file byte for byte.", "復元した Hosts は元のファイルとバイト単位で一致します。"),
+    "注释": ("Comment", "コメント"),
+    "空行": ("Blank line", "空行"),
+    "多名称映射": ("Multiple names", "複数の名前"),
+    "地址映射": ("Mapping", "アドレス対応"),
+    "备份 Hosts": ("Back up Hosts", "Hosts を保存"),
+    "暂停 Hosts 重复行": ("Pause duplicate Hosts line", "Hosts 重複行を停止"),
+    "恢复 Hosts 重复行": ("Restore duplicate Hosts line", "Hosts 重複行を復元"),
+    "原文": ("Lines", "原文"),
+    "查找地址、名称或注释": ("Find address, name or comment", "アドレス、名前、コメントを検索"),
+    "尚无备份": ("No backups yet", "バックアップなし"),
+    "在备份页选择与当前文件匹配的暂停记录，核对后恢复。": ("Select a matching pause record in Backups to review and restore.", "バックアップで現在のファイルに一致する停止記録を選び、確認して復元します。"),
+    "同一名称指向多个地址。请核对用途，保留现有映射。": ("One name points to multiple addresses. Check its purpose and retain the mappings.", "同じ名前に複数のアドレスがあります。用途を確認し、対応を保持してください。"),
+    "变更行": ("Change line", "変更行"),
+    "当前原文": ("Current line", "現在の行"),
+    "变更后": ("After change", "変更後"),
+    "总行数": ("Lines", "総行数"),
+    "不同位置": ("Differences", "相違箇所"),
+    "文件内容完全一致。": ("The files match byte for byte.", "ファイルの内容は完全に一致します。"),
+    "文件与暂停后完全一致，可预览恢复。": ("Exact match to the paused version. Restore preview available.", "停止直後の内容と一致します。復元をプレビューできます。"),
+    "仅对照差异，不能用这份备份覆盖当前文件。": ("Comparison only. This backup cannot overwrite the current file.", "差分表示のみです。このバックアップで現在のファイルを上書きできません。"),
+    "行内容一致，编码标记或换行有变化。": ("Line text matches. The BOM or line endings differ.", "各行の内容は同じですが、BOM または改行が異なります。"),
+    "备份与当前": ("Backup and current", "バックアップと現在"),
+    "请使用未提权的单文件版执行变更。": ("Use the standard single-file app to make changes.", "変更するには通常権限の単体実行版を使用してください。"),
+    "预览暂停": ("Preview pause", "停止を確認"),
+    "申请授权": ("Authorize", "承認へ"),
+    "确认备份": ("Save backup", "保存する"),
+})
+
+# Local Hosts backup labels
+LABELS.update({
+    "手动备份": ("Manual backup", "手動バックアップ"),
+    "暂停前": ("Before pause", "停止前"),
+    "恢复前": ("Before restore", "復元前"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

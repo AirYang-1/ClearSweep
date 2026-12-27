@@ -11,6 +11,7 @@ import model_families
 import explorer_integration as explorer
 import system_protection as protection
 import search_index
+import hosts_review
 import component_review
 import update_review as windows_updates
 import system_options
@@ -47,6 +48,7 @@ LABELS["release-evidence"] = "核对本机 EXE 与发布签名"
 LABELS.update({explorer.READ:"核对右键菜单",explorer.ENABLE:"启用右键定位",explorer.DISABLE:"撤回右键定位"})
 LABELS.update(protection.LABELS)
 LABELS.update(search_index.LABELS)
+LABELS.update({hosts_review.PAUSE:"暂停 Hosts 重复行",hosts_review.RESUME:"恢复 Hosts 重复行"})
 LABELS[component_review.INSPECT]=component_review.AUTH
 LABELS[system_options.ACTION]="读取系统空间与行为"
 LABELS.update({windows_updates.BASE:"读取系统补丁与防护摘要",windows_updates.HISTORY:"读取更新历史",
@@ -352,6 +354,10 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                     payload["source"],payload["category"],payload["request"]):
                 raise RuntimeError(privacy.INVALID)
             timeout=22
+        if action in hosts_review.ACTIONS:
+            if not hosts_review.valid_request(payload):
+                raise RuntimeError(hosts_review.INVALID)
+            timeout=None
         if action in network_review.ACTIONS:
             if not network_review.valid_request(action,payload):
                 raise RuntimeError(network_review.INVALID)
@@ -410,6 +416,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in hosts_review.ACTIONS:
+        if not hosts_review.valid_report(data,action,payload):
+            raise UnverifiedResult(hosts_review.PENDING)
+        require_account(payload["desktopSid"])
+        return data
     if action in network_review.ACTIONS:
         if not network_review.valid_report(data,action,payload):
             raise UnverifiedResult(network_review.INVALID)
