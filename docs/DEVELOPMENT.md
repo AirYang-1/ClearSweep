@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 配置差异与逐项撤回
+
+[F112](FEATURE_MATRIX.md#f112) `configuration.py` 将配置文件变为按列、显示开关、软件分组、收藏、排除项划分的差异。导入与撤回重新读取状态并校验预览。写入按配置锁、视图锁和引擎规则互斥锁的顺序执行。原生规则导入只接受预览内的子集，撤回只接受原记录中已新增且当前拼写一致的规则。两份存储分别保留结果，不承诺跨文件原子提交。
+
+`config_history.py` 复用 `OperationJournal`，先持久化待核对记录，再写配置。差异使用 Windows 当前用户 [CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 保存，仅在明确打开记录时[读取](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata)。校验操作编号、所属组、账户、时间、状态及每项数据。撤回前先将原记录对应项锁定，结果不明时不自动释放。历史列表和 HTML 报告仅用摘要。
+
+定向复测 `test_configuration`、操作历史、视图、扫描状态和桥接回执测试，`VerifyInventory.ps1 -ScanRulesOnly`、`verify_configuration_ui.py 输出目录` 和 `verify_languages.py 输出目录 --history`、`--scan`。
+
 ### 按软件核对高级残留证据
 
 [F090](FEATURE_MATRIX.md#f090) `advanced-evidence` 复用目标归属、扫描取消及排除规则，返回独立只读对象。非 MSI 项以本地安装目录为边界。复用服务依赖与运行状态，另查服务模块。交叉核对 32／64 位、用户与机器的 [COM 进程内](https://learn.microsoft.com/en-us/windows/win32/com/inprocserver32)和[进程外](https://learn.microsoft.com/en-us/windows/win32/com/localserver32)登记及[文件类型](https://learn.microsoft.com/en-us/windows/win32/shell/fa-file-types)的扩展名、打开命令、委托与 Shell 引用。合并同源同目标视图，过滤命令参数，不加载目标模块。
