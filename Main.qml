@@ -881,9 +881,15 @@ ApplicationWindow {
                         Loader {
                             // Preserve the current category and evidence while adjusting settings.
                             active:!backend.maintenanceView && (backend.page===1 || (backend.page===3 && !!backend.cleanupName))
-                            visible:backend.page===1 && active
+                            visible:backend.page===1 && active && !backend.advancedPage
                             Layout.fillWidth:true;Layout.fillHeight:true
                             sourceComponent:ResidualPage {}
+                        }
+                        Loader {
+                            active:backend.advancedPage && backend.page===1
+                            visible:active
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            sourceComponent:AdvancedEvidencePage {}
                         }
                     }
                 }

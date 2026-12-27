@@ -68,6 +68,13 @@ ColumnLayout {
                 onClicked: backend.refresh()
             }
             GlassButton {
+                objectName:"advancedEvidenceAction"
+                visible:backend.canInspectEvidence;enabled:!backend.busy
+                text:"高级证据";iconName:page.width<760?"":"layers";quiet:true;implicitHeight:34
+                onClicked:backend.inspectEvidence()
+                DarkTip {visible:parent.hovered;text:page.label("核对服务、COM、文件关联和 MSI 组件")}
+            }
+            GlassButton {
                 objectName: "returnToBatchResiduals"
                 visible: backend.fromBatchReview
                 text: "返回批量审阅"; iconName: "layers"; quiet: true; implicitHeight: 34

@@ -31,7 +31,8 @@ LABELS['keyword-search']='按关键词查找文件和登记'
 LABELS.update({'msi-inspect':'读取 MSI 登记与组件','msi-uninstall':'MSI 卸载','msi-repair':'MSI 修复','msi-modify':'MSI 修改'})
 LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进程','lock-end':'结束进程','retry-review':'核对卸载重试条件'})
 LABELS.update({"startup-origins": "核对启动来源", "shell-catalog": "核对桌面集成", "shell-backup": "备份桌面集成"})
-NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog"))
+LABELS["advanced-evidence"] = "核对高级残留证据"
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle", "tracking-recycle"))
 REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))
@@ -215,6 +216,33 @@ def run_scan(command, request, stop, progress, timeout, *, probe=False, interrup
             reader.join(timeout=2)
 
 
+def _advanced_report(data):
+    roles = {"service":("binary","library"),"com":("inproc","local"),"association":("open",),"msi":("component","product")}
+    fields = {"kind","role","name","source","target","view","status","use","start"}
+    gaps = {"inventory","changed","excluded","folder","service","parameters","dependency","classes","association","com",
+            "msi","msi-limit","limit"}
+    if (set(data)!={"origin","installer","gaps","items"} or not isinstance(data["gaps"],list)
+            or not all(isinstance(g,str) and g in gaps for g in data["gaps"])
+            or data["origin"] not in ("unknown","live","receipt","history")
+            or data["installer"] not in ("none","installed","removed","unverified")
+            or len(data["items"])>1024 or (data["origin"]=="unknown" and data["items"])):
+        return False
+    for row in data["items"]:
+        if (row.keys()!=fields|{"references","needs","partial","shared"}
+                or not all(isinstance(row[k],str) for k in fields)
+                or not row["source"] or not row["name"] or row["role"] not in roles.get(row["kind"],())
+                or row["view"] not in ("","32","64","both") or row["status"] not in ("present","missing","unknown")
+                or row["start"] not in (("auto","disabled","manual","unknown") if row["kind"]=="service" else ("",))
+                or row["use"] not in (("running","paused","pending","stopped","unknown") if row["kind"]=="service" else
+                                      ("installed","source","absent","unknown") if row["role"]=="component" else
+                                      ("installed","removed","unknown") if row["role"]=="product" else ("registered",))
+                or type(row["shared"]) is not bool or type(row["partial"]) is not bool
+                or not all(isinstance(row[k],list) and len(row[k])<=48
+                           and all(isinstance(v,str) and v for v in row[k]) for k in ("references","needs"))):
+            return False
+    return True
+
+
 def _origin_row(row, detailed):
     fields = {"kind","name","source","target","scope","account","trigger","state","owner","publisher","proof","evidence"}
     extra = {"code","runtime","complete","requires","groups","requiredBy","triggers","conditions"}
@@ -265,6 +293,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             timeout = 25
         if action in DIAGNOSTIC_QUERIES:
             timeout = 12
+        if action == "advanced-evidence":
+            timeout = 45
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
         if scan_stop is not None and (action in ('recovery-status','tracking-snapshot','tracking-proof','tracking-inspect') or action in DIAGNOSTIC_QUERIES):
@@ -391,6 +421,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                 r"[A-Za-z]:\\(?:[^\\:]+\\)*ClearSweep\\Backups\\DesktopIntegration\\Shell-\d{8}-\d{6}-[a-f0-9]{32}\.zip",
                 data["archive"], re.I)):
             raise UnverifiedResult("未能核对备份回执，请查看桌面集成备份目录。")
+    if action == "advanced-evidence" and not _advanced_report(data):
+        raise RuntimeError("高级证据不完整，请重新核对。")
     if action == "startup-origins":
         detailed = payload.get("scope")=="services"
         valid_gaps = ("inventory","task","service","limit","dependency","state") if detailed else (

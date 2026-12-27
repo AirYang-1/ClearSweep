@@ -314,6 +314,7 @@ class Backend(QObject):
     startupsChanged = Signal()
     startupBackupViewChanged = Signal()
     originsChanged = Signal()
+    advancedChanged = Signal()
     rescueInputChanged = Signal(str)
     residualsChanged = Signal()
     historyRowsChanged = Signal()
@@ -424,6 +425,7 @@ class Backend(QObject):
         self._cleanup_group = ""
         self._batch_identity = ""
         self._target = {}
+        self._advanced = None
         self._cleanup_from_rescue = False
         self._scan_revision = 0
         self._startup_index = -1
@@ -946,6 +948,46 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def manualCleanup(self):
         return bool(self._target.get("manualPath"))
+
+    @Property(bool,notify=changed)
+    def canInspectEvidence(self):
+        return bool(self._target and self._residuals_scanned and not self._residual_interruption and
+                    (self._target.get("historyId") or (self._target.get("source") and self._target.get("key"))))
+
+    @Property(bool,notify=changed)
+    def advancedPage(self):
+        return self._advanced is not None and not self._maintenance_view
+
+    @Property("QVariantMap",notify=advancedChanged)
+    def advancedReport(self):
+        return self._advanced or {}
+
+    @Slot()
+    def inspectEvidence(self):
+        if (self._busy or self._pending or self._page!=1 or self._maintenance_view or self.batchResidualPage
+                or not self.canInspectEvidence or self._uninstall_queue.running):
+            return
+        self._advanced = {}
+        self.advancedChanged.emit()
+        if not self._submit("advanced-evidence",**self._cleanup_payload()):
+            self._advanced = None
+            self.changed.emit()
+
+    @Slot()
+    def closeEvidence(self):
+        if self.advancedPage and not self._busy:
+            self._advanced = None
+            self._status = self._context_status()
+            self.changed.emit()
+
+    @Slot(int,str)
+    def copyEvidence(self,index,field):
+        rows = self.advancedReport.get("items",[])
+        if (self.advancedPage and self._page==1 and not self._busy and 0<=index<len(rows)
+                and field in ("source","target") and rows[index].get(field)):
+            QGuiApplication.clipboard().setText(rows[index][field])
+            self._status = "已复制来源" if field=="source" else "已复制目标路径"
+            self.changed.emit()
 
     @Property("QVariantList", notify=appsChanged)
     def apps(self): return self._filtered
@@ -1683,6 +1725,8 @@ class Backend(QObject):
         if self._page == 7:
             return self._maintenance_message or "系统工具 · 选择要检查的项目"
         if self._page == 1:
+            if self.advancedPage:
+                return "高级证据 · 仅供核对"
             if self._maintenance_view:
                 return self._maintenance_message or "残留审阅 · 选择扫描范围"
             return f'残留审阅 · {self.cleanupName} · {len(self._residuals)} 个关联项' if self._target else '残留审阅 · 先选择软件，再审阅关联目录'
@@ -1871,6 +1915,13 @@ class Backend(QObject):
             return
         if self._page == 3:
             self._status=self._context_status();self.changed.emit();return
+        if self._page==1 and self.advancedPage:
+            if self.canInspectEvidence:
+                self.inspectEvidence()
+            else:
+                self.closeEvidence()
+                self.refresh()
+            return
         if self._page == 1 and not self._target:
             self._status = self._context_status()
             self.changed.emit()
@@ -1903,6 +1954,7 @@ class Backend(QObject):
 
     def _invalidate_review(self):
         self._scan_revision += 1
+        self._advanced = None
         if self._pending and self._pending[0] in (
                 "recycle", "remove-registry", "backup-registry-group", "hide-listing", "show-cleanup",
                 "cache-recycle", "installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle",
@@ -1912,7 +1964,7 @@ class Backend(QObject):
     def _scan_scope(self, action):
         if action == "startup-origins":
             return self._scan_revision, self._origins_view, self._services_view
-        if action == "cleanup":
+        if action in ("cleanup","advanced-evidence"):
             target = dict(self._target), self._cleanup_group, self._batch_identity
         elif action == BATCH_RESIDUAL_ACTION:
             target = self._uninstall_queue.residual_targets()
@@ -1946,6 +1998,7 @@ class Backend(QObject):
         if action == "shell-catalog":
             self._shell_catalog.reset()
         if action == "cleanup":
+            self._advanced = None
             self._freeze_cleanup()
             if self._cleanup_from_rescue:
                 payload["fromRescue"] = True
@@ -1991,6 +2044,7 @@ class Backend(QObject):
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
                         "startup-origins": "正在核对启动来源…",
+                        "advanced-evidence": "正在核对高级证据…",
                         "shell-catalog": "正在核对桌面集成…", "shell-backup": "正在备份桌面集成…",
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
@@ -2239,6 +2293,9 @@ class Backend(QObject):
                 self.startupsChanged.emit()
             if action == "startup-origins":
                 self._set_origins({"items": [], "gaps": ["failed"]})
+            if action=="advanced-evidence":
+                self._advanced = {"items":[],"gaps":["failed"]}
+                self.advancedChanged.emit()
             if action in ("shell-catalog","shell-backup"):
                 self._shell_catalog.reset(["failed"])
             self._last_error=error
@@ -2450,6 +2507,13 @@ class Backend(QObject):
                     self._startup_index = matches[0]
             self.startupsChanged.emit()
             self._status = self._context_status()
+        elif action=="advanced-evidence":
+            self._advanced=dict(items=data["items"],origin=data.get("origin","unknown"),
+                                installer=data.get("installer","none"),gaps=data.get("gaps",[]),stopped=reason)
+            self.advancedChanged.emit()
+            if any(gap in ("changed","inventory") for gap in self._advanced["gaps"]):
+                self._freeze_cleanup("需重新扫描")
+            self._status=self._context_status()
         elif action == "cleanup":
             for row in data["items"]:
                 row["selected"] = False
@@ -3129,6 +3193,7 @@ class Backend(QObject):
     @Slot(bool)
     def showMaintenance(self, enabled):
         if not self._busy:
+            self._advanced = None
             self._maintenance_view = enabled
             self._status = self._maintenance_message if enabled else self._context_status()
             self.changed.emit()
@@ -3389,6 +3454,8 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def toggleResidual(self, index, checked):
+        if self.advancedPage:
+            return
         if not self._busy and 0 <= index < len(self._residuals) and self._residuals[index]["canClean"] and self._residuals[index]["kind"] == "文件夹":
             row = self._residuals[index]
             row["selected"] = checked
@@ -3399,6 +3466,8 @@ class Backend(QObject):
 
     @Slot()
     def recycle(self):
+        if self.advancedPage:
+            return
         selected = selected_roots(self._residuals)
         paths = [x["path"] for x in selected]
         if paths:
@@ -3419,7 +3488,7 @@ class Backend(QObject):
 
     @Slot()
     def backupRegistryGroup(self):
-        if not self.registryBackupCount:
+        if self.advancedPage or not self.registryBackupCount:
             return
         rows = [row for row in self._residuals if row.get("registryBackup")]
         paths = [row["path"] for row in rows]
@@ -3430,6 +3499,8 @@ class Backend(QObject):
 
     @Slot()
     def removeRegistry(self):
+        if self.advancedPage:
+            return
         rows = [x for x in self._residuals if x["kind"] == "注册表" and x["canClean"]]
         if len(rows) == 1:
             self._confirm("remove-registry", self.ui_text("备份并移除这条记录？"),
@@ -3454,7 +3525,7 @@ class Backend(QObject):
 
     @Slot()
     def hideCleanupListing(self):
-        if self.canHideListing:
+        if not self.advancedPage and self.canHideListing:
             self._confirm_hide_listing(self._cleanup_listing())
 
     @Slot()

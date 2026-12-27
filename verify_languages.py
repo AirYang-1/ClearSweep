@@ -2808,6 +2808,73 @@ def verify(root, temp, output, mode=""):
             assert not backend._jobs and not queue.running
             assert window.close()
 
+    def evidence_flow():
+        backend._submit = Backend._submit.__get__(backend)
+        backend._set_cleanup_target(fixture)
+        backend.navigate(1)
+        candidate = dict(kind="文件夹", path=fixture["location"], size="1 MB", bytes=1048576, stamp="A"*64,
+                         canClean=True,evidence="卸载登记的安装目录", risk="可由你审阅后移入回收站")
+        backend._completed("cleanup",dict(items=[candidate],registryAnchor=fixture),"")
+        backend.toggleResidual(0,True)
+        base=dict(kind="service",role="binary",name="StudioAgent",source=r"HKLM\SYSTEM\CurrentControlSet\Services\StudioAgent",
+                  target=r"C:\Example Studio\Agent.exe",view="",status="present",use="running",start="auto",
+                  shared=True,partial=False,references=["StudioUpdate"],needs=["ExampleRpc","+Audio"])
+        server=dict(base,kind="com",role="inproc",name="{73B52175-6CF1-471F-92C7-61EEC4716FCF}",
+                    source=r"HKEY_LOCAL_MACHINE\Software\Classes\CLSID\{73B52175-6CF1-471F-92C7-61EEC4716FCF}\InprocServer32",
+                    target=r"C:\Example Studio\Viewer.dll",view="both",use="registered",start="",status="missing",
+                    references=[r"HKCU\Software\Classes\Example\shellex\ContextMenuHandlers\Viewer"],needs=[])
+        filetype=dict(server,kind="association",role="open",name="Example.Document",status="present",shared=False,
+                      source=r"HKCU\Software\Classes\Example.Document\shell\open\command",
+                      target=r"C:\Example Studio\Studio.exe",references=[r"HKCU\Software\Classes\.example"])
+        msi=dict(server,kind="msi",role="product",source=fixture["source"],name="{1243A40E-D3FE-44F0-AB2D-1F5D247BFA97}",
+                 target="",use="installed",status="unknown",shared=False,references=[])
+        component=dict(msi,role="component",name="{99554165-A90A-41BB-BBF1-D53B99373681}",source=msi["name"],
+                       target=r"C:\Example Studio\Media.dll",shared=True,references=["{64999B53-6905-408A-AC58-17D39F02EDEA}"])
+        data=dict(items=[base,server,filetype,msi,component],origin="live",installer="installed",gaps=["parameters"])
+        with patch("qt_app.QThreadPool.globalInstance") as pool, patch("qt_app.QGuiApplication.clipboard") as clipboard:
+            for lang,theme,width in (("zh-CN","smoke",1280), ("zh-TW","sand",1120),
+                                     ("en-US","smoke",840), ("ja-JP","sand",840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("language",lang)
+                prefs.setOption("fontScale",1.0 if lang=="zh-CN" else 1.15)
+                window.resize(width,700)
+                QTest.qWait(140)
+                capture(lang+"-review")
+                click("advancedEvidenceAction")
+                assert backend.scanActive and backend.advancedPage and backend._scan_job.action=="advanced-evidence"
+                backend._scan_job.signals.done.emit("advanced-evidence",dict(data),"")
+                QTest.qWait(140)
+                assert not backend.advancedReport["stopped"]
+                assert find("evidenceList").property("count")==5 and find("advancedName").property("text")==base["name"]
+                assert prefs.ui_text("部分服务参数受限") in find("advancedScope").property("text")
+                capture(lang+"-service")
+                click("evidenceType")
+                click("evidenceType_2")
+                assert find("evidenceList").property("count")==1 and find("advancedName").property("text")==server["name"]
+                click("copyEvidenceSource")
+                clipboard.return_value.setText.assert_called_with(server["source"])
+                click("copyEvidenceTarget")
+                clipboard.return_value.setText.assert_called_with(server["target"])
+                capture(lang+"-com")
+                click("evidenceType")
+                click("evidenceType_0")
+                click("evidenceState")
+                click("evidenceState_1")
+                assert find("evidenceList").property("count")==3
+                find("evidenceSearch").setProperty("text","mEDia 64999")
+                QTest.qWait(100)
+                assert find("evidenceList").property("count")==1 and find("advancedName").property("text")==component["name"]
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(120)
+                click("cancelNativeScan")
+                backend._scan_job.signals.done.emit("advanced-evidence",dict(data),"")
+                QTest.qWait(120)
+                assert prefs.ui_text("已取消") in find("advancedScope").property("text")
+                capture(lang+"-stopped")
+                click("evidenceBack")
+                assert not backend.advancedPage and backend.cleanCount==1 and backend._residuals[0]["selected"]
+            assert pool.return_value.start.call_count==8 and not prompts
+
     def scan_flow():
         # Exercise the real refresh dispatcher and signal connections without
         # starting the engine or invoking a write operation.
@@ -3183,6 +3250,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: file and registry search, history, App Paths, shell, drivers, Windows tools, no writes or QML warnings")
             return
+        if mode == "--evidence":
+            evidence_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four evidence classes, filters, copy, stop and return in four languages, no writes")
+            return
         if mode == "--scan":
             scan_flow()
             assert not overflows, overflows
@@ -3277,4 +3350,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

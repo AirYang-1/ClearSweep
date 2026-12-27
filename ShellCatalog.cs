@@ -27,7 +27,7 @@ namespace ClearSweep
         internal static readonly string Classes=@"Software\ClearSweep.Test."+Guid.NewGuid().ToString("N")+@"\Classes";
         internal static string SendFolder,BackupFolder;
 #else
-        const string Classes=@"Software\Classes";
+        internal const string Classes=@"Software\Classes";
         static string SendFolder {get{return Environment.GetFolderPath(Environment.SpecialFolder.SendTo);}}
         static string BackupFolder {get{return Path.Combine(Util.DataRoot,"Backups","DesktopIntegration");}}
 #endif
@@ -73,7 +73,7 @@ namespace ClearSweep
         {
             return key==null?"":key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string??"";
         }
-        static string Identifier(string value)
+        internal static string Identifier(string value)
         {
             Guid id;return Guid.TryParseExact(value.Trim(),"B",out id)?id.ToString("B").ToUpperInvariant():"";
         }

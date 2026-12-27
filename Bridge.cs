@@ -373,7 +373,7 @@ namespace ClearSweep
                 if(action!="store-account")DesktopAccount.Require(S(input,"desktopSid"));
                 ScanControl scan=null;
                 if(streaming) {
-                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog")
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog"&&action!="advanced-evidence")
                         throw new InvalidOperationException("此操作不支持扫描控制。");
                     scan=new ScanControl((stage,count)=>{
                         Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
@@ -553,6 +553,18 @@ namespace ClearSweep
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account,
                         approval=i.Approval,approvalSource=i.ApprovalSource,backupStatus=i.BackupStatus,revision=i.Revision,
                         batch=i.Batch,savedUtc=i.SavedUtc}).ToArray(),warnings=warnings.ToArray()};
+                } else if(action=="advanced-evidence") {
+                    if(scan!=null)scan.Begin("核对目标与读取软件登记");
+                    var all=Inventory.Scan(warnings,true,false,scan);
+                    AppEntry target=null;
+                    bool changed=false;
+                    if(warnings.Count==0&&(scan==null||!scan.Cancelled)) {
+                        try {target=CleanupTarget(input,all,warnings,scan);}
+                        catch(InvalidOperationException){changed=true;}
+                        catch(IOException){changed=true;}
+                    }
+                    data=changed?new AdvancedEvidence.Report{gaps=new[]{"changed"}}:AdvancedEvidence.Scan(target,all,scan);
+                    if(scan!=null)scan.Finish();
                 } else if(action=="cleanup") {
                     var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("核对目标与读取软件登记");

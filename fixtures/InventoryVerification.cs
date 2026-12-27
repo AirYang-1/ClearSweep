@@ -28,6 +28,11 @@ internal static class InventoryVerification
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
             return;
         }
+        if(args.Length==1&&args[0]=="--evidence") {
+            try {VerifyAdvanced();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--shell") {
             try {VerifyShellCatalog();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -758,6 +763,112 @@ internal static class InventoryVerification
                     Directory.Delete(folder);
                 }
             }
+        }
+    }
+
+    static void VerifyAdvanced()
+    {
+        string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Evidence."+Guid.NewGuid().ToString("N"));
+        string key=ShellCatalog.Classes;
+        if(!key.StartsWith(@"Software\ClearSweep.Test.")||!key.EndsWith(@"\Classes"))throw new Exception("Unisolated evidence key");
+        string branch=key.Substring(0,key.LastIndexOf('\\'));
+        using(var user=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64)) {
+            if(user.OpenSubKey(branch)!=null||Directory.Exists(folder))throw new Exception("Existing fixture");
+            Directory.CreateDirectory(folder);
+            if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)throw new Exception("Redirected fixture");
+            Maintenance.TestHistoryFile=Path.Combine(folder,"history.json");
+            ScanExclusions.TestFile=Path.Combine(folder,"rules.json");
+            try {
+                string sid=DesktopAccount.Require();
+                string library=Path.Combine(folder,"Fixture.dll");
+                string missing=Path.Combine(folder,"Client demo.exe");
+                string other=Path.Combine(folder+"-Other","Client demo.exe");
+                File.WriteAllText(library,"plain text, not a module");
+                string clsid=Guid.NewGuid().ToString("B").ToUpperInvariant();
+                string localId=Guid.NewGuid().ToString("B").ToUpperInvariant();
+                Action<string,string> add=(path,value)=>{using(var sub=user.CreateSubKey(key+@"\"+path))sub.SetValue("",value);};
+                add(@"CLSID\"+clsid+@"\InprocServer32",library);
+                add(@"CLSID\"+localId+@"\LocalServer32",Util.Quote(missing)+" /private");
+                add(@"CLSID\"+Guid.NewGuid().ToString("B")+@"\LocalServer32",Util.Quote(other));
+                add(@"Demo.Prog\shellex\ContextMenuHandlers\Demo",clsid);
+                add(".one","Demo.Prog");
+                using(var open=user.CreateSubKey(key+@"\.two\OpenWithProgids"))open.SetValue("Demo.Prog","");
+                add(@"Demo.Prog\shell\open\command",Util.Quote(missing)+" /private");
+                add(".other","Other.Prog");
+                add(@"Other.Prog\shell\open\command",Util.Quote(other));
+                add(".delegate","Delegate.Prog");
+                using(var cmd=user.CreateSubKey(key+@"\Delegate.Prog\shell\open\command"))cmd.SetValue("DelegateExecute",localId);
+                var app=Record(RegistryHive.CurrentUser,RegistryView.Registry64,Inventory.UninstallKey+@"\Example");
+                app.RegistryRevision="123";app.Location=folder;
+                var all=new List<AppEntry>{app};
+                Func<AdvancedEvidence> fresh=()=>new AdvancedEvidence(null,all,sid);
+                var inspect=fresh();
+                Check(inspect.Resolve(app)==app&&inspect.Finish().origin=="live","verify current identity before collecting evidence");
+                inspect.Classes();
+                var parent=(StartupOrigins.Detail)StartupOrigins.Service("Fixture","Example","Disabled","LocalService",Util.Quote(missing),"Stopped");
+                var child=(StartupOrigins.Detail)StartupOrigins.Service("Other","Other","Manual","LocalService",Util.Quote(other),"Running");
+                StartupOrigins.AssignDependencies(parent,new[]{"Network","+Group"});
+                StartupOrigins.AssignDependencies(child,new[]{"Fixture"});
+                var services=new List<StartupOrigins.Detail>{parent,child};
+                StartupOrigins.ReverseDependencies(services);
+                inspect.Services(services);
+                inspect.Component("P","Main",library,3,new List<string>{"P","OtherClient"},false);
+                inspect.Component("P","Absent","00:Unresolved",2,new List<string>{"P"},true);
+                inspect.Component("P","Different",missing,3,new List<string>{"OtherClient"},false);
+                var result=inspect.Finish();
+                Check(result.items.Length==6&&!result.gaps.Any(),"merge registry views without matching neighboring names, other clients or unrelated services");
+                var dll=result.items.Single(r=>r.role=="inproc");
+                var exe=result.items.Single(r=>r.role=="local");
+                Check(dll.status=="present"&&dll.references.Single().EndsWith(@"\ContextMenuHandlers\Demo")&&dll.view=="both",
+                    "COM library and handler with HKCU dual-view registration, no loading");
+                Check(exe.status=="missing"&&exe.references.Single().EndsWith(@"Delegate.Prog\shell\open\command")&&exe.shared,
+                    "local server and delegate reference to shared missing file");
+                var assoc=result.items.Single(r=>r.kind=="association");
+                Check(assoc.references.Length==2&&assoc.shared&&assoc.target==missing,"extension and OpenWithProgids show possible sharing");
+                var service=result.items.Single(r=>r.kind=="service");
+                Check(service.use=="stopped"&&service.start=="disabled"&&service.needs.Contains("+Group")&&
+                    service.needs.Contains("Network")&&service.references.Single()=="Other","disabled service with direct, reverse and group dependencies");
+                Check(result.items.Single(r=>r.name=="Main").references.Single()=="OtherClient"&&result.items.Single(r=>r.name=="Main").shared,
+                    "MSI component lists other clients without private path arguments");
+                Check(result.items.Single(r=>r.name=="Absent").partial&&result.items.Single(r=>r.name=="Absent").status=="unknown",
+                    "non-file MSI key path and incomplete client list remain uncertain");
+                string json=new JavaScriptSerializer().Serialize(result);
+                Check(!json.Contains("/private")&&!json.Contains("canClean")&&!json.Contains("canRemove")&&!json.Contains("registryBackup")&&
+                      !json.Contains("command\":")&&!json.Contains("-Other"),"evidence contains no commands or cleanup grants");
+                var stale=Record(app.Hive,app.View,app.Key);
+                stale.Location=folder;stale.RegistryRevision="456";
+                var changed=fresh();
+                Check(changed.Resolve(stale)==null&&changed.Finish().gaps.Contains("changed"),"refuse registration revision change");
+                ScanExclusions.Change("path",library,true);
+                ScanExclusions.Change("registry",child.source,true);
+                ScanExclusions.Change("registry",assoc.source,true);
+                var filtered=fresh();
+                filtered.Resolve(app);filtered.Classes();filtered.Services(services);
+                filtered.Component("P","Main",library,3,new List<string>{"P"},false);
+                var visible=filtered.Finish();
+                Check(visible.gaps.Contains("excluded")&&visible.items.Length==2&&!visible.items.Any(r=>r.target==library||r.kind=="association"),
+                    "respect both path and key exclusions across all evidence sources");
+                Check(visible.items.Single(r=>r.kind=="service").partial&&!visible.items.Any(r=>r.references.Contains("Other")),
+                    "excluded service name not disclosed through dependency lists");
+                var stop=new ScanControl((stage,n)=>{});
+                var interrupted=new AdvancedEvidence(stop,all,sid);
+                interrupted.Resolve(app);stop.Cancel();interrupted.Classes();interrupted.Services(services);
+                Check(interrupted.Finish().items.Length==0,"cancel before traversing classes and services");
+                var old=MissingRecord(folder,"Example");
+                File.WriteAllText(Maintenance.TestHistoryFile,new JavaScriptSerializer().Serialize(new[]{old}));
+                var historic=new AdvancedEvidence(null,new List<AppEntry>(),sid);
+                Check(historic.Resolve(old.ToApp())!=null&&historic.Finish().origin=="history","accept a unique recent local history record");
+                var many=fresh();
+                many.Add(new AdvancedEvidence.Entry{kind="com",source="Test",name="Fixture"},Enumerable.Range(0,50).Select(i=>i.ToString()));
+                Check(many.Finish().items.Single().partial&&many.Finish().items.Single().references.Length==48,
+                    "truncate and mark large reference lists");
+            } finally {
+                Maintenance.TestHistoryFile=null;
+                ScanExclusions.TestFile=null;
+                user.DeleteSubKeyTree(branch,false);
+                if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)==0)Directory.Delete(folder,true);
+            }
+            Check(user.OpenSubKey(branch)==null&&!Directory.Exists(folder),"remove only isolated evidence fixtures");
         }
     }
 

@@ -92,6 +92,27 @@ class BridgeFailureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "启动来源数据不完整"):
             read([row], ["unknown"])
 
+    def test_advanced_report_allows_read_only_typed_evidence_only(self):
+        row = dict(kind="service",role="binary",source="HKLM",name="Example",view="",target="",
+                   use="stopped",start="disabled",references=["Child"],needs=["Network"],
+                   status="unknown",shared=True,partial=False)
+        component = dict(row, kind="msi",role="component",start="",use="source",needs=[])
+        def read(items,**extra):
+            data=dict(origin="live",installer="installed",items=items,gaps=[])
+            data.update(extra)
+            with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=data)))):
+                return invoke("advanced-evidence")
+        self.assertEqual(read([row,component])["items"],[row,component])
+        for invalid in [dict(row,canClean=False),dict(row,command="secret"),dict(row,role="open"),
+                        dict(row,use="installed"),dict(row,start="active"),dict(row,shared=1),dict(row,partial=None),
+                        dict(row,needs="Network"),dict(row,source=""),dict(row,references=["a"]*49),
+                        dict(component,use="running"),dict(component,status="definitely"),dict(component,view="16")]:
+            with self.assertRaisesRegex(RuntimeError,"高级证据不完整"):
+                read([invalid])
+        for invalid in (dict(origin="unknown"),dict(gaps=["unrecognized"]),dict(installer="OK"),dict(items=[row]*1025)):
+            with self.assertRaisesRegex(RuntimeError,"高级证据不完整"):
+                read(**dict({"items":[row]},**invalid))
+
     def test_service_task_details_have_no_writable_or_unbounded_fields(self):
         row = dict(name="Service",source="HKLM",kind="service",scope="service",account="LocalService",trigger="",
                    target="",owner="",publisher="",evidence="",proof="unresolved",state="manual",

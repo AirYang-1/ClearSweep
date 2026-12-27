@@ -3553,6 +3553,75 @@ class ScanLifecycleTests(unittest.TestCase):
         b.hideCleanupListing()
         self.assertIsNone(b._pending)
 
+    def test_advanced_evidence_has_no_clean_or_backup_controls_and_returns_to_same_ticks(self):
+        b = self.backend
+        b.inspectEvidence()
+        self.assertTrue(b.advancedPage and b.scanActive)
+        row = dict(source="HKCU", target="File", command="secret")
+        b._scan_job.signals.done.emit("advanced-evidence", dict(items=[row],origin="history",gaps=["parameters"]), "")
+        self.assertEqual(b.advancedReport["origin"],"history")
+        b.toggleResidual(0,False)
+        b.recycle()
+        b.removeRegistry()
+        b.backupRegistryGroup()
+        b.hideCleanupListing()
+        self.assertIsNone(b._pending)
+        with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+            b.copyEvidence(0,"command")
+            b.copyEvidence(-1,"source")
+            clipboard.assert_not_called()
+            b.copyEvidence(0,"source")
+            clipboard.return_value.setText.assert_called_once_with("HKCU")
+            b.closeEvidence()
+            b.copyEvidence(0,"target")
+            clipboard.return_value.setText.assert_called_once_with("HKCU")
+        self.assertEqual(b.cleanCount,2)
+        self.assertFalse(b.advancedPage or b.advancedReport)
+        self.assertTrue(b.canRegistry)
+
+    def test_advanced_partial_retry_changed_registration_and_stale_job(self):
+        b = self.backend
+        b.inspectEvidence()
+        job = b._scan_job
+        b.cancelScan()
+        job.signals.done.emit("advanced-evidence",dict(items=[{"source":"partial"}]),"")
+        self.assertEqual(b.advancedReport["stopped"],"已取消")
+        self.assertEqual(b.cleanCount,2)
+        b.refresh()
+        job.signals.done.emit("advanced-evidence",dict(items=[{"source":"old"}]),"")
+        self.assertFalse(b.advancedReport)
+        b.cancelScan()
+        b._scan_job.signals.done.emit("advanced-evidence",dict(items=[],origin="unknown",gaps=["changed"]),"")
+        self.assertFalse(b.canInspectEvidence)
+        self.assert_locked()
+        b.refresh()
+        self.assertFalse(b.advancedPage)
+        b._scan_job.signals.done.emit("cleanup",self.reply(),"")
+        self.assertTrue(b.canInspectEvidence)
+        b.inspectEvidence()
+        b._set_cleanup_target(desktop_entry("new","New"))
+        b._scan_job.signals.done.emit("advanced-evidence",dict(items=[{"source":"old"}]),"")
+        self.assertFalse(b.advancedReport or b.advancedPage or b.scanActive)
+
+    def test_advanced_requires_a_verified_scope_and_must_not_displace_confirmation(self):
+        b = self.backend
+        b.recycle()
+        self.assertTrue(b._pending)
+        b.inspectEvidence()
+        self.assertFalse(b.scanActive)
+        b._set_cleanup_target({"manualPath":r"C:\Example"})
+        b._completed("cleanup",self.reply(),"")
+        b.inspectEvidence()
+        self.assertFalse(b.scanActive or b.canInspectEvidence)
+        b._set_cleanup_target({"manualPath":r"C:\Example","historyId":"verified"})
+        b._completed("cleanup",self.reply(),"")
+        b.inspectEvidence()
+        b._scan_job.signals.done.emit("advanced-evidence",None,"failed")
+        self.assertEqual(b.advancedReport["gaps"],["failed"])
+        b.refresh()
+        b._scan_job.signals.done.emit("advanced-evidence",dict(items=[],scan=dict(cancelled=True,reason="已达扫描时间上限")),"")
+        self.assertEqual(b.advancedReport["stopped"],"已达扫描时间上限")
+
     def test_failed_refresh_freezes_on_start_and_retry_requires_new_ticks(self):
         b = self.backend
         b.refresh()

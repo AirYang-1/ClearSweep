@@ -61,6 +61,7 @@ PUBLIC_FILES = (
     "TrackedReview.cs", "tracking_recovery.py", "test_tracking_recovery.py",
     "usage_observation.py", "test_usage_observation.py", "ui/UsageDialog.qml",
     "ServiceTasks.cs", "ui/ServiceTaskDetails.qml",
+    "AdvancedEvidence.cs", "ui/AdvancedEvidencePage.qml",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )

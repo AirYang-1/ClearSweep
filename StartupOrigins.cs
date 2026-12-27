@@ -313,6 +313,16 @@ namespace ClearSweep
             return row;
         }
 
+        internal static List<Detail> ServiceEvidence(ScanControl scan,HashSet<string> gaps)
+        {
+            var read=new Reader(scan,new Owners(new List<AppEntry>(),false),true);
+            read.Services();
+            var rows=read.rows.OfType<Detail>().ToList();
+            gaps.UnionWith(read.gaps);
+            Dependencies(rows,scan,gaps);
+            return rows;
+        }
+
         internal static object Scan(ScanControl scan,bool detailed=false)
         {
             string account=DesktopAccount.Require();

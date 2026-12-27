@@ -37,6 +37,7 @@
 !/Services.cs
 !/StartupOrigins.cs
 !/ServiceTasks.cs
+!/AdvancedEvidence.cs
 !/ReviewSnapshot.cs
 !/ShellRecycle.cs
 !/DesktopCleanup.cs
