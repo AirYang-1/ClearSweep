@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 系统补丁、更新历史与防护摘要
+
+[F047](FEATURE_MATRIX.md#f047) 和 [F111](FEATURE_MATRIX.md#f111) 复用系统检查的账户与请求核对。基础查询限定 [Win32_QuickFixEngineering](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-quickfixengineering) 和 [Defender 状态](https://learn.microsoft.com/en-us/powershell/module/defender/get-mpcomputerstatus?view=windowsserver2025-ps) 的指定字段。只记录[自动更新](https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings)和[实时保护策略](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-settings)的指定计算机值名有无命中，不读取服务器、规则正文或排除内容。未知状态保留为空缺。
+
+用户确认后分别查询 [QueryHistory](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-queryhistory) 和[已安装软件更新](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-search)。固定查询前设置并回读 [Online 和 CanAutomaticallyUpgradeService](https://learn.microsoft.com/en-us/windows/win32/wua_sdk/iupdatesearcher-properties) 为假。两条请求独立限时和校验，历史事件只按 GUID 和版本号分组。同一 KB 存在多种映射或目录不完整时保留独立补丁记录。仅已安装项目中明确返回的 [IsUninstallable](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdate-get_isuninstallable) 进入可卸载筛选，重复身份使该次目录失效。系统设置仅使用[固定 URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)。
+
+运行 `VerifyInventory.ps1 -UpdateReviewOnly`、`python -m unittest test_update_review test_component_review test_qt.WindowsToolsTests test_search_index.IndexFlow` 和 `python verify_languages.py <输出目录> --update-status`，共享页另跑 `--components`。更新代理由模拟样本提供，实际历史、离线目录和系统页面在测试机另验。
+
 ### Windows 组件与新用户预装对照
 
 [F027](FEATURE_MATRIX.md#f027) 普通检查使用当前桌面账户的 [Get-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/get-appxpackage?view=windowsserver2025-ps) 和[直接依赖](https://learn.microsoft.com/en-us/uwp/api/windows.applicationmodel.package.dependencies?view=winrt-26100)，按包全名建立引用关系。系统签名和 Windows 移除限制分别判定。详情只使用核对过的软件包系列构造[应用设置入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)。
