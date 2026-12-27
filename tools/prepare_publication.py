@@ -47,6 +47,7 @@ PUBLIC_FILES = (
     "ui/SelectionFace.qml", "ui/SelectionMarker.qml", "ui/SelectionRail.qml", "ui/SelectionRow.qml",
     "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/StartupPage.qml",
     "ui/StartupFilter.qml", "ui/StartupOrigins.qml", "ui/ShellCatalogPage.qml", "ui/UninstallQueuePage.qml",
+    "windows_tools.py", "ui/WindowsToolsPage.qml",
     *LICENSE_FILES,
 )
 

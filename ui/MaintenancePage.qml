@@ -293,28 +293,9 @@ ColumnLayout {
              :"在诊断详情中可以核对原因和复制登记信息。")
         wrapMode:Text.Wrap
     }
-    GlassPanel {
-        visible:backend.maintenanceMode===4
-        Layout.fillWidth:true;Layout.alignment:Qt.AlignTop;implicitHeight:Math.max(216, tools.implicitHeight+36)
-        ColumnLayout {
-            id:tools
-            anchors.fill:parent;anchors.margins:18;spacing:10
-            Repeater {
-                model:[["可选功能","打开 Windows 设置，检查可选组件"],["存储设置","查看更新缓存等由 Windows 管理的临时文件"],
-                       ["搜索索引","在「索引选项 → 高级」中查看或重建索引"]]
-                delegate:RowLayout {
-                    required property int index
-                    required property var modelData
-                    Layout.fillWidth:true
-                    ColumnLayout {
-                        Layout.fillWidth:true
-                        Text {objectName:"systemToolTitle"+index;text:page.label(modelData[0]);color:appearance.palette.text;font.pixelSize:Math.round(15 * appearance.fontScale)}
-                        Text {text:page.label(modelData[1]);color:appearance.palette.muted;font.pixelSize:Math.round(12 * appearance.fontScale);wrapMode:Text.Wrap;Layout.fillWidth:true}
-                    }
-                    GlassButton {objectName:"systemToolOpen"+index;text:page.label("打开");onClicked:backend.openSystemTool(index)}
-                }
-            }
-            Item {Layout.fillHeight:true}
-        }
+    Loader {
+        active:backend.maintenanceMode===4; visible:active
+        Layout.fillWidth:true; Layout.fillHeight:true
+        sourceComponent:WindowsToolsPage {}
     }
 }

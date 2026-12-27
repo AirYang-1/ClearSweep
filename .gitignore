@@ -22,6 +22,7 @@
 !/app_meta.py
 !/bridge_client.py
 !/shell_catalog.py
+!/windows_tools.py
 !/file_dialogs.py
 !/updates.py
 !/space_analysis.py

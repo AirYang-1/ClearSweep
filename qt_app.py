@@ -35,6 +35,7 @@ from file_dialogs import FilePicker
 import desktop_account
 from lock_review import LOCK_JOBS, LockReview
 from shell_catalog import ShellCatalog
+import windows_tools
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
@@ -522,6 +523,7 @@ class Backend(QObject):
         self._maintenance_message = ""
         self._maintenance_mode = 0
         self._shell_catalog = ShellCatalog(self)
+        self._windows_tools = windows_tools.WindowsTools(self, self._journal.root.parent / "WindowsTools.json")
         self._last_maintenance_mode = {1: 0, 7: 4}
         self._keyword_request = {}
         self._maintenance_notice = ""
@@ -546,6 +548,10 @@ class Backend(QObject):
     @Property(QObject, constant=True)
     def shellCatalog(self):
         return self._shell_catalog
+
+    @Property(QObject, constant=True)
+    def windowsTools(self):
+        return self._windows_tools
 
     @Property(QObject, constant=True)
     def uninstallQueue(self):
@@ -2978,6 +2984,8 @@ class Backend(QObject):
                 self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
             elif self._maintenance_mode == 3:
                 self._submit("drivers")
+            elif self._maintenance_mode == 4:
+                self._windows_tools.reload()
             elif self._maintenance_mode in (0, 6):
                 self._submit("maintenance", section="history" if self._maintenance_mode == 0 else "references")
 
@@ -3023,15 +3031,15 @@ class Backend(QObject):
             self.changed.emit()
 
     @Slot(int)
+    def locateSystemTool(self, index):
+        if not self._busy and not self._pending and 0 <= index < len(windows_tools.TOOLS):
+            self.openMaintenance(4)
+            self._windows_tools.locate.emit(index)
+
+    @Slot(int)
     def openSystemTool(self, index):
         try:
-            if index in (0,1):
-                os.startfile(("ms-settings:optionalfeatures","ms-settings:storagesense")[index])
-            elif index == 3:
-                os.startfile("ms-settings:startupapps")
-            elif index == 2:
-                control=Path(os.environ["WINDIR"])/"System32/control.exe"
-                subprocess.Popen([str(control),"/name","Microsoft.IndexingOptions"],creationflags=subprocess.CREATE_NO_WINDOW)
+            windows_tools.launch(index)
         except OSError as error:
             self._last_error=str(error)
             self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"), self._last_error)

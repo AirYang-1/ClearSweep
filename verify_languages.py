@@ -1116,6 +1116,65 @@ def verify(root, temp, output, mode=""):
             assert not backend._pending and not requests
             click("windowsToolsTab")
 
+    def windows_tools_flow():
+        prefs.setOption("fontScale",1.15)
+        tools = backend.windowsTools
+        with patch("windows_tools.os.startfile") as settings, patch("windows_tools.subprocess.Popen") as control:
+            for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+                prefs.selectTheme(theme)
+                prefs.setOption("language",language)
+                window.resize(width,700)
+                click("navPage7")
+                assert tools.canEdit and not tools.pins
+                capture(language+"-tools")
+                for n in range(14):
+                    title, hint = [find(prefix+str(n)) for prefix in ("systemToolTitle","systemToolHint")]
+                    assert title.property("text") == prefs.ui_text(tools.catalog[n]["title"])
+                    for label in (title,hint):
+                        assert not label.property("truncated") and label.width() >= 120
+                click("pinTool0")
+                click("pinTool2")
+                click("favoriteTools")
+                click("toolUp2")
+                assert tools.pins == ["index","features"]
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(120)
+                capture(language+"-pins")
+                assert find("systemToolTitle2").mapToScene(QPointF()).y() < find("systemToolTitle0").mapToScene(QPointF()).y()
+                click("toolDown2")
+                click("pinTool2")
+                click("pinTool0")
+                assert not tools.pins and find("toolEmpty")
+                click("favoriteTools")
+                click("toolCategory")
+                click("toolGroup3")
+                assert find("toolCategory").property("currentIndex") == 3
+                find("toolQuery").setProperty("text","存储感知")
+                QTest.qWait(80)
+                assert find("systemToolTitle7").property("text") == prefs.ui_text("存储感知")
+                find("toolQuery").setProperty("text","no-results")
+                assert find("toolEmpty")
+                click("navPage0")
+                search("ms-settings:powersleep",prefs.ui_text("电源和睡眠"))
+                assert backend.page == 7 and backend.maintenanceMode == 4
+                assert find("toolQuery").property("text") == prefs.ui_text("电源和睡眠")
+                settings.assert_not_called()
+                control.assert_not_called()
+                click("systemToolOpen8")
+                settings.assert_called_once_with("ms-settings:powersleep")
+                settings.reset_mock()
+                click("clearToolQuery")
+                tools.path.write_bytes(b'{"schema":2}')
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(80)
+                assert not find("pinTool0").isEnabled() and not tools.canEdit
+                capture(language+"-unavailable")
+                tools.path.unlink()
+                click("reloadTools")
+                assert tools.canEdit and not tools.problem
+                click("navPage0")
+        assert not requests and not prompts
+
     def tools_flow():
         dialog = window.findChild(QObject, "informationDialog")
         query = "设置 · 文件。测试 %1"
@@ -2015,6 +2074,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Shell source paging, filtering, diagnostic details and two cancelled archive previews in 4 languages")
             return
+        if mode == "--windows-tools":
+            windows_tools_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 14 Windows pages, filters, favorites, reorder, Ctrl+K and preference recovery, 4 languages")
+            return
         if mode == "--tools":
             tools_flow()
             assert not overflows, overflows
@@ -2115,4 +2180,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

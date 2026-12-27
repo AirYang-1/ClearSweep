@@ -40,7 +40,7 @@ GlassDialog {
         {title:"已禁用备份", area:"启动管理", aliases:"disabled startup restore 無効", terms:"恢复启动项 自启备份", page:2, backups:true},
         {title:"来源与归属", area:"启动管理", aliases:"RunOnce logon tasks scheduled services owners ログオン サービス", terms:"一次性启动 登录任务 计划任务 服务 启动来源 归属软件 运行账户", page:2, origins:true},
         {title:"此电脑图标", area:"系统工具 · 桌面集成", aliases:"explorer icons アイコン", terms:"失效图标 资源管理器", mode:2},
-        {title:"Windows 工具", area:"系统工具", aliases:"windows tools indexing storage インデックス", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},
+        {title:"Windows 工具", area:"系统工具", aliases:"windows tools", terms:"维护工具 工具收藏", mode:4},
         {title:"常规设置", area:"设置", aliases:"language languages english japanese chinese shortcuts lang 日本語 英語 中国語 言語 言语 英文 日文 日语 語言 语言", terms:"语言 列表密度 快捷键", settings:"general"},
         {title:"外观", area:"设置", aliases:"themes colors glow motion animation font opacity テーマ 光 色 フォント", terms:"主题 光效 透明度 动效 字体", settings:"appearance"},
         {title:"主题壁纸", area:"设置 · 外观", aliases:"wallpaper background image 壁紙 背景", terms:"共用壁纸 独立壁纸 仅此主题 背景图片 填充 完整显示 强度 墙纸", settings:"appearance", wallpaper:true},
@@ -48,7 +48,8 @@ GlassDialog {
         {title:"数据与备份", area:"设置", aliases:"preferences backup settings import export configuration migration 設定 移行 バックアップ", terms:"备份目录 用户数据 配置导入导出 导入配置 导出配置 预览导入 配置迁移 列与分组显示 分组与收藏 扫描排除规则 JSON", settings:"data"},
         {title:"系统集成", area:"设置", terms:"系统集成 权限 管理员", aliases:"integration explorer permissions admin 権限", settings:"integration"},
         {title:"更新与关于", area:"设置", aliases:"updates about verify version startup diagnostics exe 更新 バージョン", terms:"检查更新 下载版本 EXE 校验 启动诊断", settings:"about"}
-    ]
+    ].concat(backend.windowsTools.catalog.map(t => ({title:t.title, area:"系统工具 · Windows 工具",
+        aliases:t.destination, terms:t.hint, tool:t.index})))
 
     function areaLabel(area, language) {
         return area.split(" · ").map(part => appearance.localized(part, language)).join(" · ")

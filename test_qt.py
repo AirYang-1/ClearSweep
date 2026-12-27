@@ -3073,6 +3073,94 @@ class ScanLifecycleTests(unittest.TestCase):
         self.assertFalse(b.scanActive or b.busy)
 
 
+class WindowsToolsTests(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA":str(self.work)}))
+        self.backend = Backend()
+        self.tools = self.backend.windowsTools
+        self.tools.reload()
+
+    def test_stable_ids_and_order_survive_reload_and_invalid_moves(self):
+        self.assertFalse(self.tools.path.exists())
+        for n in [3, 0, 2]:
+            self.tools.edit(n, 0)
+        for n, step in [(-1,0), (500,0), (3,-1), (2,1), (1,1), (0,-3)]:
+            self.tools.edit(n, step)
+        self.assertEqual(self.tools.pins, ["startup","features","index"])
+        self.tools.edit(0, -1)
+        self.tools.edit(3, 1)
+        self.tools.edit(0, 0)
+        self.assertEqual(json.loads(self.tools.path.read_bytes()), {"schema":1, "pins":["index","startup"]})
+        other = Backend()
+        other.openMaintenance(4)
+        other.refresh()
+        self.assertEqual(other.windowsTools.pins, ["index","startup"])
+
+    def test_no_overwrite_after_concurrent_edit_or_corrupt_preferences(self):
+        other = Backend()
+        other.windowsTools.reload()
+        other.windowsTools.edit(3,0)
+        self.tools.edit(0,0)
+        self.assertIn("F5",self.tools.problem)
+        self.assertFalse(self.tools.canEdit)
+        self.tools.reload()
+        self.assertEqual(self.tools.pins, ["startup"])
+        for data in (b"{", b"[]" * 3000, b'{"schema":1,"pins":["startup","startup"]}',
+                     b'{"schema":1,"pins":["file:///unknown"]}', b'{"schema":1,"pins":[],"cmd":"test"}',
+                     b'{"schema":true,"pins":[]}', b'{"schema":2,"pins":[]}', b'{"schema":1,"pins":[{}]}'):
+            self.tools.path.write_bytes(data)
+            self.tools.reload()
+            self.tools.edit(1,0)
+            self.assertFalse(self.tools.canEdit)
+            self.assertTrue(self.tools.problem)
+            self.assertEqual(self.tools.path.read_bytes(),data)
+
+    def test_no_write_on_unverified_account_and_retry_after_busy_file(self):
+        with patch("desktop_account.require_account", side_effect=PermissionError):
+            self.tools.edit(3,0)
+            self.assertFalse(self.tools.path.exists())
+        with patch("windows_tools.write_atomic", side_effect=OSError):
+            self.tools.edit(3,0)
+            self.assertTrue(self.tools.problem)
+            self.assertEqual(self.tools.pins, [])
+        self.tools.edit(3,0)
+        self.assertFalse(self.tools.problem)
+        self.assertEqual(self.tools.pins, ["startup"])
+
+    def test_locate_does_not_launch_and_targets_are_fixed(self):
+        routes = []
+        self.tools.locate.connect(routes.append)
+        with patch("windows_tools.os.startfile") as uri, patch("windows_tools.subprocess.Popen") as control:
+            for n in [-1,14,999,3]:
+                self.backend.locateSystemTool(n)
+            self.backend._busy = True
+            self.backend.locateSystemTool(2)
+            self.backend._busy = False
+            self.assertEqual(routes,[3])
+            self.assertEqual(self.backend.maintenanceMode,4)
+            self.assertEqual(self.backend.page,7)
+            self.backend.openSystemTool(-1)
+            self.backend.openSystemTool(14)
+            uri.assert_not_called()
+            control.assert_not_called()
+            for n in range(14):
+                self.backend.openSystemTool(n)
+            self.assertEqual([c.args for c in uri.call_args_list], [("ms-settings:"+slug,) for slug in (
+                "optionalfeatures","storagesense","startupapps","appsfeatures","defaultapps","storagepolicies",
+                "powersleep","notifications","about","windowsupdate","troubleshoot","recovery")])
+            self.assertEqual([c.args[0][1:] for c in control.call_args_list], [
+                ["/name","Microsoft.IndexingOptions"], ["/name","Microsoft.ProgramsAndFeatures"]])
+            for call in control.call_args_list:
+                self.assertEqual(Path(call.args[0][0]),Path(os.environ["WINDIR"])/"System32/control.exe")
+                self.assertEqual(call.kwargs, {"creationflags":subprocess.CREATE_NO_WINDOW})
+        failed = []
+        self.backend.operationFailed.connect(lambda title,detail:failed.append(detail))
+        with patch("windows_tools.os.startfile", side_effect=OSError("unavailable")):
+            self.backend.openSystemTool(0)
+        self.assertEqual(failed, ["unavailable"])
+
+
 class ShellCatalogTests(unittest.TestCase):
     def setUp(self):
         self.pool = self.enterContext(patch("qt_app.QThreadPool"))

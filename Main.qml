@@ -1151,6 +1151,7 @@ ApplicationWindow {
             else if (route.queue) backend.openUninstallQueue()
             else if (route.msi) backend.openMsi("list")
             else if (route.locks) backend.openLocks("overview")
+            else if (route.tool!==undefined) backend.locateSystemTool(route.tool)
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else if (route.origins) backend.showStartupOrigins()

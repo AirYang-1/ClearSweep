@@ -1777,6 +1777,52 @@ LABELS.update({
     "备份目录已变化。": ("Backup folder changed.", "保存先が変更されました。"),
 })
 
+# Windows tool catalog and favorites
+LABELS.update({
+    "软件和启动": ("Apps & startup", "アプリと起動"),
+    "存储和索引": ("Storage & index", "記憶域と索引"),
+    "设备和电源": ("Devices & power", "デバイスと電源"),
+    "更新与恢复": ("Update & recovery", "更新と回復"),
+    "所有工具": ("All tools", "すべてのツール"),
+    "我的常用": ("My favorites", "お気に入り"),
+    "常用": ("Favorites", "お気に入り"),
+    "搜索 Windows 工具": ("Search Windows tools", "Windows ツールを検索"),
+    "重新加载": ("Reload", "再読み込み"),
+    "清空搜索": ("Clear search", "検索をクリア"),
+    "上移": ("Move up", "上に移動"),
+    "下移": ("Move down", "下に移動"),
+    "添加到常用": ("Add to favorites", "お気に入りに追加"),
+    "取消置顶": ("Unpin", "ピン留め解除"),
+    "用箭头调整常用工具的顺序。更改只保存在本机。": ("Use the arrows to reorder favorites. Changes stay on this PC.", "矢印でお気に入りを並べ替えます。変更はこの PC のみに保存されます。"),
+    "点击星标置顶。打开工具只会跳转到 Windows，设置由你更改。": ("Star tools to pin them. Open a Windows page to make changes yourself.", "星印で先頭に固定します。設定は開いた Windows 画面で変更できます。"),
+    "还没有常用工具。返回所有工具，点击星标即可添加。": ("No favorites yet. Go to All tools and select a star.", "お気に入りはまだありません。すべてのツールで星印を選択してください。"),
+    "没有匹配的工具。试试其他关键词或类别。": ("No matching tools. Try a different search or category.", "該当するツールがありません。別のキーワードや分類をお試しください。"),
+    "无法读取工具收藏。原文件已保留，请检查文件后按 F5。": ("Could not read favorites. The file is unchanged. Check it and press F5.", "お気に入りを読み込めません。元のファイルを確認し、F5 を押してください。"),
+    "其他窗口已更改工具收藏。按 F5 重新加载后再试。": ("Favorites changed in another window. Press F5 to reload and try again.", "別のウィンドウで変更されました。F5 で再読み込みしてください。"),
+    "工具收藏未保存。请检查文件占用和权限后重试。": ("Favorites were not saved. Check file access and try again.", "お気に入りを保存できません。ファイルの使用状況と権限を確認してください。"),
+    "在 Windows 中管理登录时自动运行的应用": ("Manage apps that run when you sign in", "サインイン時に起動するアプリを管理"),
+    "已安装的应用": ("Installed apps", "インストール済みアプリ"),
+    "在系统设置中查看、修复或移除应用": ("View, repair or remove apps in Settings", "設定でアプリの確認、修復、削除"),
+    "程序和功能": ("Programs and Features", "プログラムと機能"),
+    "打开控制面板，查看传统桌面程序": ("See desktop programs in Control Panel", "コントロール パネルでデスクトップ アプリを確認"),
+    "默认应用": ("Default apps", "既定のアプリ"),
+    "选择打开文件和链接时使用的应用": ("Choose how files and links open", "ファイルやリンクを開くアプリを指定"),
+    "存储感知": ("Storage Sense", "ストレージ センサー"),
+    "检查 Windows 自动释放空间的条件和周期": ("Review when Windows frees up space", "Windows が自動で空き領域を増やす条件と間隔"),
+    "电源和睡眠": ("Power & sleep", "電源とスリープ"),
+    "查看屏幕关闭时间和睡眠设置": ("Review display and sleep timers", "画面の電源オフとスリープの時間を確認"),
+    "通知设置": ("Notifications", "通知設定"),
+    "选择允许发送通知的应用": ("Choose which apps can send notifications", "通知を許可するアプリを選択"),
+    "关于电脑": ("About this PC", "この PC について"),
+    "查看设备规格和 Windows 版本": ("See device specs and Windows version", "デバイスの仕様と Windows バージョンを確認"),
+    "Windows 更新": ("Windows Update", "Windows Update"),
+    "在系统设置中查看补丁和更新历史": ("View patches and update history", "更新プログラムと履歴を確認"),
+    "疑难解答": ("Troubleshoot", "トラブルシューティング"),
+    "查找 Windows 提供的诊断工具": ("Find Windows diagnostic tools", "Windows の診断ツールを表示"),
+    "系统恢复": ("System recovery", "システムの回復"),
+    "查看高级启动和系统恢复选项": ("Review advanced startup and recovery options", "高度な起動と回復オプションを確認"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")
