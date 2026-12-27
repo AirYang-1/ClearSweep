@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Windows 工具与常用入口
+
+[F048](FEATURE_MATRIX.md#f048) 按微软的 [Windows 设置 URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings) 和 [控制面板规范名称](https://learn.microsoft.com/en-us/windows/win32/shell/controlpanel-canonical-names) 定义 14 个固定入口，保留原入口及启动管理调用位置。页面搜索和 Ctrl+K 复用同一张表。系统目录通过 GetSystemDirectoryW 获取。偏好按需载入，写入前核对账户、格式与当前收藏顺序，在文件锁内原子保存。
+
+运行 `python -m unittest test_qt.WindowsToolsTests test_qt.MaintenanceFlowTests test_qt.ShellCatalogTests test_qt.DesktopAccountTests.test_windows_startup_disabled_is_a_registration_and_recheck_does_not_drift`。用 `verify_languages.py <输出目录> --windows-tools` 和 `--tools` 检查四语布局与相邻入口。
+
 ### 桌面集成来源与备份
 
 [F042](FEATURE_MATRIX.md#f042) 通过 [SendTo 已知文件夹](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)、[ShellEx 登记](https://learn.microsoft.com/en-us/windows/win32/shell/handlers)和 [InprocServer32](https://learn.microsoft.com/en-us/windows/win32/com/inprocserver32) 只读核对当前用户与系统的 64 位登记。登记枚举范围为 Classes 下的直接文件类、Directory 和 LibraryFolder 的 Background、SystemFileAssociations、Applications 子类以及图标覆盖处理程序。共用启动来源的唯一软件目录与程序匹配。上限为 16,384 个类与 4,096 行结果。
