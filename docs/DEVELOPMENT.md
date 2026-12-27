@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 启动来源与软件归属
+
+[F010](FEATURE_MATRIX.md#f010) 复用普通启动入口和安装登记，RunOnce 仅加入查询。读取范围参考 [Run 与 RunOnce](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys)、[计划任务枚举](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskfolder-gettasks)、[登录触发器](https://learn.microsoft.com/en-us/windows/win32/taskschd/logontrigger)和 [Win32_Service](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-service)。引擎只连接本机，按触发器与动作组合读取。任务 XML 禁止 DTD，最多 512 个任务文件夹、4,096 个任务和 4,096 行结果，受限时反馈覆盖范围。任务 XML 和命令参数不返回界面。
+
+用 `VerifyInventory.ps1 -OriginsOnly` 检查归属、账户和隔离 RunOnce。运行 `python -m unittest test_qt.DesktopAccountTests test_qt.ScanLifecycleTests test_compatibility.BridgeFailureTests`、`verify_languages.py <输出目录> --origins`。另用 `--startup-state` 和 `--account` 复核受影响的启动项管理与账户入口。
+
 ### Windows 启动状态
 
 [F089](FEATURE_MATRIX.md#f089) 按用户范围和入口来源分别读取 Explorer 的 StartupApproved 标记。系统入口参考微软的[启动应用说明](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows)和[设置 URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)。二进制标记来自[格式观察](https://4n6.be-binary.de/en/artifacts/windows/autostart-registry/)，按保守规则只读识别，不能当作稳定的公开接口。缺失与无法识别分开处理。
