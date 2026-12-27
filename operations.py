@@ -18,6 +18,7 @@ from desktop_account import require_account
 
 
 TRACKED = {
+    "flush-dns": "刷新 DNS 缓存",
     "deduplicate-user-path": "移除用户 PATH 重复项",
     "restore-user-path": "恢复用户 PATH",
     "create-startup-link": "创建登录启动快捷方式",

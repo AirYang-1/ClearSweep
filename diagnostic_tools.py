@@ -1,11 +1,13 @@
 """Account-checked, page-bound background work shared by configuration diagnostics."""
 from uuid import uuid4
+from threading import Event
 
 from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, Signal, Slot
 
 import desktop_account
 from operations import TRACKED
 import path_review as paths
+import network_review as network
 
 MODE=9
 IDLE="配置诊断 · 按 F5 重新核对当前范围"
@@ -26,14 +28,17 @@ class Task(QRunnable):
         self.callback,self.args=callback,args
         self.write=write
         self.token=uuid4().hex
+        self.cancelled=Event()
         self.signals=Response()
 
     def run(self):
         outcome,error=None,""
         try:
             desktop_account.require_account(self.sid)
+            if self.cancelled.is_set():
+                return
             outcome=self.callback(self.sid,*self.args)
-        except paths.Issue as exc:
+        except (paths.Issue,network.Issue) as exc:
             error=str(exc)
         except Exception as exc:
             error=desktop_account.BLOCKED if str(exc)==desktop_account.BLOCKED else ERROR
@@ -80,6 +85,8 @@ class Section(QObject):
     def forget(self):
         if self.writing:
             return
+        if self.job:
+            self.job.cancelled.set()
         self.job=None
         self.message=""
         self.warning=False
@@ -272,6 +279,153 @@ class PathReview(Section):
                 self.changed.emit()
 
 
+NET_IDLE="仅读取本机接口。接口已连接不代表可以访问互联网。"
+NET_PART="部分网卡信息未完整读取。缺失的属性不代表功能已关闭。"
+DNS_IDLE="仅使用 Windows 当前解析器。结果可能来自 Hosts、缓存或 DNS 服务器。"
+DNS_REVIEW="确认后 Windows 会解析上方域名，可能向已配置的 DNS 服务器发送请求。"
+ECHO_REVIEW="确认后系统会解析上方域名，并最多向一个合适的公网地址发送一次 ICMP 回显请求。"
+CLEAR_REVIEW="将请求 Windows 刷新本机 DNS 解析缓存，影响其他应用的后续查询。无法撤回，不改 Hosts 或 DNS 设置。"
+DNS_SKIP="没有适合进行延迟测试的完整公网结果，已保留解析信息。"
+DNS_UNAVAILABLE="未收到有效回包。目标或网络策略可能不允许 ICMP，这一结果无法判断是否断网。"
+
+
+class Network(Section):
+    def __init__(self,parent):
+        super().__init__(parent,"network")
+        self.clear()
+
+    def clear(self):
+        self.adapters=[]
+        self.index=-1
+        self.ready=False
+        self.revealed=False
+        self.detail="adapters"
+        self.target=""
+        self.plan=None
+        self.report={}
+
+    def _info(self):
+        mode,host=(self.plan or ("",""))
+        return dict(items=self.adapters,detail=self.detail,target=self.target,report=self.report,
+                    current=self.adapters[self.index] if 0<=self.index<len(self.adapters) else {},
+                    ready=self.ready,visible=self.revealed,index=self.index,warning=self.warning,
+                    message=self.message,plan=mode,host=host)
+
+    def refresh(self):
+        if not self.available():
+            return
+        self.plan=None
+        self.report={}
+        self.revealed=False
+        self.warning=False
+        if self.detail=="lookup":
+            # A refresh never sends a query or repeats a cache change.
+            self.message=DNS_IDLE
+            self.changed.emit()
+            return
+        self.adapters=[]
+        self.ready=False
+        self.index=-1
+        self.start("adapters","正在读取本机网卡…",network.adapters)
+
+    def receive(self,task,result,error):
+        self.warning=bool(error)
+        self.message=error
+        if error:
+            return
+        if task.action=="adapters":
+            self.adapters=result["items"]
+            self.ready=True
+            self.index=0 if self.adapters else -1
+            self.warning=result["partial"]
+            self.message=NET_PART if self.warning else NET_IDLE
+        elif task.action=="lookup":
+            self.report=result
+            self.message=DNS_IDLE
+            self.warning=result["lookup"]!="ok" or result["echo"] not in ("ok","off") or result["limited"]
+            if result["lookup"]!="ok":
+                self.message="当前没有可用解析结果，请检查域名和系统网络设置。"
+            elif result["limited"]:
+                self.message="仅显示前 16 个地址，已跳过延迟测试。"
+            elif result["echo"]=="skipped":
+                self.message=DNS_SKIP
+            elif result["echo"] in ("timeout","unavailable"):
+                self.message=DNS_UNAVAILABLE
+        elif task.action==network.CLEAR:
+            self.message=result
+            self.report={}
+
+    @Slot(str)
+    def show(self,detail):
+        if detail in ("adapters","lookup") and self.available() and detail!=self.detail and not self.plan:
+            self.detail=detail
+            self.target=""
+            self.resetSearch.emit()
+            self.refresh()
+
+    @Slot(int)
+    def select(self,index):
+        if self.available() and self.detail=="adapters" and 0<=index<len(self.adapters):
+            self.index=index
+            self.revealed=False
+            self.changed.emit()
+
+    @Slot()
+    def reveal(self):
+        if self.available() and self.detail=="adapters" and self.index>=0:
+            self.revealed=not self.revealed
+            self.changed.emit()
+
+    @Slot(str)
+    def edit(self,value):
+        if self.available() and self.detail=="lookup" and self.target!=value:
+            self.target=value[:254]
+            self.report={}
+            self.plan=None
+            self.warning=False
+            self.message=DNS_IDLE
+            self.changed.emit()
+
+    @Slot(str)
+    def preview(self,mode):
+        if self.detail!="lookup" or self.plan or not self.available() or mode not in ("resolve","echo","clear"):
+            return
+        self.warning=False
+        try:
+            self.plan=(mode,network.normalize(self.target) if mode!="clear" else "")
+            self.message={"resolve":DNS_REVIEW,"echo":ECHO_REVIEW,"clear":CLEAR_REVIEW}[mode]
+        except network.Issue as exc:
+            self.message=str(exc)
+            self.warning=True
+        self.changed.emit()
+
+    @Slot(bool)
+    def confirm(self,yes):
+        if self.detail!="lookup" or not self.plan or self.job:
+            return
+        (mode,host),self.plan=self.plan,None
+        if not yes or not self.available():
+            self.message=DNS_IDLE
+            self.changed.emit()
+            return
+        if mode=="clear":
+            self.start(network.CLEAR,TRACKED[network.CLEAR],network.clear,self.b._journal,write=TRACKED[network.CLEAR])
+        elif host==network.normalize(self.target):
+            self.report={}
+            self.start("lookup","正在等待 Windows 解析结果…",network.lookup,host,mode=="echo")
+
+    @Slot()
+    def settings(self):
+        if self.plan or not self.available():
+            return
+        try:
+            network.settings(self.sid)
+        except (OSError,ValueError):
+            self.message=network.SETTINGS_ERROR
+            self.warning=True
+            self.changed.emit()
+
+
 class ConfigurationTools(QObject):
     changed=Signal()
 
@@ -279,17 +433,21 @@ class ConfigurationTools(QObject):
         super().__init__(backend)
         self.b=backend
         self.key="path"
-        self.sections={"path":PathReview(self)}
+        self.sections={"path":PathReview(self),"network":Network(self)}
 
     @Property(QObject,constant=True)
     def paths(self):
         return self.sections["path"]
 
+    @Property(QObject,constant=True)
+    def network(self):
+        return self.sections["network"]
+
     @Property(str,notify=changed)
     def current(self):
         return self.key
 
-    @property
+    @Property(QObject,notify=changed)
     def active(self):
         return self.sections[self.key]
 
@@ -306,6 +464,9 @@ class ConfigurationTools(QObject):
 
     @Slot(str)
     def open(self,key):
+        lookup=key=="lookup"
+        if lookup:
+            key="network"
         if (key not in self.sections or self.b.busy or self.b._pending or self.b._picker.active
                 or self.b._uninstall_queue.running or self.b.entryReview.active or self.b.sources.packages.active):
             return
@@ -317,4 +478,7 @@ class ConfigurationTools(QObject):
             self.forget()
             self.key=key
             self.changed.emit()
+        if key=="network" and self.active.detail!=("lookup" if lookup else "adapters"):
+            self.active.show("lookup" if lookup else "adapters")
+            return
         self.refresh()

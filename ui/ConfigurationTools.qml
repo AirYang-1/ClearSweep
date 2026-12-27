@@ -20,13 +20,14 @@ ColumnLayout {
             onClicked: page.tools.open(section)
         }
         Tab { objectName:"diagnosticPaths";section:"path";text:"环境变量" }
+        Tab { objectName:"diagnosticNetwork";section:"network";text:"网络诊断" }
         Item { Layout.fillWidth:true;Layout.minimumWidth:0 }
         GlassButton {
             objectName:"diagnosticRefresh"
             implicitHeight:35;sideInset:11;iconName:"refresh"
             text:page.compact?"":"重新核对";quiet:true
             Accessible.name:appearance.localized("重新核对",appearance.language)
-            enabled:!backend.busy&&!page.tools.paths.loading
+            enabled:!backend.busy&&!page.tools.active.loading
             onClicked:page.tools.refresh()
             DarkTip { visible:parent.hovered;text:parent.Accessible.name+"  ·  F5" }
         }
@@ -35,5 +36,10 @@ ColumnLayout {
         active:page.tools.current==="path";visible:active
         Layout.fillWidth:true;Layout.fillHeight:true
         sourceComponent:PathReviewPage {}
+    }
+    Loader {
+        active:page.tools.current==="network";visible:active
+        Layout.fillWidth:true;Layout.fillHeight:true
+        sourceComponent:NetworkReviewPage {}
     }
 }

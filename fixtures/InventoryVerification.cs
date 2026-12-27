@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--network-review") {
+            try {VerifyNetworkReview();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--system-options") {
             try {VerifySystemOptions();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -475,6 +480,48 @@ internal static class InventoryVerification
             Asked=true;
             return new {ResultCode=Result,Updates=Current.ToList()};
         }
+    }
+
+    static void VerifyNetworkReview()
+    {
+        int queries=0,pings=0;
+        string host="my-site.example";
+        Func<string,System.Net.IPAddress[]> fake=name=>{
+            if(name!=host+".")throw new Exception("absolute name");
+            queries++;
+            return new[]{System.Net.IPAddress.Parse("1.1.1.1"),System.Net.IPAddress.Parse("1.1.1.1")};
+        };
+        Func<System.Net.IPAddress,long> echo=address=>{
+            pings++;
+            if(address.ToString()!="1.1.1.1")throw new Exception("unexpected address");
+            return 34;
+        };
+        Check(NetworkReview.ValidHost(host)&&!NetworkReview.ValidHost("127.0.0.1")&&
+            !NetworkReview.ValidHost("a.test")&&!NetworkReview.ValidHost("ab")&&!NetworkReview.ValidHost("a.b.net:443")&&
+            !NetworkReview.ValidHost("https://example.com")&&!NetworkReview.ValidHost("a.com\n")&&
+            !NetworkReview.ValidHost("a,b.c")&&!NetworkReview.ValidHost("a*.example"),"only a single, normalized full name");
+        var result=NetworkReview.Lookup(host,false,fake,echo);
+        Check(result.echo=="off"&&result.lookup=="ok"&&result.answers.Length==1&&queries==1&&pings==0,"resolver only");
+        result=NetworkReview.Lookup(host,true,fake,echo);
+        Check(result.echo=="ok"&&result.echoMs==34&&pings==1&&queries==2,"one echo and distinct answer");
+        result=NetworkReview.Lookup(host,true,fake,a=>-1);
+        Check(result.lookup=="ok"&&result.echo=="timeout"&&result.echoMs==null,"timeout independent from resolution");
+        result=NetworkReview.Lookup(host,true,h=>{throw new TimeoutException();},echo);
+        Check(result.lookup=="timeout"&&result.echo=="skipped"&&pings==1,"resolver timeout skips echo");
+        result=NetworkReview.Lookup(host,true,h=>new System.Net.IPAddress[0],echo);
+        Check(result.lookup=="none"&&result.echo=="skipped"&&pings==1,"empty answer");
+        foreach(string text in new[]{"10.0.0.1","192.168.1.1","127.0.0.2","169.254.1.1","224.0.0.1","255.255.255.255",
+            "100.64.0.1","172.16.0.1","192.0.2.1","198.18.0.1","203.0.113.2","::1","2001:db8::1","fc00::1","::ffff:127.0.0.1","fe80::1"}) {
+            var ip=System.Net.IPAddress.Parse(text);
+            result=NetworkReview.Lookup(host,true,h=>fake(h).Concat(new[]{ip}).ToArray(),echo);
+            if(result.lookup!="ok"||result.echo!="skipped"||pings!=1)throw new Exception("protected range");
+        }
+        Check(pings==1,"local and mixed results never probed");
+        result=NetworkReview.Lookup(host,true,h=>Enumerable.Range(1,17).Select(n=>System.Net.IPAddress.Parse("1.1.1."+n)).ToArray(),echo);
+        Check(result.limited&&result.answers.Length==16&&pings==1,"lookup cap and no echo for partial data");
+        Check(NetworkReview.PublicAddress(System.Net.IPAddress.Parse("2606:4700:4700::1111")),"IPv6 eligibility");
+        try { NetworkReview.Lookup("bad/name",true,fake,echo);throw new Exception("unexpected"); }
+        catch(InvalidDataException){Check(pings==1,"malformed target rejected before lookup");}
     }
 
     static void VerifySystemOptions()

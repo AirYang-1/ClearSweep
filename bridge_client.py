@@ -14,6 +14,7 @@ import search_index
 import component_review
 import update_review as windows_updates
 import system_options
+import network_review
 import windows_storage
 import privacy_review as privacy
 
@@ -351,6 +352,10 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                     payload["source"],payload["category"],payload["request"]):
                 raise RuntimeError(privacy.INVALID)
             timeout=22
+        if action in network_review.ACTIONS:
+            if not network_review.valid_request(action,payload):
+                raise RuntimeError(network_review.INVALID)
+            timeout=12
         if action==system_options.ACTION:
             if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
                 raise RuntimeError(system_options.INVALID)
@@ -405,6 +410,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action in network_review.ACTIONS:
+        if not network_review.valid_report(data,action,payload):
+            raise UnverifiedResult(network_review.INVALID)
+        require_account(payload["desktopSid"])
+        return data
     if action==system_options.ACTION:
         if not system_options.valid_report(data,payload):
             raise UnverifiedResult(system_options.INVALID)

@@ -44,6 +44,7 @@
 !/ProvisionedApps.cs
 !/WindowsUpdates.cs
 !/SystemOptions.cs
+!/NetworkReview.cs
 !/StorageMetadata.cs
 !/WindowsStorage.cs
 !/PrivacyReview.cs
@@ -75,6 +76,8 @@
 !/path_review.py
 !/diagnostic_tools.py
 !/test_path_review.py
+!/network_review.py
+!/test_network_review.py
 !/startup_entries.py
 !/entry_review.py
 !/test_entry_review.py

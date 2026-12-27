@@ -3605,6 +3605,69 @@ def verify(root, temp, output, mode=""):
                 capture(language+"-filter")
             assert not prompts and save.call_count==8
 
+    def network_flow():
+        import network_review as net
+        service=backend.configuration.network
+        prefs.setOption("fontScale",1.15)
+        adapter=dict(label="Office Ethernet",kind="以太网",status="已连接",state="up",index=0,speed=1000000000,dhcp=True,
+                     partial=False,addresses=["192.0.2.48","2001:db8::12"],dns=["192.0.2.1"],gateways=["192.0.2.2"])
+        rows=dict(items=[adapter,dict(adapter,index=1,label="Wi-Fi",kind="Wi-Fi",state="down",status="已断开",addresses=[])],
+                  partial=False)
+        def resolve(sid,host,echo):
+            return dict(host=host,requested=echo,lookup="ok",lookupText=net.RESOLVE["ok"],echo="timeout" if echo else "off",
+                        echoText=net.ECHO["timeout" if echo else "off"],lookupMs=22,answers=["1.1.1.1"],limited=False,
+                        echoMs=None,address="1.1.1.1" if echo else "")
+        with (patch.object(net,"adapters",return_value=rows),patch.object(net,"lookup",side_effect=resolve) as lookup,
+              patch.object(net,"clear",return_value=net.CLEARED) as flush,patch.object(net,"settings") as settings,
+              patch("diagnostic_tools.QThreadPool.globalInstance") as pool,patch("bridge_client.invoke",side_effect=AssertionError())):
+            pool.return_value.start.side_effect=lambda job:job.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                backend.openMaintenance(4)
+                QTest.qWait(125)
+                search("network adapter",prefs.ui_text("网络诊断"))
+                assert backend.configuration.current=="network" and not service.info["visible"]
+                assert adapter["addresses"][0] not in find("netAddresses").property("value")
+                capture(language+"-adapters")
+                click("revealNetwork")
+                assert adapter["addresses"][0] in find("netAddresses").property("value")
+                click("netAdapter_1")
+                assert not service.info["visible"] and service.info["index"]==1
+                click("networkSettings")
+                settings.assert_called_with(session.process)
+                click("resolverTab")
+                click("networkHost")
+                for key in (Qt.Key_A,Qt.Key_Period,Qt.Key_C,Qt.Key_O,Qt.Key_M):
+                    QTest.keyClick(window,key)
+                assert service.info["target"]=="a.com"
+                click("networkResolve")
+                assert service.info["plan"]=="resolve" and lookup.call_count==n
+                click("networkCancel")
+                click("networkEcho")
+                capture(language+"-confirm")
+                click("networkConfirm")
+                assert service.info["report"]["host"]=="a.com"
+                capture(language+"-timeout")
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(170)
+                assert not service.info["report"] and lookup.call_count==n+1
+                click("clearDns")
+                assert flush.call_count==n
+                capture(language+"-clear")
+                click("networkCancel")
+                click("clearDns")
+                click("networkConfirm")
+                assert service.info["message"]==net.CLEARED and flush.call_count==n+1
+                backend.navigate(0)
+                assert not service.info["target"] and not service.info["items"]
+                window.resize(1280,720)
+                search("DNS domain",prefs.ui_text("名称解析"))
+                assert service.info["detail"]=="lookup"
+                capture(language+"-empty")
+            assert not prompts and lookup.call_count==4 and flush.call_count==4
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4836,6 +4899,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: User and system PATH, filters, duplicate review, undo, partial data and search")
             return
+        if mode == "--network":
+            network_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Network interface privacy, single lookup, timeout, F5 and cache confirmation")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5153,4 +5222,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
