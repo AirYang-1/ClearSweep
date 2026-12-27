@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Windows 组件与新用户预装对照
+
+[F027](FEATURE_MATRIX.md#f027) 普通检查使用当前桌面账户的 [Get-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/get-appxpackage?view=windowsserver2025-ps) 和[直接依赖](https://learn.microsoft.com/en-us/uwp/api/windows.applicationmodel.package.dependencies?view=winrt-26100)，按包全名建立引用关系。系统签名和 Windows 移除限制分别判定。详情只使用核对过的软件包系列构造[应用设置入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)。
+
+预装范围是[面向新用户的系列](https://learn.microsoft.com/en-us/powershell/module/dism/get-appxprovisionedpackage?view=windowsserver2025-ps)。仅外层单文件内的受限操作可在再次确认后调用 [FindProvisionedPackages](https://learn.microsoft.com/en-us/uwp/api/windows.management.deployment.packagemanager.findprovisionedpackages?view=winrt-26100)。固定读取，无包名、路径及自定义指令输入。账户、动作和本次请求绑定，最多 512 个唯一系列。取消、超出上限和不支持分别返回，结果仅驻留内存。
+
+运行 `VerifyInventory.ps1 -ProvisionedAppsOnly`、`python -m unittest test_component_review test_search_index test_privileges` 和 `python verify_languages.py <输出目录> --components`。隔离测试不触发 UAC 或真实应用设置。
+
 ### 单文件启动诊断与快速命令行帮助
 
 [F019](FEATURE_MATRIX.md#f019) 与 [F020](FEATURE_MATRIX.md#f020) 合并验证。[PyInstaller 单文件](https://pyinstaller.org/en/stable/operating-mode.html)运行时仍使用新的私有目录。界面只从 [Qt 资源](https://doc.qt.io/qt-6/resources.html)加载，省掉重复 QML 和[供工具使用的类型说明](https://doc.qt.io/qt-6/qtqml-modules-qmldir.html)。保留所需的模块、插件、四语和软件渲染回退。帮助正文从 inventory_cli.USAGE 嵌入宿主并由 verify_package.py 核对。三种帮助参数严格匹配，其余仍由同一解析器判断。
