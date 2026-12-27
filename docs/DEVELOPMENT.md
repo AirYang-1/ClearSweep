@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 从资源管理器定位软件
+
+[F030](FEATURE_MATRIX.md#f030) `explorer_integration.take_launch` 在命令行清单、Qt 和诊断参数处理前提取且消费单独的 `--locate` 请求。只接受单个本机绝对路径。`Backend.prime_location` 保留待定位输入，清单返回后复用 `rescue`，切换目标时丢弃请求。应用内拖入仍使用 [F029](FEATURE_MATRIX.md#f029)。
+
+`ExplorerMenu.cs` 通过父进程核对实际打包程序，命令行和键名不接受外部指定。基于 [Shell 文件关联](https://learn.microsoft.com/en-us/windows/win32/shell/fa-associationarray)和[单选静态菜单](https://learn.microsoft.com/en-us/windows/win32/shell/context-menu-handlers)，只管理 `HKCU\Software\Classes` 下 `SystemFileAssociations\.exe`、`SystemFileAssociations\.lnk` 及 `Directory` 的 `shell\ClearSweep.Locate`。检查系统级同名项。根键仅接受当前账户的标准 Classes 链接，下层链接拒绝。写入使用[事务登记](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regcreatekeytransactedw)和[单键撤回](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regdeletekeytransactedw)，失败不降级为逐条写入。核对归属、命令、类型、标签、父键记录和未知子项后再撤回。只清理由本次登记创建且已空的父键。提交后重读并[通知系统](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotify)。
+
+定向检查 `VerifyInventory.ps1 -ExplorerOnly`、`test_explorer`、命令行和启动、账户、救援、操作历史相关测试。`verify_languages.py 输出目录` 分别用 `--explorer`、`--target` 和 `--rescue`。真实菜单验收需另在测试账户确认 Windows 10 与 11 下三种对象的显示及参数传递。
+
 ### 发布文件的三项校验
 
 [F084](FEATURE_MATRIX.md#f084) `updates.verification_report` 校验本机路径、版本及文件身份，分别取得受限大小的清单和可选分离签名。`ReleaseProof.cs` 在同一个只读文件句柄上计算摘要和调用 [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust)。只接受零返回值，使用[本机缓存选项](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_data)，从[实际签名者](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-wthelpergetprovsignerfromchain)读取证书，随后释放验证状态。
