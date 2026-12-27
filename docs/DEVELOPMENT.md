@@ -22,6 +22,16 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Windows、Office 和浏览器隐私策略
+
+[F109](FEATURE_MATRIX.md#f109) 在现有「配置诊断」加入 15 项固定定义，合计 28 个适用来源。使用[只读打开的事务句柄](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regopenkeytransactedw)与[定长数值读取](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regqueryvalueexw)，不枚举任意键。只认 DWORD 的四字节值，例外名单仅读类型和长度。逐层拦截意外链接，账户变更和跨页旧回执不回填结果。
+
+- Windows 使用[诊断数据](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry)、[应用隐私](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscamera)和本机 AppPrivacy.admx 核对范围与数值。[系统入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app)由代码固定。
+- Office 根据[联网体验与客户端诊断登记表](https://learn.microsoft.com/en-us/microsoft-365-apps/privacy/manage-privacy-controls#control-privacy-settings-by-editing-the-registry)分别解读不同路径和取值。[帐户隐私](https://support.microsoft.com/en-us/privacy/access-your-account-privacy-settings)由 Office 提供。
+- 浏览器采用 [Edge 搜索建议](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/searchsuggestenabled)、[个性化](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/personalizationreportingenabled)、[Chrome 登记位置](https://support.google.com/chrome/a/answer/9131254?hl=en)、[搜索建议](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/Miscellaneous/SearchSuggestEnabled.yaml)、[报告](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/Miscellaneous/MetricsReportingEnabled.yaml)和 [Firefox 策略模板](https://mozilla.github.io/policy-templates/)。只比较各来源，避免将建议值当成强制项。
+
+运行 `test_privacy_policy` 和同页的 PATH、网络、Hosts 测试。界面用 `verify_languages.py <输出目录> --policy`，复核筛选、无权限、复制固定地址、外链及刷新。
+
 ### Hosts 原文、重复行和账户备份对照
 
 [F106](FEATURE_MATRIX.md#f106) 按[Windows Hosts 文本格式](https://support.microsoft.com/en-us/windows/experience/how-to-reset-the-hosts-file-back-to-the-default)区分完整行、注释、别名和同名不同地址。仅允许已有更早相同行的简单一对一记录切换固定注释前缀。账户备份先排他新建、落盘、重新解保护核验。明文文件头只提供备份类型提示，核对时必须与受保护内容一致。原始内容不进入操作历史或报告。
