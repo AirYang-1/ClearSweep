@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 网络接口、单域名解析和延迟
+
+[F107](FEATURE_MATRIX.md#f107) 从 [NetworkInterface](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.networkinterface.getipproperties?view=net-10.0) 采集本机接口及单播、网关、DNS、速率和 DHCP 状态。枚举与网络请求是独立操作。单域名输入经归一化后在界面确认，原生侧再次校验，绑定桌面账户、请求号、查询名与测试选项。[系统解析](https://learn.microsoft.com/en-us/dotnet/api/system.net.dns.gethostaddresses?view=netframework-4.8)等待上限 5.5 秒，完整公网结果最多触发一次 [ICMP 回显](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.ping.send?view=netframework-4.8)，等待上限 1.5 秒。没有端口、目标列表、指定 DNS 或后台重试参数。
+
+[刷新缓存](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ipconfig)仅使用系统目录的固定命令与参数，确认并写入开始记录后执行，不自动提权。DNS 配置使用 [Windows 网络设置](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)。离页作废请求，取消未派发的查询，普通和详细报告均不保存域名或地址。
+
+定向运行 `test_network_review`、`test_path_review`、历史、关闭、桥接及语言测试，原生运行 `.\VerifyInventory.ps1 -NetworkReviewOnly`。界面运行 `verify_languages.py <输出目录>` 的 `--network`、`--path-review`。外部解析、ICMP 和缓存刷新均用替身。
+
 ### 配置诊断与用户 PATH 重复项恢复
 
 [F105](FEATURE_MATRIX.md#f105) 新增独立的配置诊断页。后台任务只返回当前页、当前账户的结果。读取[已保存的环境变量](https://learn.microsoft.com/en-us/windows/win32/procthread/environment-variables)时限定 PATH，按值类型展开常用本机目录，不读取任意名称的变量。重复引用以原始字符串复核，系统、不可核实和缺失条目均只读。
