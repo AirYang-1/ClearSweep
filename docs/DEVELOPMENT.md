@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 本机诊断报告与硬件盘点
+
+[F096](FEATURE_MATRIX.md#f096) 与 [F108](FEATURE_MATRIX.md#f108) 共用分项预览。硬件按需读取 [处理器](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-processor)、[物理内存](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-computersystem)和[显示控制器](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-videocontroller)。存储分别查询 [MSFT_PhysicalDisk](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-physicaldisk) 与 [Win32_LogicalDisk](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-logicaldisk) 的本地固定卷。原生只返回枚举和数值，桥接层拒绝额外字段、无效范围与超量结果。两类探测各有 12 秒上限。操作统计按已知状态聚合，跳过备份发现。
+
+取消、刷新及关闭均丢弃过期回复。保存前核对预览内容和当前操作账户。执行 `BuildQt.ps1 -EngineOnly`、`python -m unittest test_qt.DiagnosticReportTests test_qt.PagedHistoryTests test_compatibility.BridgeFailureTests test_qt.WindowCloseTests` 与 `verify_languages.py <输出目录> --diagnostics`，用 `--build` 和 `--release-build` 复核原启动诊断入口。
+
 ### Windows 工具与常用入口
 
 [F048](FEATURE_MATRIX.md#f048) 按微软的 [Windows 设置 URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings) 和 [控制面板规范名称](https://learn.microsoft.com/en-us/windows/win32/shell/controlpanel-canonical-names) 定义 14 个固定入口，保留原入口及启动管理调用位置。页面搜索和 Ctrl+K 复用同一张表。系统目录通过 GetSystemDirectoryW 获取。偏好按需载入，写入前核对账户、格式与当前收藏顺序，在文件锁内原子保存。
