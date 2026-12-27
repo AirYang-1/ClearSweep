@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Windows 启动状态
+
+[F089](FEATURE_MATRIX.md#f089) 按用户范围和入口来源分别读取 Explorer 的 StartupApproved 标记。系统入口参考微软的[启动应用说明](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows)和[设置 URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings)。二进制标记来自[格式观察](https://4n6.be-binary.de/en/artifacts/windows/autostart-registry/)，按保守规则只读识别，不能当作稳定的公开接口。缺失与无法识别分开处理。
+
+用 `VerifyInventory.ps1 -RecoveryOnly` 验证隔离的标记、启动项和备份。运行 `python -m unittest test_qt.DesktopAccountTests` 与 `verify_languages.py <输出目录> --startup-state`。另用 `--account` 验证账户和备份的交互。
+
 ### 软件版本排序
 
 [A22](QUALITY.md#a22) 使用清单中已有的版本字符串，不影响自身更新检查。先对同值应用按名称和登记标识稳定排序，再分别处理数字版本、文本版本和空值，最后沿用现有分组逻辑。
