@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 还原点查看与创建结果核对
+
+[F037](FEATURE_MATRIX.md#f037) `SystemProtection.cs` 从本机 `root\default` 的 [SystemRestore](https://learn.microsoft.com/en-us/windows/win32/sr/systemrestore) 提供程序读取序号、名称、类型与创建时间。普通查询不会弹出 UAC。每次操作分别验证范围、桌面账户和请求编号，受限查询与创建使用独立的 [F072](FEATURE_MATRIX.md#f072) 固定操作。授权端不接收自由文本、脚本、路径或修改保护选项的参数。最多检查 1,024 条，返回最多 24 条，枚举截断时不提交创建。
+
+[CreateRestorePoint](https://learn.microsoft.com/en-us/windows/win32/sr/createrestorepoint-systemrestore) 在系统跳过创建时仍可能返回成功。以本次专用名称和之前不存在的新序号为准。只提交一次，随后最多读取四次。清单不完整、旧序号、名称重复、回执与账户不匹配都不标成功。`system_protection.py` 校验结构与结果，历史只写此次请求。不会调用恢复、删除或启用保护的方法。
+
+`VerifyInventory.ps1 -SystemProtectionOnly` 和 `-PrivilegesOnly` 使用普通权限进程并注入创建结果。运行 `test_system_protection`、相关权限和历史测试，以及 `verify_languages.py 输出目录` 的 `--protection`、`--history`、`--backup-files`、`--explorer`。在有快照的隔离 Windows 10／11 测试机上另验真实授权、拒绝、创建后列表与频率限制，不改系统默认频率。
+
 ### 普通权限启动与单项授权
 
 [F072](FEATURE_MATRIX.md#f072) `BuildQt.ps1` 将未经提权的 Qt 单文件存为 .NET 启动程序的内嵌资源。两层[执行级别](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests)都为 `asInvoker`。遵循 [PyInstaller 单文件运行说明](https://pyinstaller.org/en/stable/operating-mode.html)，管理员进程不启动临时目录中的 Qt 程序。普通入口在当前用户私有临时目录运行界面，转交参数、退出码和原程序路径，退出后仅清理本次文件。`verify_package.py` 检查两层清单、程序资源和本机编译输入摘要。摘要用于检查是否打错包，发布方身份仍由签名独立验证。
