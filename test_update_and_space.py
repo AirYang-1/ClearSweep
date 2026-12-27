@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 from PySide6.QtNetwork import QNetworkReply
 
-from space_analysis import SpaceAnalysis, compare_snapshot, scan_space, snapshot_comparison
+from space_analysis import SpaceAnalysis, compare_snapshot, read_saved_snapshot, scan_space, snapshot_comparison
 from bridge_client import invoke
 from qt_app import ask_local_model, driver_inventory
 from app_meta import BUILD_FILE, VERSION, read_build_info, running_build
@@ -605,6 +605,102 @@ class CacheRuleTests(unittest.TestCase):
 
 
 class SpaceTests(unittest.TestCase):
+    def test_case_only_changes_are_counted_once_with_current_spelling(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            original = root / "Example.txt"
+            original.write_bytes(b"1234567")
+            sub = root / "资料-ABC"
+            sub.mkdir()
+            (sub / "child").write_bytes(b"abc")
+            def scan():
+                return scan_space(root, Event(), lambda _: None)["snapshot"]
+            before = scan()
+            self.assertIs(before["caseSensitive"], False)
+            self.assertEqual(set(before["identities"]), {original.name, sub.name})
+            changed = original.rename(root / "example.txt")
+            renamed = sub.rename(root / "资料-abc")
+            self.assertEqual(snapshot_comparison(root, before, scan()), ([], 0, 2))
+            changed.write_bytes(b"123456789")
+            (renamed / "child").write_bytes(b"xy")
+            rows, total, covered = snapshot_comparison(root, before, scan())
+            self.assertEqual((total, covered), (2, 2))
+            self.assertEqual([(r["name"], r["size"]) for r in rows],
+                             [("example.txt", "+2.0 B"), ("资料-abc", "−1.0 B")])
+            self.assertEqual((rows[0]["path"], rows[0]["before"], rows[0]["after"]),
+                             (str(changed), "7.0 B", "9.0 B"))
+
+    def test_snapshot_different_objects_hardlinks_and_unknown_ids_stay_distinct(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            work = Path(folder)
+            root = work / "data"
+            root.mkdir()
+            original = root / "One"
+            original.write_bytes(b"abc")
+            def scan():
+                return scan_space(root, Event(), lambda _: None)["snapshot"]
+            before = scan()
+            original.rename(work / "keep")
+            changed = root / "one"
+            changed.write_bytes(b"abc")
+            self.assertEqual(snapshot_comparison(root, before, scan())[1:], (2, 2))
+            alias = root / "alias"
+            os.link(changed, alias)
+            linked = scan()
+            self.assertEqual(linked["identities"], {})
+            changed.rename(original)
+            self.assertEqual(snapshot_comparison(root, linked, scan())[1:], (2, 3))
+            with patch("space_analysis.directory_case_sensitive", return_value=None):
+                unknown = scan()
+                self.assertIsNone(unknown["caseSensitive"])
+                self.assertEqual(unknown["identities"], {})
+            root.rename(work / "old")
+            root.mkdir()
+            with self.assertRaisesRegex(ValueError, "目录不匹配"):
+                snapshot_comparison(root, before, scan())
+
+    def test_case_matching_requires_two_known_rules_and_unique_evidence(self):
+        base = dict(omitted=[], caseSensitive=False, directoryIdentity="a"*64)
+        token = "b"*64
+        before = dict(base, entries={"One": 4}, identities={"One": token})
+        after = dict(base, entries={"one": 6}, identities={"one": token})
+        def compare(left, right=after):
+            return snapshot_comparison("C:/Example", left, right)
+        self.assertEqual(compare(dict(before, complete=False))[1:], (1, 1))
+        self.assertEqual(compare(dict(before, entries={}, identities={}, omitted=["One"])), ([], 0, 0))
+        for sample in (dict(before, caseSensitive=True), dict(before, caseSensitive=None),
+                       dict(before, identities={}), dict(entries=before["entries"], omitted=[])):
+            self.assertEqual(compare(sample)[1:], (2, 2))
+            self.assertEqual(compare(sample, dict(after, complete=False)), ([], 0, 0))
+        for left in (dict(before, entries={"One":4,"ONE":3}),
+                     dict(before, entries={"One":4,"other":4}, identities={"One":token,"other":token})):
+            self.assertEqual(compare(left)[1:], (3, 3))
+        sensitive = dict(base, caseSensitive=True, entries={"One":1, "one":4}, identities={})
+        result = compare(sensitive, dict(sensitive, entries={"One":4, "one":3}))
+        self.assertEqual([(r["name"], r["size"]) for r in result[0]], [("One","+3.0 B"), ("one","−1.0 B")])
+        self.assertEqual(compare(dict(before, entries={"ß": 4}, identities={"ß": token}),
+                                 dict(after, entries={"ss": 6}, identities={"ss": token}))[1:], (2, 2))
+
+    def test_snapshot_identity_data_is_optional_bounded_and_validated(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            path = Path(folder) / "sample.json"
+            def read(**fields):
+                data = dict(entries={"a":3}, omitted=[], **fields)
+                path.write_text(json.dumps(dict(created="2026-12-27T00:00:00", data=data)), encoding="utf-8")
+                return read_saved_snapshot(path)[1]
+            self.assertEqual(read()["entries"], {"a":3})
+            for fields in (dict(caseSensitive=0), dict(directoryIdentity="broken"), dict(identities=[]),
+                           dict(identities={"b":"0"*64}), dict(identities={"a":"z"*64})):
+                with self.assertRaisesRegex(ValueError, "统计数据无效"):
+                    read(**fields)
+            with patch("space_analysis.SNAPSHOT_ENTRIES", 1), patch("space_analysis.entry_identity") as lookup:
+                (Path(folder) / "extra").touch()
+                lookup.return_value = None
+                limited = scan_space(folder, Event(), lambda _: None)["snapshot"]
+                self.assertFalse(limited["complete"])
+                self.assertEqual(lookup.call_count, 1)
+                self.assertEqual(limited["identities"], {})
+
     def test_catalog_distinguishes_custom_comfy_model_and_chat_data(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             root=Path(folder)

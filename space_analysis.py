@@ -1,6 +1,9 @@
 """Directory totals and snapshot comparison, computed from local scan results."""
 from datetime import datetime, timezone
 from hashlib import sha256
+from collections import Counter
+import ctypes
+from ctypes import wintypes
 import heapq
 import json
 import os
@@ -30,6 +33,54 @@ def linked(info):
     )
 
 
+def directory_case_sensitive(path):
+    """None means the volume or the current account could not confirm the rule."""
+    if os.name != "nt":
+        return None
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    # FILE_READ_ATTRIBUTES, share read/write/delete, OPEN_EXISTING, open the
+    # directory itself without following a reparse point.
+    handle = create(str(path), 0x80, 7, None, 3, 0x02000000 | 0x00200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        return None
+    try:
+        flags = wintypes.DWORD()
+        if kernel.GetFileInformationByHandleEx(wintypes.HANDLE(handle), 23,  # FileCaseSensitiveInfo
+                                               ctypes.byref(flags), ctypes.sizeof(flags)):
+            return bool(flags.value & 1)
+        return None
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
+def snapshot_identity(info):
+    """A local comparison token, never a substitute for checking a path before a write."""
+    birth = getattr(info, "st_birthtime_ns", 0)
+    if (not info.st_dev or not info.st_ino or not birth or linked(info)
+            or (not stat.S_ISDIR(info.st_mode) and info.st_nlink != 1)):
+        return None
+    fields = (info.st_dev, info.st_ino, birth, stat.S_IFMT(info.st_mode))
+    return sha256(repr(fields).encode("ascii")).hexdigest()
+
+
+def entry_identity(child, scanned):
+    # On Windows DirEntry.stat() can return zero for both volume and file ID.
+    # Pay the extra lookup only for stored, fully read, top-level entries.
+    try:
+        info = os.stat(child.path, follow_symlinks=False)
+    except OSError:
+        return None
+    if (stat.S_IFMT(info.st_mode) != stat.S_IFMT(scanned.st_mode)
+            or getattr(info, "st_birthtime_ns", None) != getattr(scanned, "st_birthtime_ns", None)
+            or (stat.S_ISREG(info.st_mode) and info.st_size != scanned.st_size)):
+        return None
+    return snapshot_identity(info)
+
+
 def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, excluded_paths=(), resolved_scope=""):
     root = Path(os.path.abspath(path))
     if not root.is_absolute() or (os.name == "nt" and len(root.drive) != 2):
@@ -51,6 +102,8 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
             if rule.startswith(prefix):
                 scope.add(rule)
 
+    root_id = snapshot_identity(info)
+    case_sensitive = directory_case_sensitive(root)
     entries = skipped = unreadable = 0
     excluded = 0
     reason = limit_detail = ""
@@ -58,17 +111,22 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
     deadline = next_progress + max_seconds
     directories, files = [], []
     snapshot = {}
+    identities = {}
     omitted = set()
     snapshot_limited = False
 
-    def record(name, size=None):
+    def record(child, size=None, scanned=None):
         nonlocal snapshot_limited
         if len(snapshot) + len(omitted) >= SNAPSHOT_ENTRIES:
             snapshot_limited = True
         elif size is None:
-            omitted.add(name)
+            omitted.add(child.name)
         else:
-            snapshot[name] = size
+            snapshot[child.name] = size
+            if case_sensitive is False and root_id:
+                identity = entry_identity(child, scanned)
+                if identity:
+                    identities[child.name] = identity
 
     def remember(results, item, limit=100):
         if len(results) < limit:
@@ -95,7 +153,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                     if scope and prefix + os.path.normcase(child.path)[len(raw_prefix):] in scope:
                         excluded += 1
                         if depth == 0:
-                            record(child.name)
+                            record(child)
                         continue
                     try:
                         info = child.stat(follow_symlinks=False)
@@ -103,12 +161,12 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                         skipped += 1
                         unreadable += 1
                         if depth == 0:
-                            record(child.name)
+                            record(child)
                         continue
                     if linked(info):
                         skipped += 1
                         if depth == 0:
-                            record(child.name)
+                            record(child)
                     elif stat.S_ISDIR(info.st_mode):
                         if depth >= 95:
                             skipped += 1
@@ -120,9 +178,9 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                         if depth == 0:
                             remember(directories, (size, child.path, child.name, ""))
                             if reason or previous_unreadable != unreadable:
-                                record(child.name)
+                                record(child)
                             else:
-                                record(child.name, size)
+                                record(child, size, info)
                         if reason:
                             break
                     elif stat.S_ISREG(info.st_mode):
@@ -130,7 +188,7 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
                         modified = str(info.st_mtime_ns // 100 + 116444736000000000)
                         remember(files, (info.st_size, child.path, child.name, modified))
                         if depth == 0:
-                            record(child.name, info.st_size)
+                            record(child, info.st_size, info)
         except OSError:
             if depth == 0:
                 raise
@@ -150,27 +208,64 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
     details = dict(reason=limit_detail or ("已达快照记录上限" if snapshot_limited else ""),
                    skipped=skipped, excluded=excluded)
     coverage = None if stop.is_set() or (limited and not snapshot) else dict(
-        entries=snapshot, omitted=sorted(omitted), complete=not limited, exclusions=sorted(scope), details=details)
+        entries=snapshot, omitted=sorted(omitted), complete=not limited, exclusions=sorted(scope), details=details,
+        directoryIdentity=root_id, caseSensitive=case_sensitive, identities=identities)
     return dict(directories=rows(directories), files=rows(files), entries=entries,
                 skipped=skipped, excluded=excluded, total=total, reason=reason or ("已取消" if stop.is_set() else ""),
                 snapshot=coverage, limitDetail=limit_detail)
+
+
+def snapshot_pairs(before, after):
+    """Prefer exact names. Only reconcile a case change with unambiguous evidence."""
+    previous, current = before["entries"], after["entries"]
+    omitted = set(before["omitted"]) | set(after["omitted"])
+    old, new = previous.keys() - omitted, current.keys() - omitted
+    if (before.get("caseSensitive") is False and after.get("caseSensitive") is False
+            and before.get("directoryIdentity") and before["directoryIdentity"] == after.get("directoryIdentity")):
+        # Avoid casefold's multi-character expansions (e.g. ß vs ss).
+        key = os.path.normcase
+        skipped = {key(name) for name in omitted}
+        old = {name for name in old if key(name) not in skipped}
+        new = {name for name in new if key(name) not in skipped}
+        prev_ids, next_ids = before.get("identities", {}), after.get("identities", {})
+        prev_count, next_count = Counter(prev_ids.values()), Counter(next_ids.values())
+        old_names, new_names = Counter(map(key, old)), Counter(map(key, new))
+        unpaired = {key(name): name for name in old - new}
+        for name in new - old:
+            folded = key(name)
+            prior = unpaired.get(folded)
+            identity = next_ids.get(name)
+            if (prior and identity and prev_ids.get(prior) == identity
+                    and prev_count[identity] == next_count[identity] == 1
+                    and old_names[folded] == new_names[folded] == 1):
+                old.remove(prior)
+                new.remove(name)
+                yield prior, name
+    for name in old & new:
+        yield name, name
+    if before.get("complete", True) and after.get("complete", True):
+        for name in old - new:
+            yield name, None
+        for name in new - old:
+            yield None, name
 
 
 def snapshot_comparison(root, before, after):
     """Return the largest deltas and counts before the display limit is applied."""
     if before.get("exclusions", []) != after.get("exclusions", []):
         raise ValueError("两次扫描的路径排除规则不同。请选择同一口径的快照，或保存本次扫描。")
+    if (before.get("directoryIdentity") and after.get("directoryIdentity")
+            and before["directoryIdentity"] != after["directoryIdentity"]):
+        raise ValueError("快照版本或目录不匹配。")
     previous, current = before["entries"], after["entries"]
-    complete = before.get("complete", True) and after.get("complete", True)
-    covered = previous.keys() | current.keys() if complete else previous.keys() & current.keys()
-    covered -= set(before["omitted"]) | set(after["omitted"])
-    changes = [(current.get(name, 0) - previous.get(name, 0), name) for name in covered]
-    ranked = sorted((row for row in changes if row[0]), key=lambda row: (-abs(row[0]), row[1].casefold()))
+    covered = list(snapshot_pairs(before, after))
+    changes = [(current.get(new, 0) - previous.get(old, 0), new or old, old, new) for old, new in covered]
+    ranked = sorted((row for row in changes if row[0]), key=lambda row: (-abs(row[0]), row[1].casefold(), row[1]))
     rows = [dict(name=name, path=str(Path(root) / name),
-                 before=size_text(previous[name]) if name in previous else "—",
-                 after=size_text(current[name]) if name in current else "—",
+                 before=size_text(previous[old]) if old is not None else "—",
+                 after=size_text(current[new]) if new is not None else "—",
                  size=("+" if change > 0 else "−") + size_text(abs(change)))
-            for change, name in ranked[:100]]
+            for change, name, old, new in ranked[:100]]
     return rows, len(ranked), len(covered)
 
 
@@ -208,7 +303,15 @@ def read_saved_snapshot(path, scope=None):
                 not any(char in name for char in ("/", "\\", ":", "\x00")))
     entries, omitted = data["entries"], data["omitted"]
     exclusions, details = data.get("exclusions", []), data.get("details", {})
+    identities, directory = data.get("identities", {}), data.get("directoryIdentity")
+    def valid_id(value):
+        return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
     if (not isinstance(entries, dict) or not isinstance(omitted, list)
+            or len(entries) + len(omitted) > SNAPSHOT_ENTRIES
+            or (directory is not None and not valid_id(directory))
+            or (data.get("caseSensitive") is not None and type(data["caseSensitive"]) is not bool)
+            or not isinstance(identities, dict)
+            or not all(name in entries and valid_id(token) for name, token in identities.items())
             or not isinstance(exclusions, list) or not all(isinstance(rule, str) for rule in exclusions)
             or type(data.get("complete", True)) is not bool or not isinstance(details, dict)
             or not isinstance(details.get("reason", ""), str)

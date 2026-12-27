@@ -279,7 +279,7 @@ def verify(root, temp, output, mode=""):
             prefs.setOption("fontScale", 1.15)
             window.resize(840, 700)
             target = temp / (language + " 设置 %1 {size}")
-            sub = target / "文件 · 设置"
+            sub = target / "文件 · 设置 ABC"
             sub.mkdir(parents=True)
             file = sub / ("设置 · " + "long name " * 6 + "%1.bin")
             file.write_bytes(b"x" * 2048)
@@ -324,6 +324,9 @@ def verify(root, temp, output, mode=""):
             saved = space._snapshot_file().with_suffix("") / space.snapshotHistory[0]["id"]
             original = saved.read_bytes()
             file.write_bytes(b"y" * 8192)
+            sub = sub.rename(target / "文件 · 设置 abc")
+            file = sub / file.name
+            chat = sub / "xwechat_files" / chat.name
             for i in range(104):
                 (target / f"新增 {i}.txt").write_bytes(b"x")
             click("rescanSpaceAction")
@@ -334,6 +337,7 @@ def verify(root, temp, output, mode=""):
             capture(language + "-snapshots")
             click("compareSnapshotAction")
             assert space.comparisonInfo["count"] == 105 and find("spaceResults").property("count") == 100
+            assert space.comparisonInfo["covered"] == 105 and space.changes[0]["path"] == str(sub)
             assert find("spaceItemDetail").property("text") == tr("历史 %1 → 本次 %2").replace("%1", "2.0 KiB").replace("%2", "8.0 KiB")
             assert find("spaceItemSize").property("text") == "+6.0 KiB"
             assert any(item.objectName() == "spaceItemDetail" and
