@@ -978,10 +978,15 @@ def verify(root, temp, output, mode=""):
                 else:
                     click("installTrackingTab")
                 assert backend.page==8 and monitor.phase=="draft"
+                assert find("trackingHeader").property("text")==prefs.ui_text("新建跟踪")
+                assert not any(i.isVisible() and i.objectName()=="trackingReset" for i in visual_items(window.contentItem()))
                 root = temp / ("示例目录 "+language)
                 sample = temp / (language+" sample.exe")
                 sample.write_bytes(b"non-executable")
                 monitor.editDirectory(str(root))
+                assert not monitor.observe
+                click("observeInstaller")
+                assert monitor.observe
                 click("trackingChoosePackage")
                 backend.picker.accept(str(sample))
                 QTest.qWait(170)
@@ -1013,6 +1018,16 @@ def verify(root, temp, output, mode=""):
                 ready("review")
                 assert monitor.results["total"]==3 and monitor.saved and not monitor.active
                 capture(language+"-tracking-review")
+                click("trackingFilter_affinity")
+                assert monitor.results["total"]==1 and monitor.results["rows"][0]["label"]=="仅时间相邻"
+                click("assignRole_0")
+                click("trackingRole_main")
+                capture(language+"-tracking-roles")
+                click("saveTrackingRole")
+                ready("review")
+                assert monitor.results["rows"][0]["role"]=="main",monitor.error
+                click("trackingChange_0")
+                click("informationClose")
                 click("trackingScope")
                 click("informationClose")
                 click("trackingFilter_registry")
@@ -1028,6 +1043,34 @@ def verify(root, temp, output, mode=""):
                 assert monitor.results["total"]==1
                 click("trackingLog")
                 assert locate.call_count==n+1
+                group = monitor._report["id"]
+                click("trackingLibrary")
+                for _ in range(80):
+                    if not backend.trackingLogs.busy:
+                        break
+                    QTest.qWait(25)
+                backend.trackingLogs.filter(group,False,1)
+                QTest.qWait(120)
+                assert backend.trackingLogs.model["total"]==1, backend.trackingLogs.error
+                click("trackingLogOpen_0")
+                for _ in range(80):
+                    if not backend.trackingLogs.busy:
+                        break
+                    QTest.qWait(25)
+                click("trackingOpenLocal")
+                assert monitor.results["rows"][0]["role"]=="main" and not backend.trackingLogs.visible
+                click("trackingContinue")
+                stage = "firstRun" if n%2==0 else "update"
+                click(stage+"Tracking")
+                assert monitor._continuation["stage"]==stage and not monitor.package and not monitor.observe
+                assert find("trackingHeader").property("text")==prefs.ui_text("首启续录" if stage=="firstRun" else "更新续录")
+                click("trackingBegin")
+                ready("waiting")
+                (root/"new.ini").write_text("new setting")
+                click("trackingFinish")
+                ready("review")
+                assert monitor._report["continuation"]==dict(batch=group,parent=group,stage=stage)
+                assert monitor.results["total"]==1 and "roles" not in monitor._report
                 click("trackingReset")
                 assert monitor.phase=="draft" and not monitor.package
                 click("installedAppsTab")

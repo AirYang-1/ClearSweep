@@ -12,6 +12,8 @@ import desktop_account
 from bridge_client import invoke
 from space_analysis import linked, size_text
 import tracking_engine as engine
+import tracking_logs as logs
+from install_observation import Observer, evidence
 
 
 class Events(QObject):
@@ -36,13 +38,20 @@ class Task(QRunnable):
                 data = invoke("tracking-launch",expectedAccount=self.sid,**self.args)
             elif self.op=="save":
                 data = engine.save_report(self.args["home"],self.sid,self.args["report"])
+            elif self.op=="note":
+                data = logs.save_role(sid=self.sid,**self.args)
             elif self.op=="baseline":
                 data = engine.capture(self.args["directory"],self.args["package"],self.sid,self.stop,emit)
             elif self.op=="compare":
                 first = self.args["baseline"]
-                second = engine.capture(first["directory"],"",self.sid,self.stop,emit)
+                enabled = self.args["observe"]
+                second = engine.capture(first["directory"],"",self.sid,self.stop,emit,
+                                        since=first["summary"]["end"] if enabled else "")
                 emit("正在比较前后变化",0)
                 data = engine.compare(first,second,self.args["launch"],self.stop,emit)
+                data["affinity"] = evidence(data,second,self.args["observation"],enabled)
+                if self.args["continuation"]:
+                    data["continuation"] = self.args["continuation"]
             else:
                 raise ValueError(engine.INVALID)
             desktop_account.require_account(self.sid)
@@ -56,7 +65,35 @@ GAP_LABELS = {"links":"链接或特殊文件", "excluded":"路径排除项", "re
               "unstable":"目录身份变化", "limit":"达到数量上限", "timeout":"达到时间上限"}
 CHANGE_LABELS = {"added":"新增","changed":"发生变化","missing":"未再发现","unknown":"无法比较"}
 KINDS = {"registration":"卸载登记","file":"文件","folder":"文件夹"}
+LINKS = {"child":"子进程与目录匹配","msi":"同期 MSI 事件","time":"仅时间相邻"}
+ROLES = {"main":"主程序","extra":"附带软件","independent":"同期独立安装","unset":"未标注"}
+STAGES = {"install":"安装记录","firstRun":"首启续录","update":"更新续录"}
+WATCH = {"off":"未开启关联观察","manual":"未通过本工具启动","starting":"正在启动观察",
+         "watching":"比较时仍在运行","ended":"观察到进程结束","stopped":"已停止观察",
+         "limit":"达到观察上限","unavailable":"未能核对安装进程"}
+EVENTS = {"off":"未读取 MSI 事件","checked":"已核对 MSI 事件","partial":"仅读取部分 MSI 事件",
+          "unavailable":"MSI 事件不可用"}
 PAGE_SIZE = 100
+
+
+def describe_observation(affinity,tr):
+    if not affinity:
+        return tr("未开启关联观察")
+    counts = tr("采样 %1 次 · 子进程 %2 个 · 跳过 %3 个").replace("%1",str(affinity["samples"])).replace(
+        "%2",str(affinity["observed"])).replace("%3",str(affinity["skipped"]))
+    return "\n".join(filter(None,(tr(WATCH[affinity["state"]]),counts,tr(EVENTS[affinity["events"]]),
+            tr("另有 %1 项未做关联分析。").replace("%1",str(affinity["omitted"])) if affinity["omitted"] else "")))
+
+
+def describe_evidence(link,tr):
+    parts = [tr(LINKS[link["kind"]])]
+    if link["image"]:
+        when = datetime.fromtimestamp((int(link["created"])-116444736000000000)/10000000).astimezone()
+        parts.append(tr("子进程层级 %1").replace("%1",str(link["depth"]))+" · "+link["image"]+" · "+str(when))
+    if link["event"]:
+        parts.append(tr("Windows Installer 成功事件")+" · "+str(datetime.fromisoformat(link["event"]).astimezone()))
+    parts.append(tr("这些线索不能证明捆绑安装或卸载归属。"))
+    return "\n".join(parts)
 
 
 def _time(value):
@@ -107,6 +144,25 @@ class InstallTracking(QObject):
         self._launch = dict(state="manual")
         self._progress = ("",0)
         self._filter = ("","all",1)
+        self._observe = False
+        self._watch = self._observation = None
+        self._continuation = None
+
+    @Property(bool,notify=changed)
+    def observe(self):
+        return self._observe
+
+    @Slot(bool)
+    def setObserve(self,value):
+        if self._allowed() and self.phase=="draft":
+            self._observe = value
+            self.changed.emit()
+
+    def endWatch(self):
+        if self._watch:
+            self._watch.stop.set()
+            self._observation = self._watch.snapshot()
+            self._watch = None
 
     @Property(bool,notify=changed)
     def active(self):
@@ -180,12 +236,22 @@ class InstallTracking(QObject):
             self._baseline = data
         elif task.op=="launch":
             self._launch = dict(state="requested",pid=data["pid"],created=data["created"])
+            if self._observe:
+                self._observation = dict(state="unavailable")
+                if data["pid"]:
+                    try:
+                        self._watch = Observer(data["pid"],data["created"],task.sid)
+                    except (OSError,RuntimeError):
+                        pass
         elif task.op=="compare":
             self._baseline,self._report = None,data
+            self._observation = None
             self._save()
             return
         elif task.op=="save":
             self._saved = data
+        elif task.op=="note":
+            self._report = data
         self._notify()
 
     @Slot()
@@ -254,7 +320,9 @@ class InstallTracking(QObject):
     @Slot()
     def finish(self):
         if self._allowed() and self.phase=="waiting":
-            self._run("compare",baseline=self._baseline,launch=self._launch)
+            self.endWatch()
+            self._run("compare",baseline=self._baseline,launch=self._launch,
+                      observe=self._observe,observation=self._observation,continuation=self._continuation)
 
     def _save(self):
         self._run("save",home=self.owner._journal.root.parent,report=self._report)
@@ -292,13 +360,18 @@ class InstallTracking(QObject):
         else:
             self._discard()
 
-    def _discard(self):
+    def _discard(self,*,notify=True):
+        self.endWatch()
+        self._continuation = None
+        self._observe = False
+        self._observation = None
         self._session = uuid4().hex
         self._baseline = self._saved = self._report = None
         self._launch = dict(state="manual")
         self._error = self._package = self._directory = ""
         self._filter = ("","all",1)
-        self._notify()
+        if notify:
+            self._notify()
 
     def confirmed(self,action,session):
         if self._session!=session or not self._allowed():
@@ -308,6 +381,40 @@ class InstallTracking(QObject):
         elif action=="tracking-launch" and self._baseline and self._package and self.launchState=="manual":
             self._run("launch",package=self._baseline["package"],stamp=self._baseline["proof"]["stamp"])
 
+
+    @Property(str,notify=changed)
+    def stage(self):
+        return self._continuation["stage"] if self._continuation else "install"
+
+    @Slot(str)
+    def follow(self,stage):
+        if (not self._allowed() or not self.saved or self.phase!="review" or stage not in logs.STAGES):
+            return
+        report = self._report
+        self._discard(notify=False)
+        self._continuation = logs.next_session(report,stage)
+        self._directory = report["directory"]
+        self._notify()
+
+    def load_local(self,report):
+        if not self._allowed() or self.active:
+            return
+        self._discard(notify=False)
+        self._report = report
+        self._continuation = report.get("continuation")
+        self._saved = self.owner._journal.root.parent/"InstallTracking"/(report["id"]+".json")
+        self._directory = report["directory"]
+        self._package = report["package"]
+        if report.get("affinity",{}).get("rows"):
+            self._filter = ("","affinity",1)
+        self._notify()
+
+    @Slot(str,int,str)
+    def markRole(self,session,index,role):
+        if (not self._allowed() or not self.saved or not self._report or self._report["id"]!=session
+                or role not in ROLES or index not in {r["index"] for r in self._report.get("affinity",{}).get("rows",[])}):
+            return
+        self._run("note",home=self.owner._journal.root.parent,report=self._report,index=index,role=role)
 
     @Property("QVariantMap",notify=changed)
     def overview(self):
@@ -330,6 +437,10 @@ class InstallTracking(QObject):
         sections.append(tr("只读取前后两个时点。期间创建后又删除的项目、目录外的文件和其他登记不在结果内。"))
         if self._report:
             report = self._report
+            sections.append(describe_observation(report.get("affinity"),tr))
+            sections.append(tr(STAGES[self.stage])+" · "+tr("跟踪批次")+" "+logs.batch(report))
+            if self._continuation:
+                sections.append(tr("上次会话")+" "+self._continuation["parent"])
             parts = [(tr("安装前"),report["started"]),(tr("安装后"),report["finished"])]
             concurrent = report["concurrent"]
             sections.append(tr("同时期新出现的进程编号数：%1").replace("%1",str(concurrent) if concurrent>=0 else tr("未知")))
@@ -351,9 +462,13 @@ class InstallTracking(QObject):
             return {}
         query,kind,page = self._filter
         term = query.strip().casefold()
+        links = {item["index"]:item for item in self._report.get("affinity",{}).get("rows",[])}
+        roles = {item["index"]:item["role"] for item in self._report.get("roles",[])}
         matches = []
         for index,row in enumerate(self._report["changes"]):
             app = row["kind"]=="registration"
+            if kind=="affinity" and index not in links:
+                continue
             if (kind=="registry" and not app) or (kind=="files" and app):
                 continue
             if term and term not in row["path"].casefold() and not (app and any(
@@ -368,13 +483,16 @@ class InstallTracking(QObject):
             row = self._report["changes"][index]
             value = row["after"] or row["before"]
             name = value.get("name") or Path(row["path"]).name
+            label = LINKS[links[index]["kind"]] if kind=="affinity" else CHANGE_LABELS[row["change"]]
             rows.append(dict(index=index,title=name,path=row["path"],kind=KINDS[row["kind"]],
-                             label=CHANGE_LABELS[row["change"]],shared=row["shared"],code=row["change"]))
-        return dict(rows=rows,page=page,pages=pages,total=len(matches),kind=kind,query=query)
+                             role=roles.get(index,"unset"),roleText=ROLES[roles.get(index,"unset")],
+                             label=label,shared=row["shared"],code=row["change"]))
+        return dict(rows=rows,page=page,pages=pages,total=len(matches),kind=kind,query=query,affinity=len(links),
+                    session=self._report["id"],stage=self.stage)
 
     @Slot(str,str,int)
     def search(self,query,kind,page):
-        if self._report and kind in ("all","files","registry"):
+        if self._report and kind in ("all","files","registry","affinity"):
             self._filter = (query[:256],kind,max(1,page))
             self.changed.emit()
 
@@ -387,6 +505,12 @@ class InstallTracking(QObject):
         label = tr(KINDS[row["kind"]])+" · "+tr(CHANGE_LABELS[row["change"]])
         path = row["path"] if row["kind"]=="registration" else str(Path(self._directory)/row["path"])
         lines = [path]
+        for role in self._report.get("roles",[]):
+            if role["index"]==index:
+                lines.append(tr("用户标注")+" · "+tr(ROLES[role["role"]]))
+        for link in self._report.get("affinity",{}).get("rows",[]):
+            if link["index"]==index:
+                lines.append(describe_evidence(link,tr))
         if row["shared"]:
             lines.append(tr("可能有共用目录或硬链接。"))
         if any(v and v.get("source") and v["shared"] for v in (row["before"],row["after"])):

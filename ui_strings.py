@@ -2179,6 +2179,67 @@ LABELS.update({
     "请选择 ClearSweep 数据目录外的文件夹。": ("Choose a folder outside the ClearSweep data directory.", "ClearSweep のデータフォルダー外を指定してください。"),
 })
 
+# Contemporaneous installation evidence
+LABELS.update({
+    "同期安装": ("Related installs", "同時期の登録"),
+    "同时核对安装器子进程与同期 MSI 事件": ("Check child processes and MSI events during installation", "子プロセスと同時期の MSI イベントを確認"),
+    "仅观察从此处打开的安装器，最多 30 分钟。比较时核对最近一小时内的本次 MSI 成功事件。": ("Only installers opened here are observed, for up to 30 minutes. Comparison checks MSI successes within this session and the last hour.", "ここから起動したインストーラーのみ最大 30 分間観測します。比較時に直近 1 時間の今回の MSI 成功イベントを照合します。"),
+    "子进程与目录匹配": ("Child in install folder", "子プロセスと場所が一致"),
+    "同期 MSI 事件": ("Matching MSI event", "同時期の MSI イベント"),
+    "仅时间相邻": ("Timing only", "時期のみ一致"),
+    "未开启关联观察": ("Process observation off", "関連観測はオフ"),
+    "未通过本工具启动": ("Launched separately", "別途起動"),
+    "正在启动观察": ("Starting observation", "観測を開始中"),
+    "比较时仍在运行": ("Still running at comparison", "比較時も実行中"),
+    "观察到进程结束": ("Observed processes ended", "観測対象のプロセスが終了"),
+    "已停止观察": ("Observation stopped", "観測を停止"),
+    "达到观察上限": ("Observation limit reached", "観測の上限に到達"),
+    "未能核对安装进程": ("Installer process unverified", "インストールプロセスを確認できません"),
+    "未读取 MSI 事件": ("MSI events not queried", "MSI イベント未取得"),
+    "已核对 MSI 事件": ("MSI events checked", "MSI イベント確認済み"),
+    "仅读取部分 MSI 事件": ("Partial MSI event coverage", "MSI イベントは一部のみ取得"),
+    "MSI 事件不可用": ("MSI events unavailable", "MSI イベントを利用できません"),
+    "采样 %1 次 · 子进程 %2 个 · 跳过 %3 个": ("%1 samples · %2 child processes · %3 skipped", "観測 %1 回 · 子プロセス %2 件 · スキップ %3 件"),
+    "另有 %1 项未做关联分析。": ("%1 more items without a relationship check.", "ほかに %1 件の関連を未確認です。"),
+    "子进程层级 %1": ("Child depth %1", "子プロセス階層 %1"),
+    "Windows Installer 成功事件": ("Windows Installer success event", "Windows Installer 成功イベント"),
+    "这些线索不能证明捆绑安装或卸载归属。": ("These clues do not prove bundling or ownership for removal.", "これらの手掛かりだけでは同梱や削除対象を確定できません。"),
+    "无法核对跟踪时段。": ("The observation period is invalid.", "観測期間を確認できません。"),
+})
+
+# Tracking file actions
+LABELS.update({
+    "停止": ("Stop", "停止"),
+    "未知": ("Unknown", "不明"),
+    "查看": ("View", "表示"),
+    "清除": ("Clear", "クリア"),
+    "选择目录": ("Choose folder", "フォルダーを選択"),
+})
+
+# Installer group labels and follow-up snapshots
+LABELS.update({
+    "主程序": ("Main app", "メインアプリ"),
+    "附带软件": ("Bundled app", "同梱ソフト"),
+    "同期独立安装": ("Separate install", "別のインストール"),
+    "未标注": ("Unassigned", "未分類"),
+    "安装记录": ("Installation", "インストール"),
+    "首启续录": ("First run", "初回起動を記録"),
+    "更新续录": ("Update", "更新を記録"),
+    "跟踪批次": ("Session group", "追跡グループ"),
+    "上次会话": ("Previous session", "前のセッション"),
+    "用户标注": ("User label", "ユーザーの分類"),
+    "标注与续录": ("Label or continue", "分類・追記"),
+    "标注软件归属": ("Label app relationship", "アプリの関係を分類"),
+    "每次跟踪只标一个主程序。标注单独保存，不会改写原日志或授权删除。": ("Choosing a main app clears the previous main label. Labels are saved separately, leave the log intact and grant no removal rights.", "メインアプリは 1 回の記録につき 1 つです。分類は別に保存し、元のログの書き換えや削除の許可は行いません。"),
+    "保存标注": ("Save label", "分類を保存"),
+    "正在保存标注": ("Saving label", "分類を保存中"),
+    "续录同一批次": ("Continue this group", "同じグループに追記"),
+    "新记录会关联当前会话。请先核对目录、建立新基线，再首次打开或更新软件。": ("This will link a new session to the current one. Check the folder and take a new baseline before first launch or update.", "現在の記録に新しいセッションを関連付けます。初回起動や更新の前にフォルダーを確認し、新しい基準を記録してください。"),
+    "取消续录": ("Cancel follow-up", "追記を中止"),
+    "标注归属": ("Set role", "分類する"),
+    "续录": ("Continue", "追記"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

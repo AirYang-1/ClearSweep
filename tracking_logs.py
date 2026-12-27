@@ -131,8 +131,143 @@ def _canonical(data):
     return json.dumps(data,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
 
 
+def _affinity(info,changes):
+    _keys(info,"state samples skipped observed events rows omitted")
+    _require(info["state"] in ("off","manual","starting","watching","ended","stopped","limit","unavailable"))
+    _require(info["events"] in ("off","checked","partial","unavailable"))
+    _number(info["samples"],0,10000)
+    _number(info["skipped"],0,1<<32)
+    _number(info["observed"],0,128)
+    _number(info["omitted"],0,engine.MAX_CHANGES)
+    _require(isinstance(info["rows"],list) and len(info["rows"])<=256)
+    indices = [i for i,row in enumerate(changes) if row["kind"]=="registration" and row["after"]
+               and row["change"] in ("added","changed")]
+    _require(len(indices)==len(info["rows"])+info["omitted"])
+    for expected,link in zip(indices,info["rows"]):
+        _keys(link,"index kind image created depth event")
+        _number(link["index"],expected,expected)
+        _number(link["depth"],0,12)
+        _text(link["image"],255)
+        _text(link["created"],19)
+        _text(link["event"],32)
+        if link["image"]:
+            _relative(link["image"])
+            _require(link["kind"]=="child" and link["depth"] and ntpath.basename(link["image"])==link["image"])
+            _require(re.fullmatch("[0-9]{17,18}",link["created"]))
+            _number(int(link["created"]),116444736000000000,999999999999999999)
+            _require(info["observed"] and info["state"] not in ("manual","off"))
+        else:
+            _require(not link["depth"] and not link["created"])
+            _require(link["kind"]==("msi" if link["event"] else "time"))
+        if link["event"]:
+            _time(link["event"])
+            _require(1971<=datetime.fromisoformat(link["event"]).year<9999)
+            _require(info["events"] in ("partial","checked"))
+
+
+ROLE_TYPES = ("main","extra","independent")
+STAGES = ("firstRun","update")
+
+
+def _roles(values,report):
+    allowed = {row["index"] for row in report.get("affinity",{}).get("rows",[])}
+    _require(isinstance(values,list) and len(values)<=len(allowed))
+    main = 0
+    for entry in values:
+        _keys(entry,"index role")
+        _number(entry["index"],0,engine.MAX_CHANGES-1)
+        _require(entry["index"] in allowed and entry["role"] in ROLE_TYPES)
+        allowed.remove(entry["index"])
+        main += int(entry["role"]=="main")
+    _require(main<=1)
+
+
+def _continuation(value,session):
+    _keys(value,"batch parent stage")
+    for name in ("batch","parent"):
+        _require(ID.fullmatch(_text(value[name],32)) and value[name]!=session)
+    _require(value["stage"] in STAGES)
+
+
+def batch(report):
+    return report.get("continuation",{}).get("batch",report["id"])
+
+
+def next_session(report,stage):
+    if stage not in STAGES:
+        raise ValueError(INVALID)
+    return dict(batch=batch(report),parent=report["id"],stage=stage)
+
+
+def _annotation(home,report):
+    target = home/"InstallTracking"/"Notes"/(report["id"]+".json")
+    if not os.path.lexists(target):
+        return []
+    _folder(target.parent)
+    token = _check_file(target)
+    if token[1]>65536:
+        raise ValueError(INVALID)
+    with target.open("rb") as stream:
+        data = stream.read(65537)
+    if _check_file(target)!=token or len(data)!=token[1]:
+        raise ValueError(STALE)
+    try:
+        record = json.loads(data.decode("utf8"),object_pairs_hook=_unique)
+        _keys(record,"format id digest roles")
+        _require(record["format"]=="ClearSweep.SessionNotes/1" and record["id"]==report["id"])
+        _require(record["digest"]==sha256(_canonical(report)).hexdigest())
+        _roles(record["roles"],report)
+        return record["roles"]
+    except (KeyError,ValueError,TypeError,RecursionError):
+        raise ValueError(STALE) from None
+
+
+def _attach(home,report):
+    if "roles" in report:
+        raise ValueError(INVALID)
+    roles = _annotation(home,report)
+    return dict(report,roles=roles) if roles else report
+
+
+def save_role(home,sid,report,index,role):
+    """Keep the observation immutable. A manual label never confers write authority."""
+    from operations import settings_lock
+    desktop_account.require_account(sid)
+    _require(ID.fullmatch(_text(report["id"],32)))
+    _require(role in (*ROLE_TYPES,"unset"))
+    _require(type(index) is int and index in {link["index"] for link in report.get("affinity",{}).get("rows",[])})
+    root = home/"InstallTracking"
+    _folder(root)
+    notes = root/"Notes"
+    notes.mkdir(exist_ok=True)
+    _folder(notes)
+    filename = report["id"]+".json"
+    with settings_lock(notes/(report["id"]+".lock"),STALE):
+        reports,_,_ = read(root/filename,engine.MAX_LOG_BYTES,local=True)
+        base = reports[0]
+        if _attach(home,base)!=report:
+            raise ValueError(STALE)
+        roles = {row["index"]:row["role"] for row in report.get("roles",())}
+        if role=="main":
+            roles = {k:v for k,v in roles.items() if v!="main"}
+        if role=="unset":
+            roles.pop(index,None)
+        else:
+            roles[index] = role
+        values = [dict(index=i,role=roles[i]) for i in sorted(roles)]
+        _roles(values,base)
+        record = dict(format="ClearSweep.SessionNotes/1",id=base["id"],
+                      digest=sha256(_canonical(base)).hexdigest(),roles=values)
+        desktop_account.require_account(sid)
+        _folder(notes)
+        write_atomic(notes/filename,_canonical(record))
+    return dict(base,roles=values) if values else base
+
+
 def _validate(report):
-    _keys(report,"format id directory package started finished launch concurrent changes counts omitted")
+    _require(isinstance(report,dict))
+    expected = "format id directory package started finished launch concurrent changes counts omitted"
+    _keys(report,expected+"".join(" "+k for k in ("affinity","roles","continuation") if k in report))
     _require(report["format"]==engine.FORMAT and ID.fullmatch(_text(report["id"],32)))
     _require(report["launch"] in ("manual","requested","uncertain"))
     _number(report["concurrent"],-1,1<<32)
@@ -163,6 +298,12 @@ def _validate(report):
         _require(identity not in seen)
         seen.add(identity)
     _require(not actual-Counter(counts))
+    if "affinity" in report:
+        _affinity(report["affinity"],changes)
+    if "roles" in report:
+        _roles(report["roles"],report)
+    if "continuation" in report:
+        _continuation(report["continuation"],report["id"])
     _require(len(_canonical(report))<=engine.MAX_LOG_BYTES)
     return report
 
@@ -199,6 +340,8 @@ def decode(data,*,with_sources=False,local=False):
         else:
             reports = [obj]
         validated = [_validate(report) for report in reports]
+        if local:
+            _require("roles" not in validated[0])
         return (validated,names) if with_sources else validated
     except (ValueError,TypeError,KeyError,RecursionError,OverflowError,UnicodeError):
         raise ValueError(INVALID) from None
@@ -282,9 +425,10 @@ def describe(report,origin,*,remote=False,proof=None):
                 source=origin.name,imported=remote,proof=proof,session=report if remote else None,
                 bytes=len(_canonical(report)) if remote else 0,
                 directory=directory,when=report["started"]["start"],end=report["finished"]["end"],
+                stage=report.get("continuation",{}).get("stage","install"),batch=batch(report),
                 size=sum(report["counts"].values()),incomplete=bool(report["omitted"] or report["started"]["gaps"]
                             or report["finished"]["gaps"]),
-                search=" ".join((report["id"],origin.name,directory,package,report["started"]["start"],
+                search=" ".join((report["id"],batch(report),origin.name,directory,package,report["started"]["start"],
                                  report["finished"]["end"],*names)).casefold())
 
 
@@ -348,7 +492,7 @@ def resolve(home,rows,stop):
                 data,stamp,digest = read(path,engine.MAX_LOG_BYTES,local=True)
                 if len(data)!=1 or (stamp,digest)!=row["proof"] or data[0]["id"]!=row["id"]:
                     raise ValueError(STALE)
-                report = data[0]
+                report = _attach(home,data[0])
             except (ValueError,OSError):
                 raise ValueError(STALE) from None
         size += len(_canonical(report))

@@ -7,7 +7,8 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, Signal, Slot
 
 import desktop_account
-from install_tracking import CHANGE_LABELS, KINDS, describe_summary, describe_value, _range, _time
+from install_tracking import (CHANGE_LABELS, KINDS, describe_summary, describe_value, _range, _time,
+                              describe_observation, describe_evidence, STAGES, ROLES)
 import tracking_logs as logs
 
 
@@ -235,13 +236,22 @@ class LogLibrary(QObject):
             else:
                 row = self._rows[i]
                 display.append(dict(index=i,key=row["key"],title=row["name"],detail=_time(row["when"])+"  ·  "
-                                    +row["id"][:8]+"  ·  "+(row["directory"] or row["source"]),external=row["imported"],
+                                    +self.owner.ui_text(STAGES[row["stage"]])+"  ·  "+row["batch"][:8]+"  ·  "
+                                    +(row["directory"] or row["source"]),external=row["imported"],
                                     count=row["size"],partial=row["incomplete"],selected=row["key"] in self._selected))
         return dict(rows=display,view=bool(view),page=page,pages=pages,total=len(indices),query=self._query,
                     selected=len(self._selected),hasImports=any(row["imported"] for row in self._rows),
                     conflictsOnly=self._conflicts,conflicts=view["conflicts"] if view else 0,
                     collisions=view["collisions"] if view else 0,sources=len(view["reports"]) if view else 0,
+                    local=bool(view and len(view["origins"])==1 and not view["origins"][0]["imported"]),
                     skipped=self._skipped,limited=self._limited)
+
+    @Slot()
+    def openLocal(self):
+        if self._allowed() and self._view and self.model["local"] and not self.owner.tracking.active:
+            report = self._view["reports"][0]
+            self.dismiss()
+            self.owner.tracking.load_local(report)
 
 
     def _origin(self,index):
@@ -264,6 +274,11 @@ class LogLibrary(QObject):
         sections = []
         for n,report in enumerate(self._view["reports"]):
             lines = [self._origin(n),report["directory"] if report["package"] else ""]
+            lines.append(tr("跟踪批次")+" "+logs.batch(report))
+            if "continuation" in report:
+                lines.append(tr(STAGES[report["continuation"]["stage"]])+" · "+tr("上次会话")+" "+report["continuation"]["parent"])
+            if "affinity" in report:
+                lines.append(describe_observation(report["affinity"],tr))
             for key,label in (("started","安装前"),("finished","安装后")):
                 data = describe_summary(report[key],tr)
                 lines += [tr(label)+" · "+data["counts"],data["gaps"]]
@@ -283,6 +298,13 @@ class LogLibrary(QObject):
             sections.append(tr("同一对象的记录不同。已保留每次观察，未自动选择覆盖版本。"))
         for pos,row in group["entries"]:
             lines = [self._origin(pos),tr(KINDS[row["kind"]])+" · "+tr(CHANGE_LABELS[row["change"]])]
+            report = self._view["reports"][pos]
+            for label in report.get("roles",[]):
+                if report["changes"][label["index"]] is row:
+                    lines.append(tr("用户标注")+" · "+tr(ROLES[label["role"]]))
+            for link in report.get("affinity",{}).get("rows",[]):
+                if report["changes"][link["index"]] is row:
+                    lines.append(describe_evidence(link,tr))
             if row["shared"]:
                 lines.append(tr("可能有共用目录或硬链接。"))
             for key,label in (("before","安装前"),("after","安装后")):

@@ -13,7 +13,7 @@ ColumnLayout {
     readonly property bool review: tracker.phase === "review"
     readonly property bool ready: !tracker.busy && !backend.busy && !backend.uninstallQueue.running
     readonly property bool compact: width < 785 * appearance.fontScale
-    property var stages: ({baseline:"正在建立基线", launch:"正在打开安装包", compare:"正在比较前后变化", save:"正在保存跟踪记录"})
+    property var stages: ({baseline:"正在建立基线", launch:"正在打开安装包", compare:"正在比较前后变化", save:"正在保存跟踪记录",note:"正在保存标注"})
     function label(key) { return appearance.localized(key, appearance.language) }
     function search(kind, number) {
         tracker.search(query.text,kind,number)
@@ -62,11 +62,13 @@ ColumnLayout {
                 spacing: 5; Layout.fillWidth: true
                 Headline {
                     objectName: "trackingHeader"
-                    text: page.label(page.draft?"新建跟踪":page.review?"变化审阅":page.waiting?"基线已就绪":page.stages[page.tracker.phase]||"安装跟踪")
+                    text: page.draft && page.tracker.stage!=="install" ? page.label(page.tracker.stage==="firstRun"?"首启续录":"更新续录") :
+                          page.label(page.draft?"新建跟踪":page.review?"变化审阅":page.waiting?"基线已就绪":page.stages[page.tracker.phase]||"安装跟踪")
                 }
                 Caption {
                     text: page.draft ? page.label("按需比较安装前后的文件与卸载登记。") :
-                          page.tracker.busy ? page.label("请等待本次操作完成。") : page.summary.when || ""
+                          page.tracker.busy ? page.label("请等待本次操作完成。") :
+                          page.compact && (page.summary.when||"").length===30 ? page.summary.when.slice(11) : page.summary.when || ""
                 }
             }
             GlassButton {
@@ -92,8 +94,8 @@ ColumnLayout {
             }
             GlassButton {
                 objectName: "trackingReset"
-                visible: page.waiting || page.review; enabled: page.ready
-                text: page.tracker.saved ? "新建跟踪" : "放弃跟踪"; quiet: !page.tracker.saved
+                visible: page.waiting || page.review || (page.draft && page.tracker.stage!=="install"); enabled: page.ready
+                text: page.draft ? "取消续录" : page.tracker.saved ? "新建跟踪" : "放弃跟踪"; quiet: !page.tracker.saved
                 implicitHeight: 36; onClicked: page.tracker.reset()
             }
         }
@@ -147,6 +149,24 @@ ColumnLayout {
                     text: "选择安装包"; iconName: "file"; implicitHeight: 38; enabled: page.ready
                     onClicked: page.tracker.choose(true)
                 }
+            }
+            GlassCheckBox {
+                id: observationOption; objectName: "observeInstaller"
+                Layout.fillWidth: true; implicitHeight: Math.max(34,contentItem.implicitHeight+6)
+                checked: page.tracker.observe; enabled: page.ready
+                text: page.label("同时核对安装器子进程与同期 MSI 事件")
+                onClicked: page.tracker.setObserve(checked)
+                contentItem: Text {
+                    text: observationOption.text; leftPadding: 31; verticalAlignment: Text.AlignVCenter
+                    font.pixelSize: Math.round(13*appearance.fontScale)
+                    wrapMode: Text.Wrap; color: appearance.palette.text
+                }
+            }
+            Caption {
+                visible: observationOption.checked
+                text: page.label("仅观察从此处打开的安装器，最多 30 分钟。比较时核对最近一小时内的本次 MSI 成功事件。")
+                wrapMode: Text.Wrap
+                font.pixelSize: Math.round(12*appearance.fontScale)
             }
             Item { Layout.fillHeight: true }
             Caption {
@@ -233,17 +253,19 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Input {
                     id: query; objectName: "trackingSearch"
-                    placeholderText: page.label("按文件、路径或软件名搜索")
+                    placeholderText: page.label(page.compact?"搜索":"按文件、路径或软件名搜索")
                     Accessible.name: placeholderText; maximumLength: 256
                     text: page.result.query || ""
                     onTextEdited: page.search(page.result.kind,1)
                 }
                 Repeater {
-                    model: [{key:"all",title:"全部"},{key:"registry",title:"卸载登记"},{key:"files",title:"文件和目录"}]
+                    model: [{key:"all",title:"全部"},{key:"registry",title:"卸载登记"},{key:"files",title:"文件和目录"},{key:"affinity",title:"同期安装"}]
                     delegate: GlassButton {
                         required property var modelData
                         objectName: "trackingFilter_"+modelData.key
-                        implicitHeight: 36; text: modelData.title; quiet: true
+                        sideInset: page.compact?8:16
+                        visible: modelData.key!=="affinity" || page.result.affinity>0
+                        implicitHeight: 36; text: page.compact && modelData.key==="files" ? "文件" : modelData.title; quiet: true
                         selected: page.result.kind===modelData.key
                         onClicked: page.search(modelData.key,1)
                     }
@@ -270,11 +292,24 @@ ColumnLayout {
                             Caption { text: change.modelData.title; color: appearance.palette.text; font.weight: Font.DemiBold }
                             Caption { text: change.modelData.path===change.modelData.title ? page.label(change.modelData.kind) : change.modelData.path; elide: Text.ElideMiddle; font.pixelSize: Math.round(11*appearance.fontScale) }
                         }
-                        Caption { visible: change.modelData.shared; Layout.fillWidth: false; color: appearance.palette.warning; text: page.label("可能共用") }
+                        Caption { visible: change.modelData.shared && !page.compact; Layout.fillWidth: false; color: appearance.palette.warning; text: page.label("可能共用") }
                         Caption {
                             Layout.fillWidth: false
                             color: change.modelData.code==="added"?appearance.palette.success:change.modelData.code==="changed"?appearance.primaryForeground:appearance.palette.warning
                             text: page.label(change.modelData.label)
+                        }
+                        GlassButton {
+                            objectName: "assignRole_"+change.modelData.index
+                            visible: page.result.kind==="affinity" && page.tracker.saved; enabled: page.ready
+                            text: change.modelData.role==="unset" ? "标注归属" : change.modelData.roleText
+                            selected: change.modelData.role!=="unset"; sideInset: 10; implicitHeight: 32
+                            onClicked: {
+                                chooseRole.sessionId=page.result.session
+                                chooseRole.selectedIndex=change.modelData.index
+                                chooseRole.itemTitle=change.modelData.title
+                                chooseRole.choice=change.modelData.role
+                                chooseRole.open()
+                            }
                         }
                         LineIcon { name: "chevron"; ink: appearance.palette.muted; Layout.rightMargin: 10 }
                     }
@@ -289,6 +324,10 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Caption { text: page.label("共 %1 项").arg(page.result.total || 0) }
                 GlassButton {
+                    objectName: "trackingContinue"; text: "续录"; iconName: "clock"; implicitHeight: 34
+                    visible: page.tracker.saved; enabled: page.ready; onClicked: continueDialog.open()
+                }
+                GlassButton {
                     objectName: "trackingPrevious"; visible: page.result.pages>1
                     implicitWidth: 34; implicitHeight: 32; iconName: "previous"; Accessible.name: page.label("上一页")
                     enabled: page.result.page>1; onClicked: page.search(page.result.kind,page.result.page-1)
@@ -300,6 +339,72 @@ ColumnLayout {
                     enabled: page.result.page<page.result.pages; onClicked: page.search(page.result.kind,page.result.page+1)
                 }
             }
+        }
+    }
+    GlassDialog {
+        id: chooseRole
+        objectName: "trackingRoleDialog"
+        modal: true; focus: true; parent: Overlay.overlay
+        anchors.centerIn: parent; width: Math.min(462,parent.width-40); padding: 21
+        property string sessionId: ""
+        property int selectedIndex: -1
+        property string itemTitle: ""
+        property string choice: "unset"
+        contentItem: ColumnLayout {
+            spacing: 13
+            Headline { text: page.label("标注软件归属") }
+            Caption { text: chooseRole.itemTitle; color: appearance.palette.text; wrapMode: Text.WrapAnywhere; maximumLineCount: 3 }
+            Caption {
+                text: page.label("每次跟踪只标一个主程序。标注单独保存，不会改写原日志或授权删除。")
+                wrapMode: Text.Wrap
+            }
+            GridLayout {
+                columns: 2; columnSpacing: 8; rowSpacing: 8; Layout.fillWidth: true
+                Repeater {
+                    model: [{key:"main",name:"主程序"},{key:"extra",name:"附带软件"},{key:"independent",name:"同期独立安装"},{key:"unset",name:"未标注"}]
+                    delegate: GlassButton {
+                        required property var modelData
+                        objectName: "trackingRole_"+modelData.key
+                        Layout.fillWidth: true; Layout.preferredWidth: 1; sideInset: 7; implicitHeight: 40
+                        selected: chooseRole.choice===modelData.key
+                        text: modelData.name
+                        onClicked: chooseRole.choice=modelData.key
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true; Layout.topMargin: 8
+                Item { Layout.fillWidth: true }
+                GlassButton { text: "取消"; quiet: true; onClicked: chooseRole.close() }
+                GlassButton {
+                    objectName: "saveTrackingRole"
+                    text: "保存标注"; primary: true; enabled: page.ready
+                    onClicked: {
+                        chooseRole.close()
+                        page.tracker.markRole(chooseRole.sessionId,chooseRole.selectedIndex,chooseRole.choice)
+                    }
+                }
+            }
+        }
+    }
+    GlassDialog {
+        id: continueDialog
+        objectName: "trackingContinueDialog"
+        modal: true; focus: true; parent: Overlay.overlay
+        anchors.centerIn: parent; width: Math.min(450,parent.width-40); padding: 21
+        contentItem: ColumnLayout {
+            spacing: 14
+            Headline { text: page.label("续录同一批次") }
+            Caption {
+                text: page.label("新记录会关联当前会话。请先核对目录、建立新基线，再首次打开或更新软件。")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 10
+                GlassButton { objectName: "firstRunTracking"; Layout.fillWidth: true; text: "首启续录"; onClicked: {continueDialog.close();page.tracker.follow("firstRun")} }
+                GlassButton { objectName: "updateTracking"; Layout.fillWidth: true; text: "更新续录"; onClicked: {continueDialog.close();page.tracker.follow("update")} }
+            }
+            GlassButton { text: "取消"; quiet: true; Layout.alignment: Qt.AlignRight; onClicked: continueDialog.close() }
         }
     }
 }

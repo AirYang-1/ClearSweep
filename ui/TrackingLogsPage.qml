@@ -166,6 +166,10 @@ GlassPanel {
             Layout.fillWidth: true
             Caption { text: library.label("共 %1 项").arg(library.items.total) }
             GlassButton {
+                objectName: "trackingOpenLocal"; text: "标注与续录"; iconName: "clock"; implicitHeight: 34
+                visible: library.items.local; enabled: library.ready; onClicked: library.logs.openLocal()
+            }
+            GlassButton {
                 objectName: "trackingLogPrevious"; visible: library.items.pages>1
                 implicitWidth: 34; implicitHeight: 32; iconName: "previous"; Accessible.name: library.label("上一页")
                 enabled: library.items.page>1; onClicked: library.filter(library.items.conflictsOnly,library.items.page-1)

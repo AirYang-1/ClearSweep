@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Diagnostics.Eventing.Reader;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -103,6 +104,7 @@ namespace ClearSweep
                 installer = new {stamp,bytes=length};
             }
             var registrations = new List<object>();
+            var candidates = new List<AppEntry>();
             int skipped = 0;
             foreach (var app in Inventory.Scan(warnings,true,false)) {
                 try {
@@ -111,6 +113,7 @@ namespace ClearSweep
                         skipped++;
                         continue;
                     }
+                    candidates.Add(app);
                     registrations.Add(new {source=app.NativeKey,view=app.View.ToString(),name=app.Name,
                         publisher=app.Publisher,version=app.Version,location=Util.LocalPath(app.Location)?app.Location:"",
                         revision=app.RegistryRevision??"",shared=app.SharedUserRecord,restricted=app.ReadOnly});
@@ -119,7 +122,67 @@ namespace ClearSweep
                     warnings.Add("registration");
                 }
             }
-            return new {registrations,skipped,errors=warnings.Count,installer,rules=rules.Pack(folder)};
+            var events = TrackingEvents(S(input,"since"),candidates);
+            return new {registrations,skipped,errors=warnings.Count,installer,rules=rules.Pack(folder),events};
+        }
+
+        // Only pair successful MSI events with a unique, non-excluded registration.
+        // A matching product and time do not prove that another installer started it.
+        static object TrackingEvents(string since,List<AppEntry> candidates)
+        {
+            var matches = new List<object>();
+            if (String.IsNullOrEmpty(since)) return new {state="off", matches};
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            DateTimeOffset started;
+            if (!DateTimeOffset.TryParseExact(since,"yyyy-MM-dd'T'HH:mm:sszzz",culture,
+                    System.Globalization.DateTimeStyles.None,out started))
+                throw new ArgumentException("无法核对跟踪时段。");
+            var end = DateTime.UtcNow;
+            if (started.UtcDateTime>end) return new {state="unavailable",matches};
+            var earliest = end.AddHours(-1);
+            bool limited = started.UtcDateTime<earliest;
+            if (!limited) earliest = started.UtcDateTime;
+            var distinct = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try {
+                var filter = "*[System[Provider[@Name='MsiInstaller'] and EventID=1033 and TimeCreated[@SystemTime >= '"+
+                    earliest.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",culture)+"']]]";
+                var query = new EventLogQuery("Application",PathType.LogName,filter) {ReverseDirection=true};
+                using (var reader = new EventLogReader(query)) {
+                    for(int index=0;;index++) {
+                        if (index>=256 || clock.ElapsedMilliseconds>2500) { limited=true;break; }
+                        using(var record = reader.ReadEvent(TimeSpan.FromSeconds(1))) {
+                            if(record==null) break;
+                            if(!record.TimeCreated.HasValue) {limited=true;continue;}
+                            var when = record.TimeCreated.Value.ToUniversalTime();
+                            if(when<earliest || when>end) continue;
+                            var fields = record.Properties;
+                            if(fields.Count<5) {limited=true;continue;}
+                            var status = Convert.ToString(fields[3].Value,culture);
+                            if(status!="0" && status!="3010" && status!="1641") continue;
+                            var name = Convert.ToString(fields[0].Value,culture).Trim();
+                            var version = Convert.ToString(fields[1].Value,culture).Trim();
+                            var publisher = Convert.ToString(fields[4].Value,culture).Trim();
+                            if(name.Length==0 || version.Length==0 || publisher.Length==0) continue;
+                            var products = candidates.Where(a=>
+                                String.Equals(name,a.Name,StringComparison.OrdinalIgnoreCase) &&
+                                String.Equals(version,a.Version,StringComparison.OrdinalIgnoreCase) &&
+                                String.Equals(publisher,a.Publisher,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                            if(products.Length!=1) continue;
+                            var app = products[0];
+                            if(!distinct.Add(app.View.ToString()+"\0"+app.NativeKey)) continue;
+                            matches.Add(new {source=app.NativeKey,view=app.View.ToString(),
+                                time=when.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'",culture)});
+                        }
+                    }
+                }
+            } catch (Exception error) {
+                if (!(error is EventLogException || error is UnauthorizedAccessException ||
+                      error is System.Security.SecurityException || error is InvalidOperationException ||
+                      error is NotSupportedException || error is ArgumentException)) throw;
+                return new {state="unavailable",matches=new List<object>()};
+            }
+            return new {state=limited?"partial":"checked",matches};
         }
 
         static string CheckInstaller(string path, ScanExclusions rules, out long length)

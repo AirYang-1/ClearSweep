@@ -1356,6 +1356,7 @@ class Backend(QObject):
         # Windows may terminate the process without another event-loop iteration.
         # The initial journal entry and queue marker were saved before dispatch.
         self._tracking.stop()
+        self._tracking.endWatch()
         self._uninstall_queue.pause()
 
     @Slot(result=bool)

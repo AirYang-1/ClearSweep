@@ -191,12 +191,12 @@ def _registrations(data):
     return result
 
 
-def capture(directory, package, sid, stop, progress):
+def capture(directory, package, sid, stop, progress,*,since=""):
     directory, package = local_path(directory),local_path(package)
     began = now()
     _checked(stop)
     progress("正在核对卸载登记",0)
-    data = invoke("tracking-snapshot",directory=directory,package=package,expectedAccount=sid,scan_stop=stop)
+    data = invoke("tracking-snapshot",directory=directory,package=package,expectedAccount=sid,scan_stop=stop,since=since)
     _checked(stop)
     if not isinstance(data,dict):
         raise ValueError(INVALID)
@@ -224,6 +224,7 @@ def capture(directory, package, sid, stop, progress):
     summary = dict(start=began,end=now(),files=len(entries),registrations=count,
                    rootState=root_state,rootId=root_id,gaps=dict(gaps))
     return dict(directory=directory,rules=revision,apps=apps,files=entries,summary=summary,omitted=omitted,
+                events=data.get("events"),excluded=rules["paths"],
                 processes=process_ids(),package=package,proof=proof if package else None,account=sid)
 
 
@@ -271,7 +272,8 @@ def compare(first, last, launch, stop, progress):
     report = dict(format=FORMAT,id=uuid4().hex,directory=first["directory"],
                   package=Path(first["package"]).name,started=first["summary"],finished=last["summary"],
                   launch=launch["state"],concurrent=concurrent,changes=[],counts={},omitted=0)
-    remaining = MAX_LOG_BYTES - 65536
+    # Reserve space for bounded child and MSI observations plus the session headers.
+    remaining = MAX_LOG_BYTES - 512*1024
     for group in ("apps","files"):
         a,b = first[group],last[group]
         for key in sorted(a.keys()|b.keys()):
