@@ -1029,6 +1029,119 @@ def verify(root, temp, output, mode=""):
             assert find("officialVerification").property("detail") == expected
         assert not requests
 
+    def storage_flow():
+        import re
+        # No disk, clipboard or bin writes. Only the review/confirmation UI runs.
+        click("navPage4")
+        prefs.setOption("fontScale", 1.15)
+        raw = "设置 %1 {size}"
+        path = "C:\\Example\\" + raw
+        keep = path + " (2)"
+        sample = dict(app=raw, path=path, size="12.0 KiB", bytes=12288, measured=True, modified="2026-12-25",
+                      version="3.1", stamp="A", source="", risk="", canClean=True, canBrowse=True, selected=False)
+        rows = {
+            1: dict(rule="social", app="微信 · " + raw, type="Cache", risk="cache", source="手选位置",
+                    reason="可重建的缓存"),
+            2: dict(rule="temp", app="用户临时文件", type=raw, reason="七天未修改的临时文件"),
+            3: dict(app="ComfyUI · loras", type=raw, reason="本地模型文件，回收后需要重新获取"),
+            5: dict(type="EXE 安装包", reason="安装包可能用于重新安装、修复或回退"),
+            6: dict(type="快捷方式", reason="固定本机磁盘上的目标路径已缺失", target=keep),
+            7: dict(type="独立文件", reason="SHA-256 内容一致", group="hash",
+                    groupTitle="重复组 1 · 2 份独立文件 · 2 个路径"),
+            8: dict(type="文档与数据", reason="请核对这份下载文件是否仍需保留", target="带 Windows 互联网下载标记",
+                    group="files", groupTitle="文档与数据 · 1 项 · 12.0 KiB"),
+        }
+        routes = [(1, "cacheTab"), (2, "tempCacheTab"), (5, "installerReviewTab"), (8, "downloadReviewTab"),
+                  (4, "desktopCleanupTab"), (6, "fileOrganizerTab"), (7, "duplicateFilesTab"), (3, "modelStorageTab")]
+        unlocalized = []
+
+        def check(name, screenshot=False):
+            QTest.qWait(55)
+            if screenshot:
+                capture(name)
+            for item in visual_items(window.contentItem()):
+                if not item.isVisible():
+                    continue
+                if item.objectName() == "actionLabelGroup":
+                    button = item.parentItem().parentItem()
+                    for target in (button, item):
+                        pt = target.mapToScene(QPointF())
+                        assert pt.x() >= -1 and pt.x()+target.width() <= window.width()+1, (name, button.objectName(), pt)
+                        assert pt.y() >= -1 and pt.y()+target.height() <= window.height()+1, (name, button.objectName(), pt)
+                    start = item.mapToItem(button, QPointF()).x()
+                    assert start >= -1 and start+item.width() <= button.width()+1, (name, button.property("displayLabel"))
+                if not item.metaObject().className().startswith(("QQuickText", "Label", "SmallText", "TitleText")):
+                    continue
+                text = item.property("text")
+                if language == "en-US" and isinstance(text, str) and re.search(r"[\u4e00-\u9fff]", text.replace(raw, "")):
+                    unlocalized.append((name, text))
+
+        def cancel(name, action, expected):
+            assert backend._pending and backend._pending[0] == action, (name, prompts[-1:])
+            assert find("confirmationTitle").property("text") == prompts[-1][0]
+            assert find("confirmationBody").property("text") == prompts[-1][1]
+            assert all(part in prompts[-1][1] for part in expected), prompts[-1]
+            check(name, name.endswith(("-7-confirm", "-4-bin")))
+            click("confirmCancel")
+            assert not backend._pending
+
+        for language in ("en-US", "ja-JP", "zh-CN", "zh-TW"):
+            prefs.setOption("language", language)
+            tr = prefs.ui_text
+            for width, height in ((1120, 700), (1280, 720)):
+                window.resize(width, height)
+                backend.setSpaceSection(0)
+                QTest.qWait(90)
+                for section, tab in routes:
+                    click(tab)
+                    assert backend.spaceSection == section and find(tab).property("selected")
+                    name = f"{language}-{width}-{section}"
+                    check(name + "-empty")
+                    if section == 4:
+                        assert requests.pop() == "recycle-bin-summary"
+                        bin_row = dict(root="X:\\", count=1234, bytes=12288, readable=True, volume="TEST", detail="")
+                        backend._completed("recycle-bin-summary", dict(account=session.process, items=[bin_row,
+                            dict(bin_row, root="Y:\\", readable=False, detail="Windows 无法读取（0x80070005）")]), "")
+                        check(name, True)
+                        assert "1,234" in find("desktopCleanupStatus").property("text")
+                        click("desktopCleanupEmptyBin")
+                        cancel(name+"-bin", "recycle-bin-empty", ("X:", "1,234", "12.0 KiB"))
+                        click("desktopCleanupClearClipboard")
+                        assert requests.pop() == "clipboard-inspect"
+                        backend._completed("clipboard-inspect", dict(account=session.process, sequence=12, hasContent=True), "")
+                        QTest.qWait(120)
+                        cancel(name+"-clipboard", "clipboard-clear", ("Win+V",))
+                        assert find("desktopClipboardStatus").property("text") == tr("已取消清除剪贴板。")
+                        continue
+                    if section in (1, 2):
+                        click("cacheRuleButton")
+                        check(name+"-rules", width == 1120)
+                        QTest.keyClick(window, Qt.Key_Escape)
+                        QTest.qWait(125)
+                        assert find("cacheRuleButton").hasActiveFocus()
+                    row = dict(sample, **rows[section])
+                    items = [row]
+                    if section == 7:
+                        items.append(dict(row, path=keep, stamp="B"))
+                    note = "已达检查上限，显示已核对的部分结果。 有 7 个项目未能核验。" if section == 8 else ""
+                    backend._completed("cache-scan", dict(items=items, note=note), "")
+                    check(name, width == 1120 or section == 8)
+                    assert raw in find("cacheEntryName_0").property("text")
+                    assert tr(row["reason"]) in find("cacheEntryReason_0").property("text")
+                    if section == 7:
+                        assert tr("重复组 {group} · {copies} 份独立文件 · {paths} 个路径").format(
+                            group=1, copies=2, paths=2) == find("duplicateGroupTitle").property("text")
+                    if section == 8:
+                        assert tr("有 {count} 个项目未能核验。").format(count=7) in find("cacheScopeSummary").property("text")
+                    click("cacheEntrySelect")
+                    assert backend.cacheCount == 1 and "12.0 KiB" in find("cacheSelectedSummary").property("text")
+                    click("cacheRecycleAction")
+                    action = {5:"installer-recycle", 6:"organize-recycle", 7:"duplicate-recycle",
+                              8:"download-recycle"}.get(section, "cache-recycle")
+                    cancel(name+"-confirm", action, (path, keep, tr("用于复核的保留副本")) if section == 7 else (path,))
+                    assert backend.cacheCount == 1 and not requests, (name, requests)
+        assert not unlocalized, unlocalized[:12]
+
     def coverage_flow():
         click("navPage4")
         click("cacheTab")
@@ -1473,6 +1586,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: build identity, localized timings and official verification prompts", mode)
             return
+        if mode == "--storage":
+            storage_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four languages, two widths, eight storage tabs, rules, review and cancelled confirmations")
+            return
         if mode == "--coverage":
             coverage_flow()
             assert not overflows, overflows
@@ -1635,4 +1754,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

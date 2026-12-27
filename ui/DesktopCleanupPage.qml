@@ -34,7 +34,8 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        text: appearance.localized(backend.recycleBinStatus || "按磁盘查看当前 Windows 账户的回收站。", appearance.language)
+        objectName: "desktopCleanupStatus"
+        text: appearance.localizedSpace(backend.recycleBinStatus || "按磁盘查看当前 Windows 账户的回收站。", appearance.language)
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: appearance.palette.muted
@@ -85,8 +86,9 @@ ColumnLayout {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            text: appearance.localized(row.modelData.detail
-                                || (row.modelData.count ? row.modelData.count + " 项" : "回收站为空"), appearance.language)
+                            text: row.modelData.detail ? appearance.localizedSpace(row.modelData.detail, appearance.language)
+                                : row.modelData.count ? appearance.localized("%1 项", appearance.language).arg(row.modelData.count)
+                                : appearance.localized("回收站为空", appearance.language)
                             color: appearance.palette.muted
                             font.pixelSize: Math.round(12 * appearance.fontScale)
                         }
@@ -139,7 +141,8 @@ ColumnLayout {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    text: appearance.localized(backend.clipboardCleanupStatus || "清除当前复制的内容。剪贴板历史可用 Win+V 管理。", appearance.language)
+                    objectName: "desktopClipboardStatus"
+                    text: appearance.localizedSpace(backend.clipboardCleanupStatus || "清除当前复制的内容。剪贴板历史可用 Win+V 管理。", appearance.language)
                     color: appearance.palette.muted
                     font.pixelSize: Math.round(12 * appearance.fontScale)
                 }

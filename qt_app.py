@@ -36,7 +36,7 @@ from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCAN
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance, history_keywords
-from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text, verification_text
+from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text, storage_text, verification_text
 from app_meta import VERSION, running_build
 from inventory_timeline import activity_date, display_date, observe_inventory
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
@@ -585,9 +585,11 @@ class Backend(QObject):
         row = next((item for item in self._recycle_bins if item["root"][:2] == drive), None)
         if not row or not row["readable"] or not row["volume"] or row["count"] <= 0:
             return
-        self._confirm("recycle-bin-empty", f"永久清空 {drive} 的回收站？",
-                      f"当前 Windows 账户在 {drive} 的回收站中有 {row['count']:,} 项，占用 {size_text(row['bytes'])}。\n\n"
-                      "清空后，这些文件无法从回收站还原。需要保留的文件，请先打开回收站还原。",
+        summary = self.ui_text("当前 Windows 账户在 {drive} 的回收站中有 {count} 项，占用 {size}。").format(
+            drive=drive, count=f"{row['count']:,}", size=size_text(row["bytes"]))
+        warning = self.ui_text("清空后，这些文件无法从回收站还原。需要保留的文件，请先打开回收站还原。")
+        self._confirm("recycle-bin-empty", self.ui_text("永久清空 {drive} 的回收站？").format(drive=drive),
+                      summary + "\n\n" + warning,
                       account=self._recycle_account, root=row["root"], volume=row["volume"],
                       count=row["count"], bytes=row["bytes"])
 
@@ -737,7 +739,8 @@ class Backend(QObject):
         valid=("models",) if section=="models" else ("xwechat_files","wechat files","tencent files")
         def selected(folder):
             if Path(folder).name.casefold() not in valid:
-                self.information.emit("目录名称不匹配","请选择以下目录之一："+"、".join(valid))
+                self.information.emit(self.ui_text("目录名称不匹配"),
+                                      self.ui_text("请选择以下目录之一：{folders}").format(folders="、".join(valid)))
                 return
             self._cache_roots[section]=folder
             self.scanCaches()
@@ -766,16 +769,22 @@ class Backend(QObject):
         for row in selected:
             retained = keep.get(row["group"])
             if not retained or retained["stamp"] == row["stamp"]:
-                self.information.emit("无法回收重复文件", "每个重复组至少保留一份独立文件，请重新选择。")
+                self.information.emit(self.ui_text("无法回收重复文件"),
+                                      self.ui_text("每个重复组至少保留一份独立文件，请重新选择。"))
                 return
             targets.append(dict(path=row["path"], bytes=row["bytes"], stamp=row["stamp"], group=row["group"],
                                 keepPath=retained["path"], keepStamp=retained["stamp"]))
         removed_paths = "\n".join(item["path"] for item in targets)
         kept_paths = "\n".join(dict.fromkeys(item["keepPath"] for item in targets))
-        self._confirm("duplicate-recycle", "将选中的重复文件移入回收站？",
-                      f"{len(targets)} 个项目 · 约 {self.cacheSize}\n\n移入回收站\n{removed_paths}"
-                      f"\n\n用于复核的保留副本\n{kept_paths}",
+        self._confirm("duplicate-recycle", self.ui_text("将选中的重复文件移入回收站？"),
+                      "\n\n".join((self._cache_selection_summary(len(targets)),
+                                  self.ui_text("移入回收站") + "\n" + removed_paths,
+                                  self.ui_text("用于复核的保留副本") + "\n" + kept_paths)),
                       items=targets, custom=self.duplicateDirectory)
+
+    def _cache_selection_summary(self, count, *, files=False):
+        return self.ui_text("{count} 个文件 · 约 {size}" if files else "{count} 个项目 · 约 {size}").format(
+            count=count, size=self.cacheSize)
 
     @Slot()
     def recycleCaches(self):
@@ -788,9 +797,10 @@ class Backend(QObject):
                 return
             if section == "downloads":
                 targets = [{key: row[key] for key in ("path", "bytes", "stamp")} for row in selected]
-                self._confirm("download-recycle", "将选中的下载文件移入回收站？",
-                              f"{len(paths)} 个文件 · 约 {self.cacheSize}\n\n请核对是否还需要这些下载文件。\n\n"
-                              + "\n".join(paths), items=targets, custom=self.downloadDirectory, age=self._downloads_age)
+                self._confirm("download-recycle", self.ui_text("将选中的下载文件移入回收站？"),
+                              "\n\n".join((self._cache_selection_summary(len(paths), files=True),
+                                          self.ui_text("请核对是否还需要这些下载文件。"), "\n".join(paths))),
+                              items=targets, custom=self.downloadDirectory, age=self._downloads_age)
                 return
             if section in ("installers", "organize"):
                 targets = [{key: row[key] for key in ("path", "bytes", "stamp")} for row in selected]
@@ -799,13 +809,14 @@ class Backend(QObject):
                 title = "将选中的安装包移入回收站？" if installer else "将选中的快捷方式和空文件夹移入回收站？"
                 description = ("安装包可能用于重新安装、修复或回退。请先核对你是否还需要这些文件。"
                                if installer else "确认前请核对每个项目的完整路径。回收时会重新检查快捷方式目标和目录内容。")
-                self._confirm(action, title, f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n{description}\n\n"
-                              + "\n".join(paths), items=targets,
+                self._confirm(action, self.ui_text(title),
+                              "\n\n".join((self._cache_selection_summary(len(paths)),
+                                          self.ui_text(description), "\n".join(paths))), items=targets,
                               custom=self.installerDirectory if installer else self.organizerDirectory)
                 return
             scope = {"rules": self.cacheRuleSelection} if section in self._cache_rules else {}
-            self._confirm("cache-recycle", "将选中项目移入回收站？",
-                          f"{len(paths)} 个项目 · 约 {self.cacheSize}\n\n" + "\n".join(paths),
+            self._confirm("cache-recycle", self.ui_text("将选中项目移入回收站？"),
+                          self._cache_selection_summary(len(paths)) + "\n\n" + "\n".join(paths),
                           paths=paths, stamps={row["path"]: row.get("stamp", "") for row in selected},
                           section=section, custom=self._cache_roots.get(section,""), **scope)
 
@@ -1778,7 +1789,8 @@ class Backend(QObject):
                         BATCH_RESIDUAL_ACTION: "正在扫描队列中的关联残留…"}.get(action, "正在执行已确认的操作…")
         if action == "cache-scan":
             self._status = {"installers": "正在核对安装包…", "organize": "正在检查快捷方式和空文件夹…",
-                            "duplicates": "正在按大小和内容检查重复文件…", "downloads": "正在按修改日期审阅下载文件…"
+                            "duplicates": "正在按大小和内容检查重复文件…", "downloads": "正在按修改日期审阅下载文件…",
+                            "system": "正在扫描临时文件…", "models": "正在核对模型位置…"
                             }.get(payload.get("section"), "正在扫描应用缓存…")
         if action == "installer-recycle":
             self._status = "正在复核安装包并移入回收站…"
@@ -2044,8 +2056,11 @@ class Backend(QObject):
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
                 display_error = verification_text(error, self.ui_text)
-            if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
+            if action in ("restore-files", "recycle", "cleanup"):
                 display_error = review_text(error, self.ui_text)
+            if action in SPACE_RECYCLES or action in PERMANENT_ACTIONS or action in (
+                    "cache-scan", "recycle-bin-summary", "clipboard-inspect"):
+                display_error = storage_text(error, self.ui_text) or review_text(error, self.ui_text)
             if isinstance(data, dict) and data.get("unverified"):
                 self._status = "结果尚未确认。请先检查实际状态，避免重复执行。"
                 display_error = self.ui_text(self._status) + "\n\n" + display_error
@@ -2270,9 +2285,9 @@ class Backend(QObject):
         elif action == "clipboard-inspect":
             self._clipboard_status = self._status = "等待确认" if data["hasContent"] else "当前剪贴板没有内容。"
             if data["hasContent"]:
-                self._confirm("clipboard-clear", "清除当前剪贴板？",
-                              "确认后，当前复制的文本、图片或文件等内容将无法继续粘贴。"
-                              "\n\nWindows 剪贴板历史可用 Win+V 管理。",
+                self._confirm("clipboard-clear", self.ui_text("清除当前剪贴板？"),
+                              self.ui_text("确认后，当前复制的文本、图片或文件等内容将无法继续粘贴。")
+                              + "\n\n" + self.ui_text("Windows 剪贴板历史可用 Win+V 管理。"),
                               account=data["account"], sequence=data["sequence"])
         elif action == "clipboard-clear":
             self._clipboard_status = self._status = ("已清除当前剪贴板。" if data["cleared"]

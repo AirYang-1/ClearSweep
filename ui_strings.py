@@ -1365,6 +1365,268 @@ LABELS = {
     "启动管理 · 恢复时将再次核对备份与原位置": ("Startup · Backup and destination are checked again on restore", "スタートアップ · 復元時にバックアップと復元先を再確認します"),
 }
 
+# Storage review, including native scan findings and confirmation templates.
+LABELS.update({
+    "扫描": ("Scan", "スキャン"),
+    "扫描下载文件": ("Scan downloads", "ダウンロードをスキャン"),
+    "扫描重复文件": ("Find duplicates", "重複を検索"),
+    "扫描快捷方式和空目录": ("Find shortcuts & folders", "リンクと空フォルダーを検索"),
+    "扫描安装包": ("Find installers", "インストーラーを検索"),
+    "扫描应用缓存": ("Scan app cache", "キャッシュをスキャン"),
+    "扫描临时文件": ("Scan temp files", "一時ファイルをスキャン"),
+    "扫描模型": ("Scan models", "モデルをスキャン"),
+    "按最后修改时间审阅所选目录第一层的下载文件。": ("Review downloads by last modified date. Subfolders are excluded.", "選択したフォルダー直下のファイルを更新日で絞り込みます。"),
+    "按文件大小和 SHA-256 查重，每组至少保留一份独立文件。": ("Match by size and SHA-256. Keep at least one independent copy per group.", "サイズと SHA-256 で照合します。各グループに独立したコピーを 1 つ以上残してください。"),
+    "查找至少 30 天未修改的安装包，扫描选定目录的第一层。": ("Find installers unchanged for at least 30 days in this folder only.", "このフォルダー直下で 30 日以上更新されていないインストーラーを検索します。"),
+    "查找失效快捷方式和空文件夹，扫描选定目录及可访问的子目录。": ("Find broken shortcuts and empty folders here and in accessible subfolders.", "このフォルダーとアクセス可能な下位フォルダーから、リンク切れと空のフォルダーを検索します。"),
+    "审阅七天未修改的用户临时文件、DirectX 缓存与缩略图": ("Review user temp files unchanged for 7 days, DirectX cache and thumbnails.", "7 日以上更新のない一時ファイルと DirectX キャッシュ、サムネイルを確認します。"),
+    "查看 Ollama、Hugging Face 和默认 ComfyUI 模型位置": ("Inspect Ollama, Hugging Face and the default ComfyUI model folder.", "Ollama、Hugging Face、ComfyUI の既定のモデル保存先を確認します。"),
+    "可重建缓存 · 关闭相关应用后可选\n聊天数据与附件 · 仅供查看占用": ("Close apps to select rebuildable caches.\nChat data and attachments are read-only.", "アプリ終了後に再生成可能なキャッシュを選択できます。\nチャットと添付ファイルは表示のみです。"),
+    "选择社交目录": ("Chat folder", "チャット先"),
+    "另选目录": ("Change folder", "フォルダーを変更"),
+    "选择微信或 QQ 的迁移数据根目录": ("Select a relocated WeChat or QQ data folder", "移行後の WeChat または QQ のデータフォルダーを選択"),
+    "清理规则": ("Rules", "ルール"),
+    "选择扫描类别": ("Scan categories", "スキャン対象"),
+    "处理中…": ("Working…", "処理中…"),
+    "手选位置": ("Selected folder", "指定した場所"),
+    "默认位置": ("Default folder", "既定の場所"),
+    "使用默认位置": ("Use default", "既定に戻す"),
+    "尚未选择目录": ("No folder selected", "フォルダー未選択"),
+    "至少未修改": ("Unchanged for at least", "最終更新から"),
+    "%1 天": ("%1 days", "%1 日以上"),
+    "修改 ": ("Modified ", "更新日 "),
+    "版本 ": ("Version ", "バージョン "),
+    "目标 ": ("Target ", "リンク先 "),
+    "个人数据 · 只读": ("Personal · Read-only", "個人データ · 表示のみ"),
+    "可重建缓存": ("Rebuildable", "再生成可能"),
+    "缓存 · 受保护": ("Protected cache", "保護されたキャッシュ"),
+    "缓存或存储项": ("Cache or storage item", "キャッシュまたは保存項目"),
+    "该项目已通过候选规则，仍需确认是否需要保留。": ("This item meets the criteria. Check whether you still need it.", "条件に合致しています。必要な項目か確認してください。"),
+    "该项目可以查看占用，当前不可清理。": ("You can inspect disk usage. This item cannot be removed here.", "容量のみ確認できます。ここでは削除できません。"),
+    "查看占用": ("Inspect usage", "容量を確認"),
+    "正在核验项目…": ("Checking items…", "項目を確認中…"),
+    "请在清理规则中至少启用一个扫描类别": ("Enable at least one category in Rules.", "ルールで対象を 1 つ以上選んでください。"),
+    "未发现支持的项目": ("No matching items found", "該当する項目はありません"),
+    "点击「%1」开始": ("Select “%1” to start", "「%1」で開始"),
+    "已选 %1 项 · %2": ("Selected %1 · %2", "%1 件を選択 · %2"),
+    "浏览器缓存": ("Browser cache", "ブラウザーキャッシュ"),
+    "Chrome、Edge 和 Brave，按配置档显示": ("Chrome, Edge and Brave by profile", "プロファイル別の Chrome、Edge、Brave"),
+    "编辑器缓存": ("Editor cache", "エディターキャッシュ"),
+    "Visual Studio Code 渲染缓存": ("Visual Studio Code rendering cache", "Visual Studio Code 描画キャッシュ"),
+    "AI 工具": ("AI tools", "AI ツール"),
+    "常见客户端的缓存、诊断日志与较早版本目录": ("App caches, logs and older versions", "キャッシュ、ログ、旧バージョン"),
+    "社交软件": ("Chat apps", "チャットアプリ"),
+    "微信、QQ 的账户占用与渲染缓存": ("WeChat and QQ accounts and render caches", "WeChat と QQ のアカウントと描画キャッシュ"),
+    "用户临时文件": ("User temp files", "ユーザーの一時ファイル"),
+    "七天未修改的文件可审阅": ("Review files unchanged for 7 days", "7 日以上更新のないファイル"),
+    "DirectX 着色器缓存": ("DirectX shader cache", "DirectX シェーダーキャッシュ"),
+    "可重建的图形缓存": ("Rebuildable graphics cache", "再生成可能なグラフィックスキャッシュ"),
+    "资源管理器缩略图": ("Explorer thumbnails", "エクスプローラーのサムネイル"),
+    "资源管理器关闭后可审阅": ("Close Explorer before reviewing", "エクスプローラー終了後に確認"),
+    "Windows 管理的目录": ("Windows folders", "Windows 管理のフォルダー"),
+    "可在 Windows 存储设置中处理": ("Manage in Windows storage settings", "Windows のストレージ設定で管理"),
+    "回收站占用": ("Recycle Bin usage", "ごみ箱の使用量"),
+    "打开回收站": ("Open Recycle Bin", "ごみ箱を開く"),
+    "读取占用": ("Check usage", "使用量を確認"),
+    "按磁盘查看当前 Windows 账户的回收站。": ("Check the current account’s Recycle Bin on each drive.", "現在の Windows アカウントのごみ箱をドライブ別に確認します。"),
+    "%1 项": ("Items: %1", "%1 件"),
+    "回收站为空": ("Recycle Bin is empty", "ごみ箱は空です"),
+    "清空此盘…": ("Empty on this drive…", "このドライブを空に…"),
+    "正在读取可用磁盘…": ("Reading available drives…", "利用可能なドライブを確認中…"),
+    "暂无磁盘结果": ("No drive data yet", "ドライブの情報がありません"),
+    "当前剪贴板": ("Current clipboard", "現在のクリップボード"),
+    "清除当前复制的内容。剪贴板历史可用 Win+V 管理。": ("Clear the current contents. Use Win+V to manage clipboard history.", "現在の内容を消去します。履歴は Win+V で管理できます。"),
+    "清除当前内容…": ("Clear contents…", "現在の内容を消去…"),
+    "已读取 {drives} 个磁盘 · {count} 项 · {size}": ("Drives checked: {drives} · Items: {count} · {size}", "{drives} ドライブを確認 · {count} 件 · {size}"),
+    "{count} 个磁盘无法读取": ("Unreadable drives {count}", "読み取れないドライブ {count} 台"),
+    "暂无可读取的回收站占用。": ("No Recycle Bin usage could be read.", "ごみ箱の使用量を読み取れません。"),
+    "正在读取逐盘占用…": ("Reading usage by drive…", "ドライブ別の使用量を取得中…"),
+    "正在复核并清空所选磁盘的回收站…": ("Rechecking and emptying the selected drive’s Recycle Bin…", "選択したドライブのごみ箱を再確認して空にしています…"),
+    "正在核对剪贴板状态…": ("Checking the clipboard…", "クリップボードを確認中…"),
+    "正在清除当前剪贴板…": ("Clearing the clipboard…", "クリップボードを消去中…"),
+    "等待确认": ("Awaiting confirmation", "確認待ち"),
+    "已取消清除剪贴板。": ("Clipboard clearing cancelled.", "クリップボードの消去をキャンセルしました。"),
+    "请重新读取回收站占用。": ("Check Recycle Bin usage again.", "ごみ箱の使用量を再取得してください。"),
+    "永久清空 {drive} 的回收站？": ("Permanently empty the Recycle Bin on {drive}?", "{drive} のごみ箱を完全に空にしますか？"),
+    "当前 Windows 账户在 {drive} 的回收站中有 {count} 项，占用 {size}。": ("Current Windows account · Recycle Bin on {drive} · Items: {count} · {size}", "この Windows アカウントの {drive} のごみ箱には {count} 件（{size}）あります。"),
+    "清空后，这些文件无法从回收站还原。需要保留的文件，请先打开回收站还原。": ("You cannot restore these files from the Recycle Bin after emptying it. Restore any files you want to keep first.", "空にするとごみ箱から復元できません。必要なファイルは先に復元してください。"),
+    "清除当前剪贴板？": ("Clear the current clipboard?", "現在のクリップボードを消去しますか？"),
+    "确认后，当前复制的文本、图片或文件等内容将无法继续粘贴。": ("You will no longer be able to paste the text, images or files currently copied.", "現在コピーしているテキスト、画像、ファイルなどを貼り付けられなくなります。"),
+    "Windows 剪贴板历史可用 Win+V 管理。": ("Manage Windows clipboard history with Win+V.", "Windows のクリップボード履歴は Win+V で管理できます。"),
+    "选择保存安装包的目录": ("Choose an installer folder", "インストーラーの保存先を選択"),
+    "选择要整理的目录": ("Choose a folder to organize", "整理するフォルダーを選択"),
+    "选择要查重的目录": ("Choose a folder to check for duplicates", "重複を検索するフォルダーを選択"),
+    "选择要审阅的下载目录": ("Choose a downloads folder", "ダウンロード先を選択"),
+    "选择 ComfyUI 的 models 目录": ("Select the ComfyUI models folder", "ComfyUI の models フォルダーを選択"),
+    "选择微信或 QQ 的数据根目录": ("Select a WeChat or QQ data folder", "WeChat または QQ のデータフォルダーを選択"),
+    "目录名称不匹配": ("Folder name does not match", "フォルダー名が一致しません"),
+    "请选择以下目录之一：{folders}": ("Choose one of these folders: {folders}", "次のフォルダーから選んでください：{folders}"),
+    "每组至少保留一份独立文件。": ("Keep at least one independent copy in each group.", "各グループに独立したコピーを 1 つ以上残してください。"),
+    "无法回收重复文件": ("Cannot recycle duplicates", "重複ファイルを移動できません"),
+    "每个重复组至少保留一份独立文件，请重新选择。": ("Choose again and keep at least one independent copy in each group.", "各グループに独立したコピーを 1 つ以上残すように選び直してください。"),
+    "将选中的重复文件移入回收站？": ("Recycle the selected duplicates?", "選択した重複ファイルをごみ箱に移動しますか？"),
+    "用于复核的保留副本": ("Copies kept for verification", "照合のために残すコピー"),
+    "{count} 个项目 · 约 {size}": ("Items: {count} · About {size}", "{count} 件 · 約 {size}"),
+    "{count} 个文件 · 约 {size}": ("Files: {count} · About {size}", "{count} ファイル · 約 {size}"),
+    "将选中的下载文件移入回收站？": ("Recycle the selected downloads?", "選択したダウンロードをごみ箱に移動しますか？"),
+    "请核对是否还需要这些下载文件。": ("Check whether you still need these downloads.", "これらのファイルが必要か確認してください。"),
+    "将选中的安装包移入回收站？": ("Recycle the selected installers?", "選択したインストーラーをごみ箱に移動しますか？"),
+    "将选中的快捷方式和空文件夹移入回收站？": ("Recycle the selected shortcuts and empty folders?", "選択したリンクと空のフォルダーをごみ箱に移動しますか？"),
+    "安装包可能用于重新安装、修复或回退。请先核对你是否还需要这些文件。": ("You may need these installers for reinstallation, repair or rollback. Check before continuing.", "再インストール、修復、以前のバージョンへの復帰に必要な場合があります。先に確認してください。"),
+    "确认前请核对每个项目的完整路径。回收时会重新检查快捷方式目标和目录内容。": ("Check each full path. Shortcut targets and folder contents will be rechecked before recycling.", "各項目のフルパスを確認してください。移動前にリンク先とフォルダーの内容を再確認します。"),
+    "将选中项目移入回收站？": ("Move selected items to the Recycle Bin?", "選択した項目をごみ箱に移動しますか？"),
+    "微信": ("WeChat", "WeChat"),
+    "根目录其他内容": ("Other root data", "直下のその他のデータ"),
+    "账户目录另列，此项统计其余文件": ("Excludes the account folders shown separately", "個別表示のアカウントフォルダーを除いた容量"),
+    "账户数据": ("Account data", "アカウントデータ"),
+    "聊天记录、附件及其他账户文件，仅供查看。渲染缓存另列": ("Read-only chats, attachments and account data. Render caches are listed separately.", "チャット、添付ファイルなどは表示のみ。描画キャッシュは別に表示します。"),
+    "诊断日志": ("Diagnostic logs", "診断ログ"),
+    "可能包含账户、会话或项目路径，仅统计目录占用": ("May contain account, session or project paths. Usage only.", "アカウントやセッション、プロジェクトのパスを含む可能性があります。容量のみ表示します。"),
+    "核对 AI 工具登记与应用版本": ("Checking AI apps and registered versions", "AI ツールの登録とバージョンを確認中"),
+    "较早版本目录": ("Older version folder", "旧バージョンのフォルダー"),
+    "文件版本 {file} · 登记版本 {registered} · 可能用于回退，仅供查看": ("File {file} · Registered {registered} · May be needed for rollback. Read-only.", "ファイル {file} · 登録 {registered} · 復元に使う可能性があるため表示のみ"),
+    "DirectX 着色器": ("DirectX shaders", "DirectX シェーダー"),
+    "缩略图": ("Thumbnails", "サムネイル"),
+    "Windows 更新缓存": ("Windows Update cache", "Windows Update キャッシュ"),
+    "系统管理更新状态，可在 Windows 存储设置中处理": ("Windows manages updates. Use Windows storage settings.", "更新は Windows が管理します。ストレージ設定で確認してください。"),
+    "Windows 临时目录": ("Windows temp folder", "Windows 一時フォルダー"),
+    "系统范围临时目录，可在 Windows 存储设置中处理": ("System temp folder. Use Windows storage settings.", "システム一時フォルダー。Windows のストレージ設定で管理できます。"),
+    "Ollama 模型库": ("Ollama models", "Ollama モデル"),
+    "模型层可能被共享，请使用 Ollama 管理模型": ("Layers may be shared. Manage models in Ollama.", "共有レイヤーがあるため Ollama でモデルを管理してください。"),
+    "Hugging Face 模型库": ("Hugging Face models", "Hugging Face モデル"),
+    "模型快照和数据块可能共享，仅供分析": ("Snapshots and blocks may be shared. Analysis only.", "スナップショットやデータが共有されるため分析のみ"),
+    "聊天数据目录": ("Chat data folder", "チャットデータ"),
+    "路径受保护或经过链接，未扫描": ("Protected or linked path. Skipped.", "保護されたパスまたはリンクのためスキップ"),
+    "含聊天记录和附件，存储迁移或备份请在原应用中处理": ("Contains chats and attachments. Use the original app to migrate or back up.", "チャットや添付ファイルの移行とバックアップは元のアプリで行ってください。"),
+    "近 7 天修改，仅供查看": ("Modified within 7 days. Read-only.", "7 日以内に更新されたため表示のみ"),
+    "程序、安装包或脚本，仅供查看": ("App, installer or script. Read-only.", "プログラム、インストーラー、スクリプトは表示のみ"),
+    "应用仍在运行，请退出后重新扫描": ("App running. Close it and scan again.", "アプリを終了して再スキャンしてください"),
+    "七天未修改的临时文件": ("Temp file unchanged for 7 days", "7 日以上更新のない一時ファイル"),
+    "本地模型文件，回收后需要重新获取": ("Local model file. Removing it requires a new download.", "ローカルモデル。削除すると再取得が必要です。"),
+    "可重建的缓存": ("Cache can be rebuilt", "再生成可能なキャッシュ"),
+    "EXE 安装包": ("EXE installer", "EXE インストーラー"),
+    "软件清单读取不完整，仅供查看": ("Incomplete app inventory. Read-only.", "アプリ一覧が不完全なため表示のみ"),
+    "与已安装软件有关，保留用于修复或回退": ("Linked to an installed app. Keep for repair or rollback.", "インストール済みアプリの修復や復元用に保持"),
+    "安装包身份缺少足够证据，仅供查看": ("Installer identity uncertain. Read-only.", "インストーラーを特定できないため表示のみ"),
+    "安装包可能用于重新安装、修复或回退": ("May be needed for reinstall, repair or rollback", "再インストール、修復、復元に必要な場合があります"),
+    "核对已安装软件和目录归属": ("Checking installed apps and folder ownership", "インストール済みアプリとフォルダーの関連を確認中"),
+    "核对所选目录中的安装包": ("Checking installers in the selected folder", "選択したフォルダーのインストーラーを確認中"),
+    "核验缓存位置和目录内容": ("Checking cache locations and folder contents", "キャッシュとフォルダーの内容を確認中"),
+    "无法核对桌面账户，仅供查看": ("Desktop account unverified. Read-only.", "デスクトップアカウント未確認のため表示のみ"),
+    "文档与数据": ("Documents and data", "文書とデータ"),
+    "压缩文件": ("Archives", "圧縮ファイル"),
+    "图片": ("Images", "画像"),
+    "音视频": ("Audio and video", "音声と動画"),
+    "程序与安装包": ("Apps and installers", "アプリとインストーラー"),
+    "未完成或临时文件": ("Incomplete or temporary files", "未完了または一時ファイル"),
+    "其他文件": ("Other files", "その他のファイル"),
+    "所选目录 · 来源未标记": ("Selected folder · No source tag", "選択したフォルダー · 取得元情報なし"),
+    "带 Windows 互联网下载标记": ("Windows Internet download tag", "Windows インターネットのマークあり"),
+    "带 Windows 网络区域标记": ("Windows network zone tag", "Windows のネットワークゾーン情報あり"),
+    "程序或安装包可在对应入口审阅": ("Use the app or installer review instead", "アプリまたはインストーラーの画面で確認"),
+    "可能仍在下载或使用，仅供查看": ("May be downloading or in use. Read-only.", "ダウンロード中または使用中の可能性があり表示のみ"),
+    "文件类型需要人工核对，仅供查看": ("File type requires manual review. Read-only.", "ファイルの種類を要確認。表示のみ"),
+    "与已安装软件有关，保留此文件": ("Linked to an installed app. Keep this file.", "インストール済みアプリに関連するため保持"),
+    "请核对这份下载文件是否仍需保留": ("Check whether you still need this file", "必要なファイルか確認してください"),
+    "按修改日期和文件类型审阅下载": ("Checking downloads by date and type", "更新日と種類でダウンロードを確認中"),
+    "{kind} · {count} 项 · {size}": ("{kind} · Items: {count} · {size}", "{kind} · {count} 件 · {size}"),
+    "硬链接指向同一份文件，仅供查看": ("Hard links share one file. Read-only.", "同じファイルへのハードリンクのため表示のみ"),
+    "程序、脚本或与已安装软件有关的文件，仅供查看": ("App, script or file used by installed software. Read-only.", "プログラム、スクリプト、インストール済みアプリの関連ファイルは表示のみ"),
+    "硬链接": ("Hard link", "ハードリンク"),
+    "独立文件": ("Independent copy", "独立したコピー"),
+    "SHA-256 内容一致": ("Matching SHA-256", "SHA-256 一致"),
+    "按文件大小筛选": ("Grouping by file size", "サイズで絞り込み中"),
+    "计算内容 SHA-256": ("Computing SHA-256", "SHA-256 を計算中"),
+    "重复组 {group} · {copies} 份独立文件 · {paths} 个路径": ("Group {group} · Independent copies: {copies} · Paths: {paths}", "グループ {group} · 独立したコピー {copies} 件 · パス {paths} 件"),
+    "空文件夹": ("Empty folder", "空のフォルダー"),
+    "目标不是可核验的本地路径，仅供查看": ("Unverified local target. Read-only.", "ローカルのリンク先を確認できないため表示のみ"),
+    "目标命中路径排除规则，仅供查看": ("Target excluded by rule. Read-only.", "対象外ルールに該当するため表示のみ"),
+    "目标磁盘未就绪或不是固定本机磁盘，仅供查看": ("Target drive unavailable or not fixed. Read-only.", "リンク先のドライブが未準備または固定ディスク以外のため表示のみ"),
+    "固定本机磁盘上的目标路径已缺失": ("Target missing on a fixed local drive", "ローカル固定ディスクのリンク先が存在しません"),
+    "目标磁盘无法核验，仅供查看": ("Target drive unverified. Read-only.", "リンク先ドライブを確認できないため表示のみ"),
+    "目标路径含链接或脱机内容，仅供查看": ("Target contains a link or offline data. Read-only.", "リンクまたはオフラインの項目を含むため表示のみ"),
+    "目标路径无法核验，仅供查看": ("Target path unverified. Read-only.", "リンク先を確認できないため表示のみ"),
+    "确认目录中没有子项": ("Confirmed empty folder", "空のフォルダーと確認済み"),
+    "无法读取快捷方式目标，仅供查看": ("Cannot read shortcut target. Read-only.", "リンク先を読み取れないため表示のみ"),
+    "与已安装软件有关，保留此项目": ("Related to an installed app. Keep this item.", "インストール済みアプリに関連するため保持"),
+    "查找快捷方式和空文件夹": ("Checking shortcuts and empty folders", "リンクと空のフォルダーを確認中"),
+    "已达扫描上限，显示已核对的部分结果。": ("Scan limit reached. Showing checked items only.", "スキャン上限に達したため確認済みの項目のみ表示します。"),
+    "已达检查上限，显示已核对的部分结果。": ("Review limit reached. Showing checked items only.", "確認上限に達したため確認済みの項目のみ表示します。"),
+    "已达检查上限，显示已完成核验的部分结果。": ("Review limit reached. Showing verified results only.", "確認上限に達したため照合済みの結果のみ表示します。"),
+    "有 {count} 个文件无法核验。": ("Unverified files: {count}.", "未確認のファイル {count} 件。"),
+    "有 {count} 个项目无法核验。": ("Unverified items: {count}.", "未確認の項目 {count} 件。"),
+    "有 {count} 个项目未能核验。": ("Unverified items: {count}.", "未確認の項目 {count} 件。"),
+    "有 {count} 个文件超过单次哈希上限。": ("Files too large to hash: {count}.", "ハッシュ計算の上限を超えたファイル {count} 件。"),
+    "已移入回收站 {count} 个项目": ("Items recycled: {count}", "{count} 件をごみ箱に移動"),
+    "已移入回收站 {count} 个安装包。": ("Installers recycled: {count}.", "インストーラー {count} 件をごみ箱に移動しました。"),
+    "已移入回收站 {count} 个整理项目。": ("Items recycled: {count}.", "整理項目 {count} 件をごみ箱に移動しました。"),
+    "已移入回收站 {count} 个下载文件。": ("Downloads recycled: {count}.", "ダウンロード {count} 件をごみ箱に移動しました。"),
+    "已移入回收站 {count} 个重复文件。": ("Duplicates recycled: {count}.", "重複ファイル {count} 件をごみ箱に移動しました。"),
+    "请重新扫描查看剩余文件。": ("Rescan to see the remaining files.", "残りのファイルを確認するには再スキャンしてください。"),
+    "未完成：": ("Not completed: ", "未完了："),
+    "共发现 {count} 个安装包": ("Installers found: {count}", "インストーラー {count} 件"),
+    "共发现 {count} 个快捷方式或空文件夹": ("Shortcuts or empty folders: {count}", "ショートカットまたは空フォルダー {count} 件"),
+    "共发现 {count} 个重复文件路径": ("Duplicate file paths: {count}", "重複ファイルのパス {count} 件"),
+    "共发现 {count} 个下载文件": ("Downloads found: {count}", "ダウンロード {count} 件"),
+    "共发现 {count} 个缓存或数据目录": ("Cache or data items: {count}", "キャッシュまたはデータ {count} 件"),
+    "正在核对安装包…": ("Checking installers…", "インストーラーを確認中…"),
+    "正在检查快捷方式和空文件夹…": ("Checking shortcuts and empty folders…", "ショートカットと空フォルダーを確認中…"),
+    "正在按大小和内容检查重复文件…": ("Checking duplicates by size and contents…", "サイズと内容で重複を確認中…"),
+    "正在按修改日期审阅下载文件…": ("Reviewing downloads by date…", "更新日でダウンロードを確認中…"),
+    "正在扫描应用缓存…": ("Scanning app caches…", "アプリキャッシュをスキャン中…"),
+    "正在扫描临时文件…": ("Scanning temporary files…", "一時ファイルをスキャン中…"),
+    "正在核对模型位置…": ("Checking model folders…", "モデルの保存先を確認中…"),
+    "正在复核安装包并移入回收站…": ("Rechecking and recycling installers…", "インストーラーを再確認して移動中…"),
+    "正在复核整理项目并移入回收站…": ("Rechecking and recycling items…", "整理項目を再確認して移動中…"),
+    "正在核对所选文件和保留副本…": ("Checking selected files and retained copies…", "選択したファイルと残すコピーを照合中…"),
+    "正在复核下载文件并移入回收站…": ("Rechecking and recycling downloads…", "ダウンロードを再確認して移動中…"),
+    "回收站操作未完成": ("Recycle Bin operation incomplete", "ごみ箱の操作が未完了です"),
+    "剪贴板操作未完成": ("Clipboard operation incomplete", "クリップボードの操作が未完了です"),
+    "安装包回收未完成": ("Installer recycling incomplete", "インストーラーの移動が未完了です"),
+    "文件整理未完成": ("Folder cleanup incomplete", "ファイルの整理が未完了です"),
+    "重复文件回收未完成": ("Duplicate recycling incomplete", "重複ファイルの移動が未完了です"),
+    "下载文件回收未完成": ("Download recycling incomplete", "ダウンロードの移動が未完了です"),
+    "无法核对当前桌面账户。请用登录 Windows 的账户运行 ClearSweep。": ("Cannot verify the desktop account. Run ClearSweep as the signed-in Windows user.", "デスクトップアカウントを確認できません。Windows にサインインしたユーザーで実行してください。"),
+    "请选择一块本机磁盘。": ("Select a local drive.", "ローカルドライブを選んでください。"),
+    "磁盘未就绪或不可访问": ("Drive unavailable or inaccessible", "ドライブが未準備またはアクセスできません"),
+    "Windows 无法读取（{code}）": ("Windows cannot read the drive ({code})", "Windows で読み取れません（{code}）"),
+    "卷标识无法核对": ("Cannot verify the volume ID", "ボリューム ID を確認できません"),
+    "缺少已确认的磁盘及回收站数据，请重新读取。": ("Verified drive or Recycle Bin data is missing. Read usage again.", "ドライブまたはごみ箱の情報が不完全です。再取得してください。"),
+    "磁盘或回收站内容已变化，请重新读取并确认。": ("Drive or Recycle Bin contents changed. Refresh and confirm again.", "ドライブまたはごみ箱が変わりました。再取得して確認してください。"),
+    "Windows 返回 {code}。请检查该盘回收站的当前状态。": ("Windows returned {code}. Check the drive’s Recycle Bin.", "Windows が {code} を返しました。ドライブのごみ箱を確認してください。"),
+    "清空请求已结束，当前无法核验结果。": ("Request finished. The result could not be verified.", "処理が終了しましたが結果を確認できません。"),
+    "清空请求已结束，Windows 仍报告 {count} 项。": ("Request finished. Items still reported by Windows: {count}.", "処理後も Windows は {count} 件を報告しています。"),
+    "已清空 {drive} 的回收站。": ("Emptied the Recycle Bin on {drive}.", "{drive} のごみ箱を空にしました。"),
+    "剪贴板正在使用，请稍后重试。": ("Clipboard in use. Try again later.", "クリップボードが使用中です。後で再試行してください。"),
+    "无法核对当前剪贴板状态。": ("Cannot check the clipboard state.", "クリップボードの状態を確認できません。"),
+    "剪贴板内容已变化，请重新确认。": ("Clipboard contents changed. Confirm again.", "内容が変わりました。もう一度確認してください。"),
+    "Windows 无法清除当前剪贴板。": ("Windows could not clear the clipboard.", "Windows がクリップボードを消去できませんでした。"),
+    "扫描类别不属于当前页面，请重新选择清理规则。": ("Scan category unavailable here. Choose rules again.", "このページでは使えない分類です。ルールを選び直してください。"),
+    "安装包必须按本次审阅的文件状态复核。": ("Recheck installers against the current review.", "この確認時の状態とインストーラーを照合してください。"),
+    "文件整理项目必须按本次审阅的状态复核。": ("Recheck items against the current review.", "整理対象を確認時の状態と照合してください。"),
+    "重复文件必须按本次核验的副本清单复核。": ("Recheck duplicates against the verified list of copies.", "確認済みのコピー一覧と重複ファイルを照合してください。"),
+    "下载文件必须按本次审阅的状态复核。": ("Recheck downloads against the current review.", "ダウンロードを確認時の状態と照合してください。"),
+    "扫描范围无效，请重新扫描。": ("Invalid scope. Scan again.", "範囲が無効です。再スキャンしてください。"),
+    "所选目录命中排除规则。": ("Selected folder excluded by rule.", "選択したフォルダーは除外対象です。"),
+    "请选择本机固定磁盘上的文件目录。": ("Select a folder on a fixed local drive.", "ローカル固定ドライブのフォルダーを選択してください。"),
+    "无法核对当前桌面账户，请重新以当前 Windows 用户运行。": ("Desktop account unverified. Run again as the current Windows user.", "デスクトップアカウント未確認。現在の Windows ユーザーで再実行してください。"),
+    "待处理的项目清单无效。": ("Invalid item list.", "項目一覧が無効です。"),
+    "软件清单读取不完整，无法核对项目归属。": ("Incomplete app inventory. Cannot verify item ownership.", "アプリ一覧が不完全なため関連を確認できません。"),
+    "项目超出本次确认的目录。": ("Item outside the confirmed folder.", "確認したフォルダー外の項目です。"),
+    "文件或保护状态已变化，请重新扫描：": ("File or protection changed. Scan again: ", "ファイルまたは保護状態が変わりました。再スキャンしてください："),
+    "请选择 7、30 或 90 天筛选范围。": ("Choose 7, 30 or 90 days.", "7、30、90 日のいずれかを選択してください。"),
+    "无法确认文件身份。": ("Cannot verify file identity.", "ファイルを特定できません。"),
+    "每组须保留一份可核验的独立文件。请重新选择。": ("Keep one verifiable independent copy per group. Choose again.", "各グループに確認できる独立したコピーを残してください。選び直してください。"),
+    "文件受到保护，请重新扫描。": ("Protected file. Scan again.", "保護されたファイルです。再スキャンしてください。"),
+    "所选文件或保留副本已变化。请重新扫描。": ("Selection or retained copy changed. Scan again.", "選択したファイルまたは残すコピーが変わりました。再スキャンしてください。"),
+    "本次复核的数据量超过上限，请缩小选择范围。": ("Verification limit exceeded. Select fewer items.", "照合の上限に達しました。対象を減らしてください。"),
+    "文件在复核时发生变化，请重新扫描。": ("File changed during verification. Scan again.", "照合中にファイルが変わりました。再スキャンしてください。"),
+    "文件内容已与原重复组不同，请重新扫描。": ("File no longer matches the original group. Scan again.", "元のグループと内容が異なります。再スキャンしてください。"),
+    "保留副本无法核验，请重新扫描。": ("Cannot verify retained copy. Scan again.", "残すコピーを確認できません。再スキャンしてください。"),
+    "所选文件与保留路径不构成独立副本。请重新扫描。": ("Selected and retained files are not independent. Scan again.", "選択したファイルと残すファイルは同一の実体です。再スキャンしてください。"),
+    "本机模型已回复": ("Local model replied", "ローカルモデルから返信がありました"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")
@@ -1474,11 +1736,80 @@ _INSTALLER_CODES = {
 }
 
 
+_STORAGE_COUNTS = {
+    re.compile(re.escape(key).replace(r"\{count\}", r"([\d,]+)")): key
+    for key in LABELS if "{count}" in key and key.count("{") == 1
+    and key.startswith(("共发现 ", "有 {count} 个", "已移入回收站 ", "清空请求已结束", "{count} 个磁盘"))
+}
+
+
+def _storage_part(text, tr):
+    if text in LABELS:
+        return tr(text)
+    for pattern, key in _STORAGE_COUNTS.items():
+        match = pattern.fullmatch(text)
+        if match:
+            return tr(key).format(count=match[1])
+    match = re.fullmatch(r"已读取 (\d+) 个磁盘 · ([\d,]+) 项 · (.+)", text)
+    if match:
+        return tr("已读取 {drives} 个磁盘 · {count} 项 · {size}").format(
+            drives=match[1], count=match[2], size=match[3])
+    match = re.fullmatch(r"重复组 (\d+) · (\d+) 份独立文件 · (\d+) 个路径", text)
+    if match:
+        return tr("重复组 {group} · {copies} 份独立文件 · {paths} 个路径").format(
+            group=match[1], copies=match[2], paths=match[3])
+    match = re.fullmatch(r"([^·]+) · (\d+) 项 · (.+)", text)
+    if match and match[1] in LABELS:
+        return tr("{kind} · {count} 项 · {size}").format(kind=tr(match[1]), count=match[2], size=match[3])
+    match = re.fullmatch(r"文件版本 (.+) · 登记版本 (.+) · 可能用于回退，仅供查看", text)
+    if match:
+        return tr("文件版本 {file} · 登记版本 {registered} · 可能用于回退，仅供查看").format(
+            file=match[1], registered=match[2])
+    match = re.fullmatch(r"已清空 ([A-Za-z]:) 的回收站。", text)
+    if match:
+        return tr("已清空 {drive} 的回收站。").format(drive=match[1])
+    match = re.fullmatch(r"Windows (?:无法读取（(0x[\da-fA-F]+)）|返回 (0x[\da-fA-F]+)。请检查该盘回收站的当前状态。)", text)
+    if match:
+        key = "Windows 无法读取（{code}）" if match[1] else "Windows 返回 {code}。请检查该盘回收站的当前状态。"
+        return tr(key).format(code=match[1] or match[2])
+    for prefix in ("文件或保护状态已变化，请重新扫描：", "未完成："):
+        if text.startswith(prefix):
+            return tr(prefix) + text[len(prefix):]
+    return None
+
+
+def storage_text(text, tr):
+    """Recognize complete messages. Never split a file name or translate a raw OS error."""
+    if text.startswith(("已读取 ", "暂无可读取的回收站占用。")) and text.endswith(" 个磁盘无法读取"):
+        summary, _, unavailable = text.rpartition(" · ")
+        first, second = _storage_part(summary, tr), _storage_part(unavailable, tr)
+        if first and second:
+            return first + " · " + second
+    if text.startswith("已移入回收站 "):
+        refresh = "请重新扫描查看剩余文件。"
+        first, _, raw = text.partition("\n")
+        result = _storage_part(first.removesuffix("。") if first.endswith(" 个项目。") else first.removesuffix(refresh), tr)
+        if result:
+            if first.endswith(refresh):
+                result += " " + tr(refresh)
+            if raw:
+                result += "\n" + "\n".join(_storage_part(line, tr) or review_text(line, tr) for line in raw.split("\n"))
+            return result
+    if text.startswith(("已达", "有 ")) and "。 有 " in text:
+        parts = [_storage_part(part, tr) for part in re.split(r"(?<=。) (?=有 )", text)]
+        if all(parts):
+            return " ".join(parts)
+    return _storage_part(text, tr)
+
+
 def space_text(text, tr):
     """Localize scan summaries and coverage without modifying paths or OS messages."""
     if not text or text in LABELS:
         return tr(text)
-    for label in ("扫描失败：", "保存快照失败：", "无法读取快照历史：", "无法对比快照："):
+    localized = storage_text(text, tr)
+    if localized:
+        return localized
+    for label in ("扫描失败：", "保存快照失败：", "无法读取快照历史：", "无法对比快照：", "无法完整核验目录："):
         if text.startswith(label):
             reason = text[len(label):]
             return tr(label) + (tr(reason) if reason in LABELS else reason)
@@ -1602,11 +1933,11 @@ def verification_text(message, tr):
 
 def status_text(message, language, tr=None):
     if tr and language != "zh-CN":
-        if "GitHub" in message or "SHA-256" in message or "公开校验文件" in message:
-            return verification_text(message, tr)
-        localized = review_text(message, tr)
+        localized = storage_text(message, tr) or review_text(message, tr)
         if localized != message:
             return localized
+        if "GitHub" in message or "SHA-256" in message or "公开校验文件" in message:
+            return verification_text(message, tr)
     if language not in _LANGUAGE_COLUMN:
         return message
     match = _INVENTORY.fullmatch(message)

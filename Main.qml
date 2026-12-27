@@ -937,7 +937,7 @@ ApplicationWindow {
                             GlassButton {objectName:"diskUsageTab";text:"磁盘占用";iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
                             GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:storageTabs.compact?"":"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
                             GlassButton {objectName:"fileOrganizerTab";text:"文件整理";iconName:storageTabs.compact?"":"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6||backend.spaceSection===7;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
-                            GlassButton {text:"AI 模型";iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
+                            GlassButton {objectName:"modelStorageTab";text:"AI 模型";iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
                         }
                         GlassTabBar {
@@ -968,7 +968,7 @@ ApplicationWindow {
                             objectName:"fileReviewTabs"
                             visible:backend.spaceSection===6||backend.spaceSection===7
                             Layout.fillWidth:true
-                            GlassButton {text:appearance.localized("快捷方式和空目录", appearance.language);selected:backend.spaceSection===6;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
+                            GlassButton {objectName:"shortcutFolderTab";text:"快捷方式和空目录";selected:backend.spaceSection===6;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
                             GlassButton {objectName:"duplicateFilesTab";text:appearance.localized("重复文件", appearance.language);selected:backend.spaceSection===7;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(7)}
                             Item {Layout.fillWidth:true}
                         }
@@ -1103,7 +1103,7 @@ ApplicationWindow {
         padding:25;closePolicy:Popup.CloseOnEscape
         header:Column {
             padding:25;bottomPadding:10;spacing:5
-            TitleText {width:parent.width-50;text:confirmDialog.title;font.pixelSize:Math.round(18 * appearance.fontScale);wrapMode:Text.Wrap}
+            TitleText {objectName:"confirmationTitle";width:parent.width-50;text:confirmDialog.title;font.pixelSize:Math.round(18 * appearance.fontScale);wrapMode:Text.Wrap}
             SmallText {
                 objectName:"confirmationAccount";width:parent.width-50
                 text:win.uiText("操作账户")+"  ·  "+backend.accountLabel;elide:Text.ElideMiddle
@@ -1111,7 +1111,7 @@ ApplicationWindow {
                 DarkTip {visible:confirmationAccountHover.hovered&&parent.truncated;text:backend.accountLabel}
             }
         }
-        contentItem:ScrollView {clip:true;contentWidth:availableWidth;TextArea {id:confirmBody;text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
+        contentItem:ScrollView {clip:true;contentWidth:availableWidth;TextArea {id:confirmBody;objectName:"confirmationBody";text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
         footer:Row {
             spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22
             GlassButton {objectName:"confirmAccept";text:backend.confirmAcceptText;primary:!backend.confirmCanBackup;onClicked:confirmDialog.accept()}

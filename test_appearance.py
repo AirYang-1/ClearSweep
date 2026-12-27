@@ -340,7 +340,7 @@ class AppearanceTests(unittest.TestCase):
         for lang in ("zh-TW", "en-US", "ja-JP"):
             def translated(key):
                 return prefs.localized(key, lang)
-            for prefix in ("扫描失败：", "无法读取快照历史：", "保存快照失败：", "无法对比快照："):
+            for prefix in ("扫描失败：", "无法读取快照历史：", "保存快照失败：", "无法对比快照：", "无法完整核验目录："):
                 self.assertEqual(prefs.localizedSpace(prefix + path, lang), translated(prefix) + path)
             self.assertEqual(prefs.localizedStatus("已移入回收站：" + path, lang), translated("已移入回收站：") + path)
             summary = "已检查 5,123 项 · 文件大小合计 3.5 GiB · 按规则排除 4 项 · 已取消 · 部分结果"
@@ -353,6 +353,56 @@ class AppearanceTests(unittest.TestCase):
             self.assertIn(translated("跳过 {count} 项").format(count=2), coverage)
             self.assertIn("\n" + translated("本次：") + translated("完整范围"), coverage)
             self.assertTrue(coverage.endswith(translated("排除 {count} 项").format(count=3)))
+    def test_storage_review_includes_all_static_labels_and_scan_stages(self):
+        import re
+        from ui_strings import LABELS
+        root = Path(__file__).parent
+        for filename in ("ui/CacheReviewPage.qml", "ui/DesktopCleanupPage.qml"):
+            source = (root / filename).read_text(encoding="utf-8")
+            for value in re.findall(r'"([^"\n]+)"', source):
+                if re.search(r"[\u4e00-\u9fff]", value):
+                    self.assertTrue(value.replace(r"\n", "\n") in LABELS, (filename, value))
+        for filename in ("CacheReview.cs", "DownloadReview.cs", "FileOrganizer.cs",
+                         "InstallerReview.cs", "DuplicateReview.cs", "Bridge.cs"):
+            source = (root / filename).read_text(encoding="utf-8")
+            if filename == "Bridge.cs":
+                source = source.split('action=="cache-scan"', 1)[-1].split('action=="cache-recycle"', 1)[0]
+            for stage in re.findall(r'\.Begin\("([^"]+)"\)', source):
+                if re.search(r"[\u4e00-\u9fff]", stage):
+                    self.assertTrue(stage in LABELS, (filename, stage))
+
+    def test_language_storage_counts_confirmations_and_errors_keep_data(self):
+        from ui_strings import storage_text
+        path = r"C:\设置 · 数据\目录 {count} %1"
+        for lang in ("zh-TW", "en-US", "ja-JP"):
+            def tr(key):
+                return self.settings.localized(key, lang)
+            def result(value):
+                return self.settings.localizedStatus(value, lang)
+            self.assertEqual(result("计算内容 SHA-256 · 本阶段已检查 1,234 次"),
+                             tr("计算内容 SHA-256") + " · " + tr("本阶段已检查 {count} 次").format(count="1,234"))
+            self.assertEqual(result("已读取 2 个磁盘 · 1,234 项 · 10.0 GiB · 1 个磁盘无法读取"),
+                             tr("已读取 {drives} 个磁盘 · {count} 项 · {size}").format(
+                                 drives=2, count="1,234", size="10.0 GiB") + " · " + tr("{count} 个磁盘无法读取").format(count=1))
+            self.assertEqual(result("共发现 12 个重复文件路径"), tr("共发现 {count} 个重复文件路径").format(count=12))
+            self.assertEqual(result("已清空 X: 的回收站。"), tr("已清空 {drive} 的回收站。").format(drive="X:"))
+            self.assertEqual(result("Windows 无法读取（0x80004005）"), tr("Windows 无法读取（{code}）").format(code="0x80004005"))
+            self.assertEqual(result("文档与数据 · 1 项 · 23.0 KB"), tr("{kind} · {count} 项 · {size}").format(
+                kind=tr("文档与数据"), count=1, size="23.0 KB"))
+            self.assertEqual(result("已移入回收站 3 个下载文件。请重新扫描查看剩余文件。"),
+                             tr("已移入回收站 {count} 个下载文件。").format(count=3) + " " + tr("请重新扫描查看剩余文件。"))
+            error = "文件或保护状态已变化，请重新扫描："
+            self.assertEqual(storage_text(error + path, tr), tr(error) + path)
+            partial = "已移入回收站 1 个项目。\n未完成：" + path + "\n[WinError 5] 拒绝访问"
+            self.assertEqual(storage_text(partial, tr), tr("已移入回收站 {count} 个项目").format(count=1)
+                             + "\n" + tr("未完成：") + path + "\n[WinError 5] 拒绝访问")
+            self.assertEqual(self.settings.localizedSpace("已取消 · 停在「计算内容 SHA-256」 · 保留 2 项部分结果，仅供查看", lang),
+                             " · ".join((tr("已取消"), tr("停在「{stage}」").format(stage=tr("计算内容 SHA-256")),
+                                         tr("保留 {count} 项部分结果，仅供查看").format(count=2))))
+            for key in ("已达检查上限，显示已完成核验的部分结果。", "有 {count} 个文件超过单次哈希上限。"):
+                self.assertIn(tr(key).format(count=7),
+                              result("已达检查上限，显示已完成核验的部分结果。 有 3 个项目未能核验。 有 7 个文件超过单次哈希上限。"))
+
     def test_language_history_preserves_paths_filenames_and_unrecognized_diagnostics(self):
         settings = self.settings
         path = r"C:\设置 · 失败\测试「%1」{name}.html"

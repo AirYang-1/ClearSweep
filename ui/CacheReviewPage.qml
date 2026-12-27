@@ -11,29 +11,48 @@ ColumnLayout {
     readonly property bool folderReviewMode: installerMode || organizerMode || duplicateMode || downloadMode
     readonly property bool rulesMode: backend.spaceSection === 1 || backend.spaceSection === 2
     readonly property var totals: backend.cacheRuleStats.total
+    readonly property bool narrow: width < 800 * appearance.fontScale
     function label(key) { return appearance.localized(key, appearance.language) }
+    function message(text) { return appearance.localizedSpace(text || "", appearance.language) }
+    function appLabel(name) {
+        if (name.startsWith("微信" + " · ")) return label("微信") + name.slice(2)
+        return ["微信", "用户临时文件", "DirectX 着色器", "缩略图", "Windows 更新缓存",
+                "Windows 临时目录", "Ollama 模型库", "Hugging Face 模型库",
+                "社交软件", "较早版本目录"].includes(name) ? label(name) : name
+    }
+    function itemTitle(row) {
+        // A folder review's app field is a file name. Cache types can also be
+        // actual file names, even when they happen to equal a translated label.
+        const title = folderReviewMode ? row.app : appLabel(row.app)
+        const generated = ["根目录其他内容", "账户数据", "诊断日志", "较早版本目录", "聊天数据目录"].includes(row.type)
+        const kind = folderReviewMode || (generated && row.type !== row.path.split(/[\\/]/).pop())
+            ? message(row.type) : row.type
+        return title + " · " + kind
+    }
     function amounts(stats) {
         if (!stats) return ""
         return (stats.partial ? label("部分结果") + " · " : "") + label("已测 %1").arg(stats.measured)
             + " · " + label("可回收 %1").arg(stats.eligible)
             + (stats.unmeasured ? " · " + label("%1 项未统计").arg(stats.unmeasured) : "")
     }
-    readonly property string scanText: downloadMode ? "扫描下载文件" : duplicateMode ? "扫描重复文件"
+    readonly property string scanText: label(downloadMode ? "扫描下载文件" : duplicateMode ? "扫描重复文件"
         : organizerMode ? "扫描快捷方式和空目录" : installerMode ? "扫描安装包"
-        : ["扫描","扫描应用缓存","扫描临时文件","扫描模型"][backend.spaceSection] || "扫描"
+        : ["扫描","扫描应用缓存","扫描临时文件","扫描模型"][backend.spaceSection] || "扫描")
     spacing: 12
     RowLayout {
         Layout.fillWidth: true
         Text {
+            objectName: "cacheInstructions"
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             wrapMode: Text.Wrap
             text: page.downloadMode ? appearance.localized("按最后修改时间审阅所选目录第一层的下载文件。", appearance.language)
                 : page.duplicateMode ? appearance.localized("按文件大小和 SHA-256 查重，每组至少保留一份独立文件。", appearance.language)
                 : page.installerMode ? appearance.localized("查找至少 30 天未修改的安装包，扫描选定目录的第一层。", appearance.language)
                 : page.organizerMode ? appearance.localized("查找失效快捷方式和空文件夹，扫描选定目录及可访问的子目录。", appearance.language)
-                : backend.spaceSection===2 ? "审阅七天未修改的用户临时文件、DirectX 缓存与缩略图"
-                : backend.spaceSection===3 ? "查看 Ollama、Hugging Face 和默认 ComfyUI 模型位置"
-                : "可重建缓存 · 关闭相关应用后可选\n聊天数据与附件 · 仅供查看占用"
+                : backend.spaceSection===2 ? page.label("审阅七天未修改的用户临时文件、DirectX 缓存与缩略图")
+                : backend.spaceSection===3 ? page.label("查看 Ollama、Hugging Face 和默认 ComfyUI 模型位置")
+                : page.label("可重建缓存 · 关闭相关应用后可选\n聊天数据与附件 · 仅供查看占用")
             color: appearance.palette.muted
             font.pixelSize: Math.round(13 * appearance.fontScale)
             lineHeight: 1.3
@@ -42,7 +61,7 @@ ColumnLayout {
             objectName: "chooseCacheRoot"
             visible:backend.spaceSection!==2
             text:appearance.localized(backend.spaceSection === 1 ? "选择社交目录" : "另选目录", appearance.language)
-            iconName:"folder"
+            iconName:page.narrow && page.rulesMode ? "" : "folder"
             quiet:true
             enabled: !backend.busy && (backend.spaceSection !== 1 || backend.cacheRuleSelection.indexOf("social") >= 0)
             onClicked:backend.chooseCacheRoot()
@@ -57,7 +76,7 @@ ColumnLayout {
             visible: page.rulesMode
             text: appearance.localized("清理规则", appearance.language) + "  "
                 + backend.cacheRuleSelection.length + "/" + backend.cacheRuleCatalog.length
-            iconName: "settings"
+            iconName: page.narrow ? "" : "settings"
             quiet: true
             enabled: !backend.busy
             selected: rulesPopup.opened
@@ -65,7 +84,7 @@ ColumnLayout {
             GlassPopup {
                 id: rulesPopup
                 objectName: "cacheRulePopup"
-                x: rulesButton.width - width
+                x: Math.max(-rulesButton.x, rulesButton.width - width)
                 y: rulesButton.height + 5
                 width: Math.min(backend.cachesScanned ? 480 : 380, page.width)
                 padding: 12
@@ -139,7 +158,7 @@ ColumnLayout {
         }
         GlassButton {
             objectName: "cacheScanAction"
-            text: backend.busy ? "处理中…" : page.scanText
+            text: backend.busy ? page.label("处理中…") : page.scanText
             iconName: "refresh"
             primary: true
             enabled: !backend.busy && (!page.rulesMode || backend.cacheRuleSelection.length > 0)
@@ -190,7 +209,7 @@ ColumnLayout {
             delegate: GlassButton {
                 required property int modelData
                 objectName: "downloadAge" + modelData
-                text: modelData + appearance.localized(" 天", appearance.language)
+                text: page.label("%1 天").arg(modelData)
                 selected: backend.downloadAge === modelData
                 quiet: true
                 implicitHeight: 32
@@ -208,7 +227,7 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             text: backend.cacheInterruption && backend.cacheInterruption !== "部分范围未统计"
-                ? appearance.localizedReview(backend.cacheInterruption, appearance.language) : page.amounts(page.totals)
+                ? page.message(backend.cacheInterruption) : page.amounts(page.totals)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             font.pixelSize: Math.round(12 * appearance.fontScale)
@@ -293,7 +312,7 @@ ColumnLayout {
                                     Layout.minimumWidth: 0
                                     Text {
                                         Layout.fillWidth: true
-                                        text: page.label(gap.modelData.app)
+                                        text: page.appLabel(gap.modelData.app)
                                         textFormat: Text.PlainText
                                         font.pixelSize: Math.round(13 * appearance.fontScale)
                                         color: appearance.palette.text
@@ -354,11 +373,12 @@ ColumnLayout {
                 id: entry
                 required property var modelData
                 required property int index
-                readonly property bool groupStart: (page.duplicateMode || page.downloadMode || page.rulesMode) && entry.modelData.groupTitle
+                readonly property bool groupStart: (page.duplicateMode || page.downloadMode || page.rulesMode) && !!entry.modelData.groupTitle
                     && (entry.index === 0 || backend.caches[entry.index - 1]?.group !== entry.modelData.group)
+                readonly property string evidence: (modelData.source ? page.label(modelData.source) + " · " : "")
+                    + page.message(modelData.reason)
                 width: ListView.view.width - 7
-                height: Math.round((page.folderReviewMode ? 98 : 76) + (appearance.fontScale - 1) * 57
-                    + (entry.groupStart ? 15 * appearance.fontScale : 0))
+                height: Math.max(76, entryDetails.implicitHeight + 20)
                 radius: 10
                 color: Qt.alpha(appearance.palette.overlay, 0.039)
                 RowLayout {
@@ -372,13 +392,15 @@ ColumnLayout {
                         onClicked: backend.toggleCache(entry.index, checked)
                     }
                     ColumnLayout {
+                        id: entryDetails
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: 3
                         Text {
                             objectName: page.rulesMode ? "cacheRuleGroupTitle" : page.downloadMode ? "downloadGroupTitle" : "duplicateGroupTitle"
                             visible: entry.groupStart
                             Layout.fillWidth: true
-                            text: appearance.localized(entry.modelData.groupTitle || "", appearance.language)
+                            text: page.message(entry.modelData.groupTitle)
                             color: appearance.palette.text
                             font.weight: Font.DemiBold
                             font.pixelSize: Math.round(12 * appearance.fontScale)
@@ -421,8 +443,10 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 8
                             Text {
+                                objectName: "cacheEntryName_" + entry.index
                                 Layout.fillWidth: true
-                                text: entry.modelData.app + " · " + entry.modelData.type
+                                Layout.minimumWidth: 0
+                                text: page.itemTitle(entry.modelData)
                                 color: appearance.palette.text
                                 font.pixelSize: Math.round(14 * appearance.fontScale)
                                 elide: Text.ElideRight
@@ -438,9 +462,9 @@ ColumnLayout {
                             }
                         }
                         Text {
+                            objectName: "cacheEntryReason_" + entry.index
                             Layout.fillWidth: true
-                            text: entry.modelData.source ? appearance.localized(entry.modelData.source, appearance.language)
-                                + " · " + entry.modelData.reason : entry.modelData.reason
+                            text: entry.evidence
                             color: entry.modelData.canClean ? appearance.palette.success : appearance.palette.muted
                             font.pixelSize: Math.round(12 * appearance.fontScale)
                             elide: Text.ElideRight
@@ -456,7 +480,7 @@ ColumnLayout {
                         }
                     }
                     Text {
-                        Layout.preferredWidth: 85
+                        Layout.preferredWidth: Math.max(85, implicitWidth)
                         objectName: "cacheSize_" + entry.index
                         text: entry.modelData.measured === false ? page.label("未统计") : entry.modelData.size
                         horizontalAlignment: Text.AlignRight
@@ -464,10 +488,12 @@ ColumnLayout {
                         font.pixelSize: Math.round(12 * appearance.fontScale)
                     }
                     GlassButton {
+                        objectName: "cacheExplain_" + entry.index
                         iconName:"info";implicitWidth:29;quiet:true
-                        onClicked:backend.explainResult(page.downloadMode ? "下载文件" : page.duplicateMode ? "重复文件" : page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项", page.folderReviewMode || page.rulesMode
-                            ? entry.modelData.reason : entry.modelData.canClean
-                            ?"该项目已通过候选规则，仍需确认是否需要保留。":"该项目可以查看占用，当前不可清理。")
+                        Accessible.name: page.label("解释此项")
+                        onClicked:backend.explainResult(page.label(page.downloadMode ? "下载文件" : page.duplicateMode ? "重复文件" : page.organizerMode ? "文件整理" : page.installerMode ? "遗留安装包" : "缓存或存储项"), page.folderReviewMode || page.rulesMode
+                            ? page.message(entry.modelData.reason) : page.label(entry.modelData.canClean
+                            ?"该项目已通过候选规则，仍需确认是否需要保留。":"该项目可以查看占用，当前不可清理。"))
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
                     }
                     GlassButton {
@@ -481,21 +507,20 @@ ColumnLayout {
                 HoverHandler { id: hover }
                 DarkTip {
                     visible: hover.hovered
-                    text: page.organizerMode && entry.modelData.target
-                        ? entry.modelData.path + "\n" + appearance.localized("目标 ", appearance.language) + entry.modelData.target
-                        : page.rulesMode ? entry.modelData.path + "\n" + (entry.modelData.source ? entry.modelData.source + " · " : "")
-                            + entry.modelData.reason : entry.modelData.path
+                    text: entry.modelData.path + (page.organizerMode && entry.modelData.target
+                        ? "\n" + page.label("目标 ") + entry.modelData.target : "") + "\n" + entry.evidence
                 }
             }
             Text {
+                objectName: "cacheEmptyState"
                 anchors.centerIn: parent
                 visible: !cacheList.count&&!backend.scanActive
                 width: parent.width - 20
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: backend.busy ? "正在核验项目…" : backend.cacheInterruption ? page.label("暂无已核验结果") : page.rulesMode && !backend.cacheRuleSelection.length
+                text: backend.busy ? page.label("正在核验项目…") : backend.cacheInterruption ? page.label("暂无已核验结果") : page.rulesMode && !backend.cacheRuleSelection.length
                     ? appearance.localized("请在清理规则中至少启用一个扫描类别", appearance.language) :
-                    backend.cachesScanned ? "未发现支持的项目" : "点击「" + page.scanText + "」开始"
+                    backend.cachesScanned ? page.label("未发现支持的项目") : page.label("点击「%1」开始").arg(page.scanText)
                 color: appearance.palette.muted
             }
         }
@@ -503,9 +528,10 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Text {
+            objectName: "cacheSelectedSummary"
             Layout.fillWidth:true
             elide:Text.ElideRight
-            text: appearance.localized("已选 ", appearance.language) + backend.cacheCount + " 项 · " + backend.cacheSize
+            text: page.label("已选 %1 项 · %2").arg(backend.cacheCount).arg(backend.cacheSize)
             color: appearance.palette.muted
         }
         GlassButton {
