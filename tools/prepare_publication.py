@@ -56,6 +56,7 @@ PUBLIC_FILES = (
     "cache_rules.py",
     "backup_catalog.py", "ui/BackupFilesPane.qml",
     "tracking_engine.py", "install_tracking.py", "test_install_tracking.py", "ui/InstallTrackingPage.qml",
+    "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )
 

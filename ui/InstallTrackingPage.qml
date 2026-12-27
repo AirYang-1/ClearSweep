@@ -70,6 +70,14 @@ ColumnLayout {
                 }
             }
             GlassButton {
+                objectName: "trackingLibrary"
+                visible: page.draft || (page.review && page.tracker.saved)
+                text: page.compact && page.review ? "" : "日志库"; iconName: "clock"
+                Accessible.name: page.label("跟踪日志库")
+                implicitHeight: 36; enabled: page.ready; onClicked: backend.trackingLogs.show()
+                DarkTip {visible: parent.hovered && !parent.text; text: page.label("跟踪日志库")}
+            }
+            GlassButton {
                 objectName: "trackingScope"
                 visible: page.waiting || page.review
                 text: "跟踪范围"; iconName: page.compact ? "" : "info"; quiet: true

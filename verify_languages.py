@@ -865,6 +865,82 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(90)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def tracking_logs_flow():
+        import tracking_engine as tracking
+        import tracking_logs as files
+        from test_tracking_logs import sample
+        logs = backend.trackingLogs
+        home = temp/"ClearSweep"
+        backend._journal = OperationJournal(home/"Operations")
+        for n in (1,2):
+            tracking.save_report(home,session.process,sample(n))
+        source = temp/"external.json"
+        source.write_bytes(files._canonical(sample()))
+        def done():
+            for n in range(200):
+                QTest.qWait(25)
+                if not logs.busy:
+                    break
+            QTest.qWait(70)
+            assert not logs.busy and not logs.error,(logs.error,warnings)
+        for n,lang in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+            prefs.setOption("fontScale",1.15)
+            prefs.setOption("language",lang)
+            prefs.selectTheme("sand" if n%2 else "smoke")
+            window.resize((1280,1120,840,840)[n],700)
+            QTest.qWait(160)
+            if not n:
+                search("session logs",prefs.ui_text("跟踪日志库"))
+            else:
+                click("trackingLibrary")
+            done()
+            assert logs.visible and logs.model["total"]==2,logs.model
+            QTest.keyClick(window,Qt.Key_F5)
+            done()
+            click("trackingImport")
+            backend.picker.accept(str(source))
+            done()
+            assert logs.model["total"]==3 and logs.model["selected"]==1
+            click("trackingLogSelect_1")
+            click("trackingLogSelect_2")
+            assert logs.model["selected"]==3
+            capture(lang+"-log-selection")
+            click("trackingMerge")
+            done()
+            assert logs.model["conflicts"]==1 and logs.model["collisions"]==1 and logs.model["sources"]==3
+            capture(lang+"-log-merge")
+            click("trackingConflicts")
+            assert logs.model["total"]==1
+            click("trackingLogOpen_0")
+            click("informationClose")
+            click("trackingSources")
+            click("informationClose")
+            out = temp/lang
+            out.mkdir()
+            for action in ("confirmCancel","confirmAccept"):
+                click("trackingExport")
+                backend.picker.browse(str(out))
+                backend.picker.accept("")
+                QTest.qWait(150)
+                assert str(out) in prompts[-1][1],prompts[-1]
+                click(action)
+                done()
+                if action=="confirmCancel":
+                    assert not list(out.iterdir())
+            click("informationClose")
+            target, = list(out.iterdir())
+            assert len(files.read(target)[0])==3
+            click("trackingLogBack")
+            click("trackingClearImports")
+            assert logs.model["total"]==2
+            click("trackingLogSearch")
+            QTest.keyClick(window,Qt.Key_9)
+            assert logs.model["total"]==0
+            click("trackingLogBack")
+            assert not logs.visible
+            find("trackingBegin")
+        assert not requests
+
     def tracking_flow():
         import tracking_engine as tracking
         monitor = backend.tracking
@@ -2767,6 +2843,11 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
             return
+        if mode == "--tracking-logs":
+            tracking_logs_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: local sessions, import preview, conflicts, detail, source and explicit export in four languages")
+            return
         if mode == "--tracking":
             tracking_flow()
             assert not overflows and not warnings, (overflows,warnings)
@@ -2948,4 +3029,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

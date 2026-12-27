@@ -52,6 +52,9 @@
 !/cache_rules.py
 !/backup_catalog.py
 !/tracking_engine.py
+!/tracking_logs.py
+!/tracking_browser.py
+!/test_tracking_logs.py
 !/install_tracking.py
 !/test_install_tracking.py
 !/MsiDiagnostics.cs

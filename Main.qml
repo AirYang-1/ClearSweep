@@ -283,7 +283,7 @@ ApplicationWindow {
                         onClicked:win.openFeatureSearch()
                     }
                     GlassButton {objectName:"historyBackFromAppAction";visible:backend.page===5&&!!backend.historyAppName;text:"返回软件管理";iconName:"apps";quiet:true;onClicked:backend.navigate(0)}
-                    GlassButton {objectName:"refreshAction";visible:backend.page!==3&&backend.page!==8;iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
+                    GlassButton {objectName:"refreshAction";visible:backend.page!==3&&(backend.page!==8||(backend.trackingLogs.visible&&!backend.trackingLogs.model.view));iconName:"refresh";quiet:true;implicitWidth:37;enabled:!backend.busy&&!backend.trackingLogs.busy;onClicked:backend.refresh();DarkTip {visible:parent.hovered;text:appearance.localized("重新扫描 / F5", appearance.language)}}
                 }
             }
             Rule {y:63;width:parent.width}
@@ -948,7 +948,9 @@ ApplicationWindow {
                 }
                 Loader {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===8
-                    sourceComponent:InstallTrackingPage {}
+                    sourceComponent:backend.trackingLogs.visible?libraryComponent:trackingComponent
+                    Component {id:trackingComponent; InstallTrackingPage {}}
+                    Component {id:libraryComponent; TrackingLogsPage {}}
                 }
                 Loader {
                     id:historyLoader
@@ -1233,6 +1235,8 @@ ApplicationWindow {
             else {
                 if (route.page===2) backend.setStartupBackups(!!route.backups)
                 backend.navigate(route.page)
+                if (route.library) backend.trackingLogs.show()
+                else if (route.page===8) backend.trackingLogs.dismiss()
                 if (route.related) backend.showMaintenance(false)
                 if (route.section!==undefined) backend.setSpaceSection(route.section)
             }

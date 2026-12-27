@@ -2140,6 +2140,45 @@ LABELS.update({
     "只读取前后两个时点。期间创建后又删除的项目、目录外的文件和其他登记不在结果内。": ("Only two snapshots are taken. Temporary changes between them, files outside this folder and other registry keys are not covered.", "前後の 2 回のみ記録します。その間に作成・削除された項目、フォルダー外のファイル、その他のレジストリ項目は対象外です。"),
 })
 
+# Observation log library
+LABELS.update({
+    "日志库": ("Logs", "ログ"),
+    "跟踪日志库": ("Session logs", "追跡ログ"),
+    "合并审阅": ("Compare", "統合して確認"),
+    "会话详情": ("Session details", "セッション詳細"),
+    "会话来源": ("Sources", "記録元"),
+    "清空预览": ("Clear previews", "プレビューを消去"),
+    "导入预览": ("Import preview", "取込プレビュー"),
+    "本机记录": ("Local log", "ローカル"),
+    "导出日志": ("Export logs", "ログを書き出す"),
+    "导出跟踪日志": ("Export session logs", "追跡ログを書き出す"),
+    "导出跟踪日志？": ("Export session logs?", "追跡ログを書き出しますか？"),
+    "选择日志导出目录": ("Choose an export folder", "書き出し先フォルダーを選択"),
+    "跟踪日志已导出": ("Session logs exported", "追跡ログを書き出しました"),
+    "导入跟踪日志预览": ("Preview a session log", "追跡ログをプレビュー"),
+    "选择多份记录合并审阅。导入只用于预览，离开日志库后清空。": ("Select logs to compare. Imports are previews and disappear when you leave this library.", "複数のログを選択して比較できます。インポートはプレビューのみで、この一覧を離れると消去されます。"),
+    "%1 份会话 · %2 个冲突对象。点击条目核对每次观察。": ("%1 sessions · %2 conflicts. Open an item to check each observation.", "%1 件の記録 · 競合 %2 件。項目を開いて各回の記録を確認できます。"),
+    "会话编号重复，记录按来源分开保留。": ("Duplicate session IDs. Each source is kept separately.", "セッション ID が重複しています。記録元別に保持します。"),
+    "跳过 %1 份无法核对的日志。": ("Skipped %1 unverifiable logs.", "確認できないログを %1 件スキップしました。"),
+    "已达查找上限，可单独导入旧日志预览。": ("Search limit reached. Import older logs separately to preview them.", "検索上限です。古いログは個別に取り込んで確認できます。"),
+    "软件、路径、日期或会话编号": ("App, path, date or session ID", "ソフト・パス・日付・セッション ID"),
+    "仅看冲突": ("Conflicts only", "競合のみ"),
+    "查看所选": ("View selected", "選択を表示"),
+    "记录冲突": ("Conflict", "記録の競合"),
+    "%1 条证据": ("%1 observations", "記録 %1 件"),
+    "%1 条变化": ("%1 changes", "変更 %1 件"),
+    "尚无跟踪记录": ("No sessions yet", "追跡記録はまだありません"),
+    "没有符合条件的会话": ("No matching sessions", "一致する記録がありません"),
+    "变化详情": ("Change details", "変更の詳細"),
+    "同一对象的记录不同。已保留每次观察，未自动选择覆盖版本。": ("The observations differ for this item. All entries are kept separately.", "同じ対象に異なる記録があります。上書きせずすべての記録を保持します。"),
+    "将导出全部 %1 份会话，包含路径、软件名与变更明细。筛选条件不会隐藏导出内容。": ("All %1 sessions will be exported with paths, app names and changes, including rows hidden by filters.", "フィルターで非表示の項目を含め、すべての %1 件のパス、ソフト名、変更内容を書き出します。"),
+    "所选文件不是受支持的跟踪日志，或内容不完整。": ("Unsupported or incomplete session log.", "未対応または不完全な追跡ログです。"),
+    "每次最多合并 8 份日志，总大小上限 24 MB。": ("Select up to 8 logs totalling at most 24 MB.", "最大 8 件、合計 24 MB まで統合できます。"),
+    "请选择普通的本机 JSON 文件，避开链接及共用文件。": ("Choose a local JSON file without links or shared files.", "リンクや共有ファイルを避け、ローカルの JSON ファイルを指定してください。"),
+    "跟踪日志已变化，请刷新后重新选择。": ("The log changed. Refresh and select it again.", "ログが変更されました。更新して選び直してください。"),
+    "请选择 ClearSweep 数据目录外的文件夹。": ("Choose a folder outside the ClearSweep data directory.", "ClearSweep のデータフォルダー外を指定してください。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

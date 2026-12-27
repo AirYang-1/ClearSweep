@@ -145,7 +145,7 @@ class InstallTracking(QObject):
         self.owner.changed.emit()
 
     def _allowed(self):
-        return (self.owner.page==8 and not self.busy and not self.owner.busy and not self.owner._pending
+        return (self.owner.page==8 and not self.owner.trackingLogs.visible and not self.busy and not self.owner.busy and not self.owner._pending
                 and not self.owner.uninstallQueue.running)
 
     def _run(self,op,**args):

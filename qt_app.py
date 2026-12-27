@@ -43,6 +43,7 @@ from lock_review import LOCK_JOBS, LockReview
 from shell_catalog import ShellCatalog
 from diagnostic_report import DiagnosticReport
 from install_tracking import InstallTracking
+from tracking_browser import LogLibrary
 import windows_tools
 import rescue_inputs
 import vendor_guides
@@ -436,6 +437,7 @@ class Backend(QObject):
         self._startup_timings = {}
         self._diagnostics = DiagnosticReport(self)
         self._tracking = InstallTracking(self)
+        self._tracking_logs = LogLibrary(self)
         self._startup_inventory_result = None
         self._pending = None
         self._exclusion_rules = None
@@ -494,6 +496,10 @@ class Backend(QObject):
     @Property(QObject, constant=True)
     def tracking(self):
         return self._tracking
+
+    @Property(QObject, constant=True)
+    def trackingLogs(self):
+        return self._tracking_logs
 
     @Property(QObject, constant=True)
     def uninstallQueue(self):
@@ -1339,6 +1345,8 @@ class Backend(QObject):
             if label:
                 target = (job.payload.get("app") or {}).get("name", "")
                 return self.ui_text(label) + (" · " + target if target else "")
+        if self._tracking_logs.exporting:
+            return self.ui_text("导出跟踪日志")
         if self._tracking.active:
             return self.ui_text("安装跟踪")
         return ""
@@ -1364,6 +1372,7 @@ class Backend(QObject):
             return False
         if self.closingAction:
             return False
+        self._tracking_logs.dismiss()
         if self._pending:
             self.cancel()
         if self._recovery_job:
@@ -1556,6 +1565,8 @@ class Backend(QObject):
         action = self._pending[0] if self._pending else ''
         if action in ("tracking-launch","tracking-discard"):
             return "打开安装包" if action=="tracking-launch" else "放弃跟踪"
+        if action=="tracking-export":
+            return "导出跟踪日志"
         if action == "import-config":
             return "合并规则" if self._pending[1]["scopes"] == ["scanExclusions"] else "应用所列变更"
         if action in ("lock-close", "lock-end"):
@@ -1722,6 +1733,8 @@ class Backend(QObject):
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
         self.dismissExplanation()
         page = max(0, min(8, page))
+        if page!=8 and self._tracking_logs.visible:
+            self._tracking_logs.dismiss()
         mode = self._last_maintenance_mode.get(page)
         if mode is not None and mode != self._maintenance_mode:
             if self._busy:
@@ -1764,6 +1777,8 @@ class Backend(QObject):
         if self._busy or self._pending:
             return
         if self._page == 8:
+            if self._tracking_logs.visible:
+                self._tracking_logs.refresh()
             return
         if self.lockPage or (self._page == 6 and not self.msiPage):
             self.pathRefreshRequested.emit()
@@ -2622,6 +2637,9 @@ class Backend(QObject):
             return
         if pending and pending[0] in ("tracking-launch","tracking-discard"):
             self._tracking.confirmed(pending[0],pending[1]["session"])
+            return
+        if pending and pending[0]=="tracking-export":
+            self._tracking_logs.confirmed(pending[1]["token"])
             return
         if pending and pending[0] == "cache-recycle":
             request = pending[1]
