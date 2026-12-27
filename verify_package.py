@@ -47,7 +47,7 @@ def main():
     embedded=archive.open_embedded_archive('PYZ.pyz')
     assert all(name in embedded.toc for name in ('appearance','app_meta','ui_strings')),'Missing settings/version/translation module'
     for module in ('appearance','ui_strings','app_meta','resources_rc','startup_feedback','bridge_client','desktop_account','file_dialogs','updates','space_analysis','operations','inventory_timeline','configuration','uninstall_queue','batch_residual','store_apps','lock_review',
-                   'inventory_listing','inventory_cli','diagnostic_report','shell_catalog','windows_tools'):
+                   'inventory_listing','inventory_cli','diagnostic_report','shell_catalog','windows_tools','rescue_inputs'):
         packed=embedded.extract(module)
         assert packed==compile((root/(module+'.py')).read_bytes(),packed.co_filename,'exec',dont_inherit=True),f'Stale Python module: {module}'
     import resources_rc

@@ -1877,6 +1877,21 @@ LABELS.update({
     "复制示例": ("Copy example", "例をコピー"),
 })
 
+# Rescue window picking and local drops
+LABELS.update({
+    "一次只能定位一个本机 EXE、快捷方式或安装目录。": ("Choose one local EXE, shortcut or installation folder.", "ローカルの EXE、ショートカット、インストール先を 1 つだけ指定してください。"),
+    "请按住取点按钮，拖到其他应用的窗口内再松开。": ("Drag the target onto another app's window and release.", "ボタンを別のアプリのウィンドウにドラッグして離してください。"),
+    "无法读取这个窗口的程序路径，请改用文件或目录定位。": ("Could not read this window's app path. Choose a file or folder instead.", "このウィンドウのパスを取得できません。ファイルかフォルダーを選んでください。"),
+    "窗口已关闭或发生变化，请重新取点。": ("The window closed or changed. Pick it again.", "ウィンドウが閉じたか変更されました。もう一度指定してください。"),
+    "拖入 EXE、快捷方式或目录，也可粘贴路径": ("Drop an EXE, shortcut or folder, or paste its path", "EXE、ショートカット、フォルダーをドロップ、またはパスを貼り付け"),
+    "拖到窗口": ("Drag to window", "ウィンドウにドラッグ"),
+    "粘贴定位": ("Paste & find", "貼り付けて検索"),
+    "按住并拖到目标窗口，松开后核对程序路径。": ("Hold and drag to a window. Release to check the program path.", "対象ウィンドウにドラッグし、離すとプログラムのパスを確認します。"),
+    "先复制一个本机文件、文件夹或完整路径。": ("Copy one local file, folder or full path first.", "ローカルのファイル、フォルダーまたはフルパスを 1 つコピーしてください。"),
+    "无法拖入时，在资源管理器复制文件，再点「粘贴定位」。": ("If dropping is unavailable, copy a file in Explorer and select Paste & find.", "ドロップできない場合は、エクスプローラーでコピーして「貼り付けて検索」を選択してください。"),
+    "松开以查找关联软件，不会运行或移动文件。": ("Release to find matching apps. The file will not run or move.", "離すと関連するアプリを検索します。ファイルの実行や移動は行いません。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

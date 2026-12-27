@@ -43,6 +43,7 @@ from lock_review import LOCK_JOBS, LockReview
 from shell_catalog import ShellCatalog
 from diagnostic_report import DiagnosticReport
 import windows_tools
+import rescue_inputs
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
@@ -342,6 +343,7 @@ class Backend(QObject):
     startupsChanged = Signal()
     startupBackupViewChanged = Signal()
     originsChanged = Signal()
+    rescueInputChanged = Signal(str)
     residualsChanged = Signal()
     historyRowsChanged = Signal()
     information = Signal(str, str)
@@ -408,6 +410,7 @@ class Backend(QObject):
         self._selected = {}
         self._rescue = {}
         self._rescue_path = ""
+        self._rescue_feedback = ""
         self._rescue_selected = ""
         self._msi_open = False
         self._msi_back_page = 6
@@ -1281,6 +1284,10 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def rescuePath(self):
         return self._rescue_path
+
+    @Property(str, notify=changed)
+    def rescueFeedback(self):
+        return self._rescue_feedback
 
     @Property("QVariantMap", notify=changed)
     def rescueSelected(self):
@@ -2287,6 +2294,7 @@ class Backend(QObject):
             icons = {app["id"]: app.get("iconUrl", "") for app in self._all}
             self._rescue = data
             self._rescue_path = data["input"]
+            self.rescueInputChanged.emit(self._rescue_path)
             for row in data["items"]:
                 row["iconUrl"] = icons.get(row["app"]["id"], "")
                 row["website"] = product_url(row["app"].get("website", "")).toString()
@@ -2791,17 +2799,69 @@ class Backend(QObject):
 
     @Slot(bool)
     def chooseRescuePath(self, folder):
-        if not self._busy:
+        if self._can_locate():
             self._picker.request("folder" if folder else "open", "选择安装目录" if folder else "选择 EXE 或快捷方式",
                                  self.locateRescuePath, extensions=(".exe", ".lnk"))
+
+    def _can_locate(self):
+        return (self._page == 6 and not self.msiPage and not self._busy and not self._pending
+                and not self._picker.active and not self._uninstall_queue.running)
+
+    def _new_rescue_input(self, path, feedback=""):
+        self._rescue_path = path
+        self._rescue = {}
+        self._rescue_selected = ""
+        self._rescue_feedback = feedback
+        self.rescueInputChanged.emit(path)
+        self._status = self._context_status()
+        self.changed.emit()
+
+    def _can_read_rescue(self):
+        if not self._can_locate():
+            return False
+        if not self._account_ok("rescue", {}):
+            self._new_rescue_input("", "无法核对操作账户")
+            return False
+        return True
+
+    def _locate_input(self, read):
+        if not self._can_read_rescue():
+            return False
+        try:
+            path = read()
+        except (ValueError,OSError) as problem:
+            self._new_rescue_input("",str(problem) if isinstance(problem,ValueError) else rescue_inputs.UNREADABLE)
+            return False
+        self.locateRescuePath(path)
+        return True
+
+    @Slot("QVariantList", result=bool)
+    def dropRescuePaths(self, urls):
+        return self._locate_input(lambda:rescue_inputs.dropped_path(urls))
+
+    @Slot()
+    def locateRescueWindow(self):
+        self._locate_input(rescue_inputs.pointed_executable)
+
+    @Slot(bool, result=bool)
+    def pasteRescuePath(self, files_only):
+        # Consume Ctrl+V on refusal so the text field cannot paste in our place.
+        if not self._can_read_rescue():
+            return True
+        mime = QGuiApplication.clipboard().mimeData()
+        if mime and mime.hasUrls():
+            self.dropRescuePaths(mime.urls())
+            return True
+        if files_only:
+            return False
+        self._locate_input(lambda:rescue_inputs.local_path(mime.text() if mime and mime.hasText() else ""))
+        return True
 
     @Slot(str)
     def locateRescuePath(self, path):
         path = path.strip().strip('"')
-        if self._page == 6 and path and not self._busy:
-            self._rescue_path = path
-            self._rescue = {}
-            self._rescue_selected = ""
+        if self._can_locate() and path:
+            self._new_rescue_input(path)
             self._submit("rescue", path=path)
 
     @Slot(str)
@@ -2813,7 +2873,7 @@ class Backend(QObject):
     @Slot(str)
     def useRescueMatch(self, action):
         item = self.rescueSelected
-        if self._page != 6 or self._busy or not item:
+        if not self._can_locate() or not item or (action != "website" and not self._rescue.get("complete")):
             return
         if action == "uninstall" and item["canUninstall"]:
             self._confirm_uninstall(item["app"], fromRescue=True)

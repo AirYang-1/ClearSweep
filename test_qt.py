@@ -2036,6 +2036,108 @@ foreach ($scenario in @('wrong-account', 'stale-package', 'protected', 'backgrou
                                                      "allowed", "family-present"])
 
 
+class RescueInputTests(unittest.TestCase):
+    def test_single_local_url_and_quoted_path(self):
+        from PySide6.QtCore import QUrl
+        from rescue_inputs import dropped_path, local_path
+        path = r"E:\示例 #2\demo 1.exe"
+        self.assertEqual(local_path('  "' + path + '"  '), path)
+        self.assertEqual(dropped_path([QUrl.fromLocalFile(path)]), path)
+        self.assertEqual(dropped_path([QUrl("file:///D:/folder%20name/")]), "D:\\folder name\\")
+        for invalid in ("", "relative.lnk", "C:x", "C:/a/../b", r"C:\a.exe:stream", r"\\host\a\x",
+                        r"\\?\C:\demo.exe", "C:/a\nD:/b", "C:/CON/b", r'C:\a"b.exe', "file:///D:/a"):
+            with self.subTest(path=invalid), self.assertRaises(ValueError):
+                local_path(invalid)
+        for urls in ([], [QUrl.fromLocalFile(path)] * 2, ["C:/a"], [QUrl("https://example.org/a.exe")],
+                     [QUrl("file://host/share/a.exe")], [QUrl("file:///C:/a?q")], [QUrl("file:///C:/a#b")]):
+            with self.subTest(urls=urls), self.assertRaises(ValueError):
+                dropped_path(urls)
+
+    def test_picker_or_pending_or_msi_cannot_replace_target(self):
+        b = Backend()
+        b._page = 6
+        b._rescue_path = r"C:\Original"
+        with patch("rescue_inputs.pointed_executable") as point, patch.object(b, "_submit") as submit:
+            for field, value in (("_page",0), ("_busy",True), ("_pending",("uninstall",{})), ("_msi_open",True)):
+                with patch.object(b, field, value):
+                    b.locateRescueWindow()
+                    self.assertFalse(b.dropRescuePaths([]))
+            b.chooseRescuePath(False)
+            self.assertTrue(b.picker.active)
+            b.locateRescueWindow()
+            b.picker.cancel()
+            self.assertEqual(b.rescuePath, r"C:\Original")
+            point.assert_not_called()
+            submit.assert_not_called()
+
+    def test_invalid_target_resets_previous_actions_and_requires_explicit_selection(self):
+        from PySide6.QtCore import QUrl
+        b = Backend()
+        b._page = 6
+        item = dict(app=desktop_entry("old","Old"), canUninstall=True, canReview=True)
+        with patch.object(b, "_submit") as submit:
+            b._rescue = dict(complete=True,items=[item])
+            b.selectRescueMatch("old")
+            self.assertTrue(b.rescueSelected)
+            self.assertFalse(b.dropRescuePaths([QUrl("https://example.org/test.exe")]))
+            self.assertTrue(b.rescueFeedback)
+            self.assertFalse(b.rescueSelected)
+            b.useRescueMatch("uninstall")
+            self.assertIsNone(b._pending)
+            submit.assert_not_called()
+            self.assertTrue(b.dropRescuePaths([QUrl("file:///C:/new.lnk")]))
+            submit.assert_called_once_with("rescue", path=r"C:\new.lnk")
+            self.assertFalse(b.rescueFeedback)
+            b._completed("rescue", dict(input=r"C:\new.lnk", complete=False, items=[item]), "")
+            self.assertFalse(b.rescueSelected)
+            b.selectRescueMatch("old")
+            b.useRescueMatch("uninstall")
+            self.assertIsNone(b._pending)
+
+    def test_account_failure_never_reads_clipboard_or_window(self):
+        b = Backend()
+        b._page = 6
+        with patch("qt_app.QGuiApplication.clipboard") as clipboard, patch("rescue_inputs.pointed_executable") as point, \
+             patch("desktop_account.require_account", side_effect=PermissionError), patch.object(b, "_submit") as submit:
+            b.locateRescueWindow()
+            self.assertTrue(b.pasteRescuePath(True))
+            self.assertEqual(b.rescueFeedback, "无法核对操作账户")
+            for call in (point, clipboard, submit):
+                call.assert_not_called()
+
+    def test_point_ownership_access_race_and_handle_cleanup(self):
+        import rescue_inputs as r
+        def image(handle, flags, output, size):
+            output.value = r"D:\Sample.exe"
+            return True
+        with patch.multiple(r, _cursor=lambda p: True, _at=lambda p: 23, _root=lambda hwnd, flag: hwnd,
+                            _desktop=lambda: 24, _shell=lambda: 25, _image=image), \
+                patch.object(r, "_process") as owner, patch.object(r, "_open") as op, patch.object(r, "_close") as close:
+            owner.return_value = (7, os.getpid())
+            with self.assertRaisesRegex(ValueError, r.NO_WINDOW):
+                r.pointed_executable()
+            op.assert_not_called()
+            owner.return_value = (7, os.getpid()+1)
+            op.return_value = None
+            with self.assertRaisesRegex(ValueError, r.UNREADABLE):
+                r.pointed_executable()
+            close.assert_not_called()
+            op.assert_called_once_with(0x1000, False, os.getpid()+1)
+            op.return_value = 8
+            self.assertEqual(r.pointed_executable(), r"D:\Sample.exe")
+            close.assert_called_once_with(8)
+            for token in ((0,0), (8, os.getpid()+1), (7, os.getpid()+2)):
+                owner.side_effect = [owner.return_value, token]
+                with self.assertRaisesRegex(ValueError,r.CHANGED):
+                    r.pointed_executable()
+            owner.side_effect = None
+            with patch.object(r,"_at", side_effect=[23,24]), self.assertRaisesRegex(ValueError,r.CHANGED):
+                r.pointed_executable()
+            with patch.object(r,"_image",return_value=False), self.assertRaisesRegex(ValueError,r.UNREADABLE):
+                r.pointed_executable()
+            self.assertEqual(close.call_count, 6)
+
+
 class DesktopConfirmationTests(unittest.TestCase):
     def setUp(self):
         self.backend = Backend()

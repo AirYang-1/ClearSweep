@@ -917,6 +917,85 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(80)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def target_flow():
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDragLeaveEvent, QDropEvent
+        prefs.setOption("fontScale",1.15)
+        file = temp / "拖入 #1.exe"
+        file.write_bytes(b"inert fixture")
+        other = temp / "第二个文件.lnk"
+        for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",840),("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language",language)
+            window.resize(width,700)
+            search("window picker",prefs.ui_text("卸载救援"))
+            target = find("rescueDropArea")
+            center = target.mapToScene(QPointF(target.width()/2,target.height()/2))
+            def drop(files, expected=True, actions=Qt.CopyAction|Qt.MoveAction):
+                mime = QMimeData()
+                mime.setUrls([QUrl.fromLocalFile(str(path)) for path in files])
+                enter = QDragEnterEvent(center,actions,mime,Qt.LeftButton,Qt.NoModifier)
+                QApplication.sendEvent(window,enter)
+                move = QDragMoveEvent(center,actions,mime,Qt.LeftButton,Qt.NoModifier)
+                QApplication.sendEvent(window,move)
+                QTest.qWait(70)
+                if actions == Qt.MoveAction:
+                    assert not move.isAccepted()
+                    QApplication.sendEvent(window,QDragLeaveEvent())
+                    return
+                assert target.property("containsDrag"), (language,enter.isAccepted(),move.isAccepted(),center,target.property("available"),warnings)
+                if expected:
+                    capture(language+"-drop")
+                event = QDropEvent(center,actions,mime,Qt.LeftButton,Qt.NoModifier)
+                QApplication.sendEvent(window,event)
+                QTest.qWait(105)
+                assert event.isAccepted()==expected and (not expected or event.dropAction()==Qt.CopyAction)
+                assert not target.property("containsDrag")
+            drop([file],False,Qt.MoveAction)
+            drop([file])
+            assert requests==["rescue"] and backend.rescuePath==str(file), (requests,backend.rescueFeedback)
+            requests.clear()
+            item = dict(app=fixture,evidence=["路径与登记的显示图标文件一致"],canUninstall=True,canReview=True)
+            backend._completed("rescue",dict(input=str(file),target=str(file),kind="EXE",signature="",
+                                              complete=True,items=[item]),"")
+            QTest.qWait(115)
+            click("rescueMatchRow")
+            drop([file,other],False)
+            assert backend.rescueFeedback and not backend.rescueSelected and not requests
+            assert find("rescuePathStatus").property("text")==prefs.ui_text(backend.rescueFeedback)
+            with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+                mime=QMimeData()
+                mime.setUrls([QUrl.fromLocalFile(str(other))])
+                clipboard.return_value.mimeData.return_value=mime
+                click("rescuePasteAction")
+                assert requests==["rescue"] and backend.rescuePath==str(other)
+                requests.clear()
+                mime.setUrls([QUrl.fromLocalFile(str(file))])
+                find("rescuePathField").forceActiveFocus()
+                QTest.keyClick(window,Qt.Key_V,Qt.ControlModifier)
+                QTest.qWait(100)
+                assert requests==["rescue"] and backend.rescuePath==str(file)
+                requests.clear()
+            with patch("rescue_inputs.pointed_executable",return_value=r"C:\Example\Window.exe") as point:
+                button=find("rescueWindowAction")
+                start=button.mapToScene(QPointF(button.width()/2,button.height()/2)).toPoint()
+                QTest.mousePress(window,Qt.LeftButton,Qt.NoModifier,start)
+                QTest.mouseMove(window,center.toPoint())
+                QTest.qWait(100)
+                point.assert_not_called()
+                capture(language+"-aim")
+                QTest.mouseRelease(window,Qt.LeftButton,Qt.NoModifier,center.toPoint())
+                QTest.qWait(110)
+                point.assert_called_once_with()
+                assert requests==["rescue"] and find("rescuePathField").property("text")==point.return_value
+                requests.clear()
+            click("rescueFilePickerAction")
+            assert backend.picker.active
+            backend.picker.cancel()
+            QTest.qWait(100)
+            assert not requests and not prompts and file.read_bytes()==b"inert fixture"
+            click("navPage0")
+
     def rescue_flow():
         name = "设置 · 检查 %1 {code}"
         path = r"C:\测试\设置 · %1\检查.exe"
@@ -2179,6 +2258,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language history, paging, refresh, recovery, partial receipts, permanent actions and HTML privacy")
             return
+        if mode == "--target":
+            target_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Qt drag/drop, reject moves and multiple URLs, paste, Ctrl+V, pointer release, no file execution")
+            return
         if mode == "--rescue":
             rescue_flow()
             assert not overflows, overflows
@@ -2309,4 +2394,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--target", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

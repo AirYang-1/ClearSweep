@@ -311,10 +311,16 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             raise RuntimeError(label+'失败，备份回执与登记不匹配。')
     if action == 'rescue' and (not isinstance(data, dict) or type(data.get('complete')) is not bool
             or not all(isinstance(data.get(key), str) for key in ('input', 'target', 'kind', 'signature'))
+            or data['kind'] not in ('目录', 'EXE', '快捷方式') or not data['input'] or not data['target']
+            or ntpath.normcase(ntpath.normpath(data['input'])) != ntpath.normcase(ntpath.normpath(payload['path']))
+            or (data['kind'] != '快捷方式' and data['target'] != data['input'])
             or not isinstance(data.get('items'), list) or not all(
-                isinstance(item, dict) and isinstance(item.get('app'), dict) and isinstance(item['app'].get('id'), str)
-                and isinstance(item.get('evidence'), list) and all(isinstance(reason, str) for reason in item['evidence'])
-                and type(item.get('canReview')) is bool and type(item.get('canUninstall')) is bool for item in data['items'])):
+                isinstance(item, dict) and isinstance(item.get('app'), dict)
+                and isinstance(item['app'].get('id'), str) and item['app']['id']
+                and isinstance(item.get('evidence'), list) and item['evidence']
+                and all(isinstance(reason, str) and reason for reason in item['evidence'])
+                and type(item.get('canReview')) is bool and type(item.get('canUninstall')) is bool
+                and (data['complete'] or not (item['canReview'] or item['canUninstall'])) for item in data['items'])):
         raise RuntimeError(label+'失败，定位结果不完整。')
     if action == 'recovery-status' and (not isinstance(data, list) or len(data) != len(payload['items'])
             or not all(isinstance(state, str) and state in RECOVERY_STATES for state in data)):

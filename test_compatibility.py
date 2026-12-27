@@ -18,6 +18,20 @@ from qt_app import Backend, native
 
 
 class BridgeFailureTests(unittest.TestCase):
+    def test_rescue_reply_must_match_the_explicit_input_and_permissions(self):
+        def read(value):
+            with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=value)))):
+                return invoke("rescue", path=r"C:\Tester\App.exe")
+        row = dict(app=dict(id="fixture"), canUninstall=True, canReview=True, evidence=["checked"])
+        data = dict(input=r"C:\Tester\App.exe",target=r"C:\Tester\App.exe",kind="EXE",signature="",complete=True,items=[row])
+        self.assertEqual(read(data),data)
+        for bad in (dict(data,input=r"C:\B.exe",target=r"C:\B.exe"), dict(data, target=r"C:\Tester\B.exe"),
+                    dict(data,complete=False), dict(data,items=[dict(row,evidence=[])]), dict(data,kind="unknown")):
+            with self.assertRaises(RuntimeError):
+                read(bad)
+        limited = dict(data,complete=False,items=[dict(row,canUninstall=False,canReview=False)])
+        self.assertEqual(read(limited),limited)
+
     def test_diagnostics_reject_identifiers_bad_sizes_and_provider_text(self):
         def read(action, data):
             with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=data)))):
@@ -272,6 +286,81 @@ class WorkerRecoveryTests(unittest.TestCase):
 
 
 class NativeCompatibilityTests(unittest.TestCase):
+    def test_target_window_belongs_to_owned_hidden_child(self):
+        import rescue_inputs as picker
+        # A hidden fixture never takes focus. Only the hit test is substituted.
+        child = """
+import os, sys, ctypes as c, ctypes.wintypes as w, json
+user = c.windll.user32
+user.CreateWindowExW.restype = w.HWND
+hwnd = user.CreateWindowExW(0,'STATIC','',0,0,0,8,8,0,0,0,0)
+image = c.create_unicode_buffer(32768)
+assert hwnd and c.windll.kernel32.GetModuleFileNameW(None,image,len(image))
+print(json.dumps([hwnd,image.value,os.getpid()]),flush=True)
+sys.stdin.readline()
+user.DestroyWindow(w.HWND(hwnd))
+"""
+        with subprocess.Popen([sys.executable,"-I","-c",child],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW, text=True) as process:
+            try:
+                # The venv launcher can have a separate PID from the Python process.
+                hwnd, image, owner = json.loads(process.stdout.readline())
+                self.assertNotEqual(owner, os.getpid())
+                self.assertEqual(picker._process(hwnd)[1], owner)
+                with patch.object(picker,"_at",return_value=hwnd) as hit:
+                    self.assertEqual(picker.pointed_executable().casefold(),image.casefold())
+                    self.assertEqual(hit.call_count,2)
+            finally:
+                process.communicate("\n",timeout=10)
+        self.assertEqual(process.returncode,0)
+
+    def test_qt_rescue_local_directory_exe_and_shortcut_never_select_an_action(self):
+        from PySide6.QtCore import QUrl
+        from verify_uninstall_queue import register_fixture, remove_fixture_registration
+        qt = QCoreApplication.instance() or QCoreApplication([])
+        backend = Backend()
+        backend._page = 6
+        source = Path(__file__).resolve().parent / "ClearSweep.Engine.exe"
+        owner = uuid.uuid4().hex
+        failures = []
+        backend.operationFailed.connect(lambda *args: failures.append(args))
+        with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
+            key, root = register_fixture(Path(tmp),owner,"ClearSweep rescue fixture",source)
+            try:
+                exe = root / "installed" / "uninstall.exe"
+                link = root / "快捷方式 #1.lnk"
+                shell = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+                subprocess.run([str(shell),"-NoProfile","-NonInteractive","-Command",
+                                "$ErrorActionPreference='Stop'; $shell=New-Object -ComObject WScript.Shell;"
+                                "$link=$shell.CreateShortcut($env:CLEARSWEEP_TEST_LINK);"
+                                "$link.TargetPath=$env:CLEARSWEEP_TEST_EXE; $link.Save()"],
+                               env=dict(os.environ,CLEARSWEEP_TEST_LINK=str(link),CLEARSWEEP_TEST_EXE=str(exe)),
+                               timeout=15, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+                before = {p:p.read_bytes() for p in (link,exe)}
+                for path, target, kind in ((exe.parent,exe.parent,"目录"),(exe,exe,"EXE"),(link,exe,"快捷方式")):
+                    self.assertTrue(backend.dropRescuePaths([QUrl.fromLocalFile(str(path))]))
+                    self.assertTrue(QThreadPool.globalInstance().waitForDone(30000))
+                    qt.processEvents()
+                    self.assertFalse(failures)
+                    result = backend.rescueResult
+                    self.assertEqual(result["kind"],kind)
+                    self.assertEqual(Path(result["input"]),path)
+                    self.assertEqual(Path(result["target"]),target)
+                    match, = [r for r in result["items"] if r["app"]["key"].casefold() == key.casefold()]
+                    self.assertTrue(match["evidence"])
+                    self.assertFalse(backend.rescueSelected)
+                    self.assertIsNone(backend._pending)
+                    backend.selectRescueMatch(match["app"]["id"])
+                invalid = exe.parent / "fixture-data.txt"
+                backend.dropRescuePaths([QUrl.fromLocalFile(str(invalid))])
+                self.assertTrue(QThreadPool.globalInstance().waitForDone(30000))
+                qt.processEvents()
+                self.assertEqual(len(failures),1)
+                self.assertFalse(backend.rescueSelected or backend.rescueResult or backend._pending)
+                self.assertEqual({p:p.read_bytes() for p in before},before)
+            finally:
+                remove_fixture_registration(key,owner)
+
     def test_background_backup_probe_reads_final_result_and_honors_stop(self):
         missing = dict(kind="独立文件备份", batch=uuid.uuid4().hex, backupId=uuid.uuid4().hex,
                        path=r"C:\Fixture\Sample", backup="")

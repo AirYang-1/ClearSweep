@@ -26,6 +26,7 @@ Canvas {
         case "copy": box(8,7,13,15,2);line([16,4,16,2,3,2,3,17,5,17]);break
         case "trash": line([3,6,21,6]);line([9,6,9,3,15,3,15,6]);line([5,6,6,21,18,21,19,6]);line([10,10,10,17]);line([14,10,14,17]);break
         case "search": circle(10,10,6.7);line([15,15,21,21]);break
+        case "target": circle(12,12,7.5);circle(12,12,2);line([12,1,12,7]);line([12,17,12,23]);line([1,12,7,12]);line([17,12,23,12]);break
         case "refresh": c.beginPath();c.arc(12,12,8,.7,Math.PI*1.92);c.stroke();line([20,3,20,9,14,9]);break
         case "export": line([12,15,12,2,7,7]);line([12,2,17,7]);line([3,12,3,21,21,21,21,12]);break
         case "external": line([11,5,4,5,4,20,19,20,19,13]);line([13,4,20,4,20,11]);line([20,4,11,13]);break

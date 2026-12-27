@@ -922,7 +922,10 @@ ApplicationWindow {
                 Loader { anchors.fill: parent; active: backend.lockPage; sourceComponent: LockReviewPage {} }
                 Loader {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.page===6&&!backend.msiPage
-                    sourceComponent:RescuePage {}
+                    sourceComponent:RescueDrop {
+                        blocked:confirmDialog.visible || informationDialog.visible || errorDialog.visible ||
+                                updateDialog.visible || assistantDialog.visible || featureDialog.visible || closeGuard.visible
+                    }
                 }
                 Loader {
                     anchors.fill:parent;anchors.topMargin:softwareHeader.implicitHeight+12;active:backend.msiPage

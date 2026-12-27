@@ -17,6 +17,7 @@ ColumnLayout {
     Connections {
         target: backend
         function onPathRefreshRequested() { backend.locateRescuePath(pathField.text) }
+        function onRescueInputChanged(value) { pathField.text = value }
     }
 
     component DetailText: Text {
@@ -25,25 +26,28 @@ ColumnLayout {
         textFormat: Text.PlainText
     }
 
-    GridLayout {
+    RowLayout {
         Layout.fillWidth: true
-        columns: page.narrow ? 4 : 5
-        columnSpacing: 8; rowSpacing: 6
+        spacing:8
         TextField {
             id: pathField
             objectName: "rescuePathField"
             Layout.fillWidth: true
             Layout.minimumWidth: 130
             implicitHeight: 40
-            Layout.columnSpan: page.narrow ? 4 : 1
+            leftPadding:12; rightPadding:12
             text: page.checkedPath
-            placeholderText: page.label("粘贴 EXE、快捷方式或目录的完整路径")
+            placeholderText: page.label("拖入 EXE、快捷方式或目录，也可粘贴路径")
             Accessible.name: placeholderText
             color: appearance.palette.text
             placeholderTextColor: appearance.palette.muted
             selectByMouse: true
             enabled: !backend.busy
             onAccepted: backend.locateRescuePath(text)
+            Keys.onPressed:event=>{
+                if (event.matches(StandardKey.Paste) && backend.pasteRescuePath(true))
+                    event.accepted = true
+            }
             background: Rectangle {
                 radius: 10; color: Qt.alpha(appearance.palette.overlay, 0.094)
                 border.color: pathField.activeFocus ? appearance.primaryForeground : Qt.alpha(appearance.palette.overlay, 0.204)
@@ -51,38 +55,68 @@ ColumnLayout {
         }
         GlassButton {
             objectName: "rescueLocateAction"
-            Layout.fillWidth: page.narrow
             text: "定位"; iconName: "search"; primary: true
             enabled: !backend.busy && !!pathField.text.trim()
             onClicked: backend.locateRescuePath(pathField.text)
         }
         GlassButton {
             objectName: "rescueFilePickerAction"
-            Layout.fillWidth: page.narrow
-            text: "选文件…"; iconName: "file"
+            text: page.narrow ? "" : "选文件…"; iconName: "file"
+            Accessible.name:page.label("选文件…")
+            DarkTip {visible:parent.hovered && page.narrow; text:page.label("选文件…")}
             enabled: !backend.busy; onClicked: backend.chooseRescuePath(false)
         }
         GlassButton {
             objectName: "rescueFolderPickerAction"
-            Layout.fillWidth: page.narrow
-            text: "选目录…"; iconName: "folder"
+            text: page.narrow ? "" : "选目录…"; iconName: "folder"
+            Accessible.name:page.label("选目录…")
+            DarkTip {visible:parent.hovered && page.narrow; text:page.label("选目录…")}
             enabled: !backend.busy; onClicked: backend.chooseRescuePath(true)
         }
+    }
+    RowLayout {
+        Layout.fillWidth:true; spacing:8
+        GlassButton {
+            id:windowPick
+            objectName:"rescueWindowAction"; text:"拖到窗口"; iconName:"target"
+            implicitHeight:35; selected:aim.pressed
+            enabled:!backend.busy
+            Accessible.description:page.label("按住并拖到目标窗口，松开后核对程序路径。")
+            onClicked:backend.locateRescueWindow()
+            MouseArea {
+                id:aim
+                anchors.fill:parent
+                acceptedButtons:Qt.LeftButton; preventStealing:true
+                cursorShape:pressed ? Qt.CrossCursor : Qt.PointingHandCursor
+                onPressed:windowPick.forceActiveFocus(Qt.MouseFocusReason)
+                onReleased:backend.locateRescueWindow()
+            }
+            DarkTip {visible:windowPick.hovered && !aim.pressed; text:windowPick.Accessible.description}
+        }
+        GlassButton {
+            objectName:"rescuePasteAction"; text:"粘贴定位"; iconName:"copy"; implicitHeight:35
+            enabled:!backend.busy; onClicked:backend.pasteRescuePath(false)
+            DarkTip {visible:parent.hovered;text:page.label("先复制一个本机文件、文件夹或完整路径。")}
+        }
+        Item {Layout.fillWidth:true}
         GlassButton {
             objectName: "rescueMsiOverview"; text: "MSI 诊断"; iconName: "settings"; quiet: true
-            Layout.fillWidth: page.narrow
-            enabled: !backend.busy; onClicked: backend.openMsi("list")
+            implicitHeight:35; enabled: !backend.busy; onClicked: backend.openMsi("list")
         }
     }
 
     DetailText {
         Layout.fillWidth: true
         objectName: "rescuePathStatus"
-        text: !page.pathMatches ? page.label("路径已编辑，点击「定位」查看结果。") :
+        color: backend.rescueFeedback && page.pathMatches ? appearance.palette.warning : appearance.palette.muted
+        text: aim.pressed ? page.label("按住并拖到目标窗口，松开后核对程序路径。") :
+              !page.pathMatches ? page.label("路径已编辑，点击「定位」查看结果。") :
+              backend.rescueFeedback ? page.label(backend.rescueFeedback) :
               backend.busy && !page.result.kind ? page.label("正在核对路径、签名与卸载登记…") :
-              !page.result.kind ? page.label("用本机 EXE、安装目录或快捷方式查找已登记的应用。") :
+              !page.result.kind ? page.label("无法拖入时，在资源管理器复制文件，再点「粘贴定位」。") :
               page.result.kind === "快捷方式" ? page.label("快捷方式目标") + "  ·  " + page.result.target :
               page.label(page.result.kind === "目录" ? "已核对所选目录" : "已核对所选 EXE")
+        wrapMode: page.result.kind==="快捷方式" ? Text.NoWrap : Text.Wrap
         elide: Text.ElideMiddle
         HoverHandler { id: targetHover }
         DarkTip { visible: targetHover.hovered && parent.truncated; text: parent.text }
@@ -162,8 +196,22 @@ ColumnLayout {
         }
         GlassPanel {
             Layout.fillWidth: true; Layout.fillHeight: true
+            Column {
+                anchors.centerIn: parent; width: Math.max(0, parent.width - 44)
+                visible: !page.application.id; spacing: 12
+                LineIcon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    name: "target"; width: 30; height: 30; ink: appearance.primaryForeground
+                }
+                DetailText {
+                    width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
+                    text: page.label("选择一条登记查看依据")
+                    font.pixelSize: Math.round(13 * appearance.fontScale)
+                }
+            }
             ScrollView {
                 id: details
+                visible: !!page.application.id
                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                 anchors.bottom: actions.visible ? actions.top : parent.bottom
                 anchors.margins: 16; clip: true; contentWidth: availableWidth
@@ -172,22 +220,22 @@ ColumnLayout {
                     width: details.availableWidth; spacing: page.narrow ? 7 : 10
                     DetailText {
                         Layout.fillWidth: true
-                        text: page.application.name || page.label("选择一条登记查看依据")
+                        text: page.application.name || ""
                         color: appearance.palette.text
                         font.pixelSize: Math.round(20 * appearance.fontScale); font.weight: Font.DemiBold
-                        wrapMode: Text.WrapAnywhere
+                        wrapMode: Text.Wrap
                     }
                     DetailText {
                         Layout.fillWidth: true; visible: !!page.application.id
                         text: [page.application.publisher, page.application.version,
                                page.label(page.application.view === "Registry32" ? "32 位登记" : "64 位登记")].filter(Boolean).join("  ·  ")
-                        wrapMode: Text.WrapAnywhere
+                        wrapMode: Text.Wrap
                     }
                     DetailText {
                         Layout.fillWidth: true; visible: !!page.application.id
                         objectName: "rescueEvidence"
                         text: (page.match.evidence || []).map(item => page.label(item)).join("\n")
-                        wrapMode: Text.WrapAnywhere
+                        wrapMode: Text.Wrap
                     }
                     DetailText {
                         Layout.fillWidth: true; visible: !!page.application.source
