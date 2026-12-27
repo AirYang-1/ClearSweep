@@ -42,6 +42,8 @@ from PySide6.QtQml import QQmlApplicationEngine
 IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 import system_protection as protection
 import search_index
+import system_review
+import component_review
 import windows_storage
 import privacy_review as privacy
 import scan_reminders as reminders
@@ -185,6 +187,8 @@ def registry_location(app):
 
 
 def native(action: str, **payload):
+    if action==system_review.READ:
+        return system_review.collect(**payload)
     if action in CONFIG_PROGRESS:
         return transfer_config(action, **payload)
     if action == 'store': return store_inventory()
@@ -550,6 +554,11 @@ class Backend(QObject):
         self._clipboard_status = ""
         self._usage = UsageObservation(self,self._journal.root.parent/"Usage.json",self._session.process)
         self._usage.filterChanged.connect(self._usage_changed)
+        self._system_review=system_review.SystemReview(self)
+
+    @Property(QObject,constant=True)
+    def systemReview(self):
+        return self._system_review
 
     @Property(QObject,constant=True)
     def usage(self):
@@ -1968,6 +1977,8 @@ class Backend(QObject):
             return "生成报告"
         if action in disk_events.ACTIONS:
             return "开始观察" if action==disk_events.OBSERVE else "查询占用"
+        if action==component_review.INSPECT:
+            return "授权读取"
         if action == search_index.INSPECT:
             return search_index.LABELS[action]
         if action in protection.APPROVAL:
@@ -2006,7 +2017,8 @@ class Backend(QObject):
         return bool(self._pending and self._pending[0] in MSI_OPERATIONS)
     @Property(bool, notify=changed)
     def confirmExplorerMenu(self):
-        return bool(self._pending and self._pending[0] in explorer.WRITES | protection.APPROVAL | {search_index.INSPECT})
+        return bool(self._pending and self._pending[0] in explorer.WRITES | protection.APPROVAL |
+                    {search_index.INSPECT,component_review.INSPECT})
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -2055,6 +2067,8 @@ class Backend(QObject):
         if self._page == 3:
             return '设置 · 即时生效，自动保存'
         if self._page == 7:
+            if self._maintenance_mode==8:
+                return system_review.IDLE
             if self._index_report:
                 return "搜索索引 · 按 F5 重新读取"
             return self._maintenance_message or "系统工具 · 选择要检查的项目"
@@ -2178,6 +2192,10 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        if page!=7 and self._maintenance_mode==8:
+            self._system_review.forget()
+            if self._pending and self._pending[0]==component_review.INSPECT:
+                self._pending=None
         if page!=4 and self._space_section==10:
             self._forget_privacy()
         if page!=4 and self._space_section==12:
@@ -2349,6 +2367,10 @@ class Backend(QObject):
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action in system_review.ACTIONS:
+            if not self._system_review.permit(action,payload):
+                return False
+            payload["expectedAccount"]=self._session.process
         if action==reminders.ACTION and not self._plan.valid_job(payload):
             return False
         if action in disk_events.ACTIONS and not self._folder_activity.valid_job(action,payload):
@@ -2494,6 +2516,9 @@ class Backend(QObject):
         if action in explorer.ACTIONS:
             self._explorer = {}
             self._explorer_status = self._status = "正在核对资源管理器菜单…"
+        if action in system_review.ACTIONS:
+            self._system_review.started(action,payload["request"])
+            self._status=self._system_review.progress
         if action in search_index.ACTIONS:
             self._status=search_index.PROGRESS[action]
             self._index_report=dict(state="loading",message=self._status,action=action,request=payload["request"])
@@ -2614,6 +2639,13 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action in system_review.ACTIONS:
+            if self._page==7 and self._maintenance_mode==8:
+                self._system_review.finish(action,data,error)
+            self._status=self._context_status()
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action in disk_events.ACTIONS:
             if not finished:
                 return
@@ -3321,6 +3353,8 @@ class Backend(QObject):
             self.changed.emit()
             return
         if pending and not self._account_ok(*pending):
+            if pending[0]==component_review.INSPECT:
+                self._system_review.forget()
             self._protection_approval=None
             self._index_approval=None
             return
@@ -3402,6 +3436,7 @@ class Backend(QObject):
     @Slot()
     def cancel(self):
         self._close_config_review()
+        self._system_review.approval=None
         self._protection_approval = None
         self._index_approval = None
         if self._pending and self._pending[0]=="undo-config":
@@ -3832,7 +3867,9 @@ class Backend(QObject):
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
             self._maintenance_message = ""
-            if self._maintenance_mode == 7:
+            if self._maintenance_mode == 8:
+                self._system_review.refresh()
+            elif self._maintenance_mode == 7:
                 self._submit("shell-catalog")
             elif self._maintenance_mode in (1, 2):
                 self._submit("shell-review", mode="icons" if self._maintenance_mode==2 else "verbs")
@@ -3866,19 +3903,27 @@ class Backend(QObject):
 
     @Slot(int)
     def openMaintenance(self, mode):
-        if self._busy or self._pending or not 0 <= mode <= 7:
+        if self._busy or self._pending or not 0 <= mode <= 8:
             return
-        page = 7 if mode in (1,2,3,4,7) else 1
+        page = 7 if mode in (1,2,3,4,7,8) else 1
         if page == 1:
             self._maintenance_view = True
         self.setMaintenanceMode(mode)
         self.navigate(page)
 
+    @Slot(str)
+    def openSystemReview(self,key):
+        if key in system_review.TOPICS and not self._busy and not self._pending:
+            self.openMaintenance(8)
+            self._system_review.choose(key)
+
     @Slot(int)
     def setMaintenanceMode(self, mode):
-        if not self._busy and 0 <= mode <= 7 and mode != self._maintenance_mode:
+        if not self._busy and not self._pending and 0 <= mode <= 8 and mode != self._maintenance_mode:
             self._clear_index()
-            self._last_maintenance_mode[7 if mode in (1,2,3,4,7) else 1] = mode
+            if self._maintenance_mode==8:
+                self._system_review.forget()
+            self._last_maintenance_mode[7 if mode in (1,2,3,4,7,8) else 1] = mode
             if mode == 7 or self._maintenance_mode == 7:
                 self._shell_catalog.reset()
             self._maintenance_mode = mode

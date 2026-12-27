@@ -11,6 +11,7 @@ import model_families
 import explorer_integration as explorer
 import system_protection as protection
 import search_index
+import component_review
 import windows_storage
 import privacy_review as privacy
 
@@ -43,6 +44,7 @@ LABELS["release-evidence"] = "核对本机 EXE 与发布签名"
 LABELS.update({explorer.READ:"核对右键菜单",explorer.ENABLE:"启用右键定位",explorer.DISABLE:"撤回右键定位"})
 LABELS.update(protection.LABELS)
 LABELS.update(search_index.LABELS)
+LABELS[component_review.INSPECT]=component_review.AUTH
 LABELS[privacy.ACTION]="隐私审阅"
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence",privacy.ACTION))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
@@ -344,6 +346,10 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                     payload["source"],payload["category"],payload["request"]):
                 raise RuntimeError(privacy.INVALID)
             timeout=22
+        if action==component_review.INSPECT:
+            if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
+                raise RuntimeError(component_review.INVALID)
+            timeout=None
         if action in search_index.ACTIONS:
             if set(payload)!={"request","desktopSid"} or not search_index.valid_request(payload["request"]):
                 raise RuntimeError(search_index.INVALID)
@@ -386,6 +392,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if process.returncode or 'data' not in result:
         raise UnverifiedResult(label+f'失败，操作引擎结果不完整（退出代码 0x{process.returncode & 0xffffffff:08X}）。')
     data=result['data']
+    if action==component_review.INSPECT:
+        if not component_review.valid_report(data,payload):
+            raise UnverifiedResult(component_review.INVALID)
+        require_account(payload["desktopSid"])
+        return data
     if action in search_index.ACTIONS:
         if not search_index.valid_report(data,action,payload):
             raise UnverifiedResult(search_index.INVALID)

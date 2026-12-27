@@ -38,6 +38,7 @@
 !/MachineActions.cs
 !/SystemProtection.cs
 !/SearchIndex.cs
+!/ProvisionedApps.cs
 !/StorageMetadata.cs
 !/WindowsStorage.cs
 !/PrivacyReview.cs
@@ -45,6 +46,9 @@
 !/test_system_protection.py
 !/search_index.py
 !/test_search_index.py
+!/system_review.py
+!/component_review.py
+!/test_component_review.py
 !/windows_storage.py
 !/privacy_review.py
 !/scan_reminders.py

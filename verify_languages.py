@@ -2692,6 +2692,89 @@ def verify(root, temp, output, mode=""):
                 assert backend.spaceSection==9 and not backend.cachesScanned
                 click("navPage0")
 
+    def components_flow():
+        import component_review as components
+        import system_review as system
+        from test_component_review import examples,provisioned
+        prefs.setOption("fontScale",1.15)
+        view=backend.systemReview
+        with patch.object(Backend,"machineActionsAvailable",True),patch("qt_app.QThreadPool.globalInstance") as pool,\
+                patch("component_review.collect",return_value=components.classify(examples())),\
+                patch("windows_tools.launch") as launch,patch("qt_app.invoke",side_effect=AssertionError("real query")):
+            del backend._submit
+            jobs=pool.return_value.start
+            def read():
+                job=jobs.call_args.args[0]
+                assert job.action==system.READ and job.record is None
+                job.run()
+                QTest.qWait(155)
+                assert view.userCount==9 and view.provisionedCount==-1
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage0")
+                jobs.reset_mock()
+                search("provisioned",prefs.ui_text("Windows 组件"))
+                assert backend.page==7 and backend.maintenanceMode==8 and not view.ready
+                assert find("systemReviewTab").property("selected") and not find("windowsToolsTab").property("selected")
+                jobs.assert_not_called()
+                capture(language+"-start")
+                click("readSystemReview")
+                read()
+                assert len(view.selected["links"])==2
+                capture(language+"-small")
+                click("systemReviewRow_1")
+                assert view.selected["id"].startswith("ClearDemo.Player")
+                with patch("os.startfile") as open_page:
+                    click("systemReviewTool_app-options")
+                    open_page.assert_called_once_with("ms-settings:appsfeatures-app?ClearDemo.Player_123456789abcd")
+                click("reviewLinks")
+                capture(language+"-linked")
+                click("reviewRelation_0")
+                assert view.selected["id"].startswith("Audio.Core")
+                click("systemReviewSearch")
+                for code in (Qt.Key_P,Qt.Key_L,Qt.Key_A,Qt.Key_Y):
+                    QTest.keyClick(window,code)
+                QTest.qWait(100)
+                assert len(view.rows)==2
+                click("clearSystemReview")
+                click("systemReviewFilter")
+                click("systemFilter_system")
+                assert len(view.rows)==2 and view.category=="system"
+                click("reviewProvisioned")
+                assert prompts[-1][0]==prefs.ui_text("授权核对新用户预装？")
+                capture(language+"-approval")
+                click("confirmCancel")
+                assert jobs.call_count==1 and not view.approval
+                click("reviewProvisioned")
+                click("confirmAccept")
+                job=jobs.call_args.args[0]
+                assert job.action==components.INSPECT and job.record is None
+                job.signals.done.emit(job.action,provisioned(session.process,job.payload["request"]),"")
+                QTest.qWait(130)
+                assert view.provisionedCount==2
+                click("systemReviewFilter")
+                click("systemFilter_provisioned")
+                assert len(view.rows)==3
+                click("systemReviewRow_2")
+                assert view.selected["id"].startswith("Provision.Only")
+                capture(language+"-compared")
+                window.resize(1280,720)
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(125)
+                read()
+                assert jobs.call_count==3
+                capture(language+"-desktop")
+                click("systemReviewTool_apps")
+                launch.assert_called_once_with(4)
+                launch.reset_mock()
+                click("windowsToolsTab")
+                assert not view.ready and backend.maintenanceMode==4
+                click("systemReviewTab")
+                assert find("readSystemReview").isEnabled()
+                click("navPage0")
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -3857,6 +3940,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: 4-language system storage, category filters, keyboard, Ctrl+K, fixed handoffs, transfer and stop")
             return
+        if mode == "--components":
+            components_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Windows components in four languages, package links, filters, explicit provisioning and F5")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4174,4 +4263,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

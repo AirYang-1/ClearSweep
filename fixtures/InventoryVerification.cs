@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--provisioned-apps") {
+            try {VerifyProvisionedApps();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--privacy-review") {
             try {VerifyPrivacyReview();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -439,6 +444,43 @@ internal static class InventoryVerification
         } finally {
             ScanExclusions.TestFile=null;
             Directory.Delete(root,true);
+        }
+    }
+
+    static void VerifyProvisionedApps()
+    {
+        string sid=DesktopAccount.Require(),id=Guid.NewGuid().ToString("N");
+        Check(!DesktopHost.Elevated(),"non-elevated simulation only");
+        const string action=ProvisionedApps.Inspect;
+        string token=MachineActions.ReportToken(sid,action,id);
+        Check(MachineActions.ReportId(sid,action,token)==id,"single fixed provisioned family query");
+        Check(!MachineActions.IsWorker(new[]{"--system-action",action,id,"arbitrary"}),"no additional arguments");
+        var json=new JavaScriptSerializer();
+        Func<ProvisionedApps.Report,byte[]> encode=r=>System.Text.Encoding.UTF8.GetBytes(json.Serialize(r));
+        var families=new[]{"Example.Tool_123456789abcd","Demo.Framework_0123456789abc"};
+        var good=ProvisionedApps.Result(sid,id,"ready",families);
+        Check(ProvisionedApps.Decode(encode(good),sid,id).families.SequenceEqual(families),"only family names returned");
+        Action<Action,string> reject=(operation,label)=>{
+            bool refused=false;
+            try{operation();}catch(IOException){refused=true;}
+            Check(refused,label);
+        };
+        reject(()=>MachineActions.ReportId(sid,SearchIndex.Inspect,token),"wrong action cannot use token");
+        reject(()=>MachineActions.ReportId(sid+"1",action,token),"wrong account cannot use token");
+        reject(()=>ProvisionedApps.Decode(encode(good),sid+"1",id),"account binding");
+        reject(()=>ProvisionedApps.Decode(encode(good),sid,id+"0"),"request binding");
+        reject(()=>ProvisionedApps.Result(sid,id,"ready",new[]{families[0],families[0].ToLowerInvariant()}),"no ambiguous families");
+        reject(()=>ProvisionedApps.Result(sid,id,"ready",new[]{@"C:\unexpected"}),"no paths");
+        reject(()=>ProvisionedApps.Result(sid,id,"unavailable",families),"no stale partial replies");
+        reject(()=>ProvisionedApps.Result(sid,id,"ready",Enumerable.Range(0,513).Select(i=>"Test."+i+"_123456789abcd")),"family count bounded");
+        reject(()=>ProvisionedApps.Decode(new byte[SystemProtection.MaxMessage+1],sid,id),"message bounded");
+        var text=ProvisionedApps.Result(sid,id,"unsupported",new string[0]);
+        Check(ProvisionedApps.Decode(encode(text),sid,id).state=="unsupported","unavailable API is not an empty inventory");
+        var api=Type.GetType("Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime",false);
+        var method=api==null?null:api.GetMethod("FindProvisionedPackages",Type.EmptyTypes);
+        if(method!=null) {
+            var family=method.ReturnType.GetGenericArguments()[0].GetProperty("Id").PropertyType.GetProperty("FamilyName");
+            Check(family.PropertyType==typeof(string),"Windows Runtime metadata resolved without elevation");
         }
     }
 

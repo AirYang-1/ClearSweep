@@ -71,6 +71,7 @@ PUBLIC_FILES = (
     "DesktopHost.cs", "MachineActions.cs", "DesktopHost.manifest", "test_privileges.py",
     "SystemProtection.cs", "system_protection.py", "test_system_protection.py", "ui/SystemProtectionPane.qml",
     "SearchIndex.cs", "search_index.py", "test_search_index.py", "ui/SearchIndexPane.qml",
+    "ProvisionedApps.cs", "system_review.py", "component_review.py", "test_component_review.py", "ui/SystemReviewPage.qml",
     "StorageMetadata.cs",
     "WindowsStorage.cs", "windows_storage.py", "test_windows_storage.py", "ui/WindowsStoragePane.qml",
     "PrivacyReview.cs", "privacy_review.py", "test_privacy_review.py", "ui/PrivacyReviewPane.qml",

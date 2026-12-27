@@ -875,18 +875,33 @@ ApplicationWindow {
                             }
                         }
                         GlassTabBar {
+                            id: toolsNav
                             objectName:"windowsToolTabs"
+                            readonly property bool compact: width < 635 * appearance.fontScale
                             Layout.fillWidth:true;spacing:6;visible:backend.page===7
-                            GlassButton {objectName:"windowsToolsTab";text:"Windows 工具";iconName:"apps";selected:backend.maintenanceMode===4;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(4)}
-                            GlassButton {objectName:"shellToolsTab";text:"桌面集成";iconName:"layers";selected:[1,2,7].includes(backend.maintenanceMode);quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance([1,2,7].includes(backend.maintenanceMode)?backend.maintenanceMode:1)}
-                            GlassButton {objectName:"driverToolsTab";text:"驱动包";iconName:"chip";selected:backend.maintenanceMode===3;quiet:true;selectionRail:true;enabled:!backend.busy;onClicked:backend.openMaintenance(3)}
+                            component ToolTab: GlassButton {
+                                property string glyph
+                                iconName:toolsNav.compact?"":glyph
+                                sideInset:toolsNav.compact?7:13
+                                quiet:true;selectionRail:true;enabled:!backend.busy
+                            }
+                            ToolTab {objectName:"windowsToolsTab";text:"Windows 工具";glyph:"apps";selected:backend.maintenanceMode===4;onClicked:backend.openMaintenance(4)}
+                            ToolTab {objectName:"systemReviewTab";text:"系统检查";glyph:"search";selected:backend.maintenanceMode===8;onClicked:backend.openMaintenance(8)}
+                            ToolTab {objectName:"shellToolsTab";text:"桌面集成";glyph:"layers";selected:[1,2,7].includes(backend.maintenanceMode);onClicked:backend.openMaintenance([1,2,7].includes(backend.maintenanceMode)?backend.maintenanceMode:1)}
+                            ToolTab {objectName:"driverToolsTab";text:"驱动包";glyph:"chip";selected:backend.maintenanceMode===3;onClicked:backend.openMaintenance(3)}
                             Item {Layout.fillWidth:true}
                         }
                         Loader {
-                            active:backend.page===7 || ((backend.page===1 || backend.page===3) && backend.maintenanceView)
+                            active:backend.maintenanceMode!==8 && (backend.page===7 || ((backend.page===1 || backend.page===3) && backend.maintenanceView))
                             visible:active && backend.page!==3
                             Layout.fillWidth:true;Layout.fillHeight:true
                             sourceComponent:MaintenancePage {}
+                        }
+                        Loader {
+                            active:backend.page===7 && backend.maintenanceMode===8
+                            visible:active
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            sourceComponent:SystemReviewPage {}
                         }
                         Loader {
                             // Preserve the current category and evidence while adjusting settings.
@@ -1347,6 +1362,7 @@ ApplicationWindow {
             else if (route.storageKind!==undefined) backend.showWindowsStorage(route.storageKind)
             else if (route.privacy) backend.showPrivacy(route.privacy,route.kind)
             else if (route.tool!==undefined) backend.locateSystemTool(route.tool)
+            else if (route.check!==undefined) backend.openSystemReview(route.check)
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else if (route.origins) backend.showStartupOrigins()
