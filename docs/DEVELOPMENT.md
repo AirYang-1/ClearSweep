@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 同期安装、软件归属和首启续录
+
+[F036](FEATURE_MATRIX.md#f036) 与 [F092](FEATURE_MATRIX.md#f092) 共用会话。仅在明确选择后，`install_observation.py` 用 [Windows 父进程编号](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32) 和[创建时间](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes) 复核亲缘，先核对仍存活的父进程，再交叉检查子进程出生时刻、目录归属和排除范围。未关联的完整路径不落盘。`Bridge.cs` 在本次时段内匹配 [Windows Installer 1033 事件](https://learn.microsoft.com/en-us/windows/win32/msi/event-logging)，过滤失败、缺失身份与多条同名版本。
+
+标注独立保存，写前读取原始会话与上次标注，内容、账户或对象不符则拒绝。导出包含标注，导入不生成本机权限。续录写入原批次和父会话编号，旧格式仍可浏览。复测 `test_install_observation`、`test_install_tracking`、`test_tracking_logs` 和 `test_qt.WindowCloseTests`。界面使用 `verify_languages.py 输出目录 --tracking`、`--tracking-logs`。
+
 ### 跟踪日志库与合并审阅
 
 [F035](FEATURE_MATRIX.md#f035) `tracking_logs.py` 对本机与导入 JSON 分别校验类型、字段、数量、体积和对象身份。拒绝重复键、路径穿越、无效视图和混入指令的记录。合并保留全部会话，按对象归组显示，不覆盖冲突。导出封装原始会话和来源文件名。导入源只作为显示文本，不能用于启动、定位或回退。
