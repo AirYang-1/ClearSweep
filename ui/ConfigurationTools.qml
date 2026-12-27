@@ -22,6 +22,7 @@ ColumnLayout {
         Tab { objectName:"diagnosticPaths";section:"path";text:"环境变量" }
         Tab { objectName:"diagnosticNetwork";section:"network";text:"网络诊断"
               selected:page.tools.current==="network"||page.tools.current==="hosts" }
+        Tab { objectName:"diagnosticPolicy";section:"policy";text:"隐私策略" }
         Item { Layout.fillWidth:true;Layout.minimumWidth:0 }
         GlassButton {
             objectName:"diagnosticRefresh"
@@ -42,5 +43,10 @@ ColumnLayout {
         active:page.tools.current==="network"||page.tools.current==="hosts";visible:active
         Layout.fillWidth:true;Layout.fillHeight:true
         sourceComponent:NetworkReviewPage {}
+    }
+    Loader {
+        active:page.tools.current==="policy";visible:active
+        Layout.fillWidth:true;Layout.fillHeight:true
+        sourceComponent:PrivacyPolicyPage {}
     }
 }

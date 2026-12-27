@@ -58,6 +58,30 @@ def _allow(path,empty=False):
     return path.startswith(APPS+"\\") and bool(_ALIAS.fullmatch(path[len(APPS)+1:]))
 
 
+def read_dword(handle,name):
+    """Read at most four bytes, preserving zero, missing and invalid separately."""
+    kind,size,value=_D(),_D(4),_D()
+    code=_query(handle,name,None,ct.byref(kind),ct.byref(value),ct.byref(size))
+    if code==2:
+        return None
+    if code==234 or (not code and (kind.value!=reg.REG_DWORD or size.value!=4)):
+        raise ValueError("Invalid DWORD")
+    _status(code)
+    return value.value
+
+
+def has_strings(handle,name):
+    """Probe the presence of a MULTI_SZ list without fetching its elements."""
+    kind,size=_D(),_D()
+    code=_query(handle,name,None,ct.byref(kind),None,ct.byref(size))
+    if code==2:
+        return False
+    _status(code)
+    if kind.value!=reg.REG_MULTI_SZ or size.value%2:
+        raise ValueError("Invalid string list")
+    return size.value>4
+
+
 def read_string(handle,name,*,maximum=4096,kinds=(reg.REG_SZ,),typed=False):
     """Reject non-strings, extra terminators and oversized values."""
     kind,size=_D(),_D(maximum*2+2)

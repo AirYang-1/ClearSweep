@@ -3823,6 +3823,84 @@ LABELS.update({
     "恢复前": ("Before restore", "復元前"),
 })
 
+# Privacy policy descriptions
+LABELS.update({
+    "无法核对本机策略。请检查当前账户和读取权限。": ("Cannot check local policies. Verify your account and read permissions.", "ローカルポリシーを確認できません。アカウントと読み取り権限を確認してください。"),
+    "未发现登记": ("No entry found", "登録なし"),
+    "仅核对指定的本机登记。实际生效情况请在 Windows 或对应软件中确认。": ("Only selected local policy entries are checked. Verify effective settings in Windows or the app.", "指定したローカル登録のみを確認します。適用状況は Windows または各アプリで確認してください。"),
+    "部分来源无法完整核对。请选择相应条目查看原因。": ("Some sources could not be checked. Select an item for details.", "一部の登録元を確認できません。該当項目を選択して詳細を確認してください。"),
+    "无法打开核对入口，请在对应软件中手动查看。": ("Unable to open this destination. Check the app manually.", "確認先を開けません。アプリで直接確認してください。"),
+    "已复制核对地址。请粘贴到对应浏览器的地址栏。": ("Address copied. Paste it into the matching browser.", "確認用のアドレスをコピーしました。該当ブラウザーのアドレスバーに貼り付けてください。"),
+    "Windows 应用默认策略。单独指定的应用可以有例外，桌面软件还需核对自身权限。": ("Default for Windows apps. Individual apps may have exceptions. Check desktop app permissions separately.", "Windows アプリの既定値です。アプリごとの例外があります。デスクトップアプリの権限は個別に確認してください。"),
+    "适用于支持相应策略的 Office 版本。总开关、工作账户和云策略可能影响此项。": ("Applies to supported Office editions. Account, cloud and overall connected experience settings may affect the result.", "対応する Office が対象です。全体設定、職場アカウント、クラウドポリシーの影響があります。"),
+    "影响地址栏的在线搜索建议。本地历史与收藏夹建议另行管理。": ("Controls online search suggestions. Local history and favorite suggestions are managed separately.", "アドレスバーのオンライン検索候補が対象です。履歴とお気に入りの候補は別の設定です。"),
+    "策略禁用": ("Disabled by policy", "ポリシーで無効"),
+    "策略启用": ("Enabled by policy", "ポリシーで有効"),
+    "策略不允许": ("Policy disallows", "ポリシーで禁止"),
+    "未强制禁用": ("No forced block", "強制無効なし"),
+    "由用户决定": ("User decides", "ユーザーが決定"),
+    "强制允许": ("Force allow", "強制許可"),
+    "强制拒绝": ("Force deny", "強制拒否"),
+    "Windows 诊断数据": ("Windows diagnostic data", "Windows 診断データ"),
+    "请求关闭诊断数据": ("Off requested", "送信停止を要求"),
+    "必需诊断数据": ("Required data", "必須データ"),
+    "旧版增强级别": ("Legacy enhanced level", "旧拡張レベル"),
+    "可选诊断数据": ("Optional data", "オプションデータ"),
+    "级别 0 仅部分版本支持。级别 2 为旧设置，请在当前 Windows 的诊断和反馈中核对。": ("Level 0 requires a supported edition. Level 2 is a legacy setting. Check Diagnostics and feedback in Windows.", "レベル 0 は一部のエディション限定です。レベル 2 は旧設定です。Windows の診断とフィードバックで確認してください。"),
+    "摄像头访问": ("Camera access", "カメラへのアクセス"),
+    "麦克风访问": ("Microphone access", "マイクへのアクセス"),
+    "Office 诊断数据": ("Office diagnostic data", "Office 診断データ"),
+    "不发送诊断数据": ("No diagnostic data", "診断データ送信なし"),
+    "该级别仅涉及客户端诊断数据，必要的服务数据另行管理。": ("This level applies to client diagnostic data. Required service data is handled separately.", "クライアント診断データの設定です。必須サービスデータは別に管理されます。"),
+    "联网体验总开关": ("Connected experiences", "接続エクスペリエンス全体"),
+    "禁用时可能同时限制内容分析、在线下载和可选联网体验。": ("Disabling this can restrict content analysis, online downloads and optional experiences.", "無効にすると内容分析、オンライン取得、オプションの接続機能も制限される場合があります。"),
+    "分析内容的联网体验": ("Online content analysis", "コンテンツのオンライン分析"),
+    "下载在线内容的联网体验": ("Online content downloads", "オンラインコンテンツの取得"),
+    "可选联网体验": ("Optional connected experiences", "オプションの接続機能"),
+    "地址栏搜索建议": ("Address bar suggestions", "アドレスバーの検索候補"),
+    "个性化所用的浏览数据": ("Browsing data for personalization", "個人用設定の閲覧データ"),
+    "沿用个人偏好": ("User preference", "個人設定に従う"),
+    "适用的个人账户中，允许时仍由用户决定。儿童或企业账户可能不适用。": ("Eligible personal accounts retain their choice when allowed. Child or work accounts may be exempt.", "対象の個人アカウントでは許可時も本人が選択します。子供や組織のアカウントは対象外の場合があります。"),
+    "使用情况与崩溃报告": ("Usage and crash reports", "使用状況と障害レポート"),
+    "默认建议启用": ("On by default", "既定で有効を推奨"),
+    "启用值建议默认开启，实际选择请在 Chrome 核对。": ("The enabled value recommends turning reporting on by default. Confirm the choice in Chrome.", "有効値は既定での送信を推奨します。実際の選択は Chrome で確認してください。"),
+    "遥测报告": ("Telemetry reports", "テレメトリー"),
+    "核对禁止上传遥测数据的策略。部分版本还会禁止在本机保存相应的遥测数据。": ("Checks the block on telemetry uploads. Some versions also block storing telemetry locally.", "テレメトリーの送信禁止設定です。バージョンによってはローカル保存も禁止されます。"),
+    "Firefox 研究": ("Firefox studies", "Firefox 調査"),
+    "核对是否强制停用 Firefox 研究。未强制停用时仍需查看软件中的个人选择。": ("Checks the forced block on Firefox studies. Otherwise check personal preferences in Firefox.", "Firefox 調査の強制無効設定です。強制がない場合は個人設定を確認してください。"),
+})
+
+# Configuration policy controls
+LABELS.update({
+    "计算机建议": ("Device recommendation", "端末の推奨値"),
+    "用户建议": ("User recommendation", "ユーザーの推奨値"),
+    "用户策略": ("User policy", "ユーザーのポリシー"),
+    "未知策略值": ("Unknown value", "不明な値"),
+    "格式或路径异常": ("Invalid type or path", "形式またはパス異常"),
+    "无读取权限": ("Read access denied", "読み取り権限なし"),
+    "来源取值不同": ("Values differ", "登録値が異なる"),
+    "仅有建议值": ("Recommended only", "推奨値のみ"),
+    "有应用例外": ("App exceptions", "アプリの例外あり"),
+    "正在核对本机隐私策略…": ("Checking local privacy policies…", "プライバシーポリシーを確認中…"),
+    "登记与异常": ("Set or unclear", "登録と異常"),
+    "仅列出有登记、取值不同或无法完整核对的策略。": ("Show entries with values, differences or incomplete checks.", "登録あり、値の相違、確認できない項目のみ表示します。"),
+    "搜索软件、策略或值名": ("Find app, policy or value name", "アプリ、ポリシー、値名を検索"),
+    "隐私策略": ("Privacy policies", "プライバシーポリシー"),
+    "来源取值不同。请在软件中核对适用的策略和优先级。": ("The values differ. Check the applied policy and priority in the app.", "値が異なります。適用されるポリシーと優先順位をアプリで確認してください。"),
+    "当前范围没有匹配项。可取消筛选，查看尚未登记的策略。": ("No matches in this scope. Clear the filter to include unset policies.", "この範囲には該当項目がありません。フィルターを解除すると未登録のポリシーも表示されます。"),
+    "请选择一项策略核对来源。": ("Select a policy to check its sources.", "登録元を確認するポリシーを選択してください。"),
+    "有应用例外名单，未读取名单内容。": ("An app exception list exists. Its contents were not read.", "アプリの例外リストがあります。内容は読み取っていません。"),
+    "Office → 文件 → 帐户 → 帐户隐私 → 管理设置": ("Office → File → Account → Account Privacy → Manage Settings", "Office → ファイル → アカウント → アカウントのプライバシー → 設定の管理"),
+    "在对应浏览器中核对": ("Check in the matching browser", "各ブラウザーで確認"),
+    "复制地址": ("Copy address", "アドレスをコピー"),
+})
+
+# Suggested defaults
+LABELS.update({
+    "建议开启": ("On suggested", "有効を推奨"),
+    "建议关闭": ("Off suggested", "無効を推奨"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

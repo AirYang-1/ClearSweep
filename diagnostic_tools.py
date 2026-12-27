@@ -9,6 +9,7 @@ from operations import TRACKED
 import path_review as paths
 import network_review as network
 import hosts_review as hosts
+import privacy_policy as policy
 
 MODE=9
 IDLE="配置诊断 · 按 F5 重新核对当前范围"
@@ -593,6 +594,109 @@ class Hosts(Section):
         self.start(plan.action,label,_hosts_save,self.b._journal,plan,write=label)
 
 
+class PrivacyPolicies(Section):
+    def __init__(self,parent):
+        super().__init__(parent,"policy")
+        self.clear()
+
+    def clear(self):
+        self.rows=[]
+        self.filtered=[]
+        self.index=-1
+        self.group="all"
+        self.focused=False
+        self.found=0
+        self.query=""
+        self.reselect=""
+
+    def refresh(self):
+        if not self.available():
+            return
+        self.reselect=self.filtered[self.index]["code"] if 0<=self.index<len(self.filtered) else ""
+        self.rows=[]
+        self.filtered=[]
+        self.found=0
+        self.index=-1
+        self.start("policy","正在核对本机隐私策略…",policy.collect)
+
+    def _info(self):
+        selected=self.filtered[self.index] if 0<=self.index<len(self.filtered) else {}
+        return dict(items=[{k:r[k] for k in ("code","title","product","tag","problem","present","mixed")}
+                           for r in self.filtered],
+                    row=selected,index=self.index,group=self.group,focused=self.focused,
+                    found=self.found,
+                    total=len(self.rows),message=self.message,warning=self.warning)
+
+    def idle(self):
+        self.warning=any(r["problem"] for r in self.filtered)
+        self.message=policy.PARTIAL if self.warning else policy.IDLE
+
+    def receive(self,task,result,error):
+        if error:
+            self.warning=True
+            self.message=policy.UNAVAILABLE
+            return
+        self.rows=result
+        self.apply()
+        self.index=next((i for i,row in enumerate(self.filtered) if row["code"]==self.reselect),self.index)
+        self.reselect=""
+
+    def apply(self):
+        if not self.rows:
+            return
+        text=self.b.ui_text
+        def match(r):
+            if self.group!="all" and self.group!=r["group"]:
+                return False
+            return not self.query or self.query in " ".join((r["code"],r["title"],text(r["title"]),
+                text(r["tag"]),r["name"]," ".join(s["path"] for s in r["sources"]))).casefold()
+        self.filtered=[r for r in self.rows if match(r)]
+        focused=[r for r in self.filtered if r["present"] or r["problem"]]
+        self.found=len(focused)
+        if self.focused:
+            self.filtered=focused
+        self.filtered.sort(key=lambda r:(not r["problem"] and not r["mixed"],not r["present"]))
+        self.index=0 if self.filtered else -1
+        self.idle()
+
+    @Slot(str,str,bool)
+    def filter(self,group,query,focused):
+        if self.available() and group in ("all","windows","office","browser"):
+            self.group,self.query,self.focused=group,query[:160].strip().casefold(),focused
+            self.apply()
+            self.changed.emit()
+
+    @Slot(int)
+    def select(self,index):
+        if self.available() and 0<=index<len(self.filtered):
+            self.index=index
+            self.idle()
+            self.changed.emit()
+
+    @Slot(str,str)
+    def use(self,code,action):
+        if (action not in ("open","copy") or not self.available() or not 0<=self.index<len(self.filtered)
+                or self.filtered[self.index]["code"]!=code or code not in policy.BY_ID):
+            return
+        if not self.b._account_ok("configuration-tools",{}):
+            self.forget()
+            return
+        try:
+            if action=="copy":
+                if not self.filtered[self.index]["portal"]:
+                    return
+                policy.copy_portal(self.sid,code)
+                self.warning=False
+                self.message=policy.COPIED
+            else:
+                policy.open_reference(self.sid,code)
+                self.idle()
+        except (OSError,ValueError,RuntimeError):
+            self.message=policy.FAILED
+            self.warning=True
+        self.changed.emit()
+
+
 class ConfigurationTools(QObject):
     changed=Signal()
 
@@ -600,7 +704,8 @@ class ConfigurationTools(QObject):
         super().__init__(backend)
         self.b=backend
         self.key="path"
-        self.sections={"path":PathReview(self),"network":Network(self),"hosts":Hosts(self)}
+        self.sections={"path":PathReview(self),"network":Network(self),"hosts":Hosts(self),
+                       "policy":PrivacyPolicies(self)}
 
     @Property(QObject,constant=True)
     def paths(self):
@@ -613,6 +718,10 @@ class ConfigurationTools(QObject):
     @Property(QObject,constant=True)
     def hosts(self):
         return self.sections["hosts"]
+
+    @Property(QObject,constant=True)
+    def privacyPolicy(self):
+        return self.sections["policy"]
 
     @Property(str,notify=changed)
     def current(self):

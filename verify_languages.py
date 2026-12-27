@@ -3733,6 +3733,62 @@ def verify(root, temp, output, mode=""):
                 assert not service.info["rows"]
             assert not prompts
 
+    def policy_flow():
+        import privacy_policy as policy
+        from test_privacy_policy import model
+        service=backend.configuration.privacyPolicy
+        prefs.setOption("fontScale",1.15)
+        with (patch.object(policy,"collect",return_value=model()) as read,
+              patch("diagnostic_tools.QThreadPool.globalInstance") as pool,
+              patch.object(policy.os,"startfile") as launch,patch.object(policy,"copy_portal") as copy,
+              patch("bridge_client.invoke",side_effect=AssertionError())):
+            pool.return_value.start.side_effect=lambda task:task.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                backend.openMaintenance(4)
+                QTest.qWait(110)
+                search("privacy policy",prefs.ui_text("隐私策略"))
+                assert service.info["total"]==15,service.info
+                click("policyWindows")
+                click("policy_Windows.LetAppsAccessCamera")
+                capture(language+"-windows")
+                click("policyOpen")
+                launch.assert_called_with("ms-settings:privacy-webcam")
+                click("policyBrowsers")
+                click("policyFocus")
+                assert len(service.info["items"])==3
+                capture(language+"-browser")
+                click("policyCopy")
+                copy.assert_called_with(session.process,"Edge.SearchSuggestEnabled")
+                click("policyOpen")
+                launch.assert_called_with(policy.BY_ID["Edge.SearchSuggestEnabled"].link)
+                click("policy_Chrome.MetricsReportingEnabled")
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(140)
+                assert service.info["row"]["product"]=="Chrome"
+                click("policyOffice")
+                capture(language+"-office")
+                click("policyFocus")
+                assert not service.info["focused"] and len(service.info["items"])==5
+                click("policyQuery")
+                QTest.keyClick(window,Qt.Key_D)
+                QTest.keyClick(window,Qt.Key_O)
+                QTest.keyClick(window,Qt.Key_W)
+                assert service.info["row"]["name"]=="DownloadContentDisabled",service.info
+                click("policyFocus")
+                capture(language+"-empty")
+                click("policyClear")
+                assert len(service.info["items"])==1 and not service.info["warning"]
+                backend.navigate(0)
+                assert not service.info["row"]
+                window.resize(1280,720)
+                search("AllowTelemetry",prefs.ui_text("隐私策略"))
+                click("policyBrowsers")
+                capture(language+"-desktop")
+            assert not prompts and launch.call_count==8 and copy.call_count==4
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4976,6 +5032,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Hosts lines, review, protected backup comparison, cancellation and matched single-line restore")
             return
+        if mode == "--policy":
+            policy_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: Privacy policy scope, exception indicators, address copying, official destinations and F5")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5293,4 +5355,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
