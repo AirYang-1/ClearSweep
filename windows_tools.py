@@ -56,6 +56,11 @@ def launch_console(kind):
         subprocess.Popen([str(folder/"mmc.exe"),str(folder/console)],creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def open_system_protection():
+    # Use the registered Windows dialog. Never start a restore or change drive settings here.
+    os.startfile(str(_system_directory()/"SystemPropertiesProtection.exe"))
+
+
 def launch(index):
     if type(index) is not int or not 0 <= index < len(TOOLS):
         return

@@ -146,7 +146,7 @@ namespace ClearSweep
         }
         internal static bool IsWorker(string[] args) {
             Guid id;
-            return args.Length==3&&args[0]=="--system-action"&&args[1]=="orphan"&&
+            return args.Length==3&&args[0]=="--system-action"&&(args[1]=="orphan"||SystemProtection.Authorized(args[1]))&&
                 Guid.TryParseExact(args[2],"N",out id)&&id!=Guid.Empty;
         }
         internal static int Serve(string[] args) {
@@ -159,13 +159,18 @@ namespace ClearSweep
                 if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out id))return 10;
                 HostFor(checked((int)id),System.Reflection.Assembly.GetExecutingAssembly().Location);
                 string fingerprint=Encoding.ASCII.GetString(Read(pipe,64,8000));
-                if(!ConfirmOrphan(Lookup(sid,fingerprint))) {
+                bool protection=SystemProtection.Authorized(args[1]);
+                if(!(protection?SystemProtection.Confirm(sid,args[1],fingerprint):ConfirmOrphan(Lookup(sid,fingerprint)))) {
                     pipe.WriteByte(Declined);
                     return 0;
                 }
                 DesktopAccount.Require(sid);
                 pipe.WriteByte(Ready);
                 if(Read(pipe,1,60000)[0]!=Complete)return 10;
+                if(protection) {
+                    SendReport(pipe,SystemProtection.AuthorizedResult(sid,args[1],fingerprint));
+                    return 0;
+                }
                 if(!CommitOrphan(sid,fingerprint))return 10;
                 pipe.WriteByte(Complete);
                 return 0;
@@ -180,19 +185,32 @@ namespace ClearSweep
             return new NamedPipeServerStream(Prefix+id,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous,512,512,acl);
         }
-        internal static bool Request(string sid,string fingerprint,Action<Action> prepare) {
+        static void SendReport(PipeStream pipe,byte[] data) {
+            if(data.Length==0||data.Length>SystemProtection.MaxMessage)throw new IOException(Incomplete);
+            byte[] size=BitConverter.GetBytes(data.Length);
+            pipe.WriteByte(Complete);
+            pipe.Write(size,0,size.Length);
+            pipe.Write(data,0,data.Length);
+        }
+        internal static bool RequestReport(string sid,string action,string token,Action<byte[]> result) {
+            SystemProtection.RequestId(sid,action,token);
+            return Request(sid,token,commit=>commit(),action,result);
+        }
+        static bool Request(string sid,string fingerprint,Action<Action> prepare,string action="orphan",Action<byte[]> result=null) {
             DesktopAccount.Require(sid);
-            if(Administrator()||fingerprint.Length!=64)throw new IOException(Invalid);
+            if(Administrator()||fingerprint.Length!=64||
+               (action=="orphan"?result!=null:!SystemProtection.Authorized(action)||result==null))throw new IOException(Invalid);
             string host=HostPath();
             using(var image=File.Open(host,FileMode.Open,FileAccess.Read,FileShare.Read)) {
                 if(Util.AttributesOrMissing(host+".config").HasValue||HostPath()!=host)throw new IOException(Unavailable);
                 return Exchange(sid,fingerprint,prepare,id=>
-                    new ProcessStartInfo(host,"--system-action orphan "+id){
+                    new ProcessStartInfo(host,"--system-action "+action+" "+id){
                         UseShellExecute=true,Verb="runas",WorkingDirectory=Environment.SystemDirectory
-                    });
+                    },result);
             }
         }
-        static bool Exchange(string sid,string fingerprint,Action<Action> prepare,Func<string,ProcessStartInfo> info) {
+        static bool Exchange(string sid,string fingerprint,Action<Action> prepare,Func<string,ProcessStartInfo> info,
+                Action<byte[]> result=null) {
             string id=Guid.NewGuid().ToString("N");
             using(var pipe=Open(id,sid)) {
                 var connected=pipe.BeginWaitForConnection(null,null);
@@ -219,7 +237,12 @@ namespace ClearSweep
                         if(done)throw new IOException(Invalid);
                         DesktopAccount.Require(sid);
                         pipe.WriteByte(Complete);
-                        if(Read(pipe,1,30000)[0]!=Complete)throw new IOException(Incomplete);
+                        if(Read(pipe,1,result==null?30000:300000)[0]!=Complete)throw new IOException(Incomplete);
+                        if(result!=null) {
+                            int size=BitConverter.ToInt32(Read(pipe,4,8000),0);
+                            if(size<1||size>SystemProtection.MaxMessage)throw new IOException(Incomplete);
+                            result(Read(pipe,size,8000));
+                        }
                         done=true;
                     });
                     if(!done)throw new IOException(Incomplete);
@@ -228,6 +251,13 @@ namespace ClearSweep
             }
         }
 #if INVENTORY_FIXTURE
+        internal static bool SimulateReport(string sid,string mode,Action<byte[]> callback) {
+            if(Administrator()||!new[]{"report","oversize","truncated","decline"}.Contains(mode))throw new IOException(Invalid);
+            return Exchange(sid,new string('A',64),commit=>commit(),id=>
+                new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location,"--permission-fixture "+mode+" "+id) {
+                    UseShellExecute=false,CreateNoWindow=true
+                },callback);
+        }
         internal static bool Simulate(string sid,string mode,Action<Action> prepare) {
             if(Administrator()||!new[]{"approve","decline","fail","cancel"}.Contains(mode))throw new IOException(Invalid);
             return Exchange(sid,new string('A',64),prepare,id=>{
@@ -250,7 +280,14 @@ namespace ClearSweep
                 if(Encoding.ASCII.GetString(Read(pipe,64,8000))!=new string('A',64))return 1;
                 if(mode=="decline"){pipe.WriteByte(Declined);return 0;}
                 pipe.WriteByte(Ready);
-                if(Read(pipe,1,8000)[0]!=Complete||mode!="approve")return 1;
+                if(Read(pipe,1,8000)[0]!=Complete)return 1;
+                if(mode=="report"){SendReport(pipe,new byte[16384]);return 0;}
+                if(mode=="oversize"||mode=="truncated") {
+                    pipe.WriteByte(Complete);
+                    pipe.Write(BitConverter.GetBytes(mode=="oversize"?SystemProtection.MaxMessage+1:4),0,4);
+                    return 0;
+                }
+                if(mode!="approve")return 1;
                 pipe.WriteByte(Complete);
                 return 0;
             }

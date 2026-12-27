@@ -2243,6 +2243,88 @@ def verify(root, temp, output, mode=""):
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
 
+    def system_protection_flow():
+        import system_protection as sr
+        from test_system_protection import report,point
+        backend._build=dict(backend._build,channel="development")
+        window.resize(840,700)
+        with patch.object(sys,"frozen",True,create=True),patch.dict(os.environ,CLEARSWEEP_HOST=r"D:\Test\ClearSweep.exe"),\
+             patch("ctypes.windll.shell32.IsUserAnAdmin",return_value=False),patch("qt_app.QThreadPool.globalInstance") as pool,\
+             patch("windows_tools.os.startfile") as launch:
+            del backend._submit
+            counter=0
+            def answer(action,state,rows=None):
+                nonlocal counter
+                counter+=1
+                assert pool.return_value.start.call_count==counter,(counter,pool.return_value.start.call_args_list)
+                job=pool.return_value.start.call_args.args[0]
+                assert job.action==action,job.action
+                key=job.payload["request"]
+                if state=="created":
+                    rows=[point(100,sr.label(key))]+rows
+                value=report(session.process,action,key,state,rows)
+                value["message"]=sr.status(value)
+                job.signals.done.emit(action,value,"")
+                QTest.qWait(180)
+                assert find("restorePointStatus").property("text")==prefs.ui_text(sr.status(value))
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                backend.navigate(0)
+                prefs.setOption("language",language)
+                prefs.setOption("fontScale",1.15)
+                prefs.selectTheme("smoke" if n%2==0 else "sand")
+                window.resize(840,700)
+                QTest.qWait(150)
+                search("system protection",prefs.ui_text("还原点"))
+                QTest.qWait(140)
+                assert backend.page==5 and backend.busy
+                assert not find("createRestorePoint").isEnabled()
+                answer(sr.READ,"denied")
+                capture(language+"-needs-approval")
+                click("readProtectedPoints")
+                assert backend._pending[0]==sr.INSPECT
+                click("confirmCancel")
+                assert not backend._pending
+                click("readProtectedPoints")
+                click("confirmAccept")
+                rows=[point(40,"Scope Demo · "+"重要な情報"*24),point(38,"Example"),point(36,"")]
+                answer(sr.INSPECT,"ready",rows)
+                assert find("restorePointList").property("count")==3
+                assert find("restorePointTitle0").property("truncated")
+                capture(language+"-list")
+                click("createRestorePoint")
+                assert sr.label(backend._pending[1]["request"]) in prompts[-1][1]
+                capture(language+"-approval")
+                click("confirmCancel")
+                click("createRestorePoint")
+                click("confirmAccept")
+                answer(sr.CREATE,"unchanged",rows)
+                assert not find("createRestorePoint").isEnabled()
+                capture(language+"-unchanged")
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(90)
+                answer(sr.READ,"ready",rows)
+                window.resize(1150,720)
+                click("createRestorePoint")
+                click("confirmAccept")
+                answer(sr.CREATE,"created",rows)
+                assert find("restorePointTitle0").property("text").startswith("ClearSweep ")
+                capture(language+"-confirmed")
+                click("openWindowsProtection")
+                assert launch.call_count==n+1
+                click("backupFilesAction")
+                assert not backend.systemProtection["active"]
+                window.resize(840,700)
+                capture(language+"-entry")
+                click("systemProtectionAction")
+                answer(sr.READ,"policy")
+                assert not find("createRestorePoint").isEnabled()
+                click("refreshProtection")
+                answer(sr.READ,"ready")
+                assert backend.systemProtection["total"]==0
+                click("operationHistoryTab")
+                assert not backend.systemProtection["active"]
+                assert not requests
+
     def explorer_flow():
         from test_explorer import fixture as registration
         import explorer_integration as menu
@@ -3178,6 +3260,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--protection":
+            system_protection_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: restore points in 4 languages, mock consent, read, skip, verify, clear, no system changes")
+            return
         if mode=="--explorer":
             explorer_flow()
             assert not overflows, overflows
@@ -3477,4 +3565,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--system-protection") {
+            try {VerifySystemProtection();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--privileges") {
             try {VerifyPermissions();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -784,6 +789,81 @@ internal static class InventoryVerification
                 }
             }
         }
+    }
+
+    static void VerifySystemProtection()
+    {
+        string sid=DesktopAccount.Require();
+        string id=Guid.NewGuid().ToString("N");
+        const string create=SystemProtection.Create, inspect=SystemProtection.Inspect;
+        string token=SystemProtection.Token(sid,create,id),label=SystemProtection.Label(id);
+        Action<Action,string> rejects=(action,name)=>{
+            bool failed=false;try{action();}catch(IOException){failed=true;}
+            Check(failed,name);
+        };
+        Check(!DesktopHost.Elevated(),"all system protection checks run without elevation");
+        Check(SystemProtection.RequestId(sid,create,token)==id,"account and request round-trip");
+        rejects(()=>SystemProtection.RequestId(sid,inspect,token),"read and create cannot be exchanged");
+        rejects(()=>SystemProtection.RequestId(sid+"1",create,token),"wrong account cannot submit");
+        rejects(()=>SystemProtection.Token(sid,"delete",id),"only two authorized requests");
+        rejects(()=>SystemProtection.Token(sid,create,"free text"),"no arbitrary label");
+        rejects(()=>SystemProtection.Token(sid,create,Guid.Empty.ToString("N")),"no empty identifier");
+        foreach(string action in new[]{create,inspect}) {
+            var args=new[]{"--system-action",action,id};
+            Check(MachineActions.IsWorker(args)&&MachineActions.Serve(args)==10,"standard token cannot serve "+action);
+        }
+        foreach(string action in new[]{"restore","enable-protection","reset-policy",SystemProtection.Read})
+            Check(!MachineActions.IsWorker(new[]{"--system-action",action,id}),"no worker for "+action);
+        Func<uint,string,SystemProtection.Point> point=(n,text)=>new SystemProtection.Point{
+            sequence=n,title=text,kind=12,time="2026-12-27 11:40:38"};
+        var before=new SystemProtection.Snapshot();
+        before.rows.Add(point(11,"Existing"));
+        var after=new SystemProtection.Snapshot();
+        after.rows.Add(point(11,"Existing"));
+        after.rows.Add(point(12,label));
+        int reads=0,writes=0,pauses=0;
+        Func<string,bool> accepted=text=>{if(text!=label)throw new Exception();writes++;return true;};
+        Func<Func<SystemProtection.Snapshot>,SystemProtection.Report> submit=query=>{
+            reads=writes=pauses=0;
+            return SystemProtection.ProcessRequest(create,sid,id,()=>{reads++;return query();},accepted,()=>pauses++);
+        };
+        Check(SystemProtection.ProcessRequest(SystemProtection.Read,sid,"",()=>before,null,null).state=="ready",
+              "ordinary list cannot attempt creation");
+        Check(SystemProtection.ProcessRequest(inspect,sid,id,()=>new SystemProtection.Snapshot(),null,null).total==0,
+              "empty list is a valid read");
+        foreach(string issue in new[]{"denied","policy","partial","unavailable"})
+            Check(submit(()=>new SystemProtection.Snapshot{state=issue}).state==issue&&writes==0,"no write when "+issue);
+        Check(submit(()=>after).state=="duplicate"&&writes==0,"old request never writes twice");
+        var result=submit(()=>reads<4?before:after);
+        Check(result.state=="created"&&result.sequence==12&&result.rows[0].title==label&&reads==4&&writes==1&&pauses==2,
+              "delayed visibility retries only the list");
+        Check(submit(()=>before).state=="unchanged"&&writes==1&&reads==5,"S_OK with no new record is not success");
+        after.rows[1].title="Created by another program";
+        Check(submit(()=>reads==1?before:after).state=="unchanged"&&writes==1,"ignore other applications");
+        after.rows[1]=point(11,label);
+        Check(submit(()=>reads==1?before:after).state=="unknown","sequence reused");
+        after.rows[1]=point(12,label);
+        after.rows.Add(point(13,label));
+        Check(submit(()=>reads==1?before:after).state=="unknown","ambiguous titles");
+        Check(submit(()=>reads==1?before:new SystemProtection.Snapshot{state="denied"}).state=="unknown","lost access after submission");
+        Check(SystemProtection.ProcessRequest(create,sid,id,()=>before,text=>false,null).state=="failed","provider refused");
+        Check(SystemProtection.ProcessRequest(create,sid,id,()=>before,text=>{throw new IOException();},null).state=="unknown","provider interrupted");
+        var many=new SystemProtection.Snapshot();
+        for(uint i=1;i<55;i++)many.rows.Add(point(i,"row"));
+        result=SystemProtection.ProcessRequest(inspect,sid,id,()=>many,null,null);
+        Check(result.rows.Length==24&&result.rows[0].sequence==54&&result.total==54,"bounded view with total count");
+        Check(SystemProtection.Clean("\u202eHello\tworld\n")=="Hello world","control and bidi marks removed");
+        byte[] data=System.Text.Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(result));
+        Check(SystemProtection.Decode(data,inspect,sid,id).rows.Length==24,"report decodes");
+        rejects(()=>SystemProtection.Decode(data,create,sid,id),"response bound to action");
+        rejects(()=>SystemProtection.Decode(data,inspect,sid+"1",id),"response bound to user");
+        rejects(()=>SystemProtection.Decode(data,inspect,sid,"bad"),"response bound to request");
+        byte[] received=null;
+        Check(MachineActions.SimulateReport(sid,"report",bytes=>received=bytes)&&received.Length==16384,
+              "large response crosses two unprivileged fixture processes");
+        Check(!MachineActions.SimulateReport(sid,"decline",bytes=>{throw new Exception();}),"declined request has no report");
+        rejects(()=>MachineActions.SimulateReport(sid,"oversize",bytes=>{}),"reject oversized response");
+        rejects(()=>MachineActions.SimulateReport(sid,"truncated",bytes=>{}),"reject truncated response");
     }
 
     static void VerifyPermissions()

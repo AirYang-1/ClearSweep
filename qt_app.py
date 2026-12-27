@@ -6,6 +6,7 @@ PYTHON_STARTED = perf_counter()
 
 from startup_feedback import report_stage, close_splash
 import explorer_integration as explorer
+import system_protection as protection
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -307,6 +308,8 @@ class Job(QRunnable):
             self.signals.done.emit(self.action, result, "")
         except Exception as error:
             uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS | explorer.WRITES | {"remove-registry"} and isinstance(error, UnverifiedResult)
+            if self.action==protection.CREATE:
+                uncertain=True
             self.signals.done.emit(self.action, {"unverified": True} if uncertain else None, str(error))
 
 
@@ -432,6 +435,8 @@ class Backend(QObject):
         self._history_job = None
         self._history_query = ""
         self._catalog_open = False
+        self._protection = {}
+        self._protection_approval = None
         self._catalog_job = self._catalog = None
         self._catalog_error = False
         self._catalog_view = ("", False, 1)
@@ -1327,6 +1332,8 @@ class Backend(QObject):
     @Slot(str, bool, str)
     def setHistoryView(self, query, recovery, group):
         query = query.strip().casefold()
+        if not recovery:
+            self.showSystemProtection(False)
         group = group if recovery else ""
         if recovery:
             self._config_history = False
@@ -1743,6 +1750,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action in protection.APPROVAL:
+            return protection.LABELS[action]
         if action in explorer.WRITES:
             return "启用右键定位" if action==explorer.ENABLE else "撤回右键定位"
         if action in ("tracking-launch","tracking-discard"):
@@ -1777,7 +1786,7 @@ class Backend(QObject):
         return bool(self._pending and self._pending[0] in MSI_OPERATIONS)
     @Property(bool, notify=changed)
     def confirmExplorerMenu(self):
-        return bool(self._pending and self._pending[0] in explorer.WRITES)
+        return bool(self._pending and self._pending[0] in explorer.WRITES | protection.APPROVAL)
     @Property(str, notify=changed)
     def confirmCancelText(self):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
@@ -1806,6 +1815,8 @@ class Backend(QObject):
         if self._page == 6:
             return f"卸载救援 · 找到 {len(self._rescue['items'])} 条关联登记" if self._rescue else "卸载救援 · 选择本机文件或安装目录"
         if self._page == 5:
+            if self._protection:
+                return "系统恢复 · 按 F5 重新读取"
             return "正在读取操作历史…" if self.historyLoading else f"操作与恢复 · 显示 {self.historyTotal} 条操作"
         if self._page == 4:
             if self._space_section == 4:
@@ -1937,6 +1948,7 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        self.showSystemProtection(False)
         if page != 5 or locks:
             self._config_history = False
             self.showBackupFiles(False)
@@ -1992,6 +2004,9 @@ class Backend(QObject):
                 self._submit("inventory")
             return
         if self._page == 5:
+            if self._protection:
+                self.showSystemProtection(True)
+                return
             self._navigate(5)
             return
         if self._page == 2 and self._origins_view:
@@ -2086,6 +2101,16 @@ class Backend(QObject):
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action in protection.ACTIONS:
+            if (self._pending or not self._protection or self._page!=5 or self.lockPage or not self._recovery_only
+                    or not protection.valid_request(action,payload.get("request"))):
+                return False
+            if action in protection.APPROVAL:
+                permit,self._protection_approval = self._protection_approval,None
+                if (permit!=(action,payload["request"]) or not self.machineActionsAvailable
+                        or not self.systemProtection["canCreate" if action==protection.CREATE else "canInspect"]):
+                    return False
+            payload["expectedAccount"]=self._session.process
         if action in REVIEW_SCANS and self._pending:
             return False
         if action == "startup-origins":
@@ -2190,6 +2215,9 @@ class Backend(QObject):
         if action in explorer.ACTIONS:
             self._explorer = {}
             self._explorer_status = self._status = "正在核对资源管理器菜单…"
+        if action in protection.ACTIONS:
+            self._status=protection.PROGRESS[action]
+            self._protection=dict(state="loading",message=self._status,action=action)
         if action=="remove-registry" and payload["app"].get("hive")=="LocalMachine":
             self._status="请核对 Windows 授权窗口和本次系统登记。"
         if action == "msi-inspect":
@@ -2345,6 +2373,19 @@ class Backend(QObject):
                     if data.get("exitCode") == 0:
                         self._submit("inventory")
                     return
+        if action in protection.ACTIONS:
+            if self._protection and self._page==5 and self._recovery_only:
+                if error:
+                    text=protection.STATUS["unknown"] if action==protection.CREATE else protection.INVALID
+                    if error in (desktop_account.BLOCKED,protection.NOT_HOSTED):
+                        text=error
+                    self._protection=dict(state="error",message=text,action=action)
+                else:
+                    self._protection=data
+            self._status=self._context_status()
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action=="remove-registry" and not error and isinstance(data,dict) and data.get("cancelled"):
             self._status=data["message"]
             self.changed.emit()
@@ -2921,6 +2962,7 @@ class Backend(QObject):
             self.changed.emit()
             return
         if pending and not self._account_ok(*pending):
+            self._protection_approval=None
             return
         if pending and pending[0] in explorer.WRITES and (
                 self._page!=3 or pending[0]!=explorer.available(self._explorer) or
@@ -2985,6 +3027,7 @@ class Backend(QObject):
     @Slot()
     def cancel(self):
         self._close_config_review()
+        self._protection_approval = None
         if self._pending and self._pending[0]=="undo-config":
             self._set_config_status("未撤回任何配置。",self._pending[1]["scopes"])
         if self._pending and self._pending[0]=="tracking-action":
@@ -3817,6 +3860,52 @@ class Backend(QObject):
         self._catalog = None
         self._catalog_error = False
 
+    @Property("QVariantMap", notify=changed)
+    def systemProtection(self):
+        return protection.view(self._protection,self.machineActionsAvailable)
+
+    def _system_recovery_ready(self):
+        return (self._page==5 and self._recovery_only and not self.lockPage and not self._busy
+                and not self._pending and not self._uninstall_queue.running)
+
+    @Slot(bool)
+    def showSystemProtection(self,active):
+        if not active:
+            if self._protection:
+                self._protection={}
+                self._protection_approval=None
+                if not self._busy:
+                    self._status=self._context_status()
+                self.changed.emit()
+            return
+        if self._system_recovery_ready():
+            self.showBackupFiles(False)
+            self._protection_approval=None
+            self._protection=dict(state="loading",message=protection.PROGRESS[protection.READ])
+            if not self._submit(protection.READ,request=""):
+                self._protection=dict(state="error",message=protection.INVALID)
+                self.changed.emit()
+
+    @Slot(bool)
+    def requestSystemProtection(self,create):
+        if not self._system_recovery_ready() or not self.systemProtection["canCreate" if create else "canInspect"]:
+            return
+        action=protection.CREATE if create else protection.INSPECT
+        request,title,message=protection.preview(action,self.ui_text)
+        self._protection_approval=(action,request)
+        self._confirm(action,title,message,request=request)
+        if not self._pending:
+            self._protection_approval=None
+
+    @Slot()
+    def openSystemProtection(self):
+        if self._system_recovery_ready() and self._protection and self._account_ok(protection.READ,{}):
+            try:
+                windows_tools.open_system_protection()
+            except OSError as error:
+                if getattr(error,"winerror",None)!=1223:
+                    self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"),str(error))
+
     @Property("QVariantMap", notify=backupFilesChanged)
     def backupFiles(self):
         data = self._catalog.view(*self._catalog_view) if self._catalog else dict(
@@ -3828,6 +3917,8 @@ class Backend(QObject):
     def showBackupFiles(self, active):
         if active and (self._page != 5 or self.lockPage or not self._recovery_only):
             return
+        if active:
+            self.showSystemProtection(False)
         if self._catalog_open == active:
             return
         self._catalog_open = active

@@ -7,6 +7,8 @@ ColumnLayout {
     objectName: "operationHistoryPage"
     property bool recovery: false
     readonly property bool filesOpen: backend.backupFiles.active
+    readonly property bool protectionOpen: backend.systemProtection.active
+    readonly property bool subview: filesOpen || protectionOpen
     property string recoveryGroup: ""
     property bool switching: false
     onRecoveryGroupChanged: updateFilter()
@@ -38,6 +40,7 @@ ColumnLayout {
     function switchView(restore, group) {
         backend.clearConfigScope()
         backend.showBackupFiles(false)
+        backend.showSystemProtection(false)
         switching = true
         recovery = restore
         recoveryGroup = restore && group ? group : ""
@@ -84,7 +87,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Text {
-            text: page.label(page.filesOpen ? "备份文件" : "操作与恢复")
+            text: page.label(page.protectionOpen ? "系统恢复" : page.filesOpen ? "备份文件" : "操作与恢复")
             color: appearance.palette.text
             font.pixelSize: Math.round(21 * appearance.fontScale)
             font.weight: Font.DemiBold
@@ -94,21 +97,21 @@ ColumnLayout {
         GlassButton {
             objectName: "backupFilesAction"
             visible: page.recovery
-            selected: page.filesOpen
-            text: page.filesOpen ? "返回恢复中心" : "备份文件"
-            iconName: page.filesOpen ? "previous" : "folder"
-            onClicked: backend.showBackupFiles(!page.filesOpen)
+            selected: page.subview
+            text: page.subview ? "返回恢复中心" : "备份文件"
+            iconName: page.subview ? "previous" : "folder"
+            onClicked: page.protectionOpen ? backend.showSystemProtection(false) : backend.showBackupFiles(!page.filesOpen)
         }
         GlassButton {
             objectName: "historyPathsAction"
-            visible: !page.filesOpen
+            visible: !page.subview
             text: page.showPaths ? "隐藏路径" : "显示路径"
             iconName: "eye"; quiet: true; selected: page.showPaths
             onClicked: page.showPaths = !page.showPaths
         }
         GlassButton {
             objectName: "historyExportAction"
-            visible: !page.filesOpen
+            visible: !page.subview
             text: "导出报告"
             iconName: "export"; primary: true
             enabled: !!page.detailId && !backend.busy
@@ -125,9 +128,16 @@ ColumnLayout {
         }
         GlassButton {objectName:"lockReviewTab";text:"占用与重试";iconName:"search";quiet:true;enabled:!backend.busy;onClicked:backend.openLocks("overview")}
         Item { Layout.fillWidth: true }
+        GlassButton {
+            objectName: "systemProtectionAction"
+            text: "还原点"; iconName: "clock"; sideInset: 10
+            visible: page.recovery && !page.subview
+            enabled: !backend.busy
+            onClicked: backend.showSystemProtection(true)
+        }
     }
     RowLayout {
-        Layout.fillWidth:true;visible:!page.filesOpen&&(!!backend.historyAppName||!!page.recoveryGroup||backend.configHistoryOnly)
+        Layout.fillWidth:true;visible:!page.subview&&(!!backend.historyAppName||!!page.recoveryGroup||backend.configHistoryOnly)
         LabelText {
             text: [page.recoveryGroup ? page.label("当前操作的关联备份") : "",
                    backend.historyAppName,backend.configHistoryOnly?page.label("配置变更记录"):""].filter(Boolean).join(" · ")
@@ -146,10 +156,16 @@ ColumnLayout {
     }
     LabelText {
         objectName: "historyReadWarning"
-        visible: !!backend.historyWarning
+        visible: !page.protectionOpen && !!backend.historyWarning
         text: appearance.localizedReview(backend.historyWarning, appearance.language)
         color: appearance.palette.warning
         Layout.fillWidth: true; wrapMode: Text.Wrap
+    }
+    Loader {
+        Layout.fillWidth: true; Layout.fillHeight: true
+        active: page.protectionOpen
+        visible: active
+        sourceComponent: SystemProtectionPane {}
     }
     Loader {
         Layout.fillWidth: true; Layout.fillHeight: true
@@ -165,7 +181,7 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: !page.filesOpen
+        visible: !page.subview
         Layout.fillWidth: true
         Layout.fillHeight: true
         spacing: 12

@@ -14,10 +14,12 @@ from uuid import uuid4
 from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 from bridge_client import ACTIVITY_ACTIONS, REGISTRY_CHANGES, SPACE_RECYCLES, activity_paths
 import cache_rules
+import system_protection as protection
 from desktop_account import require_account
 
 
 TRACKED = {
+    protection.CREATE: "创建还原点",
     "enable-menu": "启用右键定位",
     "disable-menu": "撤回右键定位",
     "uninstall": "卸载软件",
@@ -437,6 +439,9 @@ class OperationJournal:
     def start(self, action, payload, target, related):
         time = datetime.now().astimezone()
         identity = time.strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid4().hex
+        if action==protection.CREATE:
+            target={"name":protection.label(payload["request"])}
+            related = ""
         if action in ("enable-menu","disable-menu"):
             target = {"name":"ClearSweep", "source":"HKCU\\Software\\Classes"}
             related = ""
@@ -452,7 +457,7 @@ class OperationJournal:
             "items": [], "requested": payload.get("paths", []),
             "message": "操作已登记，等待结果。程序中断时请核对实际状态。",
         }
-        if action in ("enable-menu","disable-menu"):
+        if action in ("enable-menu","disable-menu",protection.CREATE):
             record["account"]=payload["expectedAccount"]
         if action in ACTIVITY_ACTIONS:
             record.update(account=require_account(), requested=activity_paths(action, payload))
@@ -544,7 +549,13 @@ class OperationJournal:
             error = error or result.get("error", "")
         state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
-        if action=="remove-registry":
+        if action==protection.CREATE:
+            state = protection.history_state(result,error)
+            if state=="完成":
+                record["version"]="#"+str(result["sequence"])
+            if error:
+                message = protection.STATUS["unknown"] if state=="待核对" else protection.INVALID
+        elif action=="remove-registry":
             if result.get("backup"):
                 attachments.append(dict(kind="注册表备份", path=result["path"], backup=result["backup"],
                                         view=result["view"], account=result["account"], digest=result["digest"]))

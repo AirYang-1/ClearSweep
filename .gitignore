@@ -36,6 +36,9 @@
 !/DesktopAccount.cs
 !/DesktopHost.cs
 !/MachineActions.cs
+!/SystemProtection.cs
+!/system_protection.py
+!/test_system_protection.py
 !/DesktopHost.manifest
 !/test_privileges.py
 !/desktop_account.py

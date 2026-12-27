@@ -1308,6 +1308,7 @@ ApplicationWindow {
                 else if (route.cli) cliDialog.open()
                 else if (route.guides) vendorDialog.present("all")
                 else if (route.backupFiles && historyLoader.item) backend.showBackupFiles(true)
+                else if (route.protection && historyLoader.item) backend.showSystemProtection(true)
                 else if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
                 else if (route.page===0) searchBox.forceActiveFocus()
                 else win.contentItem.forceActiveFocus(Qt.OtherFocusReason)

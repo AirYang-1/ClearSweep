@@ -18,6 +18,7 @@ GlassDialog {
         {title:"跟踪日志库", area:"软件管理", aliases:"session logs library merge import export 追跡ログ", terms:"跟踪日志 日志库 合并记录 日志导入 导出日志", page:8,library:true},
         {title:"操作历史", area:"操作与恢复", aliases:"uninstall log history report 履歴 レポート", terms:"卸载查询 卸载历史 记录 报告", page:5},
         {title:"恢复中心", area:"操作与恢复", aliases:"recover backup restore バックアップ 復元", terms:"备份 登记 注册表备份 回收站 找回", page:5, recovery:true},
+        {title:"还原点", area:"恢复中心", aliases:"restore points system protection checkpoint 復元ポイント", terms:"系统恢复 系统保护 创建还原点", page:5, recovery:true, protection:true},
         {title:"备份文件", area:"操作与恢复", aliases:"backup files unlinked archive バックアップファイル", terms:"未关联备份 旧备份 查找备份", page:5, recovery:true, backupFiles:true},
         {title:"右键菜单", area:"系统工具 · 桌面集成", aliases:"shell explorer right click メニュー", terms:"外壳 菜单 资源管理器", mode:1},
         {title:"发送到与扩展", area:"系统工具 · 桌面集成", aliases:"send to sendto shell extensions handlers CLSID 送る 拡張", terms:"发送到 右键命令 外壳扩展 关联备份 来源与备份", mode:7},

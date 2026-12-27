@@ -2583,6 +2583,54 @@ LABELS.update({
     "此项需要单独确认管理员权限。": ("Only this action needs administrator approval.", "この操作には個別の管理者承認が必要です。"),
 })
 
+# Windows restore points and separate approvals
+LABELS.update({
+    "读取还原点": ("Read restore points", "復元ポイントの読み取り"),
+    "授权查看还原点": ("Allow viewing", "権限を付与して表示"),
+    "创建还原点": ("Create point", "復元ポイントの作成"),
+    "正在读取 Windows 还原点…": ("Reading Windows restore points…", "Windows の復元ポイントを読み取り中…"),
+    "等待确认读取本机还原点…": ("Waiting for permission to read this PC’s restore points…", "この PC の復元ポイント読み取りの確認待ち…"),
+    "等待授权并核对新还原点…": ("Waiting for approval and checking the new point…", "承認を待ち、新しい復元ポイントを確認中…"),
+    "未能核对本次系统恢复结果，请先刷新。": ("The result couldn’t be verified. Refresh before continuing.", "結果を確認できません。まず更新してください。"),
+    "当前权限无法读取还原点。可单独授权查看。": ("Access is restricted. You can grant one-time permission to view restore points.", "現在の権限では表示できません。今回のみ読み取りを許可できます。"),
+    "系统策略已禁用系统还原。": ("System Restore is disabled by policy.", "ポリシーによりシステムの復元が無効です。"),
+    "还原点清单不完整，暂不能创建。": ("The restore point list is incomplete. Creation is unavailable.", "一覧が不完全なため、復元ポイントを作成できません。"),
+    "还原点服务暂不可用，请在 Windows 中检查系统保护。": ("The restore point service is unavailable. Check System Protection in Windows.", "復元ポイントを読み取れません。Windows のシステムの保護を確認してください。"),
+    "已取消本次授权。": ("Permission request cancelled.", "権限の要求をキャンセルしました。"),
+    "已有同名还原点，未再次提交。": ("A restore point with this name exists. No new request was sent.", "同名の復元ポイントがあるため再送信しませんでした。"),
+    "Windows 未接受创建请求，请检查系统保护。": ("Windows declined the request. Check System Protection.", "Windows が要求を拒否しました。システムの保護を確認してください。"),
+    "无法核实新还原点。请先核对 Windows 中的记录，避免重复提交。": ("New point unverified. Check Windows before sending another request.", "新しい復元ポイントを確認できません。再送信前に Windows で確認してください。"),
+    "未查到本次新增记录。Windows 可能因近期已有还原点而跳过创建。": ("No matching new point. Windows may have skipped creation because of a recent point.", "新しい記録がありません。最近の復元ポイントがある場合、Windows が作成を見送ることがあります。"),
+    "已确认新还原点。": ("New restore point verified.", "新しい復元ポイントを確認しました。"),
+    "已读取 Windows 还原点。": ("Windows restore points loaded.", "Windows の復元ポイントを読み取りました。"),
+    "未列出还原点。请在 Windows 中核对各磁盘的保护状态。": ("No points listed. Check each drive’s protection in Windows.", "一覧は空です。Windows で各ドライブの保護状態を確認してください。"),
+    "授权查看本机还原点？": ("Allow viewing restore points on this PC?", "この PC の復元ポイントの表示を許可しますか？"),
+    "仅查询 Windows 还原点的名称、时间、类型和序号。离开此页后清空结果，不会更改系统保护。": ("Read only names, times, types and IDs. Results clear when you leave. System Protection settings stay unchanged.", "名前、時刻、種類、番号だけを読み取ります。この画面を離れると結果は消去されます。システムの保護設定は変更しません。"),
+    "创建一个 Windows 还原点？": ("Create a Windows restore point?", "Windows の復元ポイントを作成しますか？"),
+    "Windows 将为已启用保护的磁盘创建还原点，占用系统保护空间。不会启用保护、修改创建间隔或执行还原。": ("Windows will use System Protection space on protected drives. This request won’t enable protection, change the interval or start a restore.", "保護が有効なドライブの領域を使用します。保護の有効化、作成間隔の変更、復元の実行は行いません。"),
+    "请使用当前桌面账户，在 Windows 授权后再次核对操作。": ("Use the current desktop account. Review the operation again after the Windows prompt.", "現在のデスクトップのアカウントを使い、Windows の承認後に操作を再確認してください。"),
+    "安装应用": ("App installation", "アプリのインストール"),
+    "卸载应用": ("App removal", "アプリのアンインストール"),
+    "安装驱动": ("Driver installation", "ドライバーのインストール"),
+    "更改设置": ("Settings change", "設定の変更"),
+    "其他类型": ("Other", "その他"),
+    "系统恢复 · 按 F5 重新读取": ("System recovery · F5 to reload", "システム回復 · F5 で再読み取り"),
+    "还原点": ("Restore points", "復元ポイント"),
+    "Windows 还原点": ("Windows restore points", "Windows 復元ポイント"),
+    "序号与本地时间": ("ID and local time", "番号と現地時刻"),
+    "未命名还原点": ("Untitled restore point", "名前のない復元ポイント"),
+    "正在等待 Windows 返回结果": ("Waiting for Windows", "Windows の応答待ち"),
+    "在 Windows 中管理系统保护": ("Manage System Protection in Windows", "Windows でシステムの保護を管理"),
+    "在系统保护中核对磁盘、可用空间和恢复选项。仅打开窗口不会启动还原。": ("Check drives, storage and recovery options in System Protection. Opening the dialog doesn’t start a restore.", "システムの保護でドライブ、空き容量、復元オプションを確認できます。画面を開いても復元は始まりません。"),
+    "还原点用于恢复系统设置。请另行备份个人文件和重要登记。": ("Restore points cover system settings. Back up personal files and important registry entries separately.", "復元ポイントはシステム設定用です。個人ファイルや重要なレジストリは別途保存してください。"),
+    "打开系统保护": ("System Protection", "システムの保護を開く"),
+})
+
+# System Protection access
+LABELS.update({
+    "Windows 仍未允许读取。请打开系统保护核对。": ("Access is still restricted. Check System Protection in Windows.", "依然として読み取れません。Windows のシステムの保護で確認してください。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

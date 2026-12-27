@@ -68,6 +68,7 @@ PUBLIC_FILES = (
     "ExplorerMenu.cs", "explorer_integration.py", "test_explorer.py",
     "RegistryTransaction.cs",
     "DesktopHost.cs", "MachineActions.cs", "DesktopHost.manifest", "test_privileges.py",
+    "SystemProtection.cs", "system_protection.py", "test_system_protection.py", "ui/SystemProtectionPane.qml",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )
