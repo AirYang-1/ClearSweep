@@ -1304,6 +1304,97 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(next(i['count'] for i in self.backend.categoryItems if i['category']==4),0)
 
 
+class StartupBatchTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = b = Backend()
+        b._page = 2
+        b._startup_loaded = True
+        b.setStartupBackups(True)
+        base = dict(name="Same", command=r"C:\Example\tool.exe", account=b._session.process, disabled=True,
+                    record=r"C:\Test\same.xml", backupStatus="present", revision="A"*64, manage=True)
+        self.first = dict(base, record=r"C:\Test\first.xml", batch="a"*32, savedUtc="2026-09-03T22:13:17.1111111Z")
+        self.second = dict(base, record=r"C:\Test\second.xml", batch="a"*32, savedUtc="2026-09-03T22:13:17.1111112Z",
+                           backupStatus="conflict", manage=False)
+        self.third = dict(base, record=r"C:\Test\third.xml", batch="b"*32, savedUtc="2026-09-03T21:23:17.0000000Z",
+                          backupStatus="modified", manage=False)
+        self.older = dict(base, backupStatus="startup-legacy")
+        self.load([self.third, self.first, self.older, self.second])
+
+    def load(self, rows):
+        self.backend._completed("startup", dict(items=rows, warnings=[]), "")
+
+    def test_order_and_selection_use_batch_identity_and_record_not_name(self):
+        b = self.backend
+        v = b.startupBackupView
+        self.assertEqual([row["sourceIndex"] for row in v["rows"]], [3, 1, 0, 2])
+        self.assertEqual([group["count"] for group in v["batches"]], [2, 1, 1])
+        self.assertEqual(v["conflicts"], 1)
+        self.assertFalse(v["rows"][-1]["savedLocal"])
+        b.selectStartup(1)
+        self.assertTrue(b.startupCanChange)
+        b.filterStartupBackups("a"*32, "ready", "ExAMPle First.xml")
+        self.assertEqual(len(b.startupBackupView["rows"]), 1)
+        self.assertEqual(b.startupIndex, 1)
+        b.filterStartupBackups("a"*32, "conflict", "")
+        self.assertFalse(b.startupCanChange)
+        self.assertEqual(b.startupIndex,-1)
+        b.selectStartup(1)
+        b.changeStartup()
+        self.assertIsNone(b._pending)
+        b.filterStartupBackups("", "attention", "")
+        self.assertEqual(b.startupBackupView["rows"][0]["recordName"], "third.xml")
+        b.filterStartupBackups("unbatched", "legacy", "")
+        self.assertEqual(b.startupBackupView["rows"][0]["sourceIndex"], 2)
+
+    def test_recheck_reorders_and_duplicate_record_does_not_guess(self):
+        b = self.backend
+        b.filterStartupBackups("a"*32, "ready", "")
+        b.selectStartup(1)
+        with patch.object(b, "_submit"):
+            b.refresh()
+            self.load([self.first, self.second])
+            self.assertEqual(b.startupIndex, 0)
+            b.refresh()
+            self.load([self.first, dict(self.first)])
+            self.assertFalse(b.startupCanChange)
+            self.assertEqual(b.startupIndex,-1)
+            self.load([self.older])
+            self.assertEqual(b.startupBackupView["batch"], "")
+            self.assertFalse(b.startupBackupView["rows"])
+            b.setStartupBackups(False)
+            b.setStartupBackups(True)
+            self.assertEqual(len(b.startupBackupView["rows"]), 1)
+
+    def test_invalid_dates_and_batch_ids_stay_unbatched(self):
+        invalid = [dict(self.first, savedUtc=x) for x in (None, "", "2026-02-29T01:00:00.0000000Z", "2026-01-01")]
+        invalid += [dict(self.first, batch=x) for x in (False, None, "0"*32, "x", "123", "a"*33)]
+        self.load(invalid)
+        self.assertEqual(self.backend.startupBackupView["batches"], [dict(key="unbatched",latest="",count=len(invalid))])
+
+    def test_restore_preview_includes_unique_record_and_rejects_changed_selection(self):
+        b = self.backend
+        messages = []
+        b.confirmation.connect(lambda title,text: messages.append(text))
+        b.selectStartup(1)
+        b.changeStartup()
+        self.assertIn("first.xml", messages[0])
+        self.assertIn("a"*32, messages[0])
+        b.filterStartupBackups("", "legacy", "")
+        self.assertEqual(b.startupIndex,1)
+        b.selectStartup(2)
+        with patch.object(b,"_submit") as submit:
+            b.accept()
+            submit.assert_not_called()
+
+    def test_same_session_shares_batch_and_new_instance_gets_new_key(self):
+        b = self.backend
+        with patch("qt_app.QThreadPool"),patch.object(b._journal,"start",return_value={"id":"example"}):
+            b._submit("disable",item=dict(account=b._session.process, command="unused"))
+            self.assertEqual(b._jobs[-1].payload["startupBatch"], b._startup_batch)
+            self.assertRegex(b._startup_batch, r"^[0-9a-f]{32}$")
+            self.assertNotEqual(b._startup_batch,Backend()._startup_batch)
+
+
 class DesktopAccountTests(unittest.TestCase):
     def test_origins_are_on_demand_and_separate_from_writable_entries(self):
         backend = Backend()

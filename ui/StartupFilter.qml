@@ -4,6 +4,7 @@ import QtQuick.Controls
 ComboBox {
     id: stateFilter
     required property string itemPrefix
+    property bool translateItems: true
     enabled: !backend.busy
     implicitWidth: Math.round(145 * appearance.fontScale)
     implicitHeight: 35
@@ -15,7 +16,7 @@ ComboBox {
     contentItem: Text {
         textFormat: Text.PlainText
         font.pixelSize: Math.round(12 * appearance.fontScale)
-        text: appearance.localized(stateFilter.displayText, appearance.language)
+        text: stateFilter.translateItems ? appearance.localized(stateFilter.displayText, appearance.language) : stateFilter.displayText
         color: appearance.palette.text
         verticalAlignment: Text.AlignVCenter
         leftPadding: 12; rightPadding: 24
@@ -33,6 +34,7 @@ ComboBox {
         required property int index
         objectName: stateFilter.itemPrefix + index
         width: stateFilter.width-12
+        translateLabel: stateFilter.translateItems
         text: modelData
         highlighted: stateFilter.highlightedIndex === index
     }
@@ -40,7 +42,8 @@ ComboBox {
         y: stateFilter.height+5; width: stateFilter.width
         implicitHeight: contentItem.implicitHeight+12; padding: 6
         contentItem: ListView {
-            clip: true; implicitHeight: contentHeight
+            clip: true; implicitHeight: Math.min(contentHeight, 245)
+            ScrollBar.vertical: ScrollBar { width: 5 }
             model: stateFilter.delegateModel; currentIndex: stateFilter.highlightedIndex
         }
     }

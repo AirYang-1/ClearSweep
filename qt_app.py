@@ -21,6 +21,7 @@ import winreg
 from collections import Counter
 from datetime import date, timedelta
 from threading import Event
+from uuid import uuid4
 from time import monotonic
 IMPORT_CHECKPOINTS['stdlibReady']=perf_counter()
 
@@ -41,7 +42,7 @@ from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text, stora
 from app_meta import VERSION, running_build
 from inventory_timeline import activity_date, display_date, observe_inventory
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
-                        HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, TRACKED, has_recovery,
+                        HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, StartupBackupIndex, TRACKED, has_recovery,
                         INVENTORY_CSV_COLUMNS, inventory_csv_row, inventory_html_row,
                         html_table, msi_outcome, write_atomic)
 from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
@@ -379,6 +380,7 @@ class Backend(QObject):
     loaded = Signal()
     appsChanged = Signal()
     startupsChanged = Signal()
+    startupBackupViewChanged = Signal()
     originsChanged = Signal()
     residualsChanged = Signal()
     historyRowsChanged = Signal()
@@ -487,6 +489,9 @@ class Backend(QObject):
         self._scan_revision = 0
         self._startup_index = -1
         self._startup_backups = False
+        self._startup_batch = uuid4().hex
+        self._backup_index = StartupBackupIndex()
+        self._backup_view = self._backup_index.view()
         self._origins_view = False
         self._origins = None
         self._startup_recovery_record = None
@@ -1048,11 +1053,12 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def startupCanChange(self):
         item = self.startupSelected
-        if self._origins_view or not item.get("manage"):
+        if self._origins_view or bool(item.get("disabled")) != self._startup_backups or not item.get("manage"):
             return False
         if not item.get("disabled"):
             return item.get("approval") in (None, "", "registered", "enabled")
-        return bool(item.get("backupStatus") in ("present", "startup-legacy")
+        return bool(self._selected_backup() and
+                    item.get("backupStatus") in ("present", "startup-legacy")
                     and re.fullmatch(r"[0-9A-F]{64}", item.get("revision") or ""))
     @Property(int, notify=changed)
     def startupIndex(self):
@@ -1061,6 +1067,29 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def startupBackups(self):
         return self._startup_backups
+
+    @Property("QVariantMap", notify=startupBackupViewChanged)
+    def startupBackupView(self):
+        return self._backup_view
+
+    def _selected_backup(self):
+        return next((row for row in self._backup_view["rows"] if row["sourceIndex"] == self._startup_index), None)
+
+    def _index_startup_backups(self):
+        self._backup_index = StartupBackupIndex(self._startup)
+        v = self._backup_view
+        self._backup_view = self._backup_index.view(v["batch"], v["state"], v["query"])
+        self.startupBackupViewChanged.emit()
+
+    @Slot(str, str, str)
+    def filterStartupBackups(self, batch, state, query):
+        if self._busy or self._pending or not self._startup_backups:
+            return
+        self._backup_view = self._backup_index.view(batch, state, query)
+        if not self._selected_backup():
+            self._startup_index = -1
+        self.startupBackupViewChanged.emit()
+        self.changed.emit()
 
     @Property(bool, notify=changed)
     def startupOriginsPage(self):
@@ -1100,6 +1129,9 @@ class Backend(QObject):
         leaving_origins = self._origins_view
         self._origins_view = False
         self._startup_backups = enabled
+        if enabled:
+            self._backup_view = self._backup_index.view()
+            self.startupBackupViewChanged.emit()
         if self.startupSelected and bool(self.startupSelected.get("disabled")) != enabled:
             self._startup_index = -1
         if self._page == 2:
@@ -1891,6 +1923,8 @@ class Backend(QObject):
                 payload["receipts"] = True
             elif action in ("disable", "remove-registry") or action in REGISTRY_CHANGES:
                 payload["receipt"] = True
+                if action == "disable":
+                    payload["startupBatch"] = self._startup_batch
         self._busy = True
         if action in ('uninstall', 'msi-uninstall') and not queued:
             self._uninstall_target = dict(payload['app'])
@@ -2124,6 +2158,7 @@ class Backend(QObject):
                 self._startup_recovery_record = None
                 self._startup = []
                 self._startup_index = -1
+                self._index_startup_backups()
                 self._startup_incomplete = True
                 self.startupsChanged.emit()
             if action == "startup-origins":
@@ -2311,10 +2346,15 @@ class Backend(QObject):
             self._startup_index = -1
             wanted = self._startup_recovery_record
             self._startup_recovery_record = None
+            self._index_startup_backups()
             if wanted and self._page == 2:
-                self._startup_index = next((index for index, item in enumerate(self._startup)
-                    if item.get("disabled") and item.get("record") and Path(item["record"]) == wanted), -1)
-                if self._startup_index < 0:
+                matches = [index for index, item in enumerate(self._startup) if item.get("disabled")
+                           and item.get("record") and Path(item["record"]) == wanted]
+                if len(matches) == 1:
+                    self._startup_index = matches[0]
+                    if not self._selected_backup():
+                        self._startup_index = -1
+                else:
                     self.information.emit(self.ui_text("找不到这份启动项备份"),
                                           self.ui_text("备份可能已恢复、移除或无法读取。请核对启动管理中的当前状态。"))
             elif (self._page == 2 and not self._startup_backups and previous.get("name")
@@ -3194,6 +3234,10 @@ class Backend(QObject):
             note += "\n" + self.ui_text("只移动启动入口及其备份，保留 Windows 的启动应用设置。")
             if restore and item["backupStatus"] == "startup-legacy":
                 note = self.ui_text("旧备份缺少创建时的校验值，请确认来源。") + "\n" + note
+            if restore:
+                row = self._selected_backup()
+                stamp = (row["savedLocal"] + " · " + row["batchKey"]) if row["savedLocal"] else self.ui_text("未分批")
+                note = "\n".join((self.ui_text("备份批次") + " · " + stamp, row["recordName"], "", note))
             self._confirm("restore" if restore else "disable", self.ui_text("恢复启动入口？" if restore else "备份并禁用启动入口？"),
                           item["name"] + "\n\n" + item["command"] + "\n\n" + note,
                           item=dict(item))
@@ -3415,6 +3459,7 @@ class Backend(QObject):
             if self._busy:
                 return
             self.setStartupBackups(True)
+            self.filterStartupBackups("", "", "")
             if not item["backup"]:
                 self.navigate(2)
                 self.information.emit(tr("旧启动项记录"), tr("这条历史记录没有唯一备份编号。可在启动管理中核对已禁用项。"))

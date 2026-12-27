@@ -311,6 +311,50 @@ def records_for_groups(records, groups):
 HISTORY_PAGE_SIZE = 250
 
 
+class StartupBackupIndex:
+    """Group verified session labels without moving, rewriting or inferring old files."""
+
+    def __init__(self, entries=()):
+        groups = {}
+        for index, entry in enumerate(entries):
+            if not entry.get("disabled"):
+                continue
+            key = entry.get("batch") or ""
+            utc = entry.get("savedUtc") or ""
+            try:
+                if (not re.fullmatch("[a-f0-9]{32}", key) or not int(key, 16)
+                        or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z", utc)):
+                    raise ValueError
+                local = datetime.fromisoformat(utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            except (ValueError, TypeError, OverflowError, OSError):
+                key, utc, local = "unbatched", "", ""
+            state = {"present": "ready", "conflict": "conflict", "startup-legacy": "legacy"}.get(
+                entry.get("backupStatus"), "attention")
+            filename = ntpath.basename(entry.get("record") or "")
+            row = dict(entry, sourceIndex=index, savedLocal=local, batchKey=key, recordName=filename,
+                       backupFilter=state)
+            text = "\n".join([entry.get(k) or "" for k in ("name", "command", "path")] +
+                             [filename, local, key if local else ""]).casefold()
+            groups.setdefault(key, []).append((utc, text, row))
+        self.batches = []
+        self.rows = []
+        for group in groups.values():
+            group.sort(key=lambda item: item[0], reverse=True)
+        for key, group in sorted(groups.items(), key=lambda pair: pair[1][0][0], reverse=True):
+            self.batches.append(dict(key=key, latest=group[0][2]["savedLocal"], count=len(group)))
+            self.rows.extend(group)
+
+    def view(self, batch="", state="", query=""):
+        batch = batch if any(group["key"] == batch for group in self.batches) else ""
+        state = state if state in ("ready", "conflict", "attention", "legacy") else ""
+        words = query.casefold().split()
+        visible = [row for _, text, row in self.rows
+                   if (not batch or row["batchKey"] == batch) and (not state or row["backupFilter"] == state)
+                   and all(word in text for word in words)]
+        return dict(batches=self.batches, total=len(self.rows), rows=visible, batch=batch, state=state, query=query,
+                    conflicts=sum(row["backupFilter"] == "conflict" for row in visible))
+
+
 def has_recovery(row):
     return any(item["kind"] in {"回收站", "注册表备份", "启动项备份", FILE_BACKUP_KIND}
                for item in row["items"])

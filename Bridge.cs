@@ -383,7 +383,8 @@ namespace ClearSweep
                     if(scan!=null)scan.Finish();
                 } else if(action=="startup") {
                     data=new {items=StartupStore.Scan(warnings).Select(i=>new{name=i.Name,command=i.Command,source=i.Source,scope=i.Scope,state=i.State,manage=i.Manage,disabled=i.Disabled,kind=i.Kind,path=i.Path,record=i.Record,valueKind=i.ValueKind.ToString(),account=i.Account,
-                        approval=i.Approval,approvalSource=i.ApprovalSource,backupStatus=i.BackupStatus,revision=i.Revision}).ToArray(),warnings=warnings.ToArray()};
+                        approval=i.Approval,approvalSource=i.ApprovalSource,backupStatus=i.BackupStatus,revision=i.Revision,
+                        batch=i.Batch,savedUtc=i.SavedUtc}).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="cleanup") {
                     var exclusions=ScanExclusions.Load();
                     if(scan!=null)scan.Begin("核对目标与读取软件登记");
@@ -540,10 +541,12 @@ namespace ClearSweep
                     var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Account=S(i,"account"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};
                     entry.BackupStatus=S(i,"backupStatus");
                     entry.Approval=S(i,"approval");
+                    entry.Batch=S(i,"batch");
+                    entry.SavedUtc=S(i,"savedUtc");
                     entry.Revision=S(i,"revision");
                     Microsoft.Win32.RegistryValueKind kind;if(Enum.TryParse(S(i,"valueKind"),out kind))entry.ValueKind=kind;
                     if (action=="disable") {
-                        string record=StartupStore.Disable(entry);
+                        string record=StartupStore.Disable(entry,S(input,"startupBatch"));
                         const string message="已备份并禁用启动入口。";
                         data=Flag(input,"receipt") ? (object)new {message, record} : message;
                     } else {

@@ -123,6 +123,7 @@ namespace ClearSweep
         public string Record;
         public string Account;
         public string BackupStatus;
+        public string Batch="", SavedUtc="";
         public string Revision;
         public RegistryValueKind ValueKind;
         public string Details { get { return Name+"\n"+Command+"\n"+Scope; } }
@@ -1025,6 +1026,26 @@ namespace ClearSweep
             return expected==null?"startup-legacy":"present";
         }
 
+        // Batch labels are optional presentation metadata. The format-2 restore
+        // digest stays unchanged so earlier builds can still use these backups.
+        static string BatchStamp(string batch,string utc,string record,string digest)
+        {
+            string text=String.Join("\n",batch,utc,Path.GetFileName(record),digest);
+            using(var sha=System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-","");
+        }
+        static void ReadBatch(XElement data, StartupEntry entry)
+        {
+            if(data.Elements("Batch").Count()!=1||data.Elements("Digest").Count()!=1)return;
+            var label=data.Element("Batch");
+            string key=(string)label.Attribute("Id"),saved=(string)label.Attribute("Utc");
+            Guid id;DateTime utc;
+            if(!Guid.TryParseExact(key,"N",out id)||id==Guid.Empty||
+                !DateTime.TryParseExact(saved,"o",CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out utc)||
+                utc.Kind!=DateTimeKind.Utc||label.Value!=BatchStamp(key,saved,entry.Record,(string)data.Element("Digest")))return;
+            entry.Batch=id.ToString("N");entry.SavedUtc=saved;
+        }
+
         static string Review(string path,string account,out StartupEntry entry)
         {
             entry=null;
@@ -1039,6 +1060,7 @@ namespace ClearSweep
                 entry=new StartupEntry{Name=(string)x.Element("Name")??Path.GetFileName(record),
                     Command=(string)x.Element("Command")??"",Path=(string)x.Element("Path"),Kind=(string)x.Element("Kind"),
                     Source="ClearSweep 备份",Scope="当前用户",Disabled=true,Record=record,Account=account};
+                ReadBatch(x,entry);
                 return Inspect(x,entry);
             } catch(System.Xml.XmlException) {return "backup-incomplete";}
             catch(UnauthorizedAccessException) {return "restricted";}
@@ -1168,11 +1190,15 @@ namespace ClearSweep
             foreach(var item in list)if(item.Manage)item.Account=account;
             return list.OrderBy(i=>i.Name).ToList();
         }
-        public static string Disable(StartupEntry item)
+        public static string Disable(StartupEntry item,string batch="")
         {
             if(!item.Manage||item.Disabled)throw new InvalidOperationException("仅能禁用当前用户已注册项目。");
             DesktopAccount.Require(item.Account);
             CheckApproval(item);
+            Guid session;
+            if(String.IsNullOrEmpty(batch))session=Guid.NewGuid();
+            else if(!Guid.TryParseExact(batch,"N",out session)||session==Guid.Empty)
+                throw new InvalidOperationException("启动项备份批次无效。");
             Directory.CreateDirectory(Folder);
             string record=System.IO.Path.Combine(Folder,Guid.NewGuid().ToString("N")+".xml");
             BackupRecordPath(record);
@@ -1185,7 +1211,7 @@ namespace ClearSweep
                         ||key.GetValueKind(item.Name)!=item.ValueKind)
                         throw new InvalidOperationException("启动项已改变，请刷新。");
                     x.Add(new XElement("Digest",Revision(x,null)));
-                    SaveRecord(x,record);
+                    SaveRecord(x,record,session);
                     try {DesktopAccount.Require(item.Account);CheckApproval(item);key.DeleteValue(item.Name);}
                     catch {
                         if(key.GetValue(item.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!=null)
@@ -1203,7 +1229,7 @@ namespace ClearSweep
                 string target=System.IO.Path.ChangeExtension(record,".lnk");
                 x.Add(new XElement("DisabledPath",target));
                 x.Add(new XElement("Digest",Revision(x,original)));
-                SaveRecord(x,record);
+                SaveRecord(x,record,session);
                 try {DesktopAccount.Require(item.Account);CheckApproval(item);File.Move(original,target);}
                 catch {
                     if(!File.Exists(target))File.Delete(record);
@@ -1213,9 +1239,12 @@ namespace ClearSweep
             return record;
         }
 
-        static void SaveRecord(XElement data,string record)
+        static void SaveRecord(XElement data,string record,Guid session)
         {
             data.SetAttributeValue("Format","2");
+            string key=session.ToString("N"),utc=DateTime.UtcNow.ToString("o",CultureInfo.InvariantCulture);
+            data.Add(new XElement("Batch",new XAttribute("Id",key),new XAttribute("Utc",utc),
+                BatchStamp(key,utc,record,(string)data.Element("Digest"))));
             string temporary=System.IO.Path.ChangeExtension(record,".tmp");
             try {data.Save(temporary);File.Move(temporary,record);}
             finally {if(File.Exists(temporary))File.Delete(temporary);}
@@ -1230,7 +1259,7 @@ namespace ClearSweep
                 throw new InvalidOperationException("启动项备份不可用或账户无法核验。请刷新启动项。");
             string record=current.Record,kind=current.Kind,path=current.Path,name=current.Name,command=current.Command;
             if(kind!=item.Kind||path!=item.Path||name!=item.Name||command!=item.Command||
-               status!=item.BackupStatus||current.Revision!=item.Revision)
+               status!=item.BackupStatus||current.Revision!=item.Revision||current.Batch!=item.Batch||current.SavedUtc!=item.SavedUtc)
                 throw new IOException("启动项备份已改变，请刷新。");
             if(kind=="Registry") {
                 DesktopAccount.Require(item.Account);

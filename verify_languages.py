@@ -279,6 +279,98 @@ def verify(root, temp, output, mode=""):
             click("startupEntriesTab")
             assert not backend.startupOriginsPage and not requests and not prompts
 
+    def batch_flow():
+        base = dict(name="Example Agent", command=r"C:\Example\agent.exe /start", account=session.process,
+                    path="Run", scope="当前用户", kind="Registry", manage=True, disabled=True,
+                    state="可恢复", backupStatus="present", revision="A"*64, batch="a"*32,
+                    savedUtc="2026-12-18T10:09:42.0000000Z", record="C:\\Test\\" + "1"*32 + ".xml")
+        rows = [base, dict(base, backupStatus="conflict", state="同名冲突", manage=False,
+                           record="C:\\Test\\" + "2"*32 + ".xml", savedUtc="2026-12-18T10:10:07.0000000Z"),
+                dict(base, name="Archive.lnk", kind="File", state="旧备份", backupStatus="startup-legacy",
+                     command=r"C:\Startup\Archive.lnk", batch="", savedUtc="", record="C:\\Test\\old.xml"),
+                dict(base, name="Example.lnk", kind="File", state="备份不完整", backupStatus="shortcut-missing",
+                     manage=False, command=r"C:\Startup\Example.lnk", batch="b"*32, record="C:\\Test\\missing.xml",
+                     savedUtc="2026-12-12T14:15:12.0000000Z")]
+        backend.navigate(2)
+        prefs.setOption("fontScale", 1.15)
+        for lang, theme, width in (("zh-CN","smoke",1280), ("zh-TW","sand",1120),
+                                   ("en-US","smoke",840), ("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language", lang)
+            window.resize(width,700)
+            backend._completed("startup", dict(items=rows), "")
+            QTest.qWait(125)
+            click("startupBackupsTab")
+            assert find("startupList").property("count") == 4
+            click("startupRow_1")
+            assert not find("startupChange").isEnabled()
+            click("startupRow_0")
+            assert find("startupChange").isEnabled()
+            assert "\n" in find("startupScope_0").property("text")
+            capture(lang+"-batches")
+            click("startupBatchFilter")
+            capture(lang+"-batches-filter")
+            for n in range(4):
+                item = find("startupBatch_" + str(n))
+                for text in visual_items(item):
+                    assert not text.property("truncated"), (lang, n, text.property("text"))
+            click("startupBatch_1")
+            assert find("startupList").property("count") == 2 and backend.startupIndex==0
+            click("startupBackupStatusFilter")
+            click("startupBackupStatus_2")
+            assert find("startupList").property("count")==1 and backend.startupIndex==-1
+            click("startupClearFilters")
+            click("startupBackupSearch")
+            for k in range(5):
+                QTest.keyClick(window, Qt.Key_1)
+            QTest.qWait(110)
+            assert find("startupList").property("count")==1 and backend.startupBackupView["query"]=="11111"
+            click("startupRow_0")
+            click("startupRecheck")
+            assert requests.pop()=="startup"
+            backend._completed("startup", dict(items=list(reversed(rows))), "")
+            QTest.qWait(130)
+            assert backend.startupIndex == 3 and find("startupList").property("currentIndex")==0
+            click("startupChange")
+            assert backend._pending[0]=="restore" and backend._pending[1]["item"]["record"]==base["record"]
+            assert "1"*32+".xml" in prompts[-1][1] and "a"*32 in prompts[-1][1]
+            capture(lang+"-batch-confirm")
+            click("confirmCancel")
+            click("startupClearFilters")
+            click("startupBatchFilter")
+            click("startupBatch_3")
+            assert find("startupList").property("count")==1
+            click("startupRow_1")
+            assert find("startupChange").isEnabled() and backend.startupSelected["record"].endswith("old.xml")
+            capture(lang+"-unbatched")
+            click("startupEntriesTab")
+            assert not backend._pending and not requests
+        # A deep link from recovery must reveal its record even if a previous
+        # filter hid it. Use a local journal, no startup writes or Windows probes.
+        backend._completed("startup", dict(items=rows), "")
+        backend.setStartupBackups(True)
+        backend.filterStartupBackups("b"*32,"attention","missing")
+        record = backend._journal.start("disable", {}, base, "")
+        backend._journal.complete(record, dict(message="Fixture",record=base["record"]), "")
+        backend.navigate(5)
+        backend.selectHistory(record["id"])
+        QTest.qWait(160)
+        click("locateStartupBackupAction")
+        assert requests.pop()=="startup"
+        recent = [dict(base, batch=f"{n+1:032x}", savedUtc=f"2026-12-{n+19:02}T05:00:00.0000000Z",
+                       record=f"C:\\Test\\fixture-{n}.xml") for n in range(10)]
+        backend._completed("startup",dict(items=rows+recent),"")
+        QTest.qWait(180)
+        assert backend.page==2 and backend.startupIndex==0 and backend.startupBackups
+        assert find("startupList").property("count")==14 and find("startupList").property("currentIndex")==11
+        assert find("startupList").property("contentY")>0
+        click("startupBatchFilter")
+        capture("many-batches")
+        QTest.keyClick(window, Qt.Key_End)
+        QTest.keyClick(window, Qt.Key_Return)
+        QTest.qWait(150)
+        assert backend.startupBackupView["batch"]=="unbatched" and backend.startupIndex==-1
+
     def account_flow():
         for language, width in (("zh-CN", 1280), ("zh-TW", 1120), ("en-US", 840), ("ja-JP", 840)):
             prefs.setOption("language", language)
@@ -1747,6 +1839,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: build identity, localized timings and official verification prompts", mode)
             return
+        if mode == "--batches":
+            batch_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4 languages, backup batches, filters, search, preview, legacy backups and recovery link")
+            return
         if mode == "--origins":
             origin_flow()
             assert not overflows, overflows
@@ -1933,4 +2031,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

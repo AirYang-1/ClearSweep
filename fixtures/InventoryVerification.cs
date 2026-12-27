@@ -673,11 +673,31 @@ internal static class InventoryVerification
                     Rejected(()=>StartupStore.Disable(entry),"foreign registration cannot be disabled");
                     Check(!Directory.Exists(folder)&&key.GetValue(name)!=null,"failed check leaves registration and backup storage untouched");
                     entry.Account=current.Value;
-                    string record=StartupStore.Disable(entry);
+                    Rejected(()=>StartupStore.Disable(entry,"bad batch"),"reject invalid session before disable");
+                    Check(key.GetValue(name)!=null&&!Directory.Exists(folder),"bad batch leaves Run and backup folder untouched");
+                    string batch=Guid.NewGuid().ToString("N");
+                    string record=StartupStore.Disable(entry,batch);
                     Check(key.GetValue(name)==null&&StartupStore.RecoveryStatus(record)=="present","isolated registration backed up before disable");
                     var backup=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
                     var data=XElement.Load(record);
                     Check((string)data.Element("Account")==current.Value,"backup stores verified SID");
+                    Check(backup.Batch==batch&&backup.SavedUtc.EndsWith("Z")&&backup.SavedUtc.Length==28,
+                        "register backup has an explicit session and UTC timestamp");
+                    var brokenBatch=new XElement(data);
+                    brokenBatch.Element("Batch").SetAttributeValue("Id",Guid.NewGuid().ToString("N"));
+                    brokenBatch.Save(record);
+                    var ungrouped=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
+                    Check(ungrouped.Batch==""&&ungrouped.SavedUtc==""&&ungrouped.BackupStatus=="present",
+                        "damaged optional metadata cannot relabel the entry or replace the restore check");
+                    Rejected(()=>StartupStore.Restore(backup),"changed batch invalidates the selected restore");
+                    var olderData=new XElement(data);
+                    olderData.Element("Batch").Remove();
+                    olderData.Save(record);
+                    var old=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
+                    Check(old.Batch==""&&old.SavedUtc==""&&old.Revision==backup.Revision&&old.Manage,
+                        "older format-2 records are usable without a guessed time");
+                    data.Save(record);
+                    Rejected(()=>StartupStore.Restore(old),"replaced metadata requires another review");
                     key.SetValue(name,"new command",RegistryValueKind.String);
                     var conflict=StartupStore.Scan(new List<string>()).Single(i=>i.Record==record);
                     Check(StartupStore.RecoveryStatus(record)=="conflict"&&conflict.BackupStatus=="conflict"&&!conflict.Manage,
@@ -914,9 +934,12 @@ internal static class InventoryVerification
             var record=Directory.GetFiles(backup,"*.xml")[0];
             Check(!File.Exists(link)&&File.Exists(Path.ChangeExtension(record,".lnk")),"shortcut moves into the backup folder");
             var saved=StartupStore.Scan(new List<string>()).Single(item=>item.Record==record);
+            Check(saved.Batch.Length==32&&saved.SavedUtc.EndsWith("Z"),"shortcut gets session and save time");
             string copy=Path.ChangeExtension(record,".lnk");
             File.Move(copy,copy+".held");
             Check(StartupStore.RecoveryStatus(record)=="shortcut-missing","XML alone cannot authorize shortcut recovery");
+            Check(StartupStore.Scan(new List<string>()).Single(i=>i.Record==record).Batch==saved.Batch,
+                "missing shortcut remains visible in its original group");
             Check(!StartupStore.Scan(new List<string>()).Single(i=>i.Record==record).Manage,"missing shortcut disables action in inventory");
             File.Move(copy+".held",copy);
             File.Move(record,record+".held");

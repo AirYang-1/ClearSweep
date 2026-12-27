@@ -1705,6 +1705,24 @@ LABELS.update({
     "执行账户": ("Run as", "実行アカウント"),
 })
 
+# Startup backup sessions and preflight filters
+LABELS.update({
+    "全部批次": ("All batches", "すべてのバッチ"),
+    "未分批": ("Ungrouped", "未分類"),
+    "备份批次": ("Backup batch", "バックアップ単位"),
+    "需检查": ("Check needed", "要確認"),
+    "同一次打开 ClearSweep 期间禁用的入口归为一批。": ("Entries disabled during one ClearSweep session form a batch.", "ClearSweep を起動してから終了するまでに無効にした項目をまとめます。"),
+    "核验状态": ("Check status", "確認状態"),
+    "名称、路径或备份编号": ("Name, path or backup ID", "名前、パス、バックアップ ID"),
+    "搜索启动项备份": ("Search startup backups", "起動項目のバックアップを検索"),
+    "清除筛选": ("Reset filters", "絞り込み解除"),
+    "批次只用于整理，每次仅恢复选中的一项。": ("Batches group backups. Only the selected entry is restored.", "バッチは整理用です。選択した 1 件だけを復元します。"),
+    "备份时间": ("Saved", "保存日時"),
+    "没有符合条件的备份": ("No matching backups", "一致するバックアップがありません"),
+    "启动项备份批次无效。": ("Invalid startup backup batch.", "起動項目のバックアップ単位が無効です。"),
+    "备份": ("Backup", "バックアップ"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")
