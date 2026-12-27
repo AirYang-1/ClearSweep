@@ -13,7 +13,7 @@ using System.Windows.Media.Imaging;
 
 namespace ClearSweep
 {
-    internal static class Bridge
+    internal static partial class Bridge
     {
         static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=16000000};
         static string S(Dictionary<string,object> d,string name){return d.ContainsKey(name)?Util.Text(d[name]):"";}
@@ -477,6 +477,12 @@ namespace ClearSweep
                     data=TrackingSnapshot(input,warnings);
                 } else if(action=="tracking-launch") {
                     data=StartTrackedInstaller(input);
+                } else if(action=="tracking-proof") {
+                    data=TrackingProof(input);
+                } else if(action=="tracking-inspect") {
+                    data=InspectTrackedChange(input);
+                } else if(action=="tracking-recycle") {
+                    data=SpaceRecycle(input,report=>RecycleTrackedFile(input,report));
                 } else if(action=="inventory-readonly") {
                     // A CLI query must not observe an installation or populate the icon cache.
                     var apps=Inventory.Scan(warnings,true,false);
@@ -616,7 +622,14 @@ namespace ClearSweep
                         Rescue.RequireLocalUninstaller(app);
                     }
                     RequireRetry(input,app,false);
+                    CheckTrackedAction(input,app,false);
                     app=Cleanup.ResolveUninstallTarget(app,Flag(input,"fromQueue")||Flag(input,"fromRetry"));
+                    if(input.ContainsKey("tracking") && !MsiDiagnostics.IsMsi(app)) {
+                        // A user can uninstall immediately after recording an installation,
+                        // before the usual inventory refresh has recorded a local owner.
+                        Maintenance.Remember(new[]{app});
+                        CheckTrackedAction(input,app,false);
+                    }
                     var before=MsiDiagnostics.BeforeUninstall(app);
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
@@ -692,6 +705,7 @@ namespace ClearSweep
                     });
                 } else if(action=="remove-registry") {
                     var app=App((Dictionary<string,object>)input["app"]);
+                    CheckTrackedAction(input,app,true);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
                     if (Flag(input,"receipt")) {
                         string account = CurrentAccount(), digest = "";

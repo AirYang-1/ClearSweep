@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1 && (args[0]=="--tracked" || args[0]=="--tracked-recycle")) {
+            try { Bridge.VerifyTracking(args[0]=="--tracked-recycle"); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if(args.Length==1&&args[0]=="--shell") {
             try {VerifyShellCatalog();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}

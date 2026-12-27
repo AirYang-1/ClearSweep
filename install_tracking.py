@@ -13,6 +13,7 @@ from bridge_client import invoke
 from space_analysis import linked, size_text
 import tracking_engine as engine
 import tracking_logs as logs
+import tracking_recovery as recovery
 from install_observation import Observer, evidence
 
 
@@ -40,6 +41,8 @@ class Task(QRunnable):
                 data = engine.save_report(self.args["home"],self.sid,self.args["report"])
             elif self.op=="note":
                 data = logs.save_role(sid=self.sid,**self.args)
+            elif self.op=="inspect":
+                data = recovery.inspect(self.args["home"],self.args["report"],self.args["index"],self.sid,self.stop)
             elif self.op=="baseline":
                 data = engine.capture(self.args["directory"],self.args["package"],self.sid,self.stop,emit)
             elif self.op=="compare":
@@ -52,6 +55,7 @@ class Task(QRunnable):
                 data["affinity"] = evidence(data,second,self.args["observation"],enabled)
                 if self.args["continuation"]:
                     data["continuation"] = self.args["continuation"]
+                recovery.seal(data,self.sid,self.stop,emit)
             else:
                 raise ValueError(engine.INVALID)
             desktop_account.require_account(self.sid)
@@ -146,6 +150,7 @@ class InstallTracking(QObject):
         self._filter = ("","all",1)
         self._observe = False
         self._watch = self._observation = None
+        self._review = None
         self._continuation = None
 
     @Property(bool,notify=changed)
@@ -252,11 +257,21 @@ class InstallTracking(QObject):
             self._saved = data
         elif task.op=="note":
             self._report = data
+        elif task.op=="inspect":
+            if not self._allowed() or task.args["report"] is not self._report:
+                self._error = logs.STALE
+            elif "approved" in task.args:
+                if task.args["approved"]!=data:
+                    self._error = recovery.COMMAND
+                else:
+                    self.owner._submit(data[0],**data[1])
+            else:
+                self._review_action(data,task.args["index"])
         self._notify()
 
     @Slot()
     def stop(self):
-        if self._task and self._task.op in ("baseline","compare"):
+        if self._task and self._task.op in ("baseline","compare","inspect"):
             self._task.stop.set()
             self._progress = ("正在停止…",0)
             self.progressChanged.emit()
@@ -364,6 +379,7 @@ class InstallTracking(QObject):
         self.endWatch()
         self._continuation = None
         self._observe = False
+        self._review = None
         self._observation = None
         self._session = uuid4().hex
         self._baseline = self._saved = self._report = None
@@ -416,6 +432,45 @@ class InstallTracking(QObject):
             return
         self._run("note",home=self.owner._journal.root.parent,report=self._report,index=index,role=role)
 
+    @Slot(str,int)
+    def checkAction(self,session,index):
+        if not self._allowed() or not self.saved or not self._report or self._report["id"]!=session:
+            return
+        self._review = None
+        try:
+            recovery.request(self._report,index)
+        except ValueError as error:
+            self.owner.information.emit(self.owner.ui_text("本项仅供审阅"),self.owner.ui_text(str(error)))
+            return
+        self._run("inspect",home=self.owner._journal.root.parent,report=self._report,index=index)
+
+    def _review_action(self,data,index):
+        tr = self.owner.ui_text
+        action,payload = data
+        if action=="tracking-recycle":
+            title = tr("将这一个跟踪文件移入回收站？")
+            details = [payload["tracking"]["name"],payload["path"],tr("可在回收站还原。不会处理同目录下的其他文件。")]
+        else:
+            app = payload["app"]
+            details = [app["name"],app["publisher"]+" · "+app["version"],app["source"]+" · "+app["view"]]
+            if action=="uninstall":
+                title = tr("卸载 {name}？").format(name=app["name"])
+                details.extend([tr("将启动此软件自带的卸载程序。后续选项由你确认。"),app["command"]])
+            else:
+                title = tr("备份并移除这条记录？")
+                details.append(tr("先导出 .reg 备份，成功后移除孤立卸载记录。"))
+        self._review = (self._report,uuid4().hex,action,payload,index)
+        self.owner._confirm("tracking-action",title,"\n\n".join(details),token=self._review[1],
+                            accept={"uninstall":"启动卸载","remove-registry":"备份并移除",
+                                    "tracking-recycle":"移入回收站"}[action])
+
+    def acceptAction(self,token):
+        review,self._review = self._review,None
+        if (review and self._allowed() and review[0] is self._report and review[1]==token
+                and self.saved and self.owner._account_ok(review[2],review[3])):
+            self._run("inspect",home=self.owner._journal.root.parent,report=self._report,
+                      index=review[4],approved=(review[2],review[3]))
+
     @Property("QVariantMap",notify=changed)
     def overview(self):
         tr = self.owner.ui_text
@@ -439,6 +494,7 @@ class InstallTracking(QObject):
             report = self._report
             sections.append(describe_observation(report.get("affinity"),tr))
             sections.append(tr(STAGES[self.stage])+" · "+tr("跟踪批次")+" "+logs.batch(report))
+            sections.append(tr("已核对原生标识的新增文件：%1").replace("%1",str(len(report.get("recovery",{}).get("files",[])))))
             if self._continuation:
                 sections.append(tr("上次会话")+" "+self._continuation["parent"])
             parts = [(tr("安装前"),report["started"]),(tr("安装后"),report["finished"])]
@@ -479,12 +535,23 @@ class InstallTracking(QObject):
         pages = max(1,(len(matches)+PAGE_SIZE-1)//PAGE_SIZE)
         page = min(page,pages)
         rows = []
+        verified = {item["index"] for item in self._report.get("recovery",{}).get("files",[])}
         for index in matches[(page-1)*PAGE_SIZE:page*PAGE_SIZE]:
             row = self._report["changes"][index]
             value = row["after"] or row["before"]
             name = value.get("name") or Path(row["path"]).name
             label = LINKS[links[index]["kind"]] if kind=="affinity" else CHANGE_LABELS[row["change"]]
+            action = ""
+            if self.saved and row["change"]=="added" and row["kind"]=="registration":
+                try:
+                    recovery.request(self._report,index)
+                    action = "核对卸载"
+                except ValueError:
+                    action = "查看条件"
+            elif self.saved and index in verified:
+                action = "核对回退"
             rows.append(dict(index=index,title=name,path=row["path"],kind=KINDS[row["kind"]],
+                             action=action,
                              role=roles.get(index,"unset"),roleText=ROLES[roles.get(index,"unset")],
                              label=label,shared=row["shared"],code=row["change"]))
         return dict(rows=rows,page=page,pages=pages,total=len(matches),kind=kind,query=query,affinity=len(links),
@@ -505,6 +572,12 @@ class InstallTracking(QObject):
         label = tr(KINDS[row["kind"]])+" · "+tr(CHANGE_LABELS[row["change"]])
         path = row["path"] if row["kind"]=="registration" else str(Path(self._directory)/row["path"])
         lines = [path]
+        try:
+            recovery.request(self._report,index)
+        except ValueError as error:
+            lines.append(tr(str(error)))
+        else:
+            lines.append(tr("操作前仍须重新核对当前登记、归属和排除项。"))
         for role in self._report.get("roles",[]):
             if role["index"]==index:
                 lines.append(tr("用户标注")+" · "+tr(ROLES[role["role"]]))

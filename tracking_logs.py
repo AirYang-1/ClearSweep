@@ -267,7 +267,7 @@ def save_role(home,sid,report,index,role):
 def _validate(report):
     _require(isinstance(report,dict))
     expected = "format id directory package started finished launch concurrent changes counts omitted"
-    _keys(report,expected+"".join(" "+k for k in ("affinity","roles","continuation") if k in report))
+    _keys(report,expected+"".join(" "+k for k in ("affinity","roles","continuation","recovery") if k in report))
     _require(report["format"]==engine.FORMAT and ID.fullmatch(_text(report["id"],32)))
     _require(report["launch"] in ("manual","requested","uncertain"))
     _number(report["concurrent"],-1,1<<32)
@@ -304,6 +304,9 @@ def _validate(report):
         _roles(report["roles"],report)
     if "continuation" in report:
         _continuation(report["continuation"],report["id"])
+    if "recovery" in report:
+        from tracking_recovery import validate
+        validate(report)
     _require(len(_canonical(report))<=engine.MAX_LOG_BYTES)
     return report
 

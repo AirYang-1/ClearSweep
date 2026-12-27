@@ -2240,6 +2240,34 @@ LABELS.update({
     "续录": ("Continue", "追記"),
 })
 
+# Review one locally tracked change
+LABELS.update({
+    "审阅、标注与续录": ("Review or continue", "確認・分類・追記"),
+    "本项仅供审阅": ("Review only", "確認のみ"),
+    "核对卸载": ("Check uninstall", "削除を確認"),
+    "核对回退": ("Check rollback", "復元条件"),
+    "查看条件": ("Eligibility", "条件を表示"),
+    "仅有时间关联或缺少安装证据，不能按记录处理。": ("Timing alone or insufficient installation evidence cannot support this action.", "時期の一致のみ、またはインストールの根拠が足りないため操作できません。"),
+    "共用项、受保护项和硬链接不能按记录处理。": ("Shared items, protected items and hard links cannot be changed here.", "共有項目、保護対象、ハードリンクは変更できません。"),
+    "只处理新出现的登记或独立文件，不撤销已有项目的变化。": ("Only new entries or individual new files qualify. Changes to existing items are preserved.", "新規登録と単独の新規ファイルのみが対象です。既存項目への変更は維持します。"),
+    "可在回收站还原。不会处理同目录下的其他文件。": ("You can restore it from the Recycle Bin. Other files in the folder are left untouched.", "ごみ箱から復元できます。同じフォルダーの他のファイルはそのままです。"),
+    "将这一个跟踪文件移入回收站？": ("Move this tracked file to the Recycle Bin?", "この追跡ファイルだけをごみ箱に移動しますか？"),
+    "已核对原生标识的新增文件：%1": ("New files with verified Windows identity: %1", "Windows 識別子を確認した新規ファイル：%1 件"),
+    "当前卸载登记不完整或已变化。": ("The current uninstall entry is incomplete or has changed.", "アンインストール登録が不完全、または変更されています。"),
+    "操作前仍须重新核对当前登记、归属和排除项。": ("The current registration, ownership and exclusions must be checked again before acting.", "操作前に現在の登録、帰属と除外設定を再確認します。"),
+    "文件或目录身份已变化，已保留原文件。": ("The file or folder identity changed. The file was kept.", "ファイルまたはフォルダー識別子が変わったため、元のファイルを保持しました。"),
+    "未记录此文件的原生标识，不能回退。": ("This file has no recorded Windows identity for rollback.", "Windows 識別子の記録がないため、取り消せません。"),
+    "正在核对当前归属": ("Checking current ownership", "現在の帰属を確認中"),
+    "正在核对新增文件身份": ("Verifying new files", "新規ファイルを確認中"),
+    "此项已标为同期独立安装，请在软件管理中单独核对。": ("Marked as a separate install. Review it separately under Apps.", "別のインストールとして分類されています。アプリ管理で個別に確認してください。"),
+    "缺少唯一的本机安装归属，不能按此记录处理。": ("A single local installation could not be established for this item.", "この項目のローカルのインストール元を特定できません。"),
+    "跟踪范围不完整，不能按记录回退。": ("Incomplete coverage prevents rollback from this log.", "追跡範囲が不完全なため取り消せません。"),
+    "登记或安装归属已变化，请刷新并重新核对。": ("Registration or ownership changed. Refresh and check again.", "登録または帰属が変わりました。更新して確認してください。"),
+    "原登记仍存在，请先完成标准卸载。": ("The registration still exists. Finish the standard uninstall first.", "登録が残っています。標準のアンインストールを先に完了してください。"),
+    "已将核对过的跟踪文件移入回收站。": ("Verified file moved to the Recycle Bin.", "確認した追跡ファイルをごみ箱に移動しました。"),
+    "共用文件不能按跟踪记录回收。": ("Shared files cannot be recycled from a log.", "共有ファイルは追跡記録からごみ箱に移動できません。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

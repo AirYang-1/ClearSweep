@@ -865,6 +865,57 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(90)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def tracked_recovery_flow():
+        from threading import Event
+        from test_tracking_recovery import fixture as tracked_fixture, proof
+        import tracking_engine as tracking
+        import tracking_recovery as review
+        tracker = backend.tracking
+        report,current,file = tracked_fixture(temp)
+        with patch.object(review,"invoke",side_effect=proof):
+            review.seal(report,session.process,Event(),lambda *_:None)
+        tracking.save_report(temp,session.process,report)
+        backend.navigate(8)
+        tracker.load_local(report)
+        def ready():
+            for i in range(160):
+                if not tracker.busy:
+                    break
+                QTest.qWait(25)
+            QTest.qWait(110)
+            assert not tracker.busy and not tracker.error,(tracker.error,warnings)
+        for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+            prefs.setOption("language",language)
+            prefs.setOption("fontScale",1.15)
+            window.resize((1280,1120,840,840)[n],700)
+            prefs.selectTheme("smoke" if n%2 else "sand")
+            QTest.qWait(180)
+            click("trackingFilter_all")
+            capture(language+"-tracked-recovery")
+            with patch.object(review,"invoke",return_value=dict(kind="uninstall",app=current)):
+                click("checkTracked_0")
+                ready()
+                assert current["command"] in prompts[-1][1]
+                click("confirmCancel")
+            with patch.object(review,"invoke",return_value=dict(kind="orphan",app=current)):
+                click("checkTracked_0")
+                ready()
+                assert current["source"] in prompts[-1][1] and current["command"] not in prompts[-1][1]
+                click("confirmCancel")
+            with patch.object(review,"invoke",side_effect=proof):
+                click("checkTracked_1")
+                ready()
+                assert str(file) in prompts[-1][1]
+                capture(language+"-tracked-confirm")
+                click("confirmCancel")
+                assert len(requests)==n
+                click("checkTracked_1")
+                ready()
+                click("confirmAccept")
+                ready()
+                assert requests==["tracking-recycle"]*(n+1), requests
+            assert file.read_text()=="first"
+
     def tracking_logs_flow():
         import tracking_engine as tracking
         import tracking_logs as files
@@ -1032,6 +1083,9 @@ def verify(root, temp, output, mode=""):
                 click("informationClose")
                 click("trackingFilter_registry")
                 assert monitor.results["total"]==1
+                click("checkTracked_0")
+                assert not backend._pending
+                click("informationClose")
                 click("trackingChange_0")
                 click("informationClose")
                 click("trackingFilter_files")
@@ -2886,6 +2940,11 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
             return
+        if mode == "--tracked-recovery":
+            tracked_recovery_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: audited uninstall, orphan and individual file gates with no actual changes in four languages")
+            return
         if mode == "--tracking-logs":
             tracking_logs_flow()
             assert not overflows and not warnings, (overflows,warnings)
@@ -3072,4 +3131,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

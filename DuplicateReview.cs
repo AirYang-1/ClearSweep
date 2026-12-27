@@ -56,6 +56,11 @@ namespace ClearSweep
             return new FileRecord {Path=path,Id=id,Stamp=stamp,Bytes=bytes,Links=info.Links};
         }
 
+        internal static void RequireSingleFile(string path,FileStream stream)
+        {
+            if (ReadRecord(path,stream).Links!=1) throw new IOException("共用文件不能按跟踪记录回收。");
+        }
+
         static string Digest(FileStream stream, byte[] buffer, Func<bool> keepReading)
         {
             using (var hash=SHA256.Create()) {

@@ -13,7 +13,7 @@ ColumnLayout {
     readonly property bool review: tracker.phase === "review"
     readonly property bool ready: !tracker.busy && !backend.busy && !backend.uninstallQueue.running
     readonly property bool compact: width < 785 * appearance.fontScale
-    property var stages: ({baseline:"正在建立基线", launch:"正在打开安装包", compare:"正在比较前后变化", save:"正在保存跟踪记录",note:"正在保存标注"})
+    property var stages: ({baseline:"正在建立基线", launch:"正在打开安装包", compare:"正在比较前后变化", save:"正在保存跟踪记录",note:"正在保存标注",inspect:"正在核对当前归属"})
     function label(key) { return appearance.localized(key, appearance.language) }
     function search(kind, number) {
         tracker.search(query.text,kind,number)
@@ -227,7 +227,7 @@ ColumnLayout {
             }
             GlassButton {
                 objectName: "trackingStop"
-                visible: page.tracker.phase==="baseline" || page.tracker.phase==="compare"
+                visible: page.tracker.phase==="baseline" || page.tracker.phase==="compare" || page.tracker.phase==="inspect"
                 Layout.alignment: Qt.AlignHCenter; text: "停止"
                 enabled: page.tracker.progress.stage!=="正在停止…"
                 onClicked: page.tracker.stop()
@@ -297,6 +297,13 @@ ColumnLayout {
                             Layout.fillWidth: false
                             color: change.modelData.code==="added"?appearance.palette.success:change.modelData.code==="changed"?appearance.primaryForeground:appearance.palette.warning
                             text: page.label(change.modelData.label)
+                        }
+                        GlassButton {
+                            objectName: "checkTracked_"+change.modelData.index
+                            visible: !!change.modelData.action && page.result.kind!=="affinity"
+                            enabled: page.ready; sideInset: 10; implicitHeight: 32
+                            text: change.modelData.action; quiet: change.modelData.action==="查看条件"
+                            onClicked: page.tracker.checkAction(page.result.session,change.modelData.index)
                         }
                         GlassButton {
                             objectName: "assignRole_"+change.modelData.index

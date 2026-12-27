@@ -1568,6 +1568,8 @@ class Backend(QObject):
             return "打开安装包" if action=="tracking-launch" else "放弃跟踪"
         if action=="tracking-export":
             return "导出跟踪日志"
+        if action=="tracking-action":
+            return self._pending[1]["accept"]
         if action == "import-config":
             return "合并规则" if self._pending[1]["scopes"] == ["scanExclusions"] else "应用所列变更"
         if action in ("lock-close", "lock-end"):
@@ -1905,7 +1907,8 @@ class Backend(QObject):
         record = None
         if action in TRACKED:
             target = payload.get("app") or payload.get("item") or self._target
-            related = payload.pop("related", self._cleanup_group if action in ("recycle", "remove-registry", "backup-registry-group") else "")
+            related = payload.pop("related", self._cleanup_group if not payload.get("tracking")
+                                  and action in ("recycle", "remove-registry", "backup-registry-group") else "")
             try:
                 record = self._journal.start(action, payload, target, related)
             except OSError as error:
@@ -2454,6 +2457,9 @@ class Backend(QObject):
             self._maintenance_diagnostics = bool(self._maintenance_rows) and not self.maintenanceActionCount
             self._maintenance_message = "已备份并移除 1 条登记"
             self._status = str(data)
+        elif action == "tracking-recycle":
+            self._status = str(data)
+            self.information.emit(self.ui_text("安装跟踪"),self.ui_text(self._status))
         elif action == "space-recycle":
             self._status = str(data)
             self._space.scan(self._space.path)
@@ -2642,6 +2648,9 @@ class Backend(QObject):
         if pending and pending[0]=="tracking-export":
             self._tracking_logs.confirmed(pending[1]["token"])
             return
+        if pending and pending[0]=="tracking-action":
+            self._tracking.acceptAction(pending[1]["token"])
+            return
         if pending and pending[0] == "cache-recycle":
             request = pending[1]
             if (not self._current_cache_rules() or self.cacheRuleVersion != request.get("ruleVersion")
@@ -2690,6 +2699,8 @@ class Backend(QObject):
 
     @Slot()
     def cancel(self):
+        if self._pending and self._pending[0]=="tracking-action":
+            self._tracking._review = None
         if self._pending and self._pending[0] == "import-config":
             self._set_config_status("已取消导入，未更改配置。", self._pending[1]["scopes"])
         if self._pending and self._pending[0] == "clipboard-clear":

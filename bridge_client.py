@@ -33,7 +33,7 @@ LABELS.update({'file-locks':'查询文件占用','lock-close':'请求关闭进�
 LABELS.update({"startup-origins": "核对启动来源", "shell-catalog": "核对桌面集成", "shell-backup": "备份桌面集成"})
 NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog"))
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
-                            "download-recycle", "duplicate-recycle"))
+                            "download-recycle", "duplicate-recycle", "tracking-recycle"))
 REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))
 PERMANENT_ACTIONS = frozenset(("recycle-bin-empty", "clipboard-clear"))
 ACTIVITY_ACTIONS = SPACE_RECYCLES | REGISTRY_CHANGES | PERMANENT_ACTIONS
@@ -48,7 +48,7 @@ class UnverifiedResult(RuntimeError):
 def activity_paths(action, payload):
     if action == "cache-recycle":
         return list(payload["paths"])
-    if action in ("space-recycle", "shell-change"):
+    if action in ("space-recycle", "shell-change", "tracking-recycle"):
         return [payload["path"]]
     if action in SPACE_RECYCLES:
         return [item["path"] for item in payload["items"]]
@@ -230,13 +230,13 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if action == 'recovery-status':
             # Reading a directory tree and its file contents can take longer than metadata probes.
             timeout = 300 if any(i.get("kind") == "独立文件备份" for i in payload["items"]) else 8
-        if action in ('rescue', 'startup-origins', 'shell-catalog', 'tracking-snapshot'):
+        if action in ('rescue', 'startup-origins', 'shell-catalog', 'tracking-snapshot','tracking-proof','tracking-inspect'):
             timeout = 25
         if action in DIAGNOSTIC_QUERIES:
             timeout = 12
         command = [str(BASE/'ClearSweep.Engine.exe')]
         request = json.dumps(dict(action=action,**payload),ensure_ascii=False)
-        if scan_stop is not None and (action in ('recovery-status','tracking-snapshot') or action in DIAGNOSTIC_QUERIES):
+        if scan_stop is not None and (action in ('recovery-status','tracking-snapshot','tracking-proof','tracking-inspect') or action in DIAGNOSTIC_QUERIES):
             message = {"recovery-status":"备份核验已中断，请重新核对。","tracking-snapshot":"已停止本次读取。"}.get(action,"诊断读取已中断。")
             outcome = run_scan(command, request, scan_stop, None, timeout, probe=True, interrupted=message)
             if isinstance(outcome, dict):

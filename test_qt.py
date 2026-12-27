@@ -532,8 +532,8 @@ class ActivityHistoryTests(unittest.TestCase):
         from bridge_client import SPACE_RECYCLES
         b = self.b
         for action in sorted(SPACE_RECYCLES):
-            paths = self.paths[:1] if action == "space-recycle" else self.paths
-            payload = (dict(path=paths[0]) if action == "space-recycle" else
+            paths = self.paths[:1] if action in ("space-recycle","tracking-recycle") else self.paths
+            payload = (dict(path=paths[0]) if action in ("space-recycle","tracking-recycle") else
                        dict(paths=paths, section="models") if action == "cache-recycle" else
                        dict(items=[dict(path=p, keepPath=r"C:\private\kept.txt") for p in paths]))
             for count in range(len(paths)+1):

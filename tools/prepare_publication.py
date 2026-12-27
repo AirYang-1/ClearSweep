@@ -36,6 +36,7 @@ PUBLIC_FILES = (
     "verify_corner_symmetry.py", "verify_settings_rows.py", "verify_startup_animation.py",
     "verify_package.py", "benchmark_startup.py", "tools/prepare_publication.py",
     "tools/publish_github.py", "fixtures/FakeUninstaller.cs", "fixtures/InstalledFixture.cs",
+    "fixtures/TrackingVerification.cs",
     "fixtures/InventoryVerification.cs", "fixtures/RecycleVerification.cs",
     "ui/AppearancePage.qml", "ui/BatchResidualPage.qml", "ui/CacheReviewPage.qml", "ui/ColorWheel.qml", "ui/ControlContour.qml",
     "ui/DarkTip.qml", "ui/DesktopCleanupPage.qml", "ui/FeatureSearch.qml", "ui/FeedbackPulse.qml", "ui/FilePickerDialog.qml",
@@ -57,6 +58,7 @@ PUBLIC_FILES = (
     "backup_catalog.py", "ui/BackupFilesPane.qml",
     "tracking_engine.py", "install_tracking.py", "test_install_tracking.py", "ui/InstallTrackingPage.qml",
     "install_observation.py", "test_install_observation.py",
+    "TrackedReview.cs", "tracking_recovery.py", "test_tracking_recovery.py",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )
