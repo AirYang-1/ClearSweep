@@ -76,7 +76,8 @@ namespace ClearSweep
 
         static bool AllowedFile(string path, ScanExclusions exclusions)
         {
-            if (FolderReview.IsProtected(path) || !Cleanup.AllowedPath(path) || exclusions.BlocksPath(path)) return false;
+            if (FolderReview.IsProtected(path) || WindowsStorage.ProtectedPath(path) ||
+                !Cleanup.AllowedPath(path) || exclusions.BlocksPath(path)) return false;
             var attrs=File.GetAttributes(path);
             return FolderReview.Ordinary(attrs) && (attrs&FileAttributes.Directory)==0;
         }
@@ -127,7 +128,7 @@ namespace ClearSweep
                             break;
                         }
                         try {
-                            if (FolderReview.IsProtected(path) || exclusions.SkipsSearchPath(path)) continue;
+                            if (FolderReview.IsProtected(path) || WindowsStorage.ProtectedPath(path) || exclusions.SkipsSearchPath(path)) continue;
                             var attrs=File.GetAttributes(path);
                             if (!FolderReview.Ordinary(attrs)) continue;
                             if ((attrs&FileAttributes.Directory)!=0) {

@@ -938,7 +938,7 @@ ApplicationWindow {
                             readonly property bool compact: width < 705 * appearance.fontScale
                             Layout.fillWidth:true
                             GlassButton {objectName:"diskUsageTab";text:"磁盘占用";iconName:storageTabs.compact?"":"disk";quiet:true;selectionRail:true;selected:backend.spaceSection===0;enabled:!backend.busy;onClicked:backend.setSpaceSection(0)}
-                            GlassButton {objectName:"cacheTab";text:"缓存与临时文件";iconName:storageTabs.compact?"":"layers";quiet:true;selectionRail:true;selected:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
+                            GlassButton {id:cacheMainTab;objectName:"cacheTab";text:"缓存与临时文件";iconName:storageTabs.compact?"":"layers";quiet:true;selectionRail:true;selected:[1,2,4,5,8,9].includes(backend.spaceSection);enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
                             GlassButton {objectName:"fileOrganizerTab";text:"文件整理";iconName:storageTabs.compact?"":"folder";quiet:true;selectionRail:true;selected:backend.spaceSection===6||backend.spaceSection===7;enabled:!backend.busy;onClicked:backend.setSpaceSection(6)}
                             GlassButton {objectName:"modelStorageTab";text:"AI 模型";iconName:storageTabs.compact?"":"chip";quiet:true;selectionRail:true;selected:backend.spaceSection===3;enabled:!backend.busy;onClicked:backend.setSpaceSection(3)}
                             Item {Layout.fillWidth:true}
@@ -946,8 +946,10 @@ ApplicationWindow {
                         Item {
                             id: cacheTabs
                             objectName:"cacheTabs"
-                            readonly property bool compact: width < 840 * appearance.fontScale
-                            visible:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8
+                            readonly property bool compact: width < 960 * appearance.fontScale
+                            readonly property bool splitRows: cacheFlow.children.reduce(
+                                (size,tab) => size + tab.implicitWidth + cacheFlow.spacing, -cacheFlow.spacing) > cacheFlow.width
+                            visible:cacheMainTab.selected
                             Layout.fillWidth:true;implicitHeight:cacheFlow.implicitHeight
                             SelectionRail {
                                 objectName:"cacheTabsSelection";track:cacheFlow
@@ -957,6 +959,8 @@ ApplicationWindow {
                                 required property int sectionId
                                 required property string glyph
                                 iconName: cacheTabs.compact ? "" : glyph
+                                sideInset: cacheTabs.compact ? 9 : 12
+                                width: cacheTabs.splitRows ? Math.floor((cacheFlow.width-2*cacheFlow.spacing)/3) : implicitWidth
                                 selected: backend.spaceSection === sectionId
                                 quiet: true
                                 selectionRail: true
@@ -968,6 +972,7 @@ ApplicationWindow {
                                 id:cacheFlow; x:10; width:Math.max(0,parent.width-10);spacing:11
                                 CacheTab {objectName:"appCacheTab";text:"应用缓存";glyph:"apps";sectionId:1}
                                 CacheTab {objectName:"tempCacheTab";text:"临时文件";glyph:"file";sectionId:2}
+                                CacheTab {objectName:"managedStorageTab";text:"系统存储";glyph:"disk";sectionId:9}
                                 CacheTab {objectName:"installerReviewTab";text:"遗留安装包";glyph:"file";sectionId:5}
                                 CacheTab {objectName:"downloadReviewTab";text:"下载文件";glyph:"download";sectionId:8}
                                 CacheTab {objectName:"desktopCleanupTab";text:"回收站与剪贴板";glyph:"folder";sectionId:4}
@@ -984,8 +989,10 @@ ApplicationWindow {
                         Loader {
                             Layout.fillWidth:true
                             Layout.fillHeight:true
-                            sourceComponent:backend.spaceSection===0?diskSection:backend.spaceSection===4?desktopCleanupSection:cacheSection
+                            sourceComponent:backend.spaceSection===0?diskSection:backend.spaceSection===4?desktopCleanupSection:
+                                backend.spaceSection===9?managedStorageSection:cacheSection
                         }
+                        Component {id:managedStorageSection;WindowsStoragePane {}}
                         Component {id:diskSection;SpaceAnalysisPage {analysis:backend.space}}
                         Component {
                             id: cacheSection
@@ -1295,6 +1302,7 @@ ApplicationWindow {
             else if (route.queue) backend.openUninstallQueue()
             else if (route.msi) backend.openMsi("list")
             else if (route.locks) backend.openLocks("overview")
+            else if (route.storageKind!==undefined) backend.showWindowsStorage(route.storageKind)
             else if (route.tool!==undefined) backend.locateSystemTool(route.tool)
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)

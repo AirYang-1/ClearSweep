@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--windows-storage") {
+            try {VerifyWindowsStorage();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--search-index") {
             try {VerifySearchIndex();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -224,6 +229,95 @@ internal static class InventoryVerification
     static extern uint GetCompressedFileSizeW(string path,out uint high);
     [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
     static extern bool CreateHardLinkW(string name,string existing,IntPtr security);
+
+    static void VerifyWindowsStorage()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Storage."+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        try {
+            string windows=Path.Combine(root,"Windows"),local=Path.Combine(root,"Data"),common=Path.Combine(root,"Common");
+            var locations=WindowsStorage.Locations(windows,common,local,root,true).ToList();
+            var shortList=WindowsStorage.Locations(windows,common,local,root,false).ToList();
+            var rules=ScanExclusions.Load();
+            Check(!DesktopHost.Elevated(),"ordinary account only");
+            Check(locations.Count==15 && locations.Select(v=>v.Kind).Distinct().Count()==15,"fixed system categories");
+            Check(shortList.Count==2 && shortList[0].Root==locations[0].Root && shortList[1].Root==locations[1].Root,
+                "temporary review reuses Windows scopes");
+            int deliveries=0;
+            Func<WindowsStorage.Location,CacheReview.Entry> read=scope=>WindowsStorage.Check(scope,null,rules,
+                ()=>{ deliveries++;return 4294967297L; });
+            foreach(var location in locations) {
+                var item=read(location);
+                bool delivery=location.Kind=="delivery";
+                Check(!item.CanClean&&!item.CanBrowse&&String.IsNullOrEmpty(item.Stamp)&&item.Rule=="windows"
+                      &&(delivery?item.Managed.state=="ready"&&item.Bytes==4294967297L&&item.Path==""&&item.Managed.allocated==null:
+                          item.Managed.state=="missing"&&item.Size=="—"&&item.Bytes==0&&item.Managed.allocated==null),
+                      location.Kind+" no action, no invented zero or allocation");
+                if(delivery)continue;
+                string directory=location.File?Path.GetDirectoryName(location.Root):location.Root;
+                Directory.CreateDirectory(directory);
+                if(!location.File) {
+                    var empty=read(location);
+                    Check(empty.Managed.state=="ready"&&empty.Bytes==0&&empty.Managed.allocated==0&&empty.Size!="—",
+                          location.Kind+" measured zero");
+                }
+                string file=location.File?location.Root:Path.Combine(location.Root,"EXAMPLE"+location.Pattern.ToUpperInvariant());
+                File.WriteAllBytes(file,new byte[37]);
+                if(!location.File) {
+                    string child=Directory.CreateDirectory(Path.Combine(directory,"deeper")).FullName;
+                    File.WriteAllBytes(Path.Combine(child,"child"+location.Pattern),new byte[11]);
+                    if(location.Pattern!="")File.WriteAllBytes(Path.Combine(directory,"ignore"+location.Pattern+".bak"),new byte[5]);
+                }
+                var measured=read(location);
+                bool flat=location.File||location.Pattern!="";
+                Check(measured.Managed.state=="ready"&&measured.Bytes==(flat?37:48)&&measured.Managed.files==(flat?1:2)
+                      &&measured.Managed.allocated.HasValue&&!measured.CanClean&&!measured.CanBrowse,
+                      location.Kind+" exact depth and extension");
+            }
+            Check(deliveries==1,"provider called only for the service total");
+            foreach(long? value in new long?[]{0,-1,null}) {
+                var snapshot=WindowsStorage.Check(locations[2],null,rules,()=>value);
+                Check(snapshot.Managed.state==(value==0?"ready":"unavailable")&&snapshot.Managed.allocated==null,
+                      "service unavailable is not a measured zero");
+            }
+            var temp=locations[1];
+            var limited=WindowsStorage.Check(temp,null,rules,()=>0L,1);
+            Check(limited.Managed.limited&&limited.Managed.state=="partial"&&!limited.CanClean,"traversal limit");
+            var stop=new ScanControl((stage,count)=>{});
+            stop.Cancel();
+            var stopped=WindowsStorage.Check(temp,stop,rules,()=>0L);
+            Check(stopped.Managed.state=="cancelled"&&stopped.Size=="—","stopped category");
+            string filePath=Path.Combine(temp.Root,"EXAMPLE");
+            string link=Path.Combine(temp.Root,"another");
+            Check(CreateHardLinkW(link,filePath,IntPtr.Zero),"create hard link within fixture");
+            var shared=read(temp);
+            Check(shared.Managed.state=="partial"&&shared.Managed.skipped==2&&shared.Managed.files==1&&shared.Bytes==11,
+                  "skip both shared names, count remaining data");
+            File.WriteAllText(ScanExclusions.TestFile,new JavaScriptSerializer().Serialize(new{
+                version=1,paths=new[]{filePath},keys=new string[0]
+            }));
+            var excluded=WindowsStorage.Check(temp,null,ScanExclusions.Load(),()=>0L);
+            Check(excluded.Managed.state=="excluded"&&excluded.Size=="—","excluded child protects whole scope");
+            string cache=Directory.CreateDirectory(Path.Combine(root,"Cache","nested")).FullName;
+            string dump=Path.Combine(cache,"private.DMP");
+            File.WriteAllBytes(dump,new byte[9]);
+            long bytes;
+            string parent=Path.GetDirectoryName(cache);
+            MustBlock(()=>ReviewSnapshot.Capture(parent,true,"cache",rules,null,out bytes,true),"cache containing a dump");
+            File.Delete(dump);
+            Check(ReviewSnapshot.Capture(parent,true,"cache",rules,null,out bytes,true).Length==64,"ordinary cache still reviewable");
+            foreach(string suffix in new[]{@"Windows.old\User\data.txt",@"Windows\Logs\CBS\cb.log",@"Windows\Logs\DISM\work.log",
+                     @"Data\Microsoft\Windows\WER\ReportQueue\x",@"Windows\SoftwareDistribution\Download\x",@"Data\test.HDMP",
+                     @"Data\test.MDMP",@"Data\test.wer",@"Windows\System32\FNTCACHE.DAT"})
+                Check(WindowsStorage.ProtectedPath(@"C:\"+suffix),"protect "+suffix);
+            Check(!WindowsStorage.ProtectedPath(@"C:\Windows.older\test.dmp.txt"),"no approximate name filter");
+            MustBlock(()=>CacheReview.RequireCacheSection("managed"),"no managed recycle action");
+        } finally {
+            ScanExclusions.TestFile=null;
+            Directory.Delete(root,true);
+        }
+    }
 
     static void VerifySearchIndex()
     {

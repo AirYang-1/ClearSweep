@@ -30,6 +30,28 @@ namespace ClearSweep
         [DllImport("kernel32.dll",EntryPoint="GetFileInformationByHandleEx",SetLastError=true)]
         static extern bool GetCompression(SafeFileHandle file,int kind,out Compressed info,int size);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct ServiceStatus { public uint Type,State,Controls,Win32,Specific,Checkpoint,Wait; }
+        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern IntPtr OpenSCManagerW(string host,string db,uint access);
+        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern IntPtr OpenServiceW(IntPtr manager,string name,uint access);
+        [DllImport("advapi32.dll")] static extern bool QueryServiceStatus(IntPtr service,out ServiceStatus status);
+        [DllImport("advapi32.dll")] static extern bool CloseServiceHandle(IntPtr handle);
+        internal static string IndexService(){return Service("WSearch");}
+        internal static bool DeliveryRunning(){return Service("DoSvc")=="running";}
+        static string Service(string name) {
+            IntPtr manager=OpenSCManagerW(null,null,1),service=IntPtr.Zero;
+            try {
+                if(manager==IntPtr.Zero)return "unknown";
+                service=OpenServiceW(manager,name,4); // SERVICE_QUERY_STATUS only
+                ServiceStatus status;
+                if(service==IntPtr.Zero||!QueryServiceStatus(service,out status))return "unknown";
+                return status.State==4?"running":status.State==1?"stopped":status.State==7?"paused":"changing";
+            } finally {
+                if(service!=IntPtr.Zero)CloseServiceHandle(service);
+                if(manager!=IntPtr.Zero)CloseServiceHandle(manager);
+            }
+        }
+
         internal sealed class FileSize {
             public string name,state;
             public long? length,allocated;

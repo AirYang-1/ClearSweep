@@ -87,9 +87,10 @@ namespace ClearSweep
         // Use the same handle for identity, size and NTFS change time. Reading
         // metadata avoids loading model weights or private file contents.
         static void WriteEntry(BinaryWriter writer,string path,int rootLength,bool? expectDirectory,
-            ScanControl scan,ref int count,ref long bytes)
+            ScanControl scan,ref int count,ref long bytes,bool protectSystem)
         {
             if(scan!=null && scan.Cancelled)throw new OperationCanceledException();
+            if(protectSystem&&WindowsStorage.ProtectedPath(path))throw new IOException(WindowsStorage.Protected);
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             // Keep each verified ancestor open without delete sharing while
             // descending. A rename cannot redirect enumeration to another tree.
@@ -123,7 +124,7 @@ namespace ClearSweep
                 }
                 children.Sort(StringComparer.Ordinal);
                 foreach(string child in children)
-                    WriteEntry(writer,child,rootLength,null,scan,ref count,ref bytes);
+                    WriteEntry(writer,child,rootLength,null,scan,ref count,ref bytes,protectSystem);
                 BasicInfo after;
                 if(!ReadBasic(handle,0,out after,BasicSize) || info.Changed!=after.Changed ||
                     info.Written!=after.Written || info.Attributes!=after.Attributes)throw Changed(path);
@@ -131,7 +132,7 @@ namespace ClearSweep
         }
 
         internal static string Capture(string path,bool directory,string scope,ScanExclusions exclusions,
-            ScanControl scan,out long bytes)
+            ScanControl scan,out long bytes,bool protectSystem=false)
         {
             if(!Cleanup.AllowedPath(path))throw new IOException("受保护路径，或路径经过链接");
             exclusions.RequirePath(path);
@@ -144,7 +145,7 @@ namespace ClearSweep
                 writer.Write(root);
                 writer.Write(exclusions.PathRevision);
                 int count=0;
-                WriteEntry(writer,root,root.Length,directory,scan,ref count,ref bytes);
+                WriteEntry(writer,root,root.Length,directory,scan,ref count,ref bytes,protectSystem);
                 writer.Flush();
                 sink.FlushFinalBlock();
                 return BitConverter.ToString(hash.Hash).Replace("-","");

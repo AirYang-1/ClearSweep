@@ -19,6 +19,7 @@ from PySide6.QtGui import QDesktopServices
 from bridge_client import invoke
 from operations import write_atomic
 import model_families
+import windows_storage
 
 
 SNAPSHOT_ENTRIES = 10_000
@@ -205,8 +206,9 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
             absolute=Path(resolved_scope or root)/Path(path).relative_to(root)
             social=bool(modified) and any(folder.casefold() in SOCIAL_DATA_FOLDERS for folder in absolute.parent.parts)
             model=bool(modified) and model_families.protected(absolute)
+            system=bool(modified) and windows_storage.protected(absolute)
             output.append(dict(bytes=size,path=path,name=name,size=size_text(size),modified=modified,
-                               protectedData=social or model,modelDataProtected=model))
+                               protectedData=social or model or system,modelDataProtected=model,systemDataProtected=system))
         return output
 
     limited = bool(reason or snapshot_limited)

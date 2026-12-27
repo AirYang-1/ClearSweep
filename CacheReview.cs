@@ -11,7 +11,7 @@ namespace ClearSweep
     {
         // Bump when a catalog location, eligibility condition or review scope changes.
         // This identifies the native policy, independently of the application version.
-        internal const string RuleVersion="2026.12.27.2";
+        internal const string RuleVersion="2026.12.27.3";
 
         internal static void RequireRuleVersion(string version)
         {
@@ -28,6 +28,7 @@ namespace ClearSweep
             public long Bytes;
             public bool CanClean, CanBrowse;
             public ModelReview.Detail Model;
+            public WindowsStorage.Detail Managed;
         }
 
         internal sealed class Location
@@ -299,13 +300,6 @@ namespace ClearSweep
                     if(rules.Contains("thumbnails"))
                         foreach(var file in Files(coverage,Path.Combine(local,"Microsoft","Windows","Explorer"),"thumbcache_*.db","缩略图",false,"explorer","thumbnails")) yield return file;
                 }
-                string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-                if (rules.Contains("windows") && Util.LocalPath(windows)) {
-                    yield return new Location { App="Windows 更新缓存",Path=Path.Combine(windows,"SoftwareDistribution","Download"),
-                        ReadOnly=true,Note="系统管理更新状态，可在 Windows 存储设置中处理",Rule="windows" };
-                    yield return new Location { App="Windows 临时目录",Path=Path.Combine(windows,"Temp"),
-                        ReadOnly=true,Note="系统范围临时目录，可在 Windows 存储设置中处理",Rule="windows" };
-                }
                 yield break;
             }
             if (section=="models") {
@@ -401,6 +395,8 @@ namespace ClearSweep
                 }
                 if (location.Aged && System.IO.File.GetLastWriteTimeUtc(entry.Path)>DateTime.UtcNow.AddDays(-7))
                     entry.Reason="近 7 天修改，仅供查看";
+                else if (location.Aged && WindowsStorage.ProtectedPath(entry.Path))
+                    entry.Reason=WindowsStorage.Protected;
                 else if (location.Aged && ModelReview.IsModelPath(entry.Path))
                     entry.Reason=ModelReview.Protected;
                 else if (location.Aged && IsProtectedFileExtension(entry.Path))
@@ -412,7 +408,7 @@ namespace ClearSweep
                         location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path,scan);
                 } else {
                     long bytes;
-                    entry.Stamp=ReviewSnapshot.Capture(entry.Path,directory,scope,exclusions,scan,out bytes);
+                    entry.Stamp=ReviewSnapshot.Capture(entry.Path,directory,scope,exclusions,scan,out bytes,protectSystem:true);
                     if(location.Model!=null&&location.Model.bytes!=bytes)throw new IOException(ModelReview.Protected);
                     entry.Bytes=bytes;
                     entry.CanClean=true;
@@ -467,6 +463,8 @@ namespace ClearSweep
                 catch(UnauthorizedAccessException) {coverage.Gap(location.Rule??"models",location.App,location.Path,"没有目录读取权限");}
                 catch(IOException) {coverage.Gap(location.Rule??"models",location.App,location.Path,"目录读取不完整");}
             }
+            if(section=="system"&&selectedRules.Contains("windows")&&(scan==null||!scan.Cancelled))
+                rows.AddRange(WindowsStorage.Scan(scan,exclusions,false));
             return rows.OrderByDescending(entry=>entry.CanClean).ThenByDescending(entry=>entry.Bytes).ToList();
         }
 
@@ -535,6 +533,7 @@ namespace ClearSweep
             if(IsSocialDataFile(ScanExclusions.NormalizePath(path)))
                 throw new IOException("微信或 QQ 数据目录只可查看占用。已核验的渲染缓存可在应用缓存中审阅。");
             if(ModelReview.IsModelPath(path))throw new IOException(ModelReview.Protected);
+            if(WindowsStorage.ProtectedPath(path))throw new IOException(WindowsStorage.Protected);
             if(IsProtectedFileExtension(path)
                 || new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
                     Environment.SpecialFolder.CommonApplicationData,Environment.SpecialFolder.ApplicationData,

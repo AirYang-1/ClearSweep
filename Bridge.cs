@@ -478,13 +478,16 @@ namespace ClearSweep
                 } else if(action=="cache-scan") {
                     string section=S(input,"section"), note="";
                     var coverage=new List<object>();
-                    bool scopedReview=section=="installers"||section=="organize"||section=="duplicates"||section=="downloads";
+                    bool scopedReview=section=="installers"||section=="organize"||section=="duplicates"||section=="downloads"||section=="managed";
+                    if(section=="managed"&&(!String.IsNullOrEmpty(S(input,"custom"))||input.ContainsKey("rules")))
+                        throw new IOException("系统存储使用固定范围。");
                     var applied=scopedReview?null:CacheReview.AppliedRules(section,CacheRules(input));
                     if(scan!=null&&!scopedReview)scan.Begin("核验缓存位置和目录内容");
                     var cache=section=="installers"?InstallerReview.Scan(S(input,"custom"),scan,out note)
                         :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note)
                         :section=="duplicates"?DuplicateReview.Scan(S(input,"custom"),scan,out note)
                         :section=="downloads"?DownloadReview.Scan(S(input,"custom"),Int32.Parse(S(input,"age")),scan,out note)
+                        :section=="managed"?WindowsStorage.Scan(scan,ScanExclusions.Load(),true)
                         :CacheReview.Scan(section,S(input,"custom"),scan,applied,coverage);
                     bool cancelled=scan!=null&&scan.Finish();
                     bool accountVerified=!String.IsNullOrEmpty(DesktopAccount.VerifiedSid());
@@ -494,7 +497,7 @@ namespace ClearSweep
                         canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
                         version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
                         group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,
-                        modelInfo=item.Model,selected=false}).ToArray(),note,coverage,
+                        modelInfo=item.Model,managed=item.Managed,selected=false}).ToArray(),note,coverage,
                         ruleSet=scopedReview?null:new {version=CacheReview.RuleVersion,section,rules=applied}};
                 } else if(action=="duplicate-recycle") {
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()

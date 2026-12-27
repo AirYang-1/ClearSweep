@@ -61,6 +61,8 @@ ENDPOINT = "http://127.0.0.1:11434"
 def _action(source, row, restricted):
     if restricted:
         return "当前仅供查看，请重新扫描核对。"
+    if row.get("systemDataProtected") or row.get("managed"):
+        return "系统管理或诊断数据，请在系统存储中核对"
     if row.get("modelDataProtected"):
         return "模型、分片或模型库文件，请在 AI 模型中核对"
     if row.get("protectedData") or row.get("risk") == "personal":

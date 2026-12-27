@@ -74,6 +74,7 @@ namespace ClearSweep
             }
             if (exclusions.BlocksPath(path)) reason="命中路径排除规则";
             else if(ModelReview.IsModelPath(path)) reason=ModelReview.Protected;
+            else if(WindowsStorage.ProtectedPath(path)) reason=WindowsStorage.Protected;
             else if(!complete)reason="软件清单读取不完整，仅供查看";
             else if(apps.Any(app=>Cleanup.ReferencesPath(app,path)))reason="与已安装软件有关，保留此文件";
             return new CacheReview.Entry {App=info.Name,Type=type,Path=path,BrowsePath=info.DirectoryName,

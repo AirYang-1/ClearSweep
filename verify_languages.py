@@ -2247,6 +2247,83 @@ def verify(root, temp, output, mode=""):
                 assert not report.ready and not report.preview and not requests
                 click("navPage0")
 
+    def managed_flow():
+        from test_windows_storage import example
+        prefs.setOption("fontScale",1.15)
+        def handoff(name):
+            panel=find("managedScroll")
+            panel.setProperty("contentY",max(0,panel.property("contentHeight")-panel.height()))
+            QTest.qWait(85)
+            click(name)
+        with patch("windows_tools.subprocess.Popen") as launch,patch("windows_tools.os.startfile") as uri:
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage3")
+                search("Windows.old",prefs.ui_text("以前的 Windows 安装"))
+                assert backend.spaceSection==9 and find("managedStorageTab").property("selected")
+                assert find("managedTitle").property("text")==prefs.ui_text("以前的 Windows 安装")
+                assert "Windows.old" in find("managedExplanation").property("text")
+                assert find("managedAmount0").property("text")=="—"
+                click("managedScan")
+                assert requests.pop()=="cache-scan"
+                backend._completed("cache-scan",dict(items=example(),note="",coverage=[]),"")
+                QTest.qWait(120)
+                assert find("managedTitle").property("text")==prefs.ui_text("以前的 Windows 安装")
+                assert "11 / 15" in find("managedCount").property("text")
+                assert find("managedAmount0").property("text")=="8.0 MiB"
+                capture(language+"-managed-narrow")
+                marker=find("managedMarker")
+                selected=find("managedRow_previous")
+                location=marker.mapToItem(selected,QPointF(marker.width(),marker.height()/2))
+                assert location.x()<0 and abs(location.y()-selected.height()/2)<1
+                handoff("managedOpen")
+                assert uri.call_args.args[0]=="ms-settings:recovery"
+                click("managedFilter")
+                click("managedGroup4")
+                assert find("managedTitle").property("text")==prefs.ui_text("应用崩溃转储")
+                click("managedRow_mini")
+                QTest.keyClick(window,Qt.Key_Down)
+                QTest.qWait(120)
+                assert find("managedTitle").property("text")==prefs.ui_text("系统内存转储")
+                assert find("managedAmount0").property("text")=="—"
+                search("DoSvc",prefs.ui_text("传递优化缓存"))
+                assert find("managedFilter").property("currentIndex")==0
+                assert find("managedTitle").property("text")==prefs.ui_text("传递优化缓存")
+                assert find("managedAmount0").property("text")=="8.0 MiB"
+                assert not any(i.isVisible() and i.objectName()=="managedPath" for i in visual_items(window.contentItem()))
+                handoff("managedCleanup")
+                assert len(launch.call_args.args[0])==1 and launch.call_args.args[0][0].endswith("cleanmgr.exe")
+                handoff("managedOpen")
+                assert uri.call_args.args[0]=="ms-settings:delivery-optimization-activity"
+                window.resize(1280,720)
+                capture(language+"-managed")
+                click("managedSettings")
+                assert uri.call_args.args[0]=="ms-settings:storagesense"
+                click("tempCacheTab")
+                backend._completed("cache-scan",dict(items=example()[:2],ruleSet=cache_scope(),note="",coverage=[]),"")
+                QTest.qWait(145)
+                click("cacheInspect_0")
+                assert backend.spaceSection==9
+                assert find("managedTitle").property("text")==prefs.ui_text("Windows 更新缓存")
+                assert find("managedNotice").property("text")==prefs.ui_text(backend.cacheInterruption)
+                assert prefs.ui_text("达到统计上限") in find("managedScope").property("text")
+                capture(language+"-transferred")
+                QTest.keyClick(window,Qt.Key_F5)
+                assert requests.pop()=="cache-scan"
+                backend._completed("cache-scan",dict(items=example()[:3],note="",scan=dict(cancelled=True)),"")
+                QTest.qWait(100)
+                assert find("managedNotice").property("text")
+                assert not requests and not prompts
+                click("tempCacheTab")
+                click("navPage7")
+                find("toolQuery").setProperty("text",prefs.ui_text("存储设置"))
+                QTest.qWait(150)
+                click("reviewSystemStorage1")
+                assert backend.spaceSection==9 and not backend.cachesScanned
+                click("navPage0")
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -3379,6 +3456,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode=="--managed":
+            managed_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: 4-language system storage, category filters, keyboard, Ctrl+K, fixed handoffs, transfer and stop")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -3696,4 +3779,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

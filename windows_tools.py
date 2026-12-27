@@ -61,6 +61,17 @@ def open_system_protection():
     os.startfile(str(_system_directory()/"SystemPropertiesProtection.exe"))
 
 
+def open_storage_tool(key):
+    if key == "cleanup":
+        subprocess.Popen([str(_system_directory()/"cleanmgr.exe")],creationflags=subprocess.CREATE_NO_WINDOW)
+    elif key == "delivery":
+        os.startfile("ms-settings:delivery-optimization-activity")
+    elif key == "fonts":
+        os.startfile("ms-settings:fonts")
+    elif key in ("storage","troubleshoot","recovery","update"):
+        launch(KEYS.index(key))
+
+
 def launch(index):
     if type(index) is not int or not 0 <= index < len(TOOLS):
         return

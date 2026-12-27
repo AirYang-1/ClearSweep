@@ -8,6 +8,7 @@ from startup_feedback import report_stage, close_splash
 import explorer_integration as explorer
 import system_protection as protection
 import search_index
+import windows_storage
 LAUNCH_LOCATION = None
 if __name__ == "__main__":
     import sys
@@ -342,6 +343,7 @@ class Backend(QObject):
     explanation = Signal("QVariantMap")
     assistantReply = Signal(str, bool)
     cachesChanged = Signal()
+    storageFocusRequested = Signal(str)
     cacheSectionChanged = Signal()
     exclusionAdded = Signal()
 
@@ -510,6 +512,7 @@ class Backend(QObject):
         self._assistant_request = None
         self._maintenance_detail_row = None
         self._space_section = 0
+        self._storage_focus = ""
         self._clear_cache_results()
         self._cache_roots = {}
         self._cache_rules = {section: {key for key, _, _ in rules} for section, rules in CACHE_RULES.items()}
@@ -594,9 +597,10 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 8:
+        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 9:
             return
         self._space_section = section
+        self._storage_focus = ""
         self._clear_cache_results()
         self.cacheSectionChanged.emit()
         self.cachesChanged.emit()
@@ -605,7 +609,40 @@ class Backend(QObject):
             self.changed.emit()
 
     def _cache_section(self):
-        return {2:"system",3:"models",5:"installers",6:"organize",7:"duplicates",8:"downloads"}.get(self._space_section,"apps")
+        return {2:"system",3:"models",5:"installers",6:"organize",7:"duplicates",8:"downloads",9:"managed"}.get(self._space_section,"apps")
+
+    @Property("QVariantMap",notify=cachesChanged)
+    def windowsStorage(self):
+        if self._space_section!=9:
+            return {}
+        return windows_storage.catalog(self._caches,self._caches_scanned,self._storage_focus,size_text)
+
+    @Slot(str)
+    def showWindowsStorage(self,kind):
+        if self._busy or self._pending or (kind and kind not in windows_storage.SCOPES):
+            return
+        # A row opened from Temporary files carries only its read-only numbers.
+        rows=[r for r in self._caches if r.get("managed")] if self._space_section==2 else []
+        if self._page!=4:
+            self.navigate(4)
+        self.setSpaceSection(9)
+        self._storage_focus=kind
+        if rows and kind and any(r["managed"]["kind"]==kind for r in rows):
+            self._caches=rows
+            self._caches_scanned=True
+            self._cache_interruption="已带入临时文件页的只读结果。扫描可核对全部类别。"
+        self.cachesChanged.emit()
+        self.storageFocusRequested.emit(kind)
+
+    @Slot(str,bool)
+    def openStorageTool(self,kind,cleanup):
+        if (self._page!=4 or self._space_section!=9 or self._busy or self._pending
+                or kind not in windows_storage.SCOPES or not self._account_ok("storage-tools",{})):
+            return
+        try:
+            windows_tools.open_storage_tool("cleanup" if cleanup else windows_storage.SCOPES[kind].tool)
+        except OSError as error:
+            self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"),str(error))
 
     @Property(str, notify=cachesChanged)
     def installerDirectory(self):
@@ -733,6 +770,10 @@ class Backend(QObject):
             row["measured"] = row.get("measured", row.get("size") not in (None, "", "—"))
             if row["measured"]:
                 row["size"] = size_text(row["bytes"])
+                if (row.get("managed") or {}).get("state") in ("partial","cancelled"):
+                    partial.add(key)
+                    self._cache_coverage.append(dict(rule=key,app=row["app"],path=row["path"],
+                        reason=row["reason"],limit=0,canBrowse=False))
             else:
                 row.update(selected=False, canClean=False, size="—")
                 self._cache_coverage.append(dict(rule=key, app=row.get("app", ""), path=row.get("path", ""),
@@ -860,7 +901,8 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def toggleCache(self, index, checked):
-        if not self._busy and not self._pending and 0 <= index < len(self._caches) and self._caches[index]["canClean"]:
+        if (not self._busy and not self._pending and self._space_section!=9 and 0 <= index < len(self._caches)
+                and self._caches[index]["canClean"] and not self._caches[index].get("managed")):
             row = self._caches[index]
             if checked and self._cache_section() == "duplicates" and not any(
                     item["group"] == row["group"] and item["stamp"] != row["stamp"] and not item["selected"]
@@ -899,9 +941,9 @@ class Backend(QObject):
 
     @Slot()
     def recycleCaches(self):
-        if self._busy or self._pending:
+        if self._busy or self._pending or self._space_section==9:
             return
-        selected = [row for row in self._caches if row["selected"] and row["canClean"]]
+        selected = [row for row in self._caches if row["selected"] and row["canClean"] and not row.get("managed")]
         if selected:
             paths = [row["path"] for row in selected]
             section = self._cache_section()
@@ -1843,6 +1885,8 @@ class Backend(QObject):
         if self._page == 4:
             if self._space_section == 4:
                 return "回收站与剪贴板"
+            if self._space_section == 9:
+                return "系统存储 · 仅统计，交由 Windows 处理"
             if self._space_section and self._cache_interruption:
                 return self._cache_interruption
             return "空间管理 · 按文件大小统计"
@@ -2213,7 +2257,8 @@ class Backend(QObject):
         if action == "cache-scan":
             self._status = {"installers": "正在核对安装包…", "organize": "正在检查快捷方式和空文件夹…",
                             "duplicates": "正在按大小和内容检查重复文件…", "downloads": "正在按修改日期审阅下载文件…",
-                            "system": "正在扫描临时文件…", "models": "正在核对模型位置…"
+                            "system": "正在扫描临时文件…", "models": "正在核对模型位置…",
+                            "managed": "正在读取 Windows 存储类别…"
                             }.get(payload.get("section"), "正在扫描应用缓存…")
         if action == "installer-recycle":
             self._status = "正在复核安装包并移入回收站…"
@@ -2855,6 +2900,13 @@ class Backend(QObject):
             self._caches = data["items"]
             self._cache_locked = bool(interruption)
             section = self._cache_section()
+            if section in ("system","managed"):
+                for row in self._caches:
+                    if row.get("managed"):
+                        state=row["managed"]["state"]
+                        row.update(canClean=False,selected=False,canBrowse=False)
+                        if state!="ready":
+                            row["reason"]=windows_storage.STATES[state]
             if section == "models":
                 for row in self._caches:
                     if row.get("modelInfo"):
@@ -2887,7 +2939,8 @@ class Backend(QObject):
             self.cachesChanged.emit()
             label = {"models": "模型族或数据组", "installers": "安装包", "organize": "快捷方式或空文件夹",
                      "duplicates": "重复文件路径", "downloads": "下载文件"}.get(self._cache_section(), "缓存或数据目录")
-            self._status = self._cache_interruption or f"共发现 {len(self._caches)} 个{label}"
+            self._status = self._cache_interruption or (self._context_status() if section=="managed"
+                                                        else f"共发现 {len(self._caches)} 个{label}")
         elif action == "cache-recycle":
             self._clear_cache_results()
             self.cachesChanged.emit()

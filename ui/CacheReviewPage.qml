@@ -524,11 +524,14 @@ ColumnLayout {
                         DarkTip {visible:parent.hovered;text:appearance.localized("解释此项", appearance.language)}
                     }
                     GlassButton {
-                        text: appearance.localized(page.folderReviewMode ? "打开目录" : "查看占用", appearance.language)
+                        objectName: "cacheInspect_" + entry.index
+                        text: appearance.localized(entry.modelData.managed ? "系统存储"
+                            : page.folderReviewMode ? "打开目录" : "查看占用", appearance.language)
                         iconName: page.folderReviewMode ? "folder" : "disk"
                         quiet: true
-                        enabled: entry.modelData.canBrowse && !backend.space.busy && !backend.busy
-                        onClicked: backend.inspectCacheSpace(entry.index)
+                        enabled: !backend.busy && (!!entry.modelData.managed || (entry.modelData.canBrowse && !backend.space.busy))
+                        onClicked: entry.modelData.managed ? backend.showWindowsStorage(entry.modelData.managed.kind)
+                            : backend.inspectCacheSpace(entry.index)
                     }
                 }
                 HoverHandler { id: hover }

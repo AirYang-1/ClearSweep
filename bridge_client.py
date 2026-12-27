@@ -11,6 +11,7 @@ import model_families
 import explorer_integration as explorer
 import system_protection as protection
 import search_index
+import windows_storage
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -550,6 +551,11 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                 if (not isinstance(row.get("path"), str) or not row["path"]
                         or not isinstance(stamp, str) or not re.fullmatch(r"[0-9A-F]{64}", stamp)):
                     raise RuntimeError("审阅数据不完整，请重新扫描。")
+    if action=="cache-scan" and payload.get("section") in ("system","managed"):
+        scan=result.get("scan")
+        cancelled=isinstance(scan,dict) and scan.get("cancelled") is True
+        if not windows_storage.validate(data["items"],payload["section"],cancelled):
+            raise RuntimeError(windows_storage.INVALID)
     if action == "cache-scan" and payload.get("section") in cache_rules.SECTIONS:
         applied = data.get("ruleSet")
         if not cache_rules.matches(applied,payload["section"],payload.get("rules")):

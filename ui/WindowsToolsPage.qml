@@ -175,6 +175,16 @@ ColumnLayout {
                             DarkTip { visible:star.hovered; text:star.Accessible.name }
                         }
                         GlassButton {
+                            objectName: "reviewSystemStorage" + card.number
+                            visible: card.modelData.key === "storage"
+                            iconName: "layers"; implicitWidth: 34; implicitHeight: 34; quiet: true
+                            enabled: !backend.busy
+                            Accessible.name: page.trLabel("系统存储")
+                            onActiveFocusChanged: if (activeFocus) view.reveal(card)
+                            onClicked: backend.showWindowsStorage("")
+                            DarkTip { visible: parent.hovered; text: page.trLabel("系统存储") }
+                        }
+                        GlassButton {
                             id: primary
                             objectName: "systemToolOpen" + card.number
                             readonly property bool inspectIndex: card.modelData.key === "index"
