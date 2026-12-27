@@ -11,6 +11,9 @@
 !/VerifyInventory.ps1
 !/qt_app.py
 !/inventory_timeline.py
+!/inventory_cli.py
+!/inventory_listing.py
+!/test_inventory_cli.py
 !/operations.py
 !/configuration.py
 !/uninstall_queue.py

@@ -25,7 +25,7 @@ ApplicationWindow {
         }
     }
     function openFeatureSearch() {
-        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible)
+        if (!backend.busy&&!confirmDialog.visible&&!errorDialog.visible&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!inventoryViewMenu.editing&&!backend.picker.active&&!reportDialog.visible&&!cliDialog.visible)
             featureDialog.openSearch()
     }
     function openSettings(section) {
@@ -44,7 +44,7 @@ ApplicationWindow {
     onActiveChanged:if(active&&backend&&backend.page===5)backend.refreshRecoveryStatuses()
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint
     font.family:"Microsoft YaHei UI";font.pixelSize:Math.round(13 * appearance.fontScale)
-    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible?1:appearance.windowOpacity
+    opacity:closeGuard.visible||confirmDialog.visible||errorDialog.visible||updateDialog.visible||assistantDialog.visible||informationDialog.visible||featureDialog.visible||inventoryViewMenu.editing||backend.picker.active||reportDialog.visible||cliDialog.visible?1:appearance.windowOpacity
     readonly property color ink:appearance.palette.text
     readonly property color muted:appearance.palette.muted
     readonly property color accent:appearance.primaryForeground
@@ -417,10 +417,11 @@ ApplicationWindow {
                             GlassPopup {
                                 id:appExportMenu
                                 focus:true;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
-                                y:appExport.height+5;x:appExport.width-width;width:146;padding:5
+                                y:appExport.height+5;x:appExport.width-width;width:Math.round(174*appearance.fontScale);padding:5
                                 contentItem:Column {
-                                    GlassButton {objectName:"exportAction";text:"CSV 清单";width:136;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();backend.export()}}
-                                    GlassButton {objectName:"exportHtmlAction";text:"HTML 清单";width:136;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();backend.exportAppsHtml()}}
+                                    GlassButton {objectName:"exportAction";text:"CSV 清单";width:parent.width;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();backend.export()}}
+                                    GlassButton {objectName:"exportHtmlAction";text:"HTML 清单";width:parent.width;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();backend.exportAppsHtml()}}
+                                    GlassButton {objectName:"inventoryCommandAction";text:"命令行用法";width:parent.width;implicitHeight:34;quiet:true;alignLeft:true;onClicked:{appExportMenu.close();cliDialog.open()}}
                                 }
                             }
                         }
@@ -1146,10 +1147,12 @@ ApplicationWindow {
         }
     }
     DiagnosticsDialog { id:reportDialog }
+    InventoryCliDialog { id:cliDialog }
     FeatureSearch {
         id:featureDialog
         onRouteSelected:route=>{
             if (route.settings) win.openSettings(route.settings)
+            else if (route.cli) backend.navigate(0)
             else if (route.queue) backend.openUninstallQueue()
             else if (route.msi) backend.openMsi("list")
             else if (route.locks) backend.openLocks("overview")
@@ -1165,6 +1168,7 @@ ApplicationWindow {
             }
             Qt.callLater(function() {
                 if (route.report) reportDialog.open()
+                else if (route.cli) cliDialog.open()
                 else if (route.wallpaper && settingsLoader.item) settingsLoader.item.showWallpaper()
                 else if (route.page===0) searchBox.forceActiveFocus()
                 else win.contentItem.forceActiveFocus(Qt.OtherFocusReason)
@@ -1224,7 +1228,7 @@ ApplicationWindow {
         interval:0
         running:!!backend.updates.version&&backend.updates.version!==updateDialog.shownVersion
             &&win.active&&win.visibility!==Window.Minimized&&!backend.busy
-            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible
+            &&!confirmDialog.visible&&!errorDialog.visible&&!backend.picker.active&&!updateDialog.visible&&!assistantDialog.visible&&!informationDialog.visible&&!featureDialog.visible&&!reportDialog.visible&&!cliDialog.visible
         onTriggered:{
             updateDialog.shownVersion=backend.updates.version
             updateDialog.open()
@@ -1268,10 +1272,10 @@ ApplicationWindow {
         }
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }
-    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
+    Shortcut {sequences:[StandardKey.Find];enabled:!reportDialog.visible&&!cliDialog.visible;onActivated:{backend.navigate(0);searchBox.forceActiveFocus()}}
     Shortcut {sequence:"Ctrl+K";onActivated:win.openFeatureSearch()}
     Shortcut {
-        sequences:[StandardKey.Refresh]
+        sequences:[StandardKey.Refresh]; enabled:!cliDialog.visible
         onActivated:{
             if(reportDialog.visible) {
                 if(!backend.picker.active) backend.diagnostics.refresh()
@@ -1283,7 +1287,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence:"Ctrl+,"
-        enabled:!reportDialog.visible
+        enabled:!reportDialog.visible&&!cliDialog.visible
         onActivated:{
             win.openSettings("general")
             Qt.callLater(function(){

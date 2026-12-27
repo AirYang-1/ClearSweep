@@ -1,5 +1,7 @@
 """Local operation records and export formatting for the history page."""
 from contextlib import contextmanager
+import csv
+import io
 from datetime import datetime
 from html import escape
 import json
@@ -653,6 +655,19 @@ def inventory_csv_row(app):
             app.get("dateSource", "未提供"), app.get("reportedDate", ""), app.get("registryUpdated", ""),
             app.get("firstSeen", ""), discovery, app.get("versionChanged", ""), state,
             app.get("view", ""), app["id"], shared, *_list_date(app))
+
+
+def inventory_csv(rows):
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream)
+    writer.writerow(INVENTORY_CSV_COLUMNS)
+    for values in rows:
+        writer.writerow(["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@"))
+                         else value for value in values])
+    return stream.getvalue().encode("utf-8-sig")
+
+
+INVENTORY_HTML_COLUMNS = ("应用", "发布者", "版本", "估算大小", "登记视图", "日期", "日期依据")
 
 
 def inventory_html_row(app):

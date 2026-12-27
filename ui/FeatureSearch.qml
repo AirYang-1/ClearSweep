@@ -20,6 +20,7 @@ GlassDialog {
         {title:"发送到与扩展", area:"系统工具 · 桌面集成", aliases:"send to sendto shell extensions handlers CLSID 送る 拡張", terms:"发送到 右键命令 外壳扩展 关联备份 来源与备份", mode:7},
         {title:"驱动包", area:"系统工具", aliases:"driver backup ドライバ", terms:"驱动设备 驱动备份", mode:3},
         {title:"软件清单", area:"软件管理", aliases:"installed apps list favorites group columns export ソフト 一覧 お気に入り", terms:"已安装 应用 查软件 跨分类 搜软件 路径 收藏 快捷卸载 导出 视图 分组 显示列 隐藏软件", page:0},
+        {title:"命令行用法", area:"软件管理", aliases:"CLI powershell command line --list json csv html コマンドライン", terms:"命令行只读清单 导出", cli:true},
         {title:"卸载队列", area:"软件管理", aliases:"uninstall batch remove queue アンインストール 一括", terms:"多选 批量 串行 软件卸载", queue:true},
         {title:"卸载救援", area:"软件管理", aliases:"uninstall rescue path locate shortcut exe アンインストール 救済", terms:"定位软件 安装路径 EXE 快捷方式", page:6},
         {title:"MSI 诊断", area:"软件管理 · 卸载救援", aliases:"repair modify 修復 変更", terms:"组件 Windows Installer 修复 修改 产品代码", msi:true},

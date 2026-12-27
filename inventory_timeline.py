@@ -141,6 +141,17 @@ def _update(path, apps, current):
         app.update(firstSeen=row["firstSeen"], firstCatalog=row["initial"], versionChanged=row["versionChanged"])
 
 
+def apply_known_dates(apps, directory):
+    """Consult the last complete observation without recording a new one."""
+    previous, _, _, _ = _read(directory / "InventoryTimeline.json")
+    for app in apps:
+        row = previous.get(app["id"].casefold())
+        version = (app.get("version") or "").strip()
+        if row and _same_product(row["identity"], _identity(app, version)):
+            changed = row["versionChanged"] if version in ("", "—", row["version"]) else ""
+            app.update(firstSeen=row["firstSeen"], firstCatalog=row["initial"], versionChanged=changed)
+
+
 def observe_inventory(result, data_dir=None, today=None):
     if result.get("warnings", []) != []:
         return result

@@ -328,6 +328,10 @@ namespace ClearSweep
                     data=SpaceRecycle(input,report=>CacheReview.Recycle(ReviewedPaths(input),section,S(input,"custom"),CacheRules(input),report));
                 } else if(action=="space-recycle") {
                     data=SpaceRecycle(input,report=>CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")),report));
+                } else if(action=="inventory-readonly") {
+                    // A CLI query must not observe an installation or populate the icon cache.
+                    var apps=Inventory.Scan(warnings,true,false);
+                    data=new {apps=apps.Select(a=>Pack(a,false)).ToArray(),warnings=warnings.ToArray()};
                 } else if(action=="inventory") {
                     var apps=Inventory.Scan(warnings,true);
                     if(warnings.Count==0)try { Maintenance.Remember(apps); }

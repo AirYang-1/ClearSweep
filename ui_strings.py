@@ -1865,6 +1865,18 @@ LABELS.update({
     "磁盘和卷分别编号，编号不表示对应关系。": ("Disk and volume numbers are independent and do not indicate a mapping.", "ディスクとボリュームの番号は別々で、対応関係を示しません。"),
 })
 
+# Read-only list command
+LABELS.update({
+    "命令行用法": ("Command line", "コマンドライン"),
+    "在 ClearSweep.exe 所在目录打开 PowerShell。调整示例不会改变清单，搜索框内容不会被复制。": ("Open PowerShell in the ClearSweep.exe folder. Changing the example leaves your list intact. Search text is never copied.", "ClearSweep.exe のフォルダーで PowerShell を開きます。例の変更は一覧に影響せず、検索内容もコピーされません。"),
+    "JSON 包含稳定标识和列表日期，不含卸载命令。": ("JSON includes stable IDs and list dates, without uninstall commands.", "JSON には固定 ID と一覧の日付が含まれます。アンインストール コマンドは含みません。"),
+    "CSV 包含安装路径和卸载命令，请妥善保管。": ("CSV includes install paths and uninstall commands. Keep it private.", "CSV にはインストール先とアンインストール コマンドが含まれます。取り扱いに注意してください。"),
+    "HTML 只显示摘要，不含安装路径和卸载命令。": ("HTML shows a summary without install paths or uninstall commands.", "HTML はインストール先やアンインストール コマンドを除いた概要です。"),
+    "仅查询清单。输出文件必须是新文件。可加 --search 关键词筛选名称、发布者或路径。": ("Read-only inventory. Use a new file. Add --search TEXT to filter by name, publisher or path.", "一覧の照会専用です。新しいファイル名を使います。--search キーワード で名前、発行元、パスを絞り込めます。"),
+    "退出码 0 成功，2 参数无效，3 账户或清单不可用，4 无法输出。": ("Exit codes  0 Success  ·  2 Invalid options  ·  3 Account or inventory unavailable  ·  4 Output failed", "終了コード  0 成功  ·  2 引数エラー  ·  3 アカウントまたは一覧を利用不可  ·  4 出力失敗"),
+    "复制示例": ("Copy example", "例をコピー"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

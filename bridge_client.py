@@ -319,7 +319,7 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
     if action == 'recovery-status' and (not isinstance(data, list) or len(data) != len(payload['items'])
             or not all(isinstance(state, str) and state in RECOVERY_STATES for state in data)):
         raise RuntimeError(label+'失败，状态结果不完整。')
-    collection='apps' if action=='inventory' else 'items' if action == 'startup' or action in NATIVE_SCANS else None
+    collection='apps' if action in ('inventory','inventory-readonly') else 'items' if action == 'startup' or action in NATIVE_SCANS else None
     if collection and (not isinstance(data,dict) or not isinstance(data.get(collection),list) or not all(isinstance(item,dict) for item in data[collection])):
         raise RuntimeError(label+'失败，清单数据不完整。请刷新重试。')
     if action == "shell-catalog":

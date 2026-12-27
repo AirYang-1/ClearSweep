@@ -1670,6 +1670,46 @@ def verify(root, temp, output, mode=""):
             second_engine.deleteLater()
             QTest.qWait(100)
 
+    def cli_flow():
+        prefs.setOption("fontScale",1.15)
+        backend.setCategory(3)
+        backend.sort(4)
+        backend.search("private input")
+        with patch("qt_app.QGuiApplication.clipboard") as clipboard:
+            for language,theme,width in (("zh-CN","smoke",1280),("zh-TW","sand",1120),("en-US","smoke",1120),("ja-JP","sand",1120)):
+                prefs.setOption("language",language)
+                prefs.selectTheme(theme)
+                window.resize(width,700)
+                QTest.qWait(130)
+                click("appExport")
+                capture(language+"-menu")
+                click("inventoryCommandAction")
+                for idx,fmt in enumerate(["json","csv","html"]):
+                    click("cliFormat"+str(idx))
+                    example = find("cliExample")
+                    cmd = example.property("text")
+                    assert "--category recent --sort version-desc" in cmd and "private input" not in cmd
+                    assert "ClearSweep-recent."+fmt in cmd and fmt.upper() in find("cliPrivacy").property("text")
+                    assert example.width()>440 and example.height()>100
+                    click("copyCli")
+                    clipboard.return_value.setText.assert_called_once_with(cmd)
+                    clipboard.reset_mock()
+                    if idx==1:
+                        capture(language+"-usage")
+                click("cliOrder")
+                click("cliOrderItem1")
+                assert "--sort size" in find("cliExample").property("text")
+                click("cliScope")
+                click("cliScopeItem4")
+                assert "--category store --sort name" in find("cliExample").property("text")
+                assert backend.category == 3 and backend.sortMode == 4
+                click("closeCli")
+                click("navPage3")
+                search("powershell",prefs.ui_text("命令行用法"))
+                assert "ClearSweep-recent.json" in find("cliExample").property("text")
+                click("closeCli")
+                assert not requests and not backend.picker.active
+
     def inventory_export_flow():
         today = date.today().isoformat()
         key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Sample"
@@ -2151,6 +2191,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Shell source paging, filtering, diagnostic details and two cancelled archive previews in 4 languages")
             return
+        if mode == "--cli":
+            cli_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: CLI help and 3 PowerShell examples in 4 languages, isolated clipboard")
+            return
         if mode == "--diagnostics":
             diagnostics_flow()
             assert not overflows, overflows
@@ -2263,4 +2309,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

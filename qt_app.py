@@ -5,11 +5,17 @@ from time import perf_counter
 PYTHON_STARTED = perf_counter()
 
 from startup_feedback import report_stage, close_splash
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] and sys.argv[1] in ("--list","--help","-h","--output","--category","--search","--sort"):
+        close_splash()
+        from inventory_cli import main as inventory_main
+        sys.exit(inventory_main(sys.argv[1:]))
+
 report_stage('components')
 IMPORT_CHECKPOINTS={'feedbackReady':perf_counter()}
 
 import csv
-import io
 import json
 import os
 from pathlib import Path
@@ -44,9 +50,12 @@ from appearance import Appearance, history_keywords
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text, storage_text, verification_text
 from app_meta import VERSION, running_build
 from inventory_timeline import activity_date, display_date, observe_inventory
+from inventory_listing import (APP_CATEGORY_NAMES, APP_CATEGORY_KEYS, ALL_APPS_CATEGORY, FAVORITES_CATEGORY,
+                               VERSION_ASC, VERSION_DESC, STORE_SORTS, version_label, sorted_by_version,
+                               listing_category, category_records, filter_records)
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
                         HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, StartupBackupIndex, TRACKED, has_recovery,
-                        INVENTORY_CSV_COLUMNS, inventory_csv_row, inventory_html_row,
+                        INVENTORY_CSV_COLUMNS, INVENTORY_HTML_COLUMNS, inventory_csv, inventory_csv_row, inventory_html_row,
                         html_table, msi_outcome, write_atomic)
 from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
@@ -58,58 +67,6 @@ IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE = BASE / "ClearSweep.Engine.exe"
-APP_CATEGORY_NAMES = {
-    "apps": "应用程序", "system": "系统组件", "hidden": "隐藏项目", "recent": "最近安装",
-    "store": "商店应用", "components": "驱动与运行库", "across": "全部可见软件", "favorites": "收藏软件",
-}
-APP_CATEGORY_KEYS = tuple(APP_CATEGORY_NAMES)
-ALL_APPS_CATEGORY = APP_CATEGORY_KEYS.index("across")
-FAVORITES_CATEGORY = APP_CATEGORY_KEYS.index("favorites")
-VERSION_DESC, VERSION_ASC = 4, 5
-STORE_SORTS = (0, 2, VERSION_DESC, VERSION_ASC)
-EMPTY_VERSIONS = frozenset(("", "—", "–", "-", "未提供", "未知", "unknown", "n/a"))
-
-
-def version_label(app):
-    value = str(app.get("version") or "").strip()
-    return "" if value.casefold() in EMPTY_VERSIONS else value
-
-
-def _version_number(digits):
-    # A registry value can contain far more digits than int() accepts.
-    value = digits.lstrip("0") or "0"
-    return len(value), value
-
-
-def _version_chunks(value):
-    return tuple((0, _version_number(chunk)) if "0" <= chunk[0] <= "9" else (1, chunk)
-                 for chunk in re.findall(r"[0-9]+|[^0-9]+", value))
-
-
-def sorted_by_version(rows, descending):
-    """Sort local display versions. Keep text-only labels and then blanks at the end."""
-    numeric, named, missing = [], [], []
-    for row in sorted(rows, key=lambda item: (item["name"].casefold(), item["id"])):
-        value = version_label(row).casefold()
-        if not value:
-            missing.append(row)
-            continue
-        match = re.fullmatch(r"v?\s*([0-9]+(?:\.[0-9]+)*)(.*)", value, re.DOTALL)
-        if not match:
-            named.append((_version_chunks(value), row))
-            continue
-        parts = [_version_number(part) for part in match[1].split(".")]
-        while len(parts) > 1 and parts[-1] == (1, "0"):
-            parts.pop()
-        tail = match[2].strip(" ._-")
-        pre = re.match(r"(dev|alpha|beta|preview|pre|rc)(?![a-z])", tail)
-        rank = ("dev", "alpha", "beta", "preview", "pre", "rc").index(pre[1]) if pre else 6
-        numeric.append(((tuple(parts), rank, _version_chunks(tail)), row))
-    for group in (numeric, named):
-        group.sort(key=lambda pair: pair[0], reverse=descending)
-    return [row for group in (numeric, named) for _, row in group] + missing
-
-
 CACHE_RULES = {
     "apps": (
         ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
@@ -1182,8 +1139,12 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=appsChanged)
     def sortOptions(self):
+        return self.inventorySortOptions(self._category)
+
+    @Slot(int, result="QVariantList")
+    def inventorySortOptions(self, category):
         labels = ("名称 A—Z", "体积由大到小", "按发布者", "日期由新到旧", "版本从高到低", "版本从低到高")
-        modes = STORE_SORTS if self._category == 4 else range(len(labels))
+        modes = STORE_SORTS if category == 4 else range(len(labels))
         return [dict(mode=mode, label=labels[mode]) for mode in modes]
 
     @Property('QVariantList', notify=changed)
@@ -1608,20 +1569,11 @@ class Backend(QObject):
         return '暂不清理' if self._pending and self._pending[0] == 'show-cleanup' else '取消'
 
     def _category_records(self):
-        if self._category == ALL_APPS_CATEGORY:
-            return [a for a in self._all if self._listing_category(a) != 'hidden'] + self._store
-        if self._category == FAVORITES_CATEGORY:
-            return [a for a in self._all if self._listing_category(a) == 'apps' and self._inventory_view.is_favorite(a)]
-        if self._category == 4:
-            return self._store
-        recent = (date.today() - timedelta(days=30)).isoformat()
-        today = date.today().isoformat()
-        category = APP_CATEGORY_KEYS[self._category]
-        return [a for a in self._all if self._listing_category(a) == category
-                or (category == 'recent' and self._listing_category(a) == 'apps' and recent <= activity_date(a, today))]
+        return category_records(self._all, self._store, APP_CATEGORY_KEYS[self._category],
+                                self._hidden_listings, self._inventory_view, date.today())
 
     def _listing_category(self, app):
-        return "hidden" if self._hidden_listings.contains(app) else app.get("category")
+        return listing_category(app, self._hidden_listings)
 
     def _context_status(self):
         if self.lockPage:
@@ -1666,8 +1618,6 @@ class Backend(QObject):
         return f'{self.categoryLabel} · 显示 {self.visibleCount} / {self.categoryCount} 项 · {scope}'
 
     def _filter(self):
-        q = self._query.casefold()
-        path_query = q.replace('/', '\\')
         records = self._category_records()
         today = date.today().isoformat()
         groups = {}
@@ -1697,19 +1647,9 @@ class Backend(QObject):
                 date_info = f"日期：{a['dateDisplay']}" + (f" · {a['dateDisplaySource']}" if a['dateDisplaySource'] else '')
                 a['listTooltip'] = '\n'.join(filter(None, [a['name'], a['listCategory'], a['publisher'], f'版本：{version or "—"}', date_info,
                                                             a.get('location'), a.get('source'), a.get('view')]))
-        self._filtered = [a for a in records if any(q in (a.get(field) or "").casefold()
-                                                    for field in ("name", "publisher"))
-                          or path_query in (a.get('location') or '').casefold().replace('/', '\\')]
-        keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(),
-                lambda a: activity_date(a, today) if self._category == 3 else a["date"] if a['date'] != '未提供' else '']
-        if self._sort in (VERSION_DESC, VERSION_ASC):
-            self._filtered = sorted_by_version(self._filtered, self._sort == VERSION_DESC)
-        else:
-            self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
-        visible_groups = {a["id"]: self._inventory_view.group_for(a) for a in self._filtered} if self.appGroupsVisible and self._category != 4 else {}
+        self._filtered, visible_groups = filter_records(
+            records, APP_CATEGORY_KEYS[self._category], self._query, self._sort, self._inventory_view, today)
         grouped = any(visible_groups.values())
-        if grouped:
-            self._filtered.sort(key=lambda a: (not visible_groups[a["id"]], visible_groups[a["id"]].casefold()))
         previous_group = None
         for a in self._filtered:
             label = visible_groups.get(a["id"], "")
@@ -3295,6 +3235,17 @@ class Backend(QObject):
             self._picker.request("save", "导出应用清单", lambda path: self._export_csv(path, rows),
                                  extension=".csv", filename="ClearSweep-apps.csv")
 
+    @Slot(int, int, int, result=str)
+    def inventoryCommand(self, category, sort, fmt):
+        from inventory_cli import powershell_example
+        return powershell_example(category, sort, fmt)
+
+    @Slot(int, int, int)
+    def copyInventoryCommand(self, category, sort, fmt):
+        example = self.inventoryCommand(category, sort, fmt)
+        if example:
+            QGuiApplication.clipboard().setText(example)
+
     def _stop_history_load(self):
         if self._history_job is not None:
             self._history_job.stop.set()
@@ -3577,7 +3528,7 @@ class Backend(QObject):
         if not self._busy and not self._picker.active:
             rows = [inventory_html_row(app) for app in self._filtered]
             self._choose_html("应用清单", "ClearSweep-apps.html",
-                              ("应用", "发布者", "版本", "估算大小", "登记视图", "日期", "日期依据"), rows)
+                              INVENTORY_HTML_COLUMNS, rows)
 
     def _choose_html(self, title, filename, headings, rows, *, language="zh"):
         report_title = self.ui_text(title) if language != "zh" else title
@@ -3593,13 +3544,7 @@ class Backend(QObject):
 
     def _export_csv(self, file, rows):
         try:
-            stream = io.StringIO(newline="")
-            writer = csv.writer(stream)
-            writer.writerow(INVENTORY_CSV_COLUMNS)
-            for values in rows:
-                writer.writerow(["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@"))
-                                 else value for value in values])
-            data = stream.getvalue().encode("utf-8-sig")
+            data = inventory_csv(rows)
             write_atomic(file, data)
             self._status = f"已导出 {len(rows)} 个应用"
         except (OSError, csv.Error, UnicodeError) as error:
