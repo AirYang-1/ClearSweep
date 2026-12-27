@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 按症状查找系统工具并对照读数
+
+[F116](FEATURE_MATRIX.md#f116) 将症状、检查范围、操作说明、复核方式与固定目标绑定，不接受任意程序、服务名或参数。Windows 桌面版本不足时关闭执行入口。以 [SERVICE_QUERY_STATUS](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryservicestatus) 和 [SERVICE_QUERY_CONFIG](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryserviceconfigw) 分开读取 8 个固定服务，按需服务停止不推断为错误。用 [GetDiskFreeSpaceEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw) 读取账户可用容量。网络、Hosts 和 PATH 沿用现有只读逻辑，返回计数，不向持有会话读数的组件传递地址、原文和路径。
+
+每个症状单独保留第一份完整读数和最近值，收到非当前任务、账户发生改变或结果字段不同均不比较。对照失败不覆盖完整基准。复核步骤参考 [Windows 打印服务](https://support.microsoft.com/en-us/windows/hardware/printer/fix-print-spooler-service-not-running-errors-in-windows)、[搜索索引](https://support.microsoft.com/en-gb/windows/experience/performance-optimization/search-indexing-in-windows)、[连接排查](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/fix-wi-fi-connection-issues-in-windows) 和 [Windows 更新疑难解答](https://support.microsoft.com/en-gb/windows/experience/windows-update-troubleshooter)，交接至[固定系统入口](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app)或已有诊断页。
+
+定向测试 `test_repair_guides`、相邻配置页和 `test_qt.WindowsToolsTests`。用 `verify_languages.py <输出目录> --repair` 检查症状直达、离开与返回、F5、只读基准和非完整提示。
+
 ### Windows、Office 和浏览器隐私策略
 
 [F109](FEATURE_MATRIX.md#f109) 在现有「配置诊断」加入 15 项固定定义，合计 28 个适用来源。使用[只读打开的事务句柄](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regopenkeytransactedw)与[定长数值读取](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regqueryvalueexw)，不枚举任意键。只认 DWORD 的四字节值，例外名单仅读类型和长度。逐层拦截意外链接，账户变更和跨页旧回执不回填结果。
