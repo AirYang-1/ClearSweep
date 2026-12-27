@@ -383,24 +383,31 @@ ApplicationWindow {
                         ComboBox {
                             id:sorter;objectName:"appSort";implicitWidth:Math.round(122*appearance.fontScale);implicitHeight:37
                             readonly property bool storeView:backend.category===4
-                            currentIndex:storeView?(backend.sortMode===2?1:0):backend.sortMode
-                            model:storeView?["名称 A—Z","按发布者"]:["名称 A—Z","体积由大到小","按发布者","日期由新到旧"]
+                            readonly property bool byVersion:backend.sortMode===4||backend.sortMode===5
+                            currentIndex:model.findIndex(choice=>choice.mode===backend.sortMode)
+                            model:backend.sortOptions
+                            textRole:"label"
                             Accessible.name:win.uiText("软件排序")
                             background:Rectangle {radius:9;color:Qt.alpha(appearance.palette.overlay, 0.071);border.color:sorter.visualFocus?win.accent:Qt.alpha(appearance.palette.overlay, 0.153)}
                             contentItem:SmallText {text:win.uiText(sorter.displayText);elide:Text.ElideRight;color:win.ink;verticalAlignment:Text.AlignVCenter;leftPadding:10;rightPadding:22}
                             indicator:LineIcon {name:"chevron";width:12;height:12;x:sorter.width-20;anchors.verticalCenter:parent.verticalCenter;ink:win.muted;rotation:sorter.popup.visible?180:0;Behavior on rotation {NumberAnimation {duration:win.motion}}}
                             delegate:GlassMenuItem {
-                                required property string modelData
+                                required property var modelData
                                 required property int index
+                                objectName:"appSortMode"+modelData.mode
                                 width:sorter.width-12
-                                text:modelData
+                                text:modelData.label
                                 highlighted:sorter.highlightedIndex===index
                             }
                             popup:GlassPopup {
                                 y:sorter.height+5;width:sorter.width;implicitHeight:contentItem.implicitHeight+12;padding:6
                                 contentItem:ListView {clip:true;implicitHeight:contentHeight;model:sorter.delegateModel;currentIndex:sorter.highlightedIndex}
                             }
-                            onActivated:backend.sort(storeView&&currentIndex===1?2:currentIndex)
+                            onActivated: index=>backend.sort(model[index].mode)
+                            DarkTip {
+                                visible:sorter.hovered&&sorter.byVersion&&!sorter.popup.visible
+                                text:win.uiText("按本机版本号分段排序，缺失版本排在最后。")
+                            }
                         }
                         GlassButton {
                             id:appExport;objectName:"appExport";text:softwareHeader.compact?"":"导出";iconName:"export";implicitHeight:37;enabled:!backend.busy
@@ -508,7 +515,13 @@ ApplicationWindow {
                                         SmallText {
                                             objectName:"appPublisherCell"
                                             visible:!!text
-                                            text:appList.columnSpace < 120 && appRow.modelData.listDisambiguation
+                                            textFormat:Text.PlainText
+                                            text:sorter.byVersion
+                                                ? [appList.showVersion || (sorter.storeView && appList.showSize) ? "" : appRow.modelData.listVersion,
+                                                   appRow.modelData.listRegistration ? win.uiText("同名登记 %1").arg(appRow.modelData.listRegistration) : "",
+                                                   backend.crossCategoryApps?win.uiText(appRow.modelData.listCategory):"",
+                                                   appList.showPublisher?appRow.modelData.publisher:""].filter(Boolean).join(" · ")
+                                                : appList.columnSpace < 120 && appRow.modelData.listDisambiguation
                                                 ? [appRow.modelData.listDisambiguation, appList.showPublisher?appRow.modelData.publisher:""].filter(Boolean).join(" · ")
                                                 : [backend.crossCategoryApps?win.uiText(appRow.modelData.listCategory):"",
                                                 appList.showPublisher?appRow.modelData.listSubtitle||appRow.modelData.publisher:appRow.modelData.listDisambiguation||""].filter(Boolean).join(" · ")
@@ -521,8 +534,8 @@ ApplicationWindow {
                                             elide:Text.ElideMiddle;Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:Math.round(11*appearance.fontScale)
                                         }
                                     }
-                                    SmallText {objectName:"appVersionCell";visible:appList.showVersion;text:appRow.modelData.version;Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
-                                    Text {objectName:"appSizeCell";visible:appList.showSize;text:sorter.storeView?appRow.modelData.version:appRow.modelData.size;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
+                                    SmallText {objectName:"appVersionCell";visible:appList.showVersion;text:appRow.modelData.listVersion;textFormat:Text.PlainText;Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
+                                    Text {objectName:"appSizeCell";visible:appList.showSize;text:sorter.storeView?appRow.modelData.listVersion:appRow.modelData.size;textFormat:Text.PlainText;color:win.ink;font.pixelSize:Math.round(12 * appearance.fontScale);Layout.preferredWidth:76;horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
                                     SmallText {
                                         objectName:"appDateCell";visible:appList.showDate
                                         text:sorter.storeView?win.uiText(appRow.modelData.readOnly?"系统中管理":"可卸载")

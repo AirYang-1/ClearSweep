@@ -1063,6 +1063,64 @@ class FilterTests(unittest.TestCase):
         self.backend.sort(1)
         self.assertEqual(self.backend.selected["id"],"b")
 
+    def test_version_segments_prereleases_and_text_labels_both_directions(self):
+        b = self.backend
+        values = ["1.2", "v1.10-beta2", "1.10-beta10", "1.10-rc.1", "1.10", "v2.0", "9"*5000,
+                  "Preview 2", "preview 10", "", "—", "  ", None, "N/A"]
+        rows = [dict(desktop_entry(f"id{i:02}", "Example"), version=value) for i, value in enumerate(values)]
+        b._all = list(reversed(rows))
+        b.select("id03")
+        for mode, order in ((5, [*range(9)]), (4, [6, 5, 4, 3, 2, 1, 0, 8, 7])):
+            b.sort(mode)
+            self.assertEqual([a["id"] for a in b.apps], [rows[i]["id"] for i in (*order, *range(9, 14))])
+            self.assertEqual(b.selected["id"], "id03")
+            self.assertTrue(all(a["listVersion"] == "—" for a in b.apps[-5:]))
+            self.assertEqual([row["version"] for row in rows], values)
+
+    def test_equal_versions_have_stable_order_and_same_name_labels(self):
+        b = self.backend
+        b._all = [dict(desktop_entry(key, name), version=version) for key, name, version in
+                  (("z", "Z", "1.2"), ("c", "App", "1.2.0"), ("d", "App", "1.2.0"), ("a", "App", "v01.02"))]
+        labels = None
+        for mode in (4, 5):
+            b.sort(mode)
+            self.assertEqual([a["id"] for a in b.apps], ["a", "c", "d", "z"])
+            current = [a["listRegistration"] for a in b.apps]
+            self.assertEqual(current, labels or ["", "2/3", "3/3", ""])
+            labels = current
+            b._all.reverse()
+
+    def test_version_order_within_groups_filtered_export_and_store_categories(self):
+        b = self.backend
+        b._all = [dict(desktop_entry(key, "Sample " + key), version=version) for key, version in
+                  (("a","1.2"),("b","1.10"),("c","—"),("d","2.0"))]
+        b._store_loaded = True
+        b._store = [dict(entry(k, "store", k), version=v) for k, v in (("x","1.9.1.0"), ("y","1.11.0.0"))]
+        b._filter()
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as directory:
+            b._inventory_view = InventoryView(Path(directory) / "view.json")
+            for app in b._all[:3]:
+                b._inventory_view.assign_group(app, "Batch")
+            b.select("a")
+            b.sort(4)
+            self.assertEqual([a["id"] for a in b.apps], ["b","a","c","d"])
+            self.assertEqual(b.selected["id"], "a")
+            b.search("Sample")
+            with patch.object(b, "_choose_html") as export:
+                b.exportAppsHtml()
+                self.assertEqual([row[2] for row in export.call_args.args[-1]], ["1.10","1.2","—","2.0"])
+            b.search("")
+            b.setCategory(4)
+            self.assertEqual([m["mode"] for m in b.sortOptions], [0,2,4,5])
+            self.assertEqual([a["id"] for a in b.apps], ["y","x"])
+            b.sort(5)
+            self.assertEqual([a["id"] for a in b.apps], ["x","y"])
+            b.sort(3)
+            self.assertEqual(b.sortMode, 0)
+            b.sort(4)
+            b.setCategory(3)
+            self.assertEqual(b.sortMode, 3)
+
     def test_empty_category_has_no_stale_selection(self):
         self.backend._all=[]
         self.backend._filter()

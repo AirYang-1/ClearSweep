@@ -1286,6 +1286,49 @@ def verify(root, temp, output, mode=""):
                     assert all(s not in html for s in ("Excluded", "InstallDate", key, fixture["location"]))
         assert not requests
 
+    def version_order_flow():
+        rows = [dict(fixture, id=identity, name="Studio " + identity, publisher="Example", version=version)
+                for identity, version in (("A","1.2"), ("B","1.10"), ("C","2.0-rc.1"), ("D","—"))]
+        backend._all = rows
+        backend._filter()
+        backend.select("B")
+        initial = list(backend.appColumns)
+        prefs.setOption("fontScale", 1.15)
+        for lang, width, theme in (("zh-CN",1120,"smoke"), ("zh-TW",1280,"sand"),
+                                   ("en-US",1120,"sand"), ("ja-JP",1120,"smoke")):
+            prefs.setOption("language", lang)
+            prefs.selectTheme(theme)
+            window.resize(width, 700)
+            backend.sort(0)
+            QTest.qWait(150)
+            for mode, expected in ((4,"CBAD"), (5,"ABCD")):
+                click("appSort")
+                choice = find("appSortMode" + str(mode))
+                label = choice.property("contentItem")
+                assert not label.property("truncated") and label.property("text") == prefs.ui_text(
+                    "版本从高到低" if mode == 4 else "版本从低到高")
+                if mode == 4:
+                    capture(lang + "-versions-menu")
+                click(choice.objectName())
+                assert backend.sortMode == find("appSort").property("currentIndex") == mode
+                assert "".join(row["id"] for row in backend.apps) == expected
+                assert backend.selected["id"] == "B" and backend.appColumns == initial
+                assert not find("applicationList").property("showVersion")
+                subtitles = [i.property("text") for i in visual_items(find("applicationList"))
+                             if i.isVisible() and i.objectName() == "appPublisherCell"]
+                assert all(any(text.startswith(row["version"] + " · ") for text in subtitles) for row in rows), subtitles
+            capture(lang + "-versions-inline")
+            click("toggleAppDetails")
+            backend.setAppColumn("version", True)
+            QTest.qWait(150)
+            assert find("applicationList").property("showVersion")
+            assert find("appPublisherCell").property("text") == "Example"
+            assert find("appVersionCell").property("text") in ("1.2", "1.10", "2.0-rc.1", "—")
+            capture(lang + "-versions-column")
+            backend.setAppColumn("version", False)
+            click("toggleAppDetails")
+            assert backend.appColumns == initial and backend.selected["id"] == "B" and not requests
+
     def dates_flow():
         today = date.today().isoformat()
         original = dict(fixture, name="Example Editor", publisher="Example", date="2018-01-01",
@@ -1610,6 +1653,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four languages, CSV and HTML menus, file dialog, snapshot, dates and registration views")
             return
+        if mode == "--versions":
+            version_order_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: version sorting in four languages, stable selection and responsive version display")
+            return
         if mode == "--dates":
             dates_flow()
             assert not overflows, overflows
@@ -1754,4 +1803,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

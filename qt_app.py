@@ -18,6 +18,7 @@ import subprocess
 import sys
 import traceback
 import winreg
+from collections import Counter
 from datetime import date, timedelta
 from threading import Event
 from time import monotonic
@@ -60,6 +61,51 @@ APP_CATEGORY_NAMES = {
 APP_CATEGORY_KEYS = tuple(APP_CATEGORY_NAMES)
 ALL_APPS_CATEGORY = APP_CATEGORY_KEYS.index("across")
 FAVORITES_CATEGORY = APP_CATEGORY_KEYS.index("favorites")
+VERSION_DESC, VERSION_ASC = 4, 5
+STORE_SORTS = (0, 2, VERSION_DESC, VERSION_ASC)
+EMPTY_VERSIONS = frozenset(("", "—", "–", "-", "未提供", "未知", "unknown", "n/a"))
+
+
+def version_label(app):
+    value = str(app.get("version") or "").strip()
+    return "" if value.casefold() in EMPTY_VERSIONS else value
+
+
+def _version_number(digits):
+    # A registry value can contain far more digits than int() accepts.
+    value = digits.lstrip("0") or "0"
+    return len(value), value
+
+
+def _version_chunks(value):
+    return tuple((0, _version_number(chunk)) if "0" <= chunk[0] <= "9" else (1, chunk)
+                 for chunk in re.findall(r"[0-9]+|[^0-9]+", value))
+
+
+def sorted_by_version(rows, descending):
+    """Sort local display versions. Keep text-only labels and then blanks at the end."""
+    numeric, named, missing = [], [], []
+    for row in sorted(rows, key=lambda item: (item["name"].casefold(), item["id"])):
+        value = version_label(row).casefold()
+        if not value:
+            missing.append(row)
+            continue
+        match = re.fullmatch(r"v?\s*([0-9]+(?:\.[0-9]+)*)(.*)", value, re.DOTALL)
+        if not match:
+            named.append((_version_chunks(value), row))
+            continue
+        parts = [_version_number(part) for part in match[1].split(".")]
+        while len(parts) > 1 and parts[-1] == (1, "0"):
+            parts.pop()
+        tail = match[2].strip(" ._-")
+        pre = re.match(r"(dev|alpha|beta|preview|pre|rc)(?![a-z])", tail)
+        rank = ("dev", "alpha", "beta", "preview", "pre", "rc").index(pre[1]) if pre else 6
+        numeric.append(((tuple(parts), rank, _version_chunks(tail)), row))
+    for group in (numeric, named):
+        group.sort(key=lambda pair: pair[0], reverse=descending)
+    return [row for group in (numeric, named) for _, row in group] + missing
+
+
 CACHE_RULES = {
     "apps": (
         ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
@@ -1045,6 +1091,13 @@ class Backend(QObject):
     def crossCategoryApps(self): return self._category == ALL_APPS_CATEGORY
     @Property(int, notify=changed)
     def sortMode(self): return self._sort
+
+    @Property("QVariantList", notify=appsChanged)
+    def sortOptions(self):
+        labels = ("名称 A—Z", "体积由大到小", "按发布者", "日期由新到旧", "版本从高到低", "版本从低到高")
+        modes = STORE_SORTS if self._category == 4 else range(len(labels))
+        return [dict(mode=mode, label=labels[mode]) for mode in modes]
+
     @Property('QVariantList', notify=changed)
     def categoryItems(self):
         recent=(date.today()-timedelta(days=30)).isoformat()
@@ -1525,15 +1578,18 @@ class Backend(QObject):
         for a in records:
             groups.setdefault(a['name'].casefold(), []).append(a)
         for group in groups.values():
-            versions = [a.get('version', '—') for a in group]
+            versions = Counter(version_label(a) for a in group) if len(group) > 1 else {}
             for index, a in enumerate(sorted(group, key=lambda x: x['id']), 1):
                 disambiguation = []
-                version = a.get('version', '—')
+                version = version_label(a)
+                a['listVersion'] = version or '—'
+                a['listRegistration'] = ''
                 if len(group) > 1:
-                    if version not in ('', '—'):
+                    if version:
                         disambiguation.append(version)
-                    if versions.count(version) > 1:
-                        disambiguation.append(f'同名登记 {index}/{len(group)}')
+                    if versions[version] > 1:
+                        a['listRegistration'] = f'{index}/{len(group)}'
+                        disambiguation.append('同名登记 ' + a['listRegistration'])
                 a['listDisambiguation'] = ' · '.join(disambiguation)
                 a['listSubtitle'] = ' · '.join([a['publisher'], *disambiguation])
                 listing = self._listing_category(a)
@@ -1543,14 +1599,17 @@ class Backend(QObject):
                 a['listCanUninstall'] = self._can_uninstall_from_list(a)
                 a['dateDisplay'], a['dateDisplaySource'] = display_date(a, today, self._category == 3)
                 date_info = f"日期：{a['dateDisplay']}" + (f" · {a['dateDisplaySource']}" if a['dateDisplaySource'] else '')
-                a['listTooltip'] = '\n'.join(filter(None, [a['name'], a['listCategory'], a['publisher'], f'版本：{version}', date_info,
+                a['listTooltip'] = '\n'.join(filter(None, [a['name'], a['listCategory'], a['publisher'], f'版本：{version or "—"}', date_info,
                                                             a.get('location'), a.get('source'), a.get('view')]))
         self._filtered = [a for a in records if any(q in (a.get(field) or "").casefold()
                                                     for field in ("name", "publisher"))
                           or path_query in (a.get('location') or '').casefold().replace('/', '\\')]
         keys = [lambda a: a["name"].casefold(), lambda a: a["sizeMB"], lambda a: a["publisher"].casefold(),
                 lambda a: activity_date(a, today) if self._category == 3 else a["date"] if a['date'] != '未提供' else '']
-        self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
+        if self._sort in (VERSION_DESC, VERSION_ASC):
+            self._filtered = sorted_by_version(self._filtered, self._sort == VERSION_DESC)
+        else:
+            self._filtered.sort(key=keys[self._sort], reverse=self._sort in (1, 3))
         visible_groups = {a["id"]: self._inventory_view.group_for(a) for a in self._filtered} if self.appGroupsVisible and self._category != 4 else {}
         grouped = any(visible_groups.values())
         if grouped:
@@ -1576,7 +1635,7 @@ class Backend(QObject):
 
     @Slot(int)
     def sort(self, mode):
-        self._sort = min(3, max(0, mode))
+        self._sort = mode if 0 <= mode <= VERSION_ASC and (self._category != 4 or mode in STORE_SORTS) else 0
         self._filter()
 
     @Slot(int)
@@ -1585,7 +1644,7 @@ class Backend(QObject):
         next_category = max(0, min(len(APP_CATEGORY_KEYS) - 1, category))
         if next_category == 3 and self._category != 3:
             self._sort = 3
-        elif next_category == 4 and self._sort not in (0, 2):
+        elif next_category == 4 and self._sort not in STORE_SORTS:
             self._sort = 0
         self._category = next_category
         self._filter()

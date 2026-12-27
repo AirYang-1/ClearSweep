@@ -68,11 +68,14 @@ def main():
         QTest.qWait(250)
 
     with patch.object(backend, "_submit") as submit, patch("qt_app.os.startfile") as settings:
-        assert find("appSort").property("count") == 4
+        assert find("appSort").property("count") == 6
         backend.sort(1)
         click("appCategory")
         click("categoryTab4")
-        assert find("appSort").property("count") == 2 and backend.sortMode == 0
+        assert find("appSort").property("count") == 4 and backend.sortMode == 0
+        click("appSort")
+        click("appSortMode4")
+        assert backend.sortMode == 4 and find("appSort").property("currentIndex") == 2
         action = find("uninstallAction", "卸载商店应用")
         assert action.isVisible() and not find("toggleQueueSelection").isVisible()
         assert find("storeAppScope").isVisible()
@@ -103,7 +106,7 @@ def main():
         assert find("uninstallAction", "打开 Windows 设置").isVisible()
         click("appCategory")
         click("categoryTab0")
-        assert find("appSort").property("count") == 4
+        assert find("appSort").property("count") == 6 and find("appSort").property("currentIndex") == 4
         click("uninstallAction", "卸载软件")
         assert backend.confirmAcceptText == "启动卸载" and not backend.confirmStoreUninstall
         assert backend.accountLabel in find("confirmationAccount").property("text")
