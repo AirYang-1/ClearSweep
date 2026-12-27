@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 按跟踪记录核对卸载与单个文件回退
+
+[F034](FEATURE_MATRIX.md#f034) 在比较阶段仅为基线前不存在、完成后唯一匹配软件目录的新增普通文件采集原生标识。登记需要子进程与目录匹配或精确的 MSI 成功事件。动作前重读会话和标注，再由 `TrackedReview.cs` 核验账户、来源与登记修订、排除规则、目录共享及本机历史。回收前重新核验目录与文件身份、硬链接和更改时间。卸载、孤立登记备份和回收回执复用「操作与恢复」。
+
+定向复测运行 `test_tracking_recovery`、相关跟踪和卸载流程测试、`VerifyInventory.ps1 -TrackingOnly`、`verify_languages.py 输出目录 --tracked-recovery`。`-TrackingRecycleOnly` 是单独的 Windows 实测，会将一个自建样本发往回收站。
+
 ### 同期安装、软件归属和首启续录
 
 [F036](FEATURE_MATRIX.md#f036) 与 [F092](FEATURE_MATRIX.md#f092) 共用会话。仅在明确选择后，`install_observation.py` 用 [Windows 父进程编号](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32) 和[创建时间](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes) 复核亲缘，先核对仍存活的父进程，再交叉检查子进程出生时刻、目录归属和排除范围。未关联的完整路径不落盘。`Bridge.cs` 在本次时段内匹配 [Windows Installer 1033 事件](https://learn.microsoft.com/en-us/windows/win32/msi/event-logging)，过滤失败、缺失身份与多条同名版本。
