@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 配置诊断与用户 PATH 重复项恢复
+
+[F105](FEATURE_MATRIX.md#f105) 新增独立的配置诊断页。后台任务只返回当前页、当前账户的结果。读取[已保存的环境变量](https://learn.microsoft.com/en-us/windows/win32/procthread/environment-variables)时限定 PATH，按值类型展开常用本机目录，不读取任意名称的变量。重复引用以原始字符串复核，系统、不可核实和缺失条目均只读。
+
+每次更改只允许增减一条可确认的重复引用。原值、变更后值、类型、位置、账户及操作编号通过[当前账户保护](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)保存在独立备份中。确认时复核值和修订时间，在[事务](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regopenkeytransactedw)内保留原类型及其他字符，回读成功后发送 [WM_SETTINGCHANGE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-settingchange)。结果不明确时提示复核。
+
+运行 `test_path_review`、`test_desktop_entries`、维护页、历史、关闭和语言测试。运行 `verify_languages.py <输出目录>` 的 `--path-review`、`--windows-tools`、`--components` 和 `--desktop-entries`。Qt 通知信号与属性在同一个元对象中声明，子类实现内容生成。
+
 ### 桌面右键入口、运行别名与终端
 
 [F103](FEATURE_MATRIX.md#f103) 和 [F104](FEATURE_MATRIX.md#f104) 共用应用选择、账户与文件核验。桌面入口使用 [Shell 静态菜单](https://learn.microsoft.com/en-us/windows/win32/shell/fa-verbs)，运行别名只写当前用户的 [App Paths](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration)，保留 cs- 前缀，分别检查本机搜索目录、32 位和 64 位登记。[终端](https://learn.microsoft.com/en-us/windows/terminal/faq)仅通过固定的[应用标识](https://learn.microsoft.com/en-us/windows/configuration/store/find-aumid)打开，不传入命令。
