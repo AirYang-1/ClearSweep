@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 服务依赖与计划任务状态
+
+[F041](FEATURE_MATRIX.md#f041) 复用 `startup-origins` 读取和归属判断，增加仅包含服务、任务状态的独立查询范围。服务由 [Win32_Service](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-service) 提供状态，以最小查询权限读取 [服务配置](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-query_service_configw)，区分直接服务名与加载顺序组。反向索引只使用已读取的直接名称。
+
+读取本机[可见及隐藏的任务](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/nf-taskschd-itaskfolder-gettasks)，分别解析[任务状态](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/ne-taskschd-task_state)、[触发器](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-triggergroup-group)及[运行条件](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-settingstype-complextype)。桥接层对两种查询分别验证字段，拒绝命令参数、任务 XML 与可写标记。限制 512 个任务目录、4,096 个任务与 4,096 条结果。按系统目录和两项固定名称打开 MMC，未加入自动禁用路径。
+
+定向复测 `VerifyInventory.ps1 -OriginsOnly`、`test_compatibility.BridgeFailureTests`、`test_qt.DesktopAccountTests` 内启动来源与控制台用例、`verify_languages.py 输出目录 --services` 与 `--origins`。
+
 ### 低频使用与本机观察
 
 [F014](FEATURE_MATRIX.md#f014) 通过 [GetLastInputInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo) 跳过本会话空闲期，读取[前台窗口](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow)、[进程编号](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid)与[程序路径](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)，复核进程账户和窗口仍一致。采样前在文件锁内重读授权与隐藏状态。按带随机盐的登记、目录、版本和修订标识汇总，排除清单读取失败、路径冲突、归属不明和样本不足的情形。清空时重新核对本机文件，避免覆盖另一窗口的变化。低频分类仅用于图形界面，不扩充命令行语法。
