@@ -96,13 +96,20 @@ ColumnLayout {
                 }
                 contentItem: ColumnLayout {
                     spacing: 5
-                    Text {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 8
-                        text: appearance.localized("选择扫描类别", appearance.language)
-                        color: appearance.palette.text
-                        font.weight: Font.DemiBold
-                        font.pixelSize: Math.round(14 * appearance.fontScale)
+                    RowLayout {
+                        Layout.fillWidth:true;Layout.leftMargin:8;spacing:8
+                        Text {
+                            Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
+                            text:page.label("选择扫描类别")
+                            color:appearance.palette.text;font.weight:Font.DemiBold
+                            font.pixelSize:Math.round(14*appearance.fontScale)
+                        }
+                        Text {
+                            objectName:"cacheRulesVersion"
+                            visible:!!backend.cacheRuleVersion
+                            text:page.label("规则版本")+"  "+backend.cacheRuleVersion
+                            color:appearance.primaryForeground;font.pixelSize:Math.round(12*appearance.fontScale)
+                        }
                     }
                     Repeater {
                         model: page.rulesMode ? backend.cacheRuleCatalog : []
@@ -220,7 +227,7 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
     }
     RowLayout {
-        visible: !!backend.cacheInterruption || (backend.cachesScanned && !!page.totals?.count)
+        visible: !!backend.cacheInterruption || (backend.cachesScanned && (!!page.totals?.count || !!backend.cacheRuleVersion))
         Layout.fillWidth: true
         Text {
             objectName: "cacheScopeSummary"
@@ -232,6 +239,12 @@ ColumnLayout {
             wrapMode: Text.Wrap
             font.pixelSize: Math.round(12 * appearance.fontScale)
             color: page.totals?.partial || backend.cacheInterruption ? appearance.palette.warning : appearance.palette.muted
+        }
+        Text {
+            objectName:"cacheAppliedVersion";visible:!!backend.cacheRuleVersion
+            text:page.label("规则版本")+"  "+backend.cacheRuleVersion
+            font.pixelSize:Math.round(11*appearance.fontScale)
+            color:appearance.palette.muted
         }
         GlassButton {
             id: scopeButton

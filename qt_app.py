@@ -46,6 +46,8 @@ import windows_tools
 import rescue_inputs
 import vendor_guides
 import scan_explanation
+import cache_rules
+from cache_rules import CACHE_RULES
 from scan_explanation import ask_local_model
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
@@ -71,20 +73,6 @@ IMPORTS_READY = perf_counter()
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ENGINE = BASE / "ClearSweep.Engine.exe"
-CACHE_RULES = {
-    "apps": (
-        ("browser", "浏览器缓存", "Chrome、Edge 和 Brave，按配置档显示"),
-        ("editors", "编辑器缓存", "Visual Studio Code 渲染缓存"),
-        ("ai", "AI 工具", "常见客户端的缓存、诊断日志与较早版本目录"),
-        ("social", "社交软件", "微信、QQ 的账户占用与渲染缓存"),
-    ),
-    "system": (
-        ("temp", "用户临时文件", "七天未修改的文件可审阅"),
-        ("shader", "DirectX 着色器缓存", "可重建的图形缓存"),
-        ("thumbnails", "资源管理器缩略图", "资源管理器关闭后可审阅"),
-        ("windows", "Windows 管理的目录", "可在 Windows 存储设置中处理"),
-    ),
-}
 
 
 def driver_inventory(stop=None, progress=None):
@@ -228,6 +216,8 @@ def review_details(record, show_paths, tr):
         if action in SPACE_RECYCLES:
             done = {os.path.normcase(item["path"]) for item in record["items"] if item["kind"] == "回收站"}
             lines.append(tr("已确认回收 {done} / {total} 项").format(done=len(done), total=len(record["requested"])))
+            if action == "cache-recycle":
+                lines.append(cache_rules.summary(record.get("cacheRuleSet"),tr))
             if show_paths:
                 lines.extend(tr("无回收回执") + " · " + path for path in record["requested"]
                              if os.path.normcase(path) not in done)
@@ -523,7 +513,7 @@ class Backend(QObject):
 
     @Slot(int)
     def setSpaceSection(self, section):
-        if self._busy or section == self._space_section or not 0 <= section <= 8:
+        if self._busy or self._pending or section == self._space_section or not 0 <= section <= 8:
             return
         self._space_section = section
         self._clear_cache_results()
@@ -615,6 +605,23 @@ class Backend(QObject):
         return sorted(self._cache_rules.get(self._cache_section(), ()))
 
     @Property(str, notify=cachesChanged)
+    def cacheRuleVersion(self):
+        return self._cache_applied.get("version","")
+
+    def _current_cache_rules(self):
+        section = self._cache_section()
+        return (self._caches_scanned and not self._cache_locked
+                and self._cache_path == self._cache_roots.get(section,"")
+                and cache_rules.matches(self._cache_applied,section,self.cacheRuleSelection))
+
+    def _reject_cache_scope(self):
+        self._clear_cache_results()
+        self._status = cache_rules.MISMATCH
+        self.cachesChanged.emit()
+        self.changed.emit()
+        self.information.emit(self.ui_text("清理规则"), self.ui_text(cache_rules.MISMATCH))
+
+    @Property(str, notify=cachesChanged)
     def socialDirectory(self):
         return self._cache_roots.get("apps", "")
 
@@ -625,6 +632,8 @@ class Backend(QObject):
             self.scanCaches()
 
     def _clear_cache_results(self):
+        self._cache_applied = {}
+        self._cache_path = ""
         self._cache_locked = False
         self._caches = []
         self._caches_scanned = False
@@ -708,7 +717,7 @@ class Backend(QObject):
 
     @Slot()
     def scanCaches(self):
-        if not self._busy:
+        if not self._busy and not self._pending:
             section = self._cache_section()
             if section in self._cache_rules and not self._cache_rules[section]:
                 return
@@ -754,7 +763,7 @@ class Backend(QObject):
 
     @Slot(int, bool)
     def toggleCache(self, index, checked):
-        if not self._busy and 0 <= index < len(self._caches) and self._caches[index]["canClean"]:
+        if not self._busy and not self._pending and 0 <= index < len(self._caches) and self._caches[index]["canClean"]:
             row = self._caches[index]
             if checked and self._cache_section() == "duplicates" and not any(
                     item["group"] == row["group"] and item["stamp"] != row["stamp"] and not item["selected"]
@@ -793,6 +802,8 @@ class Backend(QObject):
 
     @Slot()
     def recycleCaches(self):
+        if self._busy or self._pending:
+            return
         selected = [row for row in self._caches if row["selected"] and row["canClean"]]
         if selected:
             paths = [row["path"] for row in selected]
@@ -819,11 +830,15 @@ class Backend(QObject):
                                           self.ui_text(description), "\n".join(paths))), items=targets,
                               custom=self.installerDirectory if installer else self.organizerDirectory)
                 return
-            scope = {"rules": self.cacheRuleSelection} if section in self._cache_rules else {}
+            if not self._current_cache_rules():
+                self._reject_cache_scope()
+                return
             self._confirm("cache-recycle", self.ui_text("将选中项目移入回收站？"),
-                          self._cache_selection_summary(len(paths)) + "\n\n" + "\n".join(paths),
+                          "\n\n".join((self._cache_selection_summary(len(paths)),
+                                       cache_rules.summary(self._cache_applied,self.ui_text), "\n".join(paths))),
                           paths=paths, stamps={row["path"]: row.get("stamp", "") for row in selected},
-                          section=section, custom=self._cache_roots.get(section,""), **scope)
+                          section=section, custom=self._cache_path, rules=self.cacheRuleSelection,
+                          ruleVersion=self.cacheRuleVersion)
 
     @Slot(int)
     def inspectCacheSpace(self, index):
@@ -2433,6 +2448,18 @@ class Backend(QObject):
         elif action == "cache-scan":
             self._caches = data["items"]
             self._cache_locked = bool(interruption)
+            section = self._cache_section()
+            if section in cache_rules.SECTIONS:
+                applied = data.get("ruleSet")
+                self._cache_applied = {}
+                self._cache_path = self._cache_roots.get(section,"")
+                if cache_rules.matches(applied,section,self.cacheRuleSelection):
+                    self._cache_applied = dict(applied,rules=list(applied["rules"]))
+                elif not interruption:
+                    self._cache_locked = True
+                    for row in self._caches:
+                        row.update(canClean=False,selected=False)
+                    interruption = cache_rules.MISMATCH
             rules = CACHE_RULES.get(self._cache_section(), ())
             if rules:
                 labels = {key: label for key, label, _ in rules}
@@ -2569,6 +2596,14 @@ class Backend(QObject):
         pending, self._pending = self._pending, None
         if pending and not self._account_ok(*pending):
             return
+        if pending and pending[0] == "cache-recycle":
+            request = pending[1]
+            if (not self._current_cache_rules() or self.cacheRuleVersion != request.get("ruleVersion")
+                    or request.get("section") != self._cache_section() or request.get("rules") != self.cacheRuleSelection
+                    or request.get("custom") != self._cache_path
+                    or request.get("paths") != [r["path"] for r in self._caches if r["selected"] and r["canClean"]]):
+                self._reject_cache_scope()
+                return
         if pending and pending[0] == "shell-backup" and not self._shell_catalog.reviewed(pending[1]):
             self.information.emit(self.ui_text("桌面集成"), self.ui_text("核验结果已变化，请重新核对。"))
             return

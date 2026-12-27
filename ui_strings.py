@@ -1991,6 +1991,17 @@ LABELS.update({
     "易读预览": ("Summary", "要約表示"),
 })
 
+# Cache rule snapshots
+LABELS.update({
+    "规则版本": ("Rule version", "ルール版"),
+    "扫描类别": ("Scanned categories", "対象カテゴリ"),
+    "清理规则记录无法核对": ("Cannot verify the recorded rules", "記録されたルールを確認できません"),
+    "未记录清理规则版本": ("Rule version not recorded", "ルール版の記録なし"),
+    "清理规则版本已变化或缺失，请重新扫描。": ("Rule version missing or changed. Scan again.", "ルール版が未記録または変更されています。再スキャンしてください。"),
+    "清理规则版本或扫描范围无法核对，请重新扫描。": ("Cannot verify rule version or scope. Scan again.", "ルール版か対象範囲を確認できません。再スキャンしてください。"),
+    "回收回执的规则版本不一致，请核对回收站。": ("The receipt reports different rules. Check the Recycle Bin.", "処理結果のルール版が一致しません。ごみ箱を確認してください。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

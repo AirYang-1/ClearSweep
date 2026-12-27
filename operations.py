@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QLockFile, QSaveFile
 from bridge_client import ACTIVITY_ACTIONS, REGISTRY_CHANGES, SPACE_RECYCLES, activity_paths
+import cache_rules
 from desktop_account import require_account
 
 
@@ -448,6 +449,11 @@ class OperationJournal:
         }
         if action in ACTIVITY_ACTIONS:
             record.update(account=require_account(), requested=activity_paths(action, payload))
+            if action == "cache-recycle" and "ruleVersion" in payload:
+                applied = dict(section=payload.get("section"),version=payload["ruleVersion"],rules=payload.get("rules"))
+                if not cache_rules.valid_rule_set(applied):
+                    raise OSError(cache_rules.MISMATCH)
+                record["cacheRuleSet"] = dict(applied,rules=list(applied["rules"]))
             if action == "duplicate-recycle":
                 record["retained"] = list(dict.fromkeys(item["keepPath"] for item in payload["items"]))
             if action == "recycle-bin-empty":

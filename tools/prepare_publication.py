@@ -53,6 +53,7 @@ PUBLIC_FILES = (
     "rescue_inputs.py", "ui/RescueDrop.qml",
     "vendor_guides.py", "ui/VendorGuides.qml",
     "scan_explanation.py", "ui/ScanExplanation.qml",
+    "cache_rules.py",
     *LICENSE_FILES,
 )
 

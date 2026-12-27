@@ -6,6 +6,7 @@ from queue import Empty, Queue
 from threading import Thread
 from time import monotonic
 from desktop_account import require_account
+import cache_rules
 
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
 LABELS={'inventory':'读取应用清单','startup':'读取启动项','cleanup':'扫描关联残留','uninstall':'启动或等待卸载程序','recycle':'移入回收站','remove-registry':'备份并移除孤立登记','disable':'禁用启动项','restore':'恢复启动项','cache-scan':'扫描应用缓存','cache-recycle':'缓存移入回收站'}
@@ -74,6 +75,10 @@ def check_change_receipt(action, payload, data):
         if (not expected or len(expected) != len(paths) or len(actual) != len(rows) or not actual <= expected
                 or (not data["error"] and actual != expected)):
             raise UnverifiedResult("回收回执与确认的项目不一致，请到回收站和恢复中心核对。")
+        if action == "cache-recycle" and actual and (
+                data.get("ruleVersion") != payload.get("ruleVersion") or not cache_rules.valid_rule_set(
+                    dict(section=payload.get("section"),rules=payload.get("rules"),version=data.get("ruleVersion")))):
+            raise UnverifiedResult("回收回执的规则版本不一致，请核对回收站。")
         return
     if data["error"] and all(data.get(k) == "" for k in ("path", "backup", "digest")):
         return  # The operation stopped before a backup was exported.
@@ -392,6 +397,14 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                 if (not isinstance(row.get("path"), str) or not row["path"]
                         or not isinstance(stamp, str) or not re.fullmatch(r"[0-9A-F]{64}", stamp)):
                     raise RuntimeError("审阅数据不完整，请重新扫描。")
+    if action == "cache-scan" and payload.get("section") in cache_rules.SECTIONS:
+        applied = data.get("ruleSet")
+        if not cache_rules.matches(applied,payload["section"],payload.get("rules")):
+            raise RuntimeError(cache_rules.MISMATCH)
+        allowed = {"", "models"} if applied["section"]=="models" else set(applied["rules"])
+        if any(not isinstance(row.get("rule"),str) or row["rule"] not in allowed
+               for group in ("items","coverage") for row in data[group]):
+            raise RuntimeError(cache_rules.MISMATCH)
     if scan_stop is not None and action in NATIVE_SCANS:
         scan = result.get("scan")
         if (not isinstance(scan, dict) or type(scan.get("cancelled")) is not bool

@@ -870,6 +870,9 @@ def verify(root, temp, output, mode=""):
             downloads = journal.start("download-recycle", dict(items=[dict(path=p) for p in paths]), {}, "")
             journal.complete(downloads, dict(items=[dict(path=paths[0], recycledPath="private-bin")]),
                              "locked " + paths[1])
+            cache = journal.start("cache-recycle",dict(section="apps",paths=[private],
+                rules=["ai","browser","editors","social"],ruleVersion="2026.12.27.1"), {}, "")
+            journal.complete(cache,dict(items=[dict(path=private,recycledPath="private-bin")]),"")
             path = r"HKEY_CURRENT_USER\Software\Classes\Directory\shell\Private"
             entry = journal.start("shell-change", dict(mode="verbs", path=path), {}, "")
             journal.complete(entry, dict(backup=private+".reg", view="Registry64", path=path,
@@ -889,7 +892,14 @@ def verify(root, temp, output, mode=""):
                 assert prefs.ui_text("此操作无法从恢复中心撤销。") in find("historyReviewDetails").property("text")
                 assert not backend.hasRelatedRecovery
                 click("recoveryCenterTab")
-                assert backend.historyTotal == 2
+                assert backend.historyTotal == 3
+                backend.selectHistory(cache["id"])
+                QTest.qWait(100)
+                details = find("historyReviewDetails").property("text")
+                for value in ("2026.12.27.1",prefs.ui_text("浏览器缓存"),prefs.ui_text("社交软件")):
+                    assert value in details, (language, value, details)
+                assert private not in details and cache["account"] not in details
+                capture(language+"-cache-history")
                 backend.selectHistory(entry["id"])
                 QTest.qWait(85)
                 assert prefs.ui_text("备份已保留，请核对原登记。") in find("historyReviewDetails").property("text")
@@ -920,6 +930,9 @@ def verify(root, temp, output, mode=""):
                 QTest.qWait(80)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
 
+    def cache_scope():
+        return dict(section=backend._cache_section(),rules=backend.cacheRuleSelection,version="2026.12.27.1")
+
     def explanation_flow():
         import scan_explanation
         prefs.setOption("fontScale",1.15)
@@ -934,7 +947,7 @@ def verify(root, temp, output, mode=""):
                 window.resize(width,700)
                 backend.navigate(4)
                 backend.setSpaceSection(1)
-                backend._completed("cache-scan",dict(items=[dict(row)],note=""),"")
+                backend._completed("cache-scan",dict(items=[dict(row)],note="",ruleSet=cache_scope()),"")
                 QTest.qWait(160)
                 click("cacheExplain_0")
                 tr=prefs.ui_text
@@ -1769,7 +1782,7 @@ def verify(root, temp, output, mode=""):
                     if section == 7:
                         items.append(dict(row, path=keep, stamp="B"))
                     note = "已达检查上限，显示已核对的部分结果。 有 7 个项目未能核验。" if section == 8 else ""
-                    backend._completed("cache-scan", dict(items=items, note=note), "")
+                    backend._completed("cache-scan", dict(items=items, note=note,ruleSet=cache_scope()), "")
                     check(name, width == 1120 or section == 8)
                     assert raw in find("cacheEntryName_0").property("text")
                     assert tr(row["reason"]) in find("cacheEntryReason_0").property("text")
@@ -1783,6 +1796,10 @@ def verify(root, temp, output, mode=""):
                     click("cacheRecycleAction")
                     action = {5:"installer-recycle", 6:"organize-recycle", 7:"duplicate-recycle",
                               8:"download-recycle"}.get(section, "cache-recycle")
+                    if action == "cache-recycle":
+                        assert cache_scope()["version"] in find("cacheAppliedVersion").property("text")
+                        assert cache_scope()["version"] in prompts[-1][1]
+                        assert backend._pending[1]["rules"] == backend.cacheRuleSelection
                     cancel(name+"-confirm", action, (path, keep, tr("用于复核的保留副本")) if section == 7 else (path,))
                     assert backend.cacheCount == 1 and not requests, (name, requests)
         assert not unlocalized, unlocalized[:12]
@@ -1800,13 +1817,15 @@ def verify(root, temp, output, mode=""):
             window.resize(1120, 700)
             prefs.setOption("fontScale", 1.15)
             backend._completed("cache-scan", dict(items=[dict(row), dict(row, measured=False, rule="social",
-                app="QQ", reason="账户目录未核对完整，未统计根目录其他内容")], coverage=[gap]), "")
+                app="QQ", reason="账户目录未核对完整，未统计根目录其他内容")], coverage=[gap],ruleSet=cache_scope()), "")
             QTest.qWait(150)
             assert prefs.ui_text("部分结果") in find("cacheScopeSummary").property("text")
             assert find("cacheSize_0").property("text") == "0.0 B"
             assert find("cacheSize_1").property("text") == prefs.ui_text("未统计")
             click("cacheRuleButton")
             assert prefs.ui_text("部分结果") in find("cacheRuleStats_browser").property("text")
+            assert cache_scope()["version"] in find("cacheRulesVersion").property("text")
+            capture(language+"-rules-version")
             QTest.keyClick(window, Qt.Key_Escape)
             QTest.qWait(120)
             click("cacheScopeButton")
@@ -1815,7 +1834,7 @@ def verify(root, temp, output, mode=""):
             click("closeCacheScope")
         backend.setSpaceSection(3)
         backend._completed("cache-scan", dict(items=[], coverage=[dict(gap, rule="models", limit=1500,
-                           reason="匹配文件上限")]), "")
+                           reason="匹配文件上限")],ruleSet=cache_scope()), "")
         QTest.qWait(150)
         click("cacheScopeButton")
         assert "1500" in find("cacheScopeReason_0").property("text")
@@ -2398,6 +2417,11 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
             return
+        if mode == "--activity":
+            activity_history_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: activity history, rule versions, partial receipts and HTML privacy")
+            return
         if mode == "--history":
             history_flow()
             paged_history_flow()
@@ -2554,4 +2578,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

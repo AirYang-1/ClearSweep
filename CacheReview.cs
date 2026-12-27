@@ -9,6 +9,16 @@ namespace ClearSweep
 {
     internal static class CacheReview
     {
+        // Bump when a catalog location, eligibility condition or review scope changes.
+        // This identifies the native policy, independently of the application version.
+        internal const string RuleVersion="2026.12.27.1";
+
+        internal static void RequireRuleVersion(string version)
+        {
+            if(!String.Equals(version,RuleVersion,StringComparison.Ordinal))
+                throw new IOException("清理规则版本已变化或缺失，请重新扫描。");
+        }
+
         internal sealed class Entry
         {
             public string App, Type, Path, BrowsePath, Reason, Size;
@@ -180,9 +190,17 @@ namespace ClearSweep
         {
             var allowed=new HashSet<string>(section=="system"?SystemRules:section=="models"?new string[0]:AppRules,StringComparer.Ordinal);
             if(requested==null)return allowed;
-            var chosen=new HashSet<string>(requested,StringComparer.Ordinal);
-            if(!chosen.IsSubsetOf(allowed))throw new IOException("扫描类别不属于当前页面，请重新选择清理规则。");
+            var values=requested.ToArray();
+            var chosen=new HashSet<string>(values,StringComparer.Ordinal);
+            if(chosen.Count!=values.Length || !chosen.IsSubsetOf(allowed))
+                throw new IOException("扫描类别不属于当前页面，请重新选择清理规则。");
             return chosen;
+        }
+
+        internal static string[] AppliedRules(string section,IEnumerable<string> requested)
+        {
+            RequireCacheSection(section);
+            return ResolveRules(section,requested).OrderBy(key=>key,StringComparer.Ordinal).ToArray();
         }
 
         static Location DiagnosticLog(string app, string path)
@@ -360,7 +378,7 @@ namespace ClearSweep
 
         static string ReviewScope(string section,string custom,HashSet<string> rules)
         {
-            return "cache\0"+section+"\0"+custom+"\0"+String.Join(",",rules.OrderBy(r=>r,StringComparer.Ordinal));
+            return "cache\0"+RuleVersion+"\0"+section+"\0"+custom+"\0"+String.Join(",",rules.OrderBy(r=>r,StringComparer.Ordinal));
         }
 
         static Entry Inspect(Location location,string scope,ScanExclusions exclusions,ScanControl scan=null)

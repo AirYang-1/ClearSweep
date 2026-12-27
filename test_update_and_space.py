@@ -570,6 +570,28 @@ class DownloadReviewTests(unittest.TestCase):
 
 
 class CacheRuleTests(unittest.TestCase):
+    def test_engine_returns_sorted_categories_and_rejects_duplicate_rules(self):
+        import cache_rules
+        report = invoke("cache-scan", section="apps", rules=["social","ai"])
+        self.assertTrue(cache_rules.valid_rule_set(report["ruleSet"]))
+        self.assertEqual(report["ruleSet"]["rules"], ["ai","social"])
+        with self.assertRaisesRegex(RuntimeError, "扫描类别"):
+            invoke("cache-scan", section="apps",rules=["social","social"])
+
+    def test_engine_rejects_missing_or_stale_version_before_recycling_owned_fixture(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder) / "models"
+            model = root / "checkpoints" / "fixture.safetensors"
+            model.parent.mkdir(parents=True)
+            model.write_bytes(b"fixture")
+            report = invoke("cache-scan", section="models", custom=str(root), rules=[])
+            row = next(item for item in report["items"] if Path(item["path"]) == model)
+            for value in ({},dict(ruleVersion="2000.01.01.1"),dict(ruleVersion=1)):
+                with self.subTest(value=value), self.assertRaisesRegex(RuntimeError,"规则版本已变化"):
+                    invoke("cache-recycle", section="models", custom=str(root),rules=[],paths=[str(model)],
+                           stamps={str(model): row["stamp"] or "A"*64},**value)
+                self.assertEqual(model.read_bytes(), b"fixture")
+
     def test_missing_custom_root_has_a_coverage_notice_without_a_cleanup_candidate(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             for section, name, rules in (("models", "models", []), ("apps", "Tencent Files", ["social"])):
@@ -619,19 +641,20 @@ class CacheRuleTests(unittest.TestCase):
                                         ("InstallLocation", str(install)), ("Publisher", "ClearSweep fixture")):
                         winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
                 def find_fixture_rows():
-                    rows = invoke("cache-scan", section="apps", rules=["ai"])["items"]
-                    return [row for row in rows if Path(row["path"]).parent == install]
+                    report = invoke("cache-scan", section="apps", rules=["ai"])
+                    return [row for row in report["items"] if Path(row["path"]).parent == install], report["ruleSet"]["version"]
 
-                rows = find_fixture_rows()
+                rows, version = find_fixture_rows()
                 self.assertEqual([Path(row["path"]) for row in rows], [previous])
                 self.assertEqual(rows[0]["type"], "较早版本目录")
                 self.assertGreater(rows[0]["bytes"], 0)
                 self.assertFalse(rows[0]["canClean"] or rows[0]["selected"])
                 with self.assertRaisesRegex(RuntimeError, "目录已变化"):
                     invoke("cache-recycle", section="apps", rules=["ai"], paths=[str(previous)],
+                           ruleVersion=version,
                            stamps={str(previous): "A"*64})
                 (current / "Claude.exe").unlink()
-                self.assertEqual(find_fixture_rows(), [])
+                self.assertEqual(find_fixture_rows()[0], [])
                 self.assertTrue((previous / "Claude.exe").is_file())
             finally:
                 winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, path, winreg.KEY_WOW64_64KEY, 0)
@@ -650,7 +673,8 @@ class CacheRuleTests(unittest.TestCase):
             unopened.parent.mkdir()
             unopened.write_bytes(b"unknown")
 
-            rows = invoke("cache-scan", section="apps", custom=str(root) + "\\.", rules=["social"])["items"]
+            report = invoke("cache-scan", section="apps", custom=str(root) + "\\.", rules=["social"])
+            rows = report["items"]
             self.assertTrue(all(row["rule"] == "social" and not row["selected"] for row in rows))
             root_row = next(row for row in rows if Path(row["path"]) == root)
             account_row = next(row for row in rows if Path(row["path"]) == chat.parent)
@@ -666,6 +690,7 @@ class CacheRuleTests(unittest.TestCase):
             self.assertFalse(invoke("cache-scan", section="apps", custom=str(root), rules=[])["items"])
             def recycle(path, rules):
                 invoke("cache-recycle", section="apps", custom=str(root) + "\\.", rules=rules, paths=[str(path)],
+                       ruleVersion=report["ruleSet"]["version"],
                        stamps={str(path): cache_row["stamp"] or "A"*64})
             for target, rules in ((cache, ["editors"]), (root, ["social"]), (chat.parent, ["social"])):
                 with self.assertRaisesRegex(RuntimeError, "目录已变化"):

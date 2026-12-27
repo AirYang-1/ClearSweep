@@ -3,6 +3,7 @@ import http.client
 import json
 import re
 
+from cache_rules import RULE_LABELS as RULES
 from ui_strings import maintenance_text, review_text, storage_text
 
 
@@ -11,11 +12,6 @@ SOURCES = {
     "apps": "应用缓存", "system": "临时文件", "models": "AI 模型",
     "installers": "遗留安装包", "organize": "文件整理", "duplicates": "重复文件",
     "downloads": "下载文件", "disk": "磁盘大文件",
-}
-RULES = {
-    "browser": "浏览器缓存", "editors": "编辑器缓存", "ai": "AI 工具", "social": "社交软件",
-    "temp": "用户临时文件", "shader": "DirectX 着色器缓存", "thumbnails": "资源管理器缩略图",
-    "windows": "Windows 管理的目录",
 }
 KINDS = {"文件夹", "文件", "注册表", "注册表数值", "注册表项", "目录", "App Paths", "驱动包", "快捷方式", "空文件夹"}
 # Only reviewed program literals may be carried across. Never attempt to find

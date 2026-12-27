@@ -125,6 +125,8 @@ namespace ClearSweep
             } catch(Exception failure) {
                 error=failure.Message;
             }
+            if(S(input,"action")=="cache-recycle")
+                return new {items,account,message,error,ruleVersion=CacheReview.RuleVersion};
             return new {items,account,message,error};
         }
 
@@ -296,12 +298,13 @@ namespace ClearSweep
                     string section=S(input,"section"), note="";
                     var coverage=new List<object>();
                     bool scopedReview=section=="installers"||section=="organize"||section=="duplicates"||section=="downloads";
+                    var applied=scopedReview?null:CacheReview.AppliedRules(section,CacheRules(input));
                     if(scan!=null&&!scopedReview)scan.Begin("核验缓存位置和目录内容");
                     var cache=section=="installers"?InstallerReview.Scan(S(input,"custom"),scan,out note)
                         :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note)
                         :section=="duplicates"?DuplicateReview.Scan(S(input,"custom"),scan,out note)
                         :section=="downloads"?DownloadReview.Scan(S(input,"custom"),Int32.Parse(S(input,"age")),scan,out note)
-                        :CacheReview.Scan(section,S(input,"custom"),scan,CacheRules(input),coverage);
+                        :CacheReview.Scan(section,S(input,"custom"),scan,applied,coverage);
                     bool cancelled=scan!=null&&scan.Finish();
                     bool accountVerified=!String.IsNullOrEmpty(DesktopAccount.VerifiedSid());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
@@ -309,7 +312,8 @@ namespace ClearSweep
                         size=item.Size,bytes=item.Bytes,measured=!String.IsNullOrEmpty(item.Size)&&item.Size!="—",
                         canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
                         version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
-                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,selected=false}).ToArray(),note,coverage};
+                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,selected=false}).ToArray(),note,coverage,
+                        ruleSet=scopedReview?null:new {version=CacheReview.RuleVersion,section,rules=applied}};
                 } else if(action=="duplicate-recycle") {
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),
@@ -325,7 +329,10 @@ namespace ClearSweep
                 } else if(action=="cache-recycle") {
                     string section=S(input,"section");
                     CacheReview.RequireCacheSection(section);
-                    data=SpaceRecycle(input,report=>CacheReview.Recycle(ReviewedPaths(input),section,S(input,"custom"),CacheRules(input),report));
+                    data=SpaceRecycle(input,report=>{
+                        CacheReview.RequireRuleVersion(input.ContainsKey("ruleVersion")?input["ruleVersion"] as string:null);
+                        return CacheReview.Recycle(ReviewedPaths(input),section,S(input,"custom"),CacheRules(input),report);
+                    });
                 } else if(action=="space-recycle") {
                     data=SpaceRecycle(input,report=>CacheReview.RecycleAnalyzedFile(S(input,"path"),Convert.ToInt64(input["bytes"]),Int64.Parse(S(input,"modified")),report));
                 } else if(action=="inventory-readonly") {

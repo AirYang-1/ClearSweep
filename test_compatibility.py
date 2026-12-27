@@ -127,6 +127,34 @@ class BridgeFailureTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
                         invoke(action)
 
+    def test_cache_scan_rejects_unverifiable_rule_sets_and_mixed_evidence(self):
+        applied = dict(version="2026.12.27.1", section="apps", rules=["ai","browser"])
+        row = dict(rule="browser", measured=True, bytes=0, canClean=False)
+        gap = dict(rule="ai", app="test", reason="limit", path="test", limit=1, canBrowse=True)
+        valid = dict(items=[row], coverage=[gap], ruleSet=applied)
+        cases = [dict(valid,ruleSet=r) for r in (None, {}, dict(applied,version=""),
+            dict(applied,version="2026.02.30.1"),dict(applied,section="models"),dict(applied,rules=["ai"]),
+            dict(applied,rules=["ai","ai"]),dict(applied,rules=["browser","ai"]),dict(applied,unknown="data"))]
+        cases += [dict(valid,items=[dict(row,rule="social")]),dict(valid,coverage=[dict(gap,rule="temp")])]
+        for item in [valid]+cases:
+            result = self.result(json.dumps(dict(ok=True, data=item)))
+            with self.subTest(item=item),patch("bridge_client.subprocess.run",return_value=result):
+                if item is valid:
+                    self.assertEqual(invoke("cache-scan",section="apps",rules=["browser","ai"])["ruleSet"], applied)
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"规则版本"):
+                        invoke("cache-scan",section="apps",rules=["browser","ai"])
+
+    def test_checked_recycle_receipt_cannot_change_cache_rule_version(self):
+        from bridge_client import check_change_receipt, UnverifiedResult
+        payload = dict(paths=["fixture"], desktopSid="account", section="apps", rules=["browser"],
+                       ruleVersion="2026.12.27.1")
+        data = dict(account="account",message="",error="",items=[dict(path="fixture", recycledPath="bin")])
+        for version in (None, "", "2026.12.27.2", 1):
+            with self.subTest(version=version),self.assertRaisesRegex(UnverifiedResult, "规则版本"):
+                check_change_receipt("cache-recycle",payload,dict(data,ruleVersion=version))
+        check_change_receipt("cache-recycle",payload,dict(data,ruleVersion=payload["ruleVersion"]))
+
     def test_invalid_coverage_and_unmeasured_cleanup_are_rejected(self):
         gap = dict(rule="temp", app="Temp", reason="匹配文件上限", path=r"C:\temp", limit=1500, canBrowse=True)
         row = dict(measured=False, bytes=0, canClean=False)
@@ -405,6 +433,10 @@ user.DestroyWindow(w.HWND(hwnd))
                     result = invoke(action, receipts=True, custom=folder, **payload)
                     self.assertTrue(result["error"])
                     self.assertEqual(result["items"], [])
+                    if action == "cache-recycle":
+                        rules = invoke("cache-scan",section="apps",rules=[])["ruleSet"]
+                        self.assertEqual(result["ruleVersion"],rules["version"])
+                        self.assertIn("规则版本",result["error"])
             for action, payload in (("remove-reference", dict(name="invalid/entry")),
                                     ("shell-change", dict(mode="verbs", path="invalid"))):
                 result = invoke(action, receipt=True, revision="invalid", **payload)

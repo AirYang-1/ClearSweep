@@ -728,7 +728,7 @@ def main():
             assert find('spaceResults').property('count')==2
 
         click('cacheTab')
-        backend._completed('cache-scan', dict(items=[
+        backend._completed('cache-scan', dict(ruleSet=dict(version="2026.12.27.1",section="apps",rules=backend.cacheRuleSelection),items=[
             dict(app="Edge · Default", type="Cache", path=r"C:\Users\Demo\AppData\Local\Microsoft\Edge\User Data\Default\Cache",
                  reason="应用可重建的缓存", size="284.1 MB", bytes=297900000, canBrowse=True, canClean=True, selected=False),
             dict(app="Cursor", type="GPUCache", path=r"C:\Users\Demo\AppData\Roaming\Cursor\GPUCache",

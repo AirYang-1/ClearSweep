@@ -354,7 +354,17 @@ class ActivityHistoryTests(unittest.TestCase):
 
     def dispatch(self, action, payload, reply):
         b = self.b
-        b._confirm(action, "test", "mock", **payload)
+        if action == "cache-recycle":
+            b.setSpaceSection(3)
+            b._completed("cache-scan", dict(items=[dict(path=path, selected=False, canClean=True,
+                         stamp="A"*64, bytes=20, measured=True, rule="models") for path in payload["paths"]],
+                         ruleSet=dict(section="models",version="2026.12.27.1",rules=[])), "")
+            for index in range(len(payload["paths"])):
+                b.toggleCache(index, True)
+            b.recycleCaches()
+            reply["ruleVersion"] = b.cacheRuleVersion
+        else:
+            b._confirm(action, "test", "mock", **payload)
         b.accept()
         job = b._jobs[0]
         record = job.record
@@ -401,12 +411,35 @@ class ActivityHistoryTests(unittest.TestCase):
                         for token in ("private", "bin-", self.sid, "locked"):
                             self.assertNotIn(token, str(hidden))
                         self.assertIn(f"{count} / {len(paths)}", hidden[0][-1])
+                        if action == "cache-recycle":
+                            self.assertIn("2026.12.27.1", hidden[0][-1])
+                            self.assertIn("AI 模型", hidden[0][-1])
                         b.exportHistory(True)
                         detail = export.call_args.args[3][0][-1]
                         for token in paths + [self.sid]:
                             self.assertIn(token, detail)
                         if action == "duplicate-recycle":
                             self.assertIn("kept.txt", detail)
+
+    def test_cache_history_retains_reviewed_rules_and_never_invents_old_versions(self):
+        from qt_app import review_details
+        payload = dict(section="apps", rules=["browser", "editors"], ruleVersion="2026.12.27.1",
+                       custom=r"C:\private\scope", paths=self.paths)
+        record = self.b._journal.start("cache-recycle", payload, {}, "")
+        payload["rules"].clear()
+        self.assertEqual(record["cacheRuleSet"]["rules"], ["browser","editors"])
+        hidden = review_details(record, False, str)
+        for value in ("2026.12.27.1", "浏览器缓存", "编辑器缓存"):
+            self.assertIn(value, hidden)
+        self.assertNotIn("private", hidden)
+        record["cacheRuleSet"]["rules"] = [self.paths[0]]
+        invalid = review_details(record, False, str)
+        self.assertNotIn("private", invalid)
+        self.assertIn("无法核对", invalid)
+        del record["cacheRuleSet"]
+        legacy = review_details(record, False, str)
+        self.assertIn("未记录清理规则版本", legacy)
+        self.assertNotIn("2026.12", legacy)
 
     def test_registration_export_remains_locatable_on_post_backup_failure(self):
         from bridge_client import activity_paths
@@ -3190,16 +3223,62 @@ class CacheCoverageTests(unittest.TestCase):
     def setUp(self):
         self.backend = Backend()
         self.backend.setSpaceSection(1)
+        self.rules = dict(section="apps",version="2026.12.27.1",rules=self.backend.cacheRuleSelection)
         self.row = dict(rule="browser", app="Edge", path=r"C:\Example\Cache", measured=True,
                         bytes=0, size="0.0 KB", canClean=True, selected=False, stamp="A"*64)
         self.gap = dict(rule="browser", app="Edge", path=r"C:\Example", reason="浏览器配置档上限",
                         limit=32, canBrowse=True)
 
+    def test_missing_or_mismatched_rules_leave_measurements_read_only(self):
+        b = self.backend
+        for rules in (None, dict(self.rules, section="system"),dict(self.rules,version="2025.02.29.1"),
+                      dict(self.rules,rules=["browser"]),dict(self.rules,rules=["invalid"])):
+            with self.subTest(rules=rules):
+                b._completed("cache-scan", dict(items=[dict(self.row, selected=True)],ruleSet=rules), "")
+                self.assertEqual(b.cacheRuleVersion, "")
+                self.assertIn("重新扫描", b.cacheInterruption)
+                self.assertTrue(b.cacheRuleStats["total"]["partial"])
+                self.assertEqual(b.cacheRuleStats["total"]["eligible"], "—")
+                self.assertTrue(b.caches[0]["measured"])
+                b.toggleCache(0, True)
+                b.recycleCaches()
+                self.assertFalse(b.caches[0]["selected"] or b.caches[0]["canClean"] or b._pending)
+
+    def test_cache_rule_version_is_verified_again_after_confirmation(self):
+        b = self.backend
+        prompts = []
+        b.confirmation.connect(lambda title, body: prompts.append(body))
+        for change in ("version", "custom", "selection", "none"):
+            with self.subTest(change=change), patch.object(b,"_submit") as submit:
+                b._completed("cache-scan", dict(items=[dict(self.row)], ruleSet=self.rules), "")
+                b.toggleCache(0, True)
+                b.recycleCaches()
+                self.assertIn("2026.12.27.1", prompts[-1])
+                self.assertIn("浏览器缓存", prompts[-1])
+                b.setCacheRule("browser", False)
+                b.setSpaceSection(2)
+                self.assertEqual(b.spaceSection, 1)
+                self.assertIn("browser", b.cacheRuleSelection)
+                if change == "version":
+                    b._cache_applied["version"] = "2026.12.27.2"
+                elif change == "custom":
+                    b._cache_roots["apps"] = r"C:\new"
+                elif change == "selection":
+                    b._caches[0]["selected"] = False
+                b.accept()
+                if change == "none":
+                    submit.assert_called_once_with("cache-recycle", section="apps", custom=r"C:\new",
+                        paths=[self.row["path"]], stamps={self.row["path"]:self.row["stamp"]},
+                        rules=self.rules["rules"],ruleVersion=self.rules["version"])
+                else:
+                    submit.assert_not_called()
+                    self.assertFalse(b.caches or b.cacheRuleVersion)
+
     def test_zero_unmeasured_gap_empty_and_eligible_are_distinct(self):
         b = self.backend
         b._completed("cache-scan", dict(items=[self.row, dict(self.row, rule="social", measured=False),
             dict(self.row, rule="ai", bytes=9, canClean=False), dict(self.row, rule="ai", bytes=17)],
-            coverage=[self.gap]), "")
+            coverage=[self.gap],ruleSet=self.rules), "")
         stats = b.cacheRuleStats
         self.assertEqual(stats["browser"]["measured"], "0.0 B")
         self.assertTrue(stats["browser"]["partial"])
@@ -3225,14 +3304,15 @@ class CacheCoverageTests(unittest.TestCase):
         self.assertTrue(all(item["partial"] and item["eligible"]=="—" for item in b.cacheRuleStats.values()))
         self.assertEqual(b.cacheRuleStats["ai"]["measured"], "—")
         self.assertFalse(b.caches[0]["canClean"])
-        b._completed("cache-scan", dict(items=[]), "")
+        b._completed("cache-scan", dict(items=[],ruleSet=self.rules), "")
         self.assertFalse(b.cacheCoverage or b.cacheInterruption or b.cacheRuleStats["total"]["partial"])
 
     def test_drill_down_uses_only_reported_limited_folder_and_clears_old_scope(self):
         b = self.backend
         b.setSpaceSection(3)
         gap = dict(self.gap, rule="models", reason="匹配文件上限", limit=1500)
-        b._completed("cache-scan", dict(items=[], coverage=[gap, dict(gap, limit=0, canBrowse=False)]), "")
+        b._completed("cache-scan", dict(items=[],coverage=[gap,dict(gap,limit=0,canBrowse=False)],
+                     ruleSet=dict(self.rules,section="models",rules=[])), "")
         self.assertTrue(b.cacheRuleStats["total"]["partial"])
         with patch.object(b.space, "scan") as scan:
             for invalid in (-1, 1, 2):
@@ -3809,7 +3889,8 @@ class OperationErrorTests(unittest.TestCase):
             self.assertTrue(submit.call_args.kwargs["backupFiles"])
         backend._space_section = 3
         model = path + r"\sample.safetensors"
-        backend._caches = [dict(row, path=model), dict(row, selected=False)]
+        backend._completed("cache-scan",dict(items=[dict(row,path=model,measured=True),dict(row,selected=False,measured=True)],
+                           ruleSet=dict(section="models",version="2026.12.27.1",rules=[])),"")
         backend.recycleCaches()
         backend._caches[0]["stamp"] = "C"*64
         with patch.object(backend, "_submit") as submit:
