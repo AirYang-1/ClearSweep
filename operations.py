@@ -18,6 +18,8 @@ from desktop_account import require_account
 
 
 TRACKED = {
+    "deduplicate-user-path": "移除用户 PATH 重复项",
+    "restore-user-path": "恢复用户 PATH",
     "create-startup-link": "创建登录启动快捷方式",
     "edit-startup-link": "编辑登录启动备注",
     "add-desktop-menu": "添加桌面右键入口",

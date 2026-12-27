@@ -3626,6 +3626,72 @@ LABELS.update({
     "撤回运行别名": ("Remove Run alias", "実行の別名を削除"),
 })
 
+# Configuration diagnostics and reversible user PATH review
+LABELS.update({
+    "只核对当前桌面账户和本机 PATH。": ("Use the current desktop account and local PATH only.", "現在のデスクトップアカウントとローカル PATH のみが対象です。"),
+    "无法完整读取 PATH，请重新核对或打开系统属性。": ("Could not read PATH. Refresh or open System Properties.", "PATH を読み取れません。再確認するかシステムのプロパティを開いてください。"),
+    "部分 PATH 未能读取，当前结果仅供查看。": ("Only part of PATH could be read. Results are read-only.", "一部の PATH が読めないため、結果は閲覧のみです。"),
+    "用户 PATH 或目录在预览后已变化，未覆盖当前值。": ("User PATH or a folder changed after review. The current value is unchanged.", "確認後にユーザー PATH またはフォルダーが変更されたため、上書きしていません。"),
+    "该条目不满足移除条件。只允许处理当前用户中原文相同的重复目录。": ("Only exact duplicates in the current user’s PATH can be removed.", "現在のユーザーの PATH 内で、完全に一致する重複だけを削除できます。"),
+    "没有与当前用户 PATH 完全匹配的可恢复备份。": ("No backup matches the current user PATH exactly.", "現在のユーザー PATH と完全に一致する復元可能なバックアップはありません。"),
+    "无法核对已有备份，请检查账户、文件和当前 PATH。": ("Could not verify backups. Check the account, files and current PATH.", "バックアップを確認できません。アカウント、ファイル、現在の PATH を確認してください。"),
+    "未能保存操作记录或原值备份，未修改 PATH。": ("Could not save the record or backup. PATH was left unchanged.", "記録または元の値を保存できなかったため PATH を変更していません。"),
+    "提交后无法核实结果。请重新读取 PATH 和备份，暂勿重复操作。": ("Could not verify the saved result. Refresh PATH and backups before retrying.", "保存結果を確認できません。再実行する前に PATH とバックアップを再読み込みしてください。"),
+    "已保留第一处目录，原值已备份。请重新打开使用 PATH 的程序。": ("Kept the first entry and backed up the old value. Reopen apps that use PATH.", "最初の項目を残し、元の値を保存しました。PATH を使うアプリを開き直してください。"),
+    "已恢复原来的用户 PATH。请重新打开使用 PATH 的程序。": ("User PATH restored. Reopen apps that use PATH.", "ユーザー PATH を復元しました。PATH を使うアプリを開き直してください。"),
+    "用户 PATH 已保存，未能确认环境变更通知。请重新登录后核对。": ("User PATH saved. The change notification was not confirmed. Sign in again to check.", "ユーザー PATH を保存しましたが、変更通知を確認できません。再サインインして確認してください。"),
+    "无法打开系统属性，请在 Windows 中搜索「环境变量」。": ("Could not open System Properties. Search Windows for environment variables.", "システムのプロパティを開けません。Windows で「環境変数」を検索してください。"),
+    "目录存在": ("Folder found", "フォルダーあり"),
+    "目录缺失": ("Folder missing", "フォルダーなし"),
+    "变量未展开": ("Unresolved variable", "未展開の変数"),
+    "空白条目": ("Empty entry", "空の項目"),
+    "重复目录": ("Duplicate folder", "重複フォルダー"),
+    "仅当前用户范围内、原文相同且可确认存在的重复目录可移除。": ("Only exact duplicates of existing folders in user PATH can be removed.", "ユーザー PATH で、文字列が完全に一致し存在が確認できた重複項目だけを削除できます。"),
+    "与其他条目指向同一位置。保留不同写法和系统范围的条目。": ("Points to the same folder. Different spellings and system entries are kept.", "同じ場所を指しています。表記の違う項目やシステム項目は保持します。"),
+    "不访问网络路径、不可用的驱动器或未知变量，保留原值。": ("Network paths, unavailable drives and unknown variables are skipped and kept.", "ネットワーク、利用できないドライブ、未知の変数は確認せず保持します。"),
+    "设备、软件或配置变化后该目录可能恢复，请先核对来源。": ("The folder may return after a device or app change. Check its source first.", "デバイスやアプリの変更で再び使われる場合があります。先に登録元を確認してください。"),
+    "系统 PATH 影响所有账户，ClearSweep 仅提供查看。": ("System PATH affects all users and is read-only in ClearSweep.", "システム PATH は全ユーザーに影響するため閲覧のみです。"),
+    "系统 PATH": ("System PATH", "システム PATH"),
+    "用户 PATH": ("User PATH", "ユーザー PATH"),
+    "配置诊断": ("Diagnostics", "構成診断"),
+    "配置诊断 · 按 F5 重新核对当前范围": ("Diagnostics · Press F5 to refresh this view", "構成診断 · F5 で現在の範囲を再確認"),
+    "正在核对用户和系统 PATH…": ("Checking user and system PATH…", "ユーザーとシステムの PATH を確認中…"),
+    "正在核对原值和恢复条件…": ("Checking the original value and restore conditions…", "元の値と復元条件を確認中…"),
+    "只读取已保存的 PATH。已打开的程序可能仍使用旧值。": ("Only saved PATH values are shown. Open apps may still be using older values.", "保存済みの PATH のみを表示しています。起動中のアプリは以前の値を使っている場合があります。"),
+    "无法完成核对，请刷新后重试。": ("Could not finish verification. Refresh and retry.", "確認できませんでした。更新して再試行してください。"),
+    "请核对当前账户、条目和原始位置。": ("Check the current account, entry and original position.", "現在のアカウント、項目、元の位置を確認してください。"),
+    "环境变量": ("Environment", "環境変数"),
+    "系统属性": ("System Properties", "システムのプロパティ"),
+    "打开 Windows 高级系统属性，在其中查看其他环境变量。": ("Open Advanced System Properties to see other environment variables.", "システムの詳細設定を開いて他の環境変数を確認します。"),
+    "预览恢复": ("Review restore", "復元の確認"),
+    "查找与当前用户 PATH 匹配的最近一份本地备份。": ("Find the newest local backup matching the current user PATH.", "現在のユーザー PATH と一致する最新のローカルバックアップを探します。"),
+    "查找路径": ("Search paths", "パス検索"),
+    "仅需核对": ("To review", "要確認"),
+    "恢复用户 PATH": ("Restore user PATH", "ユーザー PATH を復元"),
+    "移除用户 PATH 重复项": ("Remove duplicate from user PATH", "ユーザー PATH の重複を削除"),
+    "恢复位置": ("Restore at", "復元先"),
+    "移除位置": ("Remove at", "削除位置"),
+    "原始条目": ("Original entry", "元の項目"),
+    "变量展开后": ("Expanded path", "展開後のパス"),
+    "保留位置": ("Keep at", "保持する位置"),
+    "条目总数": ("Total entries", "項目数"),
+    "备份编号": ("Backup ID", "バックアップ ID"),
+    "恢复备份中的顺序和原值，其他变量保持不变。": ("Restore the saved order and value. Other variables stay unchanged.", "保存した順番と元の値を復元します。他の変数は変更しません。"),
+    "先保存本账户可恢复的原值，再移除这一条重复记录。不删除文件。": ("Back up the original value for this account, then remove this duplicate. No files are deleted.", "このアカウントで元の値を保存し、重複を 1 件削除します。ファイルは削除しません。"),
+    "预览移除": ("Review removal", "削除の確認"),
+    "确认恢复": ("Restore", "復元する"),
+    "按 F5 读取保存的 PATH，其他变量不会列出。": ("Press F5 to read saved PATH values. Other variables are not listed.", "F5 で保存済み PATH を読み取ります。他の変数は表示しません。"),
+})
+
+# PATH change order
+LABELS.update({
+    "待移除": ("To remove", "削除予定"),
+    "将恢复": ("To restore", "復元予定"),
+    "原位保留": ("Keep here", "そのまま保持"),
+    "保持不变": ("Unchanged", "変更なし"),
+    "原始顺序": ("Original order", "元の順序"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

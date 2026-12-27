@@ -3526,6 +3526,85 @@ def verify(root, temp, output, mode=""):
             rows,skipped=backend._journal.list_entries()
             assert len(rows)==8 and not skipped and all(r["state"]=="完成" for r in rows)
 
+    def path_review_flow():
+        import path_review as paths
+        import diagnostic_tools
+        from dataclasses import replace
+        service=backend.configuration.paths
+        prefs.setOption("fontScale",1.15)
+        one=r"C:\Program Files\Example\bin"
+        missing=r"D:\Missing\old"
+        more=r"%USERPROFILE%\Tools"
+        def data(repeated=True):
+            user=paths.Value(";".join([one,missing,more]+([one] if repeated else [])),2,110)
+            system=paths.Value(r"C:\Windows;C:\Windows\System32",1,9)
+            def probe(value,kind):
+                expanded=value.replace("%USERPROFILE%",r"C:\Users\Example")
+                return expanded,(paths.ABSENT if value==missing else paths.AVAILABLE),expanded.casefold()
+            with patch.object(paths,"_probe",side_effect=probe):
+                return paths.Snapshot(user,system,paths.analyze(user,system))
+        original,after=data(),data(False)
+        change=paths.Plan(original.user,after.user.raw,3,0)
+        undo=paths.Plan(after.user,original.user.raw,3,0,"20261227-123456-000000-"+"f"*32)
+        with (patch.object(paths,"collect",return_value=original) as read,
+              patch.object(paths,"preview",return_value=change),
+              patch.object(paths,"recovery",return_value=undo),
+              patch.object(paths,"properties") as settings,
+              patch.object(diagnostic_tools,"_save") as save,
+              patch("diagnostic_tools.QThreadPool.globalInstance") as pool):
+            pool.return_value.start.side_effect=lambda job:job.run()
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                backend.openMaintenance(4)
+                QTest.qWait(140)
+                read.return_value=original
+                click("configurationTab")
+                assert service.info["count"]==4 and service.info["systemCount"]==2,service.info
+                capture(language+"-paths")
+                click("pathSystem")
+                assert service.info["system"] and not find("pathUndo").isEnabled()
+                click("pathNative")
+                settings.assert_called_with(session.process)
+                click("pathUser")
+                click("path_u2")
+                capture(language+"-variable")
+                click("pathProblems")
+                assert len(service.info["rows"])==2
+                click("path_u3")
+                click("pathPreview")
+                assert service.info["review"]
+                capture(language+"-preview")
+                click("pathCancel")
+                assert save.call_count==n*2
+                click("pathPreview")
+                save.return_value=paths.COMPLETED,after
+                click("pathConfirm")
+                assert service.info["count"]==3
+                click("pathUndo")
+                assert service.info["selected"]["raw"]==one and service.info["selected"]["number"]==4
+                assert service.info["selected"]["state"]=="将恢复" and service.info["rows"][0]["state"]=="原位保留"
+                capture(language+"-restore")
+                save.return_value=paths.RECOVERED,original
+                click("pathConfirm")
+                assert service.info["count"]==4 and save.call_count==n*2+2
+                read.return_value=replace(original,partial=True,rows=tuple(replace(r,writable=False) for r in original.rows))
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(180)
+                assert service.info["warning"] and not service.info["available"]
+                capture(language+"-partial")
+                backend.navigate(0)
+                assert not service.info["ready"]
+                window.resize(1280,720)
+                read.return_value=original
+                search("environment PATH",prefs.ui_text("环境变量"))
+                click("pathSearch")
+                QTest.keyClick(window,Qt.Key_X)
+                assert len(service.info["rows"])==3
+                capture(language+"-filter")
+            assert not prompts and save.call_count==8
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4751,6 +4830,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Desktop menu, Run aliases and explicit withdrawals")
             return
+        if mode == "--path-review":
+            path_review_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: User and system PATH, filters, duplicate review, undo, partial data and search")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5068,4 +5153,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

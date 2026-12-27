@@ -897,7 +897,7 @@ ApplicationWindow {
                         GlassTabBar {
                             id: toolsNav
                             objectName:"windowsToolTabs"
-                            readonly property bool compact: width < 635 * appearance.fontScale
+                            readonly property bool compact: width < 835 * appearance.fontScale
                             Layout.fillWidth:true;spacing:6;visible:backend.page===7
                             component ToolTab: GlassButton {
                                 property string glyph
@@ -909,10 +909,11 @@ ApplicationWindow {
                             ToolTab {objectName:"systemReviewTab";text:"系统检查";glyph:"search";selected:backend.maintenanceMode===8;onClicked:backend.openMaintenance(8)}
                             ToolTab {objectName:"shellToolsTab";text:"桌面集成";glyph:"layers";selected:[1,2,7].includes(backend.maintenanceMode);onClicked:backend.openMaintenance([1,2,7].includes(backend.maintenanceMode)?backend.maintenanceMode:1)}
                             ToolTab {objectName:"driverToolsTab";text:"驱动包";glyph:"chip";selected:backend.maintenanceMode===3;onClicked:backend.openMaintenance(3)}
+                            ToolTab {objectName:"configurationTab";text:"配置诊断";glyph:"settings";selected:backend.maintenanceMode===9;onClicked:backend.configuration.open(backend.configuration.current)}
                             Item {Layout.fillWidth:true}
                         }
                         Loader {
-                            active:backend.maintenanceMode!==8 && (backend.page===7 || ((backend.page===1 || backend.page===3) && backend.maintenanceView))
+                            active:![8,9].includes(backend.maintenanceMode) && (backend.page===7 || ((backend.page===1 || backend.page===3) && backend.maintenanceView))
                             visible:active && backend.page!==3
                             Layout.fillWidth:true;Layout.fillHeight:true
                             sourceComponent:MaintenancePage {}
@@ -922,6 +923,12 @@ ApplicationWindow {
                             visible:active
                             Layout.fillWidth:true;Layout.fillHeight:true
                             sourceComponent:SystemReviewPage {}
+                        }
+                        Loader {
+                            active:backend.page===7 && backend.maintenanceMode===9
+                            visible:active
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            sourceComponent:ConfigurationTools {}
                         }
                         Loader {
                             // Preserve the current category and evidence while adjusting settings.
@@ -1393,6 +1400,7 @@ ApplicationWindow {
             else if (route.privacy) backend.showPrivacy(route.privacy,route.kind)
             else if (route.tool!==undefined) backend.locateSystemTool(route.tool)
             else if (route.check!==undefined) backend.openSystemReview(route.check)
+            else if (route.configuration) backend.configuration.open(route.configuration)
             else if (route.mode!==undefined) backend.openMaintenance(route.mode)
             else if (route.page===5) win.openRecords(!!route.recovery,false)
             else if (route.origins) backend.showStartupOrigins()

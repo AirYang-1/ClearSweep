@@ -43,6 +43,7 @@ IMPORT_CHECKPOINTS['qtQmlReady']=perf_counter()
 import system_protection as protection
 import search_index
 import system_review
+import diagnostic_tools
 import component_review
 import windows_storage
 import privacy_review as privacy
@@ -496,6 +497,11 @@ class Backend(QObject):
         self._portable=PortableProfile(self)
         self._sources=source_review.SourceReview(self)
         self._entry_review=EntryReview(self)
+        self._configuration=diagnostic_tools.ConfigurationTools(self)
+
+    @Property(QObject,constant=True)
+    def configuration(self):
+        return self._configuration
 
     @Property(QObject,constant=True)
     def entryReview(self):
@@ -1640,6 +1646,8 @@ class Backend(QObject):
 
     @Property(str, notify=changed)
     def closingAction(self):
+        if self._configuration.writing:
+            return self.ui_text(self._configuration.writing)
         if self._entry_review.writing:
             return self.ui_text(self._entry_review.writing)
         if self._sources.packages.running:
@@ -2043,6 +2051,8 @@ class Backend(QObject):
         if self._page == 3:
             return '设置 · 即时生效，自动保存'
         if self._page == 7:
+            if self._maintenance_mode==diagnostic_tools.MODE:
+                return diagnostic_tools.IDLE
             if self._maintenance_mode==8:
                 return system_review.IDLE
             if self._index_report:
@@ -2156,7 +2166,7 @@ class Backend(QObject):
         self._navigate(page)
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
-        if self._sources.packages.active or self._entry_review.active:
+        if self._sources.packages.active or self._entry_review.active or self._configuration.writing:
             return
         self.dismissExplanation()
         if page!=3:
@@ -2174,6 +2184,8 @@ class Backend(QObject):
                 return
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
+        if page!=7 and self._maintenance_mode==diagnostic_tools.MODE:
+            self._configuration.forget()
         if page!=7 and self._maintenance_mode==3:
             self._driver_review.reset()
             self._maintenance_rows=[]
@@ -3883,7 +3895,9 @@ class Backend(QObject):
             self._maintenance_rows = []
             self._maintenance_diagnostics = False
             self._maintenance_message = ""
-            if self._maintenance_mode == 8:
+            if self._maintenance_mode == diagnostic_tools.MODE:
+                self._configuration.refresh()
+            elif self._maintenance_mode == 8:
                 self._system_review.refresh()
             elif self._maintenance_mode == 7:
                 self._submit("shell-catalog")
@@ -3921,9 +3935,9 @@ class Backend(QObject):
 
     @Slot(int)
     def openMaintenance(self, mode):
-        if self._busy or self._pending or not 0 <= mode <= 8:
+        if self._busy or self._pending or not 0 <= mode <= diagnostic_tools.MODE:
             return
-        page = 7 if mode in (1,2,3,4,7,8) else 1
+        page = 7 if mode in (1,2,3,4,7,8,diagnostic_tools.MODE) else 1
         if page == 1:
             self._maintenance_view = True
         self.setMaintenanceMode(mode)
@@ -3950,13 +3964,15 @@ class Backend(QObject):
 
     @Slot(int)
     def setMaintenanceMode(self, mode):
-        if not self._busy and not self._pending and 0 <= mode <= 8 and mode != self._maintenance_mode:
+        if not self._busy and not self._pending and 0 <= mode <= diagnostic_tools.MODE and mode != self._maintenance_mode:
             self._clear_index()
+            if self._maintenance_mode==diagnostic_tools.MODE:
+                self._configuration.forget()
             if self._maintenance_mode==8:
                 self._system_review.forget()
             if self._maintenance_mode==3:
                 self._driver_review.reset()
-            self._last_maintenance_mode[7 if mode in (1,2,3,4,7,8) else 1] = mode
+            self._last_maintenance_mode[7 if mode in (1,2,3,4,7,8,diagnostic_tools.MODE) else 1] = mode
             if mode == 7 or self._maintenance_mode == 7:
                 self._shell_catalog.reset()
             self._maintenance_mode = mode

@@ -15,6 +15,7 @@ NATIVE=reg.KEY_WOW64_64KEY
 WOW=reg.KEY_WOW64_32KEY
 MENU=r"Software\Classes\DesktopBackground\shell"
 APPS=r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+ENVIRONMENT="Environment"
 BASES=(MENU.rsplit("\\",1)[0],MENU,APPS)
 _EXTENSION=re.compile(r"ClearSweep\.App\.[a-z0-9]{1,16}(?:\\command)?")
 _ALIAS=re.compile(r"cs-[a-z][a-z0-9-]{0,15}\.exe")
@@ -57,7 +58,7 @@ def _allow(path,empty=False):
     return path.startswith(APPS+"\\") and bool(_ALIAS.fullmatch(path[len(APPS)+1:]))
 
 
-def read_string(handle,name,*,maximum=4096,kinds=(reg.REG_SZ,)):
+def read_string(handle,name,*,maximum=4096,kinds=(reg.REG_SZ,),typed=False):
     """Reject non-strings, extra terminators and oversized values."""
     kind,size=_D(),_D(maximum*2+2)
     raw=ct.create_string_buffer(size.value)
@@ -70,7 +71,7 @@ def read_string(handle,name,*,maximum=4096,kinds=(reg.REG_SZ,)):
     data=raw.raw[:size.value].decode("utf-16-le")
     if data[-1:]!="\0" or "\0" in data[:-1]:
         raise ValueError("Invalid registry string")
-    return data[:-1]
+    return (data[:-1],kind.value) if typed else data[:-1]
 
 
 def _link(handle,root,name,sid,view):
@@ -170,6 +171,36 @@ class Transaction:
                 reg.SetValueEx(key.value,name,0,reg.REG_SZ,value)
         finally:
             reg.CloseKey(key.value)
+
+    def replace_path(self,before,after,kind,stamp):
+        """Only a literal, repeated user PATH segment can be removed or restored."""
+        def repeated(longer,shorter):
+            old=longer.split(";")
+            new=shorter.split(";")
+            if len(old)!=len(new)+1 or len(old)>1024:
+                return False
+            # The first differing position or the last entry is the extra element.
+            i=next((i for i,n in enumerate(new) if old[i]!=n),len(new))
+            return bool(old[i].strip()) and old[i] in old[:i] and old[:i]+old[i+1:]==new
+        if (kind not in (reg.REG_SZ,reg.REG_EXPAND_SZ) or
+                any(not isinstance(x,str) or "\0" in x or len(x.encode("utf-16-le"))>65534 for x in (before,after))
+                or not (repeated(before,after) or repeated(after,before))):
+            raise ValueError("Not a repeated PATH entry")
+        handle=_P()
+        _status(_open(USER,ENVIRONMENT,8,reg.KEY_READ|reg.KEY_SET_VALUE|NATIVE,ct.byref(handle),
+                      self._active(),None))
+        key=handle.value
+        try:
+            _link(key,USER,ENVIRONMENT,self.sid,NATIVE)
+            def read():
+                return read_string(key,"Path",maximum=32767,kinds=(kind,))
+            if reg.QueryInfoKey(key)[2]!=stamp or read()!=before:
+                raise ValueError("PATH changed")
+            reg.SetValueEx(key,"Path",0,kind,after)
+            if read()!=after:
+                raise ValueError("PATH could not be verified")
+        finally:
+            reg.CloseKey(key)
 
     def remove(self,path,expected):
         if not _allow(path,not expected):

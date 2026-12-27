@@ -16,8 +16,8 @@ ALLOWED=frozenset(("systemdrive","systemroot","windir","programfiles","programfi
 VARIABLE=re.compile(r"%([^%]+)%")
 
 
-def stored_path(tx,system):
-    path="Environment"
+def stored_path(tx,system,*,snapshot=False):
+    path=registry.ENVIRONMENT
     if system:
         # Read the selected physical control set without following a registry link.
         with tx.open(r"SYSTEM\Select",registry.MACHINE) as current:
@@ -29,7 +29,9 @@ def stored_path(tx,system):
             path=ENVIRONMENT.format(number)
     with tx.open(path,registry.MACHINE if system else registry.USER) as key:
         if key is not None:
-            return registry.read_string(key,"Path",maximum=32767,kinds=(reg.REG_SZ,reg.REG_EXPAND_SZ))
+            value=registry.read_string(key,"Path",maximum=32767,kinds=(reg.REG_SZ,reg.REG_EXPAND_SZ),typed=True)
+            if value is not None:
+                return (*value,reg.QueryInfoKey(key)[2]) if snapshot else value[0]
 
 
 def expand(value):

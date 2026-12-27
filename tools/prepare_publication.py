@@ -60,6 +60,7 @@ PUBLIC_FILES = (
     "package_source.py", "package_review.py", "test_package_review.py", "ui/PackageReview.qml",
     "entry_targets.py", "startup_entries.py", "entry_review.py", "test_entry_review.py", "ui/EntryReview.qml",
     "user_registry.py", "path_check.py", "desktop_entries.py", "test_desktop_entries.py",
+    "path_review.py", "diagnostic_tools.py", "test_path_review.py", "ui/ConfigurationTools.qml", "ui/PathReviewPage.qml",
     "scan_explanation.py", "ui/ScanExplanation.qml",
     "cache_rules.py",
     "backup_catalog.py", "ui/BackupFilesPane.qml",
