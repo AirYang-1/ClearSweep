@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance
-from app_meta import VERSION
+from app_meta import THEMES, VERSION
 from updates import DEVELOPMENT_FILE
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from operations import OperationJournal
@@ -137,6 +137,9 @@ def verify(root, temp, output, mode=""):
         assert image.save(str(output / f"{name}.png"))
         assert len({image.pixel(x, y) for x in range(30, image.width()-30, 16)
                     for y in range(30, image.height()-30, 16)}) > 8, (name, "empty window content")
+        inspect_buttons(name)
+
+    def inspect_buttons(name):
         for item in visual_items(window.contentItem()):
             if not item.isVisible() or item.objectName() != "actionLabelGroup":
                 continue
@@ -861,6 +864,188 @@ def verify(root, temp, output, mode=""):
                 backend.navigate(0)
                 QTest.qWait(90)
         assert not requests and {p: p.read_bytes() for p in journal.root.iterdir()} == before
+
+    def theme_dialog_flow():
+        # Long user data must survive language and font changes literally.
+        backend.navigate(0)
+        nav = ("zh-CN","zh-TW","en-US","ja-JP")
+        fixture.update(name="示例应用 · "+("Example Design Suite 2026 " * 7).strip(),
+                       publisher="示例发布者",location=r"C:\示例\原始名称")
+        backend._filter()
+        QTest.qWait(100)
+        search_box = find("appSearch")
+        search_box.setProperty("text","Design Suite")
+        for n,theme in enumerate(THEMES):
+            prefs.selectTheme(theme["id"])
+            prefs.setOption("language",nav[n%4])
+            prefs.setOption("fontScale",1.15 if n%2 else 1.0)
+            window.resize(1120 if n%2 else 1280,720)
+            QTest.qWait(130)
+            assert search_box.property("text")=="Design Suite"
+            assert find("detailIdentityName").property("text")==fixture["name"]
+            click("uninstallAction")
+            QTest.qWait(120)
+            title = find("confirmationTitle")
+            assert fixture["name"] in title.property("text")
+            assert fixture["source"] in find("confirmationBody").property("text")
+            if title.property("truncated"):
+                assert fixture["name"] in find("confirmationBody").property("text")
+            scroll = find("confirmationScroll")
+            assert scroll.height()>100 and scroll.property("contentHeight") <= scroll.height()+1, (
+                theme["id"],scroll.height(),scroll.property("contentHeight"))
+            capture(theme["id"]+"-long-confirm")
+            click("confirmCancel")
+            assert not backend._pending
+        long_title = "示例 <i> " + "Application"*120
+        backend._confirm("uninstall",long_title,"Long command\n"*75+"end",app=dict(fixture))
+        QTest.qWait(185)
+        assert find("confirmationTitle").property("truncated")
+        assert find("confirmationBody").property("text").startswith(long_title+"\n\n")
+        scroll = find("confirmationScroll")
+        flick = scroll.property("contentItem")
+        assert scroll.height()>100 and flick.property("contentHeight")>scroll.height()
+        flick.setProperty("contentY",flick.property("contentHeight")-scroll.height())
+        QTest.qWait(100)
+        assert flick.property("contentY")>0
+        click("confirmCancel")
+        QTest.qWait(100)
+        click("uninstallAction")
+        assert find("confirmationScroll").property("contentItem").property("contentY")<=1
+        click("confirmCancel")
+        assert not requests,requests
+        prefs.save()
+        restored = Appearance(prefs.path)
+        assert (restored.themeId,restored.language,restored.fontScale)==(prefs.themeId,prefs.language,prefs.fontScale)
+
+    def themes_flow():
+        from appearance import _luminance
+        from PySide6.QtGui import QColor, QImage
+        import json
+
+        def contrast(a, b):
+            values = [_luminance(c) + .05 for c in (a,b)]
+            return max(values)/min(values)
+
+        def verify_header(tag):
+            labels = [find(key) for key in ("workspaceCrumb","settingsSectionTitle","settingsSectionSummary","developmentMark")]
+            for label in labels:
+                label.setOpacity(0)
+            QTest.qWait(40)
+            background = window.grabWindow()
+            # Some offscreen grabbers return physical pixels with image DPR=1.
+            scale = background.width()/window.width()
+            assert abs(scale-background.height()/window.height()) < .01
+            assert abs(scale-window.devicePixelRatio()) < .01
+            for label in labels:
+                label.setOpacity(1)
+                name = label.objectName()
+                color = label.property("color").name()
+                samples = []
+                for fraction in (.2,.5,.8):
+                    point = label.mapToScene(QPointF(min(label.width(),label.property("contentWidth"))*fraction,
+                                                     label.height()/2))
+                    sample = background.pixelColor(round(point.x()*scale), round(point.y()*scale))
+                    desktop = 0 if prefs.palette["light"] else 255
+                    base = QColor(*[round(component*sample.alphaF() + desktop*(1-sample.alphaF()))
+                                    for component in sample.getRgb()[:3]]).name()
+                    samples.append((contrast(base,color),base))
+                ratio, base = min(samples)
+                measurements.append([tag,name,color,base,round(ratio,3)])
+                if name != "workspaceCrumb":
+                    assert not label.property("truncated"), (tag,name,label.property("text"))
+            QTest.qWait(30)
+
+        measurements = []
+        prefs.setOption("fontScale",1.15)
+        click("navPage3")
+        for theme in THEMES:
+            prefs.selectTheme(theme["id"])
+            window.resize(1120,700)
+            QTest.qWait(70)
+            verify_header(theme["id"]+"-base")
+            path = temp / ("opaque-" + theme["id"] + ".png")
+            wallpaper = QImage(64,64,QImage.Format.Format_RGB32)
+            wallpaper.fill(QColor("black" if theme.get("light") else "white"))
+            assert wallpaper.save(str(path))
+            prefs.setOption("wallpaper",str(path))
+            prefs.setOption("wallpaperStrength",.55)
+            for _ in range(50):
+                QTest.qWait(25)
+                if any(i.objectName()=="desktopWallpaper" and i.isVisible() for i in visual_items(window.contentItem())):
+                    break
+            assert find("desktopWallpaper").isVisible() and find("wallpaperShade").opacity()>0
+            QTest.qWait(100)
+            verify_header(theme["id"]+"-wallpaper")
+            capture(theme["id"]+"-wallpaper")
+            prefs.setOption("glassOpacity",.65)
+            QTest.qWait(65)
+            verify_header(theme["id"]+"-glass")
+            prefs.setOption("glassOpacity",.91)
+            prefs.setOption("wallpaper","")
+        import re
+        languages = ("zh-CN", "zh-TW", "en-US", "ja-JP")
+        fixture.update(name="测试应用："+("Example Studio 2026 " * 7),publisher="测试发布商",location=r"C:\测试\原始名称")
+        backend._startup[0]["name"] = "Fixture"
+        backend._filter()
+        unknown = set()
+        def inspect(tag):
+            QTest.qWait(90)
+            inspect_buttons(tag)
+            for item in visual_items(window.contentItem()):
+                if not item.isVisible() or not item.metaObject().className().startswith(("QQuickText","Label","SmallText","TitleText")):
+                    continue
+                text = item.property("text")
+                if prefs.language == "en-US" and isinstance(text, str):
+                    for allowed in ("简体中文","繁體中文","日本語",fixture["location"],fixture["name"],fixture["publisher"]):
+                        text = text.replace(allowed,"")
+                    if re.search(r"[\u4e00-\u9fff]",text):
+                        unknown.add(text[:120])
+                if item.objectName() in ("settingsSectionTitle","settingsSectionSummary"):
+                    assert not item.property("truncated"), (tag, text)
+
+        for index, theme in enumerate(THEMES):
+            prefs.selectTheme(theme["id"])
+            for n, lang in enumerate(languages):
+                window.resize((1120,1280)[(index+n)%2],700)
+                prefs.setOption("language",lang)
+                tag = theme["id"]+"-"+lang
+                inspect(tag+"-general")
+                verify_header(tag)
+                for section in ("appearance","about","integration","general"):
+                    window.setProperty("settingsSection",section)
+                    inspect(tag+"-"+section)
+                assert prefs.themeId == theme["id"] and prefs.primaryColor == theme["accent"]
+            assert prefs.setPrimaryColor(theme["panel"])
+            assert prefs.setGlowColor(theme["background"])
+            verify_header(theme["id"]+"-custom")
+            assert prefs.accentColor == theme["background"] and prefs.primaryColor == theme["panel"]
+        for n,lang in enumerate(languages):
+            prefs.setOption("language",lang)
+            prefs.selectTheme("sand" if n%2 else "smoke")
+            window.resize(1120,700)
+            for page in (0,6,1,4,2,7,5,3):
+                backend.navigate(page)
+                inspect(lang+"-page"+str(page))
+                if page == 0:
+                    assert find("detailIdentityName").property("text")==fixture["name"]
+                if page == 4:
+                    backend.setSpaceSection(1)
+                    inspect(lang+"-caches")
+                if page == 7:
+                    backend.openMaintenance(1)
+                    inspect(lang+"-shell")
+                    backend.openMaintenance(4)
+            QTest.keyClick(window,Qt.Key_K,Qt.ControlModifier)
+            QTest.qWait(160)
+            find("featureSearchField").setProperty("text","Windows")
+            inspect(lang+"-windows-search")
+            QTest.keyClick(window,Qt.Key_Escape)
+            QTest.qWait(100)
+        print("theme combinations",len(THEMES)*len(languages),"missing",sorted(unknown))
+        (output/"contrast.json").write_text(json.dumps(measurements,indent=2),encoding="utf8")
+        print("theme labels",len(measurements),"minimum",min(x[4] for x in measurements))
+        assert not unknown, sorted(unknown)
+        assert min(x[4] for x in measurements) >= 4.5, [row for row in measurements if row[4]<4.5][:4]
 
     def activity_history_flow():
         journal = backend._journal = OperationJournal(temp / "ActivityOperations")
@@ -2417,6 +2602,16 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language disk usage, snapshot counts, protected files, late cancel and recycle confirmation")
             return
+        if mode == "--theme-dialog":
+            theme_dialog_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: input preservation, long confirmation titles and cancelled actions across presets")
+            return
+        if mode == "--themes":
+            themes_flow()
+            assert not overflows and not warnings, (overflows,warnings)
+            print("PASS: theme and language combinations, long labels and wallpaper contrast")
+            return
         if mode == "--activity":
             activity_history_flow()
             assert not overflows and not warnings, (overflows,warnings)
@@ -2578,4 +2773,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

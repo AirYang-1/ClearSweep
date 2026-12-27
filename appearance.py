@@ -37,11 +37,18 @@ def _luminance(color):
     return sum(channel * weight for channel, weight in zip(linear, (.2126, .7152, .0722)))
 
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=256)
 def _legible_accent(accent, background, text):
     base = _luminance(background) + .05
     color = _luminance(accent) + .05
-    if max(base, color) / min(base, color) >= 4.5:
+    light_ink = _luminance(text) + .05 > base
+
+    def readable(value):
+        # The same label also appears over opaque panels beneath the wallpaper.
+        # Leave a small margin for quantization of translucent Qt layers.
+        return (value/base if light_ink else base/value) >= 4.6
+
+    if readable(color):
         return accent
     source = [int(accent[i:i+2], 16) for i in (1, 3, 5)]
     target = [int(text[i:i+2], 16) for i in (1, 3, 5)]
@@ -52,11 +59,30 @@ def _legible_accent(accent, background, text):
         amount = (lower + upper) / 2
         mixed = "#" + "".join(f"{round(a + (b - a) * amount):02X}" for a, b in zip(source, target))
         color = _luminance(mixed) + .05
-        if max(base, color) / min(base, color) >= 4.5:
+        if readable(color):
             upper, result = amount, mixed
         else:
             lower = amount
     return result
+
+
+@lru_cache(maxsize=128)
+def _surface_colors(identity, glass, strength, backdrop):
+    """Bound the exposed background under labels without decoding the user's image."""
+    theme = THEME_BY_ID[identity]
+    light = theme.get("light", False)
+    # The scrim follows the image fade. Keep the slider continuous down to zero.
+    shade = strength / (strength + .30)
+    exposure = (1.0 - glass * (1.0 - strength)) * (1.0 - shade)
+    # Include the workspace's translucent top highlight and raster rounding.
+    exposure += (1.0 - exposure) * (.045 if backdrop else .006)
+    base = theme["background"]
+    extreme = 0 if light else 255
+    surface = "#" + "".join(f"{round((1-exposure)*int(base[i:i+2],16)+exposure*extreme):02X}"
+                            for i in (1,3,5))
+    worst = (min if light else max)((surface, theme["panel"], theme["sidebar"]), key=_luminance)
+    text = _legible_accent(theme.get("text", "#F1EDF5"), worst, "#000000" if light else "#FFFFFF")
+    return worst, shade, text
 
 
 @lru_cache(maxsize=1024)
@@ -266,12 +292,24 @@ class Appearance(QObject):
     def palette(self):
         theme = self._theme()
         light = theme.get('light', False)
+        surface, _, text = self._reading_surface()
+        def ink(color):
+            return _legible_accent(color, surface, text)
         return dict(background=theme['background'], sidebar=theme['sidebar'], panel=theme['panel'],
-                    text=theme.get('text', '#F1EDF5'), muted=theme.get('muted', '#AAA4B5'),
+                    text=text, muted=ink(theme.get('muted', '#AAA4B5')),
                     line=theme.get('line', '#36333E'), focus=theme.get('focus', '#E1D7F3'),
                     overlay='#275353' if light else '#FFFFFF',
-                    success='#226747' if light else '#71D9B0',
-                    warning='#814018' if light else '#F1BC8A', light=light)
+                    success=ink('#226747' if light else '#71D9B0'),
+                    warning=ink('#814018' if light else '#F1BC8A'), light=light)
+
+    def _reading_surface(self):
+        return _surface_colors(self.baseThemeId, self.glassOpacity,
+                               self.wallpaperStrength if self.wallpaperSource else 0.0, self.backdropEnabled)
+
+    @Property(float, notify=changed)
+    def wallpaperShade(self):
+        return self._reading_surface()[1]
+
     @Property(str, notify=changed)
     def themeId(self): return self._values['themeId']
     @Property(str, notify=changed)
@@ -301,9 +339,8 @@ class Appearance(QObject):
         return self.themeId == CUSTOM_THEME and self.baseThemeId in self._values["primaryColors"]
     @Property(str, notify=changed)
     def primaryForeground(self):
-        theme = self._theme()
-        return (_legible_accent(self.primaryColor, theme["panel"], theme.get("text", "#F1EDF5"))
-                if self.primaryCustomized else theme["accent"])
+        surface, _, text = self._reading_surface()
+        return _legible_accent(self.primaryColor, surface, text)
     @Property(str, notify=changed)
     def primarySelectionText(self):
         return "#000000" if _luminance(self.primaryColor) >= .17913 else "#FFFFFF"

@@ -90,6 +90,13 @@ ApplicationWindow {
             fillMode:[Image.PreserveAspectCrop,Image.PreserveAspectFit,Image.Pad][appearance.wallpaperMode]
         }
         Rectangle {
+            objectName:"wallpaperShade"
+            anchors.fill:parent
+            visible:wallpaper.visible && opacity>0
+            color:appearance.palette.background
+            opacity:appearance.wallpaperShade * wallpaper.reveal
+        }
+        Rectangle {
             anchors.fill:parent;visible:appearance.backdropEnabled
             gradient:Gradient {GradientStop {position:0;color:Qt.alpha(appearance.palette.overlay, 0.039)} GradientStop {position:.35;color:Qt.alpha(appearance.palette.overlay, 0.004)} GradientStop {position:1;color:"#04000000"}}
         }
@@ -264,7 +271,7 @@ ApplicationWindow {
             id:workspace;x:win.sideWidth+25;y:14;width:parent.width-x-24;height:parent.height-y-36
             RowLayout {
                 id:commandbar;x:0;y:0;width:parent.width-118;height:51;spacing:10
-                SmallText {text:win.uiText("工作空间")+"  /  "+win.uiText(win.workspaceTitle);Layout.fillWidth:true;elide:Text.ElideRight}
+                SmallText {objectName:"workspaceCrumb";text:win.uiText("工作空间")+"  /  "+win.uiText(win.workspaceTitle);Layout.fillWidth:true;elide:Text.ElideRight}
                 RowLayout {
                     id:commandActions
                     spacing:7
@@ -1040,12 +1047,17 @@ ApplicationWindow {
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
         modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80)
-        height:backend.confirmMsiOperation?Math.min(win.height - 80, Math.max(319, implicitHeaderHeight + confirmBody.implicitHeight + implicitFooterHeight + 2 * padding))
-              :backend.confirmStoreUninstall?Math.max(285,Math.round(255*appearance.fontScale)):430
+        readonly property real preferredMinimum:backend.confirmMsiOperation?319:backend.confirmStoreUninstall?285:380
+        height:Math.min(win.height-80, Math.max(preferredMinimum, implicitHeaderHeight+confirmBody.implicitHeight
+                        +implicitFooterHeight+2*padding+2*spacing))
         padding:25;closePolicy:Popup.CloseOnEscape
         header:Column {
             padding:25;bottomPadding:10;spacing:5
-            TitleText {objectName:"confirmationTitle";width:parent.width-50;text:confirmDialog.title;font.pixelSize:Math.round(18 * appearance.fontScale);wrapMode:Text.Wrap}
+            TitleText {
+                id:confirmTitle;objectName:"confirmationTitle";width:parent.width-50;text:confirmDialog.title
+                font.pixelSize:Math.round(18 * appearance.fontScale);wrapMode:Text.Wrap
+                maximumLineCount:4;elide:Text.ElideRight
+            }
             SmallText {
                 objectName:"confirmationAccount";width:parent.width-50
                 text:win.uiText("操作账户")+"  ·  "+backend.accountLabel;elide:Text.ElideMiddle
@@ -1053,7 +1065,19 @@ ApplicationWindow {
                 DarkTip {visible:confirmationAccountHover.hovered&&parent.truncated;text:backend.accountLabel}
             }
         }
-        contentItem:ScrollView {clip:true;contentWidth:availableWidth;TextArea {id:confirmBody;objectName:"confirmationBody";text:confirmDialog.message;readOnly:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}}}
+        contentItem:ScrollView {
+            id:confirmScroll;objectName:"confirmationScroll"
+            clip:true;contentWidth:availableWidth
+            ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+            ScrollBar.vertical:SlimBar {active:size<1;policy:ScrollBar.AsNeeded}
+            TextArea {
+                id:confirmBody;objectName:"confirmationBody"
+                text:(confirmTitle.truncated?confirmDialog.title+"\n\n":"")+confirmDialog.message
+                readOnly:true;selectByMouse:true;rightPadding:16;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText
+                color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}
+            }
+        }
+        onAboutToShow:{confirmBody.cursorPosition=0;confirmScroll.contentItem.contentY=0}
         footer:Row {
             spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22
             GlassButton {objectName:"confirmAccept";text:backend.confirmAcceptText;primary:!backend.confirmCanBackup;onClicked:confirmDialog.accept()}

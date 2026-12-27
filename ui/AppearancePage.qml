@@ -519,7 +519,8 @@ ScrollView {
                         }
                         ControlLabel {
                             objectName: "wallpaperInfo"
-                            text: appearance.localized(appearance.wallpaperIssue || "JPG、PNG、WebP · 最大 48 MB", appearance.language)
+                            text: appearance.localized(appearance.wallpaperIssue || (wallpaperPanel.available
+                                ? "自动调整文字对比度" : "JPG、PNG、WebP · 最大 48 MB"), appearance.language)
                             font.pixelSize: Math.round(12 * appearance.fontScale)
                             color: appearance.wallpaperIssue ? appearance.palette.warning : appearance.palette.muted
                         }

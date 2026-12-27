@@ -732,6 +732,40 @@ class AppearanceTests(unittest.TestCase):
         migrated.selectTheme("custom")
         self.assertEqual((migrated.baseThemeId, migrated.primaryColor), ("jade", "#F58730"))
 
+    def test_all_themes_keep_readable_ink_without_changing_primary_glow_or_wallpaper(self):
+        def contrast(a,b):
+            a,b = _luminance(a)+.05, _luminance(b)+.05
+            return max(a,b)/min(a,b)
+        s = self.settings
+        image = self.image("背景.png")
+        s.setOption("wallpaper",image)
+        for theme in THEMES:
+            s.selectTheme(theme["id"])
+            for primary in (theme["accent"], theme["panel"], "#888888"):
+                s.setPrimaryColor(primary)
+                s.setGlowColor(theme["sidebar"])
+                for opacity in (.65,.91,1.0):
+                    s.setOption("glassOpacity",opacity)
+                    previous = -1
+                    for strength in (0,.10,.28,.55):
+                        s.setOption("wallpaperStrength",strength)
+                        with self.subTest(theme=theme["id"],glass=opacity,strength=strength,primary=primary):
+                            surface = s._reading_surface()[0]
+                            palette = s.palette
+                            for ink in (palette["text"], palette["muted"], palette["success"],
+                                        palette["warning"], s.primaryForeground):
+                                for background in (surface,theme["panel"],theme["sidebar"],theme["background"]):
+                                    self.assertGreaterEqual(contrast(ink,background),4.5,(ink,background))
+                            self.assertGreaterEqual(contrast(primary,s.primarySelectionText),4.5)
+                            self.assertEqual((s.primaryColor,s.accentColor,s.wallpaperStrength,s.glassOpacity),
+                                             (primary,theme["sidebar"],strength,opacity))
+                            effective = strength * (1-s.wallpaperShade)
+                            self.assertGreater(effective,previous)
+                            previous = effective
+        s.setOption("wallpaper","")
+        self.assertEqual(s.wallpaperShade,0)
+        self.assertEqual(s.wallpaperStrength,.55)
+
     def test_low_contrast_custom_primary_keeps_controls_visible(self):
         for theme, color in (("smoke", "#101013"), ("sand", "#F3EBDE")):
             with self.subTest(theme=theme):

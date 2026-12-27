@@ -2002,6 +2002,17 @@ LABELS.update({
     "回收回执的规则版本不一致，请核对回收站。": ("The receipt reports different rules. Check the Recycle Bin.", "処理結果のルール版が一致しません。ごみ箱を確認してください。"),
 })
 
+# Desktop integration and startup ownership
+LABELS.update({
+    "仅供查看": ("Read only", "表示のみ"),
+    "未知发布者": ("Unknown publisher", "発行元不明"),
+})
+
+# Wallpaper contrast
+LABELS.update({
+    "自动调整文字对比度": ("Adaptive text contrast", "文字のコントラストを自動調整"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

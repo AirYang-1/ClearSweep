@@ -190,6 +190,7 @@ Item {
                         font.weight: Font.DemiBold
                     }
                     Caption {
+                        objectName: "settingsSectionSummary"
                         Layout.fillWidth: true
                         text: appearance.localized(page.currentCategory.summary, appearance.language)
                     }
