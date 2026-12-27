@@ -404,7 +404,7 @@ namespace ClearSweep
                 if(action!="store-account")DesktopAccount.Require(S(input,"desktopSid"));
                 ScanControl scan=null;
                 if(streaming) {
-                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog"&&action!="advanced-evidence"&&action!="privacy-review")
+                    if(action!="cleanup"&&action!="maintenance"&&action!="shell-review"&&action!="cache-scan"&&action!="keyword-search"&&action!="startup-origins"&&action!="shell-catalog"&&action!="advanced-evidence"&&action!="privacy-review"&&action!="queue-assess")
                         throw new InvalidOperationException("此操作不支持扫描控制。");
                     scan=new ScanControl((stage,count)=>{
                         Console.WriteLine("CLEARSWEEP_PROGRESS:"+Json.Serialize(new {stage,count}));
@@ -551,6 +551,20 @@ namespace ClearSweep
                     data=InspectTrackedChange(input);
                 } else if(action=="tracking-recycle") {
                     data=SpaceRecycle(input,report=>RecycleTrackedFile(input,report));
+                } else if(action=="queue-assess") {
+                    var entries=input["targets"] as System.Collections.ArrayList;
+                    if(entries==null||entries.Count>QueueAssessment.Limit)throw new ArgumentException(QueueAssessment.Invalid);
+                    var targets=new List<AppEntry>();
+                    foreach(var entry in entries) {
+                        var row=entry as Dictionary<string,object>;
+                        if(row==null)throw new ArgumentException(QueueAssessment.Invalid);
+                        var app=App(row);
+                        if(S(row,"id")!=app.Id||S(row,"source")!=app.NativeKey||app.ReadOnly||app.Category!="apps"||
+                           S(row,"hive")!=app.Hive.ToString()||S(row,"view")!=app.View.ToString())
+                            throw new ArgumentException(QueueAssessment.Invalid);
+                        targets.Add(app);
+                    }
+                    data=QueueAssessment.Read(targets,scan);
                 } else if(action=="inventory-readonly") {
                     // A CLI query must not observe an installation or populate the icon cache.
                     var apps=Inventory.Scan(warnings,true,false);

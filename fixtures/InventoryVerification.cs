@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--queue-assessment") {
+            try {VerifyQueueAssessment();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--broken-references") {
             try {VerifyBrokenReferences();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -501,6 +506,50 @@ internal static class InventoryVerification
             if(Online||CanAutomaticallyUpgradeService||filter!="IsInstalled=1 and Type='Software'")throw new Exception();
             Asked=true;
             return new {ResultCode=Result,Updates=Current.ToList()};
+        }
+    }
+
+    static void VerifyQueueAssessment()
+    {
+        string folder=Path.Combine(Path.GetTempPath(),"ClearSweep-queue-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try {
+            string file=Path.Combine(folder,"Remove example.exe"),command="\""+file+"\" /normal";
+            string quiet="\""+file+"\" /demo";
+            Check(QueueAssessment.InspectPath(command,false)=="missing","missing uninstaller is not interpreted as success");
+            File.WriteAllText(file,"metadata test only");
+            Check(QueueAssessment.InspectPath(command,false)=="found","local presence checks only the file metadata");
+            Check(QueueAssessment.InspectPath(@"\\server\example\demo.exe",false)=="unverified","no network share probes");
+            Check(QueueAssessment.InspectPath("not-a-command",false)=="unverified","bare non-installer commands remain unverified");
+            Check(QueueAssessment.InspectPath("msiexec.exe /i {test}",true)=="msi","installer entry is distinct from an ordinary EXE");
+            Check(QueueAssessment.Declaration(command,"","")=="none","missing secondary entry is treated as unknown support");
+            Check(QueueAssessment.Declaration(command,command,"String")=="identical","identical declaration distinguished from separate arguments");
+            Check(QueueAssessment.Declaration(command,quiet,"String")=="declared","separate arguments with matching executable");
+            Check(QueueAssessment.Declaration(command,quiet.Replace("Remove","Other"),"String")=="other","another program is never treated as the same");
+            foreach(string invalid in new[]{"","not a valid EXE",quiet+"\0extra",new String('a',4097),@"\\host\example\demo.exe"}) {
+                Check(QueueAssessment.Declaration(command,invalid,"String")=="invalid","invalid or remote declaration is ignored");
+            }
+            Check(QueueAssessment.Declaration(command,quiet,"Invalid")=="invalid","invalid registry value type is rejected");
+            var app=Record(RegistryHive.CurrentUser,RegistryView.Registry64,Inventory.UninstallKey+@"\demo","1",command);
+            var current=Record(RegistryHive.CurrentUser,RegistryView.Registry64,app.Key,"1",command);
+            app.RegistryRevision=current.RegistryRevision="123";
+            Check(QueueAssessment.Matches(app,current),"exact identity can be inspected");
+            current.RegistryRevision="234";
+            Check(!QueueAssessment.Matches(app,current),"replaced entry rejected");
+            current.RegistryRevision="123";current.Command=quiet;
+            Check(!QueueAssessment.Matches(app,current),"a different launch command is not a match");
+            current.Command=command;current.ReadOnly=true;
+            Check(!QueueAssessment.Matches(app,current),"protected registration is never evaluated as a queue target");
+            var serializer=new JavaScriptSerializer();
+            var finding=serializer.Serialize(new QueueAssessment.Finding(current,"found","declared"));
+            Check(!finding.Contains("normal")&&!finding.Contains("demo.exe")&&!finding.Contains("Remove")&&
+                  serializer.Deserialize<Dictionary<string,object>>(finding).Count==4,"return codes only, never arguments or launch paths");
+            bool stopped=false;
+            try {QueueAssessment.Read(new List<AppEntry>{app,app},null);}
+            catch(ArgumentException){stopped=true;}
+            Check(stopped,"ambiguous request rejected before enumeration");
+        } finally {
+            if(Directory.Exists(folder))Directory.Delete(folder,true);
         }
     }
 

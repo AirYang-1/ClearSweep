@@ -34,6 +34,23 @@ namespace ClearSweep
         static extern int RegQueryValueExW(SafeRegistryHandle key,string name,IntPtr reserved,out int type,byte[] value,ref int length);
         internal IntPtr Handle;
         bool committed;
+        static readonly Encoding StrictText=new UnicodeEncoding(false,false,true);
+        // Keep the original value type and require a bounded, terminated string.
+        internal static string ReadString(RegistryKey key,string name,out string type) {
+            type="";
+            var buffer=new byte[8194];int n=buffer.Length,t;
+            int code=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out t,buffer,ref n);
+            if(code==2)return "";
+            type="Invalid";
+            if(code!=0&&code!=234)throw new IOException(Error);
+            if(code!=0||(t!=1&&t!=2)||n<2||n%2!=0||buffer[n-1]!=0||buffer[n-2]!=0)return "";
+            string raw;
+            try {raw=StrictText.GetString(buffer,0,n-2);}
+            catch(DecoderFallbackException) {return "";}
+            if(raw.Any(Char.IsControl))return "";
+            type=t==1?"String":"ExpandString";
+            return raw;
+        }
         internal RegistryTransaction() {
             Handle=CreateTransaction(IntPtr.Zero,IntPtr.Zero,0,0,0,10000,"ClearSweep");
             if(Handle==new IntPtr(-1)||Handle==IntPtr.Zero)throw new IOException(Error);

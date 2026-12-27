@@ -3266,6 +3266,143 @@ class UninstallQueueTests(unittest.TestCase):
         record = next(item for item in backend._journal.list_entries()[0] if item["action"] == "recycle")
         self.assertEqual((record["group"], record["state"]), (group, "部分完成"))
 
+    def check_report(self):
+        return dict(items=[dict(id=app["id"],revision="121",state=state,declaration=declaration)
+                           for app,state,declaration in zip(self.apps,("found","missing"),("declared","none"))],
+                    incomplete=False,scan=dict(cancelled=False))
+
+    def test_queue_assessment_is_read_only_and_does_not_enter_history_or_persist(self):
+        self.prepare()
+        before=self.queue._path.read_bytes()
+        self.queue.inspect()
+        job=self.backend._jobs[0]
+        self.assertEqual(job.action,"queue-assess")
+        self.assertEqual(job.payload["targets"],self.queue._waiting_apps())
+        self.assertEqual(job.payload["expectedAccount"],self.backend._session.process)
+        self.complete(job.action,self.check_report())
+        self.assertEqual((self.queue.options["checked"],self.queue.options["attention"]),(2,1))
+        self.assertIn("静默",self.queue.rows[0]["check"]["hint"])
+        self.assertEqual(self.queue._path.read_bytes(),before)
+        self.assertFalse(self.backend._journal.list_entries()[0])
+        self.queue.remove("two")
+        self.assertEqual(self.queue.options["checked"],0)
+
+    def test_queue_check_rejects_mixed_rows_extra_data_and_stale_replies(self):
+        self.prepare()
+        for mutate in (lambda rows:rows.reverse(),lambda rows:rows.pop(),
+                       lambda rows:rows[1].update(revision="22"),lambda rows:rows[0].update(command="hidden"),
+                       lambda rows:rows[0].update(declaration="mystery"),lambda rows:rows[0].update(state="unknown")):
+            report=self.check_report()
+            mutate(report["items"])
+            self.queue.inspect()
+            self.complete("queue-assess",report)
+            self.assertEqual(self.queue.options["checked"],0)
+            self.assertTrue(self.queue.options["message"])
+        self.queue.inspect()
+        self.backend.navigate(0)
+        self.backend.openUninstallQueue()
+        self.complete("queue-assess",self.check_report())
+        self.assertEqual(self.queue.options["checked"],0)
+        self.assertFalse(self.backend._jobs or self.queue.running)
+        self.assertFalse(self.backend._submit("queue-assess",targets=[self.queue._waiting_apps()[0]]))
+
+    def test_queue_assessment_stop_partial_and_failure_do_not_reuse_an_earlier_result(self):
+        self.prepare()
+        for mode in ("stop","partial","failure","account"):
+            self.queue.inspect()
+            self.complete("queue-assess",self.check_report())
+            self.assertEqual(self.queue.options["checked"],2)
+            if mode=="account":
+                with patch("qt_app.desktop_account.require_account",side_effect=PermissionError("blocked")):
+                    self.queue.inspect()
+            else:
+                self.queue.inspect()
+                report=self.check_report()
+                if mode=="stop": self.backend.cancelScan()
+                if mode=="partial": report["incomplete"]=True
+                self.complete("queue-assess",report,"failed" if mode=="failure" else "")
+            self.assertEqual(self.queue.options["checked"],0)
+            self.assertTrue(self.queue.options["message"])
+            self.assertFalse(self.backend._jobs)
+        self.assertEqual(self.queue.pendingCount,2)
+
+    def start_with_options(self,single=True,review=True):
+        self.prepare()
+        self.queue.choose("single",single)
+        self.queue.choose("review",review)
+        self.queue.requestStart()
+        self.assertEqual(self.backend._pending[1]["options"],(single,review))
+        self.assertEqual(self.backend.confirmAcceptText,"运行下一项" if single else "运行队列")
+        self.assertEqual(len(self.backend._pending[1]["items"]),1 if single else 2)
+        self.queue.choose("single",not single)
+        self.assertEqual(self.queue.options["single"],single)
+        self.backend.accept()
+        self.complete("inventory",dict(apps=self.apps,warnings=[]))
+        self.assertEqual(self.backend._jobs[0].payload["app"]["command"],self.apps[0]["command"])
+        self.assertEqual(self.backend._jobs[0].action,"uninstall")
+        self.assertNotIn("options",self.backend._jobs[0].payload)
+
+    def test_queue_one_per_confirmation_stops_and_opens_review_without_scanning(self):
+        self.start_with_options()
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.complete("inventory",dict(apps=self.apps[1:],warnings=[]))
+        self.assertTrue(self.backend.batchResidualPage)
+        self.assertEqual((self.queue.pendingCount,self.queue.reviewableCount),(1,1))
+        self.assertFalse(self.queue.running or self.backend._jobs)
+        self.backend.openUninstallQueue()
+        self.queue.requestStart()
+        self.assertEqual([a["id"] for a in self.backend._pending[1]["items"]],["two"])
+        self.backend.cancel()
+        self.assertFalse(self.backend._jobs)
+        self.assertNotIn("options",self.queue._path.read_text(encoding="utf-8"))
+
+    def test_queue_review_after_only_activates_on_final_verified_success(self):
+        self.start_with_options(single=False)
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.complete("inventory",dict(apps=self.apps[1:],warnings=[]))
+        self.assertFalse(self.backend.batchResidualPage)
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.complete("inventory",dict(apps=[],warnings=[]))
+        self.assertTrue(self.backend.batchResidualPage)
+        self.assertFalse(self.queue.running or self.backend._jobs)
+
+    def test_queue_single_without_review_leaves_remaining_items_waiting(self):
+        self.start_with_options(review=False)
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.complete("inventory",dict(apps=self.apps[1:],warnings=[]))
+        self.assertEqual(self.queue.pendingCount,1)
+        self.assertFalse(self.queue.running or self.backend.batchResidualPage or self.backend._jobs)
+
+    def test_queue_success_does_not_change_page_after_user_has_left(self):
+        self.start_with_options()
+        self.backend.navigate(3)
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.complete("inventory",dict(apps=self.apps[1:],warnings=[]))
+        self.assertEqual(self.backend._page,3)
+        self.assertFalse(self.queue.running or self.backend._jobs)
+
+    def test_queue_respects_manual_pause_on_final_refresh_even_with_review_enabled(self):
+        self.start_with_options()
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.queue.pause()
+        self.complete("inventory",dict(apps=self.apps[1:],warnings=[]))
+        self.assertFalse(self.backend.batchResidualPage or self.backend._jobs)
+        self.assertEqual(self.queue.pendingCount,1)
+
+    def test_queue_reappearing_registration_prevents_auto_review(self):
+        self.start_with_options()
+        self.complete("uninstall",dict(exitCode=0,recordPresent=False,canReview=True))
+        self.complete("inventory",dict(apps=self.apps,warnings=[]))
+        self.assertFalse(self.backend.batchResidualPage or self.backend._jobs)
+        self.assertIn("原登记",self.queue.feedback)
+
+    def test_queue_interrupted_result_never_advances_to_review_or_the_next_app(self):
+        self.start_with_options()
+        self.complete("uninstall",dict(exitCode=3010,recordPresent=False,canReview=False))
+        self.complete("inventory",dict(apps=self.apps[1:],warnings=[]))
+        self.assertFalse(self.backend.batchResidualPage or self.backend._jobs)
+        self.assertEqual([row["state"] for row in self.queue.rows],["待重启","排队中"])
+
     def test_declining_does_not_start_and_reboot_pauses_remaining(self):
         self.prepare()
         self.queue.requestStart()

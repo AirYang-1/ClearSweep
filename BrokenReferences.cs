@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -58,24 +56,7 @@ namespace ClearSweep
             }
             return null;
         }
-        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
-        static extern int RegQueryValueExW(SafeRegistryHandle key,string name,IntPtr reserved,out int type,byte[] data,ref int length);
         static readonly Encoding Strict=new UnicodeEncoding(false,false,true);
-        internal static string Raw(RegistryKey key,string name,out string type) {
-            type="";
-            var buffer=new byte[8194];int n=buffer.Length,t;
-            int code=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out t,buffer,ref n);
-            if(code==2)return "";
-            type="Invalid";
-            if(code!=0&&code!=234)throw new IOException(Limited);
-            if(code!=0||(t!=1&&t!=2)||n<2||n%2!=0||buffer[n-1]!=0||buffer[n-2]!=0)return "";
-            string raw;
-            try {raw=Strict.GetString(buffer,0,n-2);}
-            catch(DecoderFallbackException) {return "";}
-            if(raw.Any(Char.IsControl))return "";
-            type=t==1?"String":"ExpandString";
-            return raw;
-        }
         internal static string Parse(string kind,string raw,bool expand) {
             if(!Types.Contains(kind)||String.IsNullOrWhiteSpace(raw)||raw.Length>4096||
                raw.Any(c=>Char.IsControl(c)||Char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format))return "";
@@ -169,9 +150,9 @@ namespace ClearSweep
                             using(var key=tx.Open(hive,leaf,sid)) {
                                 if(key==null)throw new IOException(Limited);
                                 string type;
-                                if(path==Classes)Add(Raw(key,"",out type));
+                                if(path==Classes)Add(RegistryTransaction.ReadString(key,"",out type));
                                 else using(var choice=tx.Open(hive,leaf+@"\UserChoice",sid))
-                                    if(choice!=null)Add(Raw(choice,"ProgId",out type));
+                                    if(choice!=null)Add(RegistryTransaction.ReadString(choice,"ProgId",out type));
                             }
                             using(var prog=tx.Open(hive,leaf+@"\OpenWithProgids",sid))
                                 if(prog!=null)foreach(string name in prog.GetValueNames())Add(name);
@@ -180,7 +161,7 @@ namespace ClearSweep
                                 foreach(string name in list.GetSubKeyNames())Add(name);
                                 if(path==Exts)foreach(string label in list.GetValueNames()) {
                                     string type;
-                                    if(label.Length==1)Add(Raw(list,label,out type));
+                                    if(label.Length==1)Add(RegistryTransaction.ReadString(list,label,out type));
                                 }
                             }
                         }
@@ -208,9 +189,9 @@ namespace ClearSweep
         internal static Entry Inspect(RegistryKey key,bool user,RegistryView view,string name,string kind) {
             if(key==null)return null;
             var item=new Entry{kind=kind,name=name,user=user,view=view,revision=Inventory.RegistrationStamp(key)};
-            item.raw=Raw(key,"",out item.type);
+            item.raw=RegistryTransaction.ReadString(key,"",out item.type);
             if(item.raw=="")return null;
-            if(kind==AppPath)item.search=Raw(key,"Path",out item.searchType);
+            if(kind==AppPath)item.search=RegistryTransaction.ReadString(key,"Path",out item.searchType);
             item.simple=key.SubKeyCount==0&&item.searchType!="Invalid"&&
                 key.ValueCount==(item.searchType==""?1:2);
             if(item.revision!=Inventory.RegistrationStamp(key))throw new IOException(Limited);

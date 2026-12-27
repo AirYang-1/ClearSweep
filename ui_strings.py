@@ -4029,6 +4029,55 @@ LABELS.update({
     "共享视图": ("Shared view", "共有ビュー"),
 })
 
+# Queue checks and session-only run options
+LABELS.update({
+    "高级选项": ("Options", "詳細設定"),
+    "检查队列": ("Check queue", "キューを確認"),
+    "重新检查": ("Check again", "再確認"),
+    "已核对 %1 项 · %2 项需留意": ("%1 checked · %2 need attention", "%1 件確認済み · %2 件要確認"),
+    "每次只运行一项": ("One app per run", "毎回 1 件だけ実行"),
+    "仅本次会话有效": ("This session only", "今回のみ有効"),
+    "运行下一项": ("Run next", "次の 1 件を実行"),
+    "成功后打开审阅页": ("Open review after success", "成功後に確認画面を開く"),
+    "检查原卸载器及静默声明": ("Check uninstallers and quiet entries", "アンインストーラーとサイレント登録を確認"),
+    "选项仅本次会话有效。静默声明仅展示，不自动清理。": ("Session only. Quiet entries are informational. Cleanup stays manual.", "今回のみ有効です。サイレント登録は表示のみで、自動削除しません。"),
+    "本次只运行第一项，其他软件继续排队。": ("Only the first app will run. Others stay queued.", "先頭の 1 件だけを実行し、ほかはキューに残します。"),
+    "确认移除后打开批量审阅页。扫描和处理需要手动选择。": ("Open batch review after verified removal. Scan and cleanup stay manual.", "削除を確認した後、一括確認を開きます。スキャンと処理は手動です。"),
+    "检查发现需核对的项目。可先取消，回到高级选项查看。": ("Some items need attention. Cancel to review them under Options.", "確認が必要な項目があります。キャンセルして詳細設定で確認できます。"),
+    "已完成一项，其余软件仍在排队。": ("One item completed. Other apps remain queued.", "1 件完了しました。ほかのアプリはキューで待機中です。"),
+    "核对队列和厂商声明": ("Checking apps and quiet declarations", "キューとサイレント登録を確認中"),
+    "正在核对队列和厂商声明…": ("Checking uninstallers and quiet declarations…", "アンインストーラーとサイレント登録を確認中…"),
+    "队列检查结果与当前项目不一致，请重新检查。": ("Queue items no longer match. Check again.", "確認結果と現在のキューが一致しません。再確認してください。"),
+    "单次最多核对 1024 项。": ("Check up to 1,024 items at a time.", "一度に確認できるのは 1,024 件までです。"),
+    "无法开始核对，请重试。": ("Could not start the check. Try again.", "確認を開始できませんでした。再試行してください。"),
+    "未完成核对，请重试。": ("Check failed. Try again.", "確認が終わりませんでした。再試行してください。"),
+    "检查已停止，未更改队列。": ("Check stopped. Queue unchanged.", "確認を停止しました。キューに変更はありません。"),
+    "清单读取不完整，请重新检查。": ("Inventory incomplete. Check again.", "一覧の読み込みが不完全です。再確認してください。"),
+    "队列检查完成，未运行卸载器。": ("Queue checked. No uninstallers were started.", "キューを確認しました。アンインストーラーは起動していません。"),
+    "找到原卸载器": ("Uninstaller found", "アンインストーラーあり"),
+    "Windows Installer 入口": ("Windows Installer entry", "Windows Installer の登録"),
+    "登记缺失或已变化": ("Entry missing or changed", "登録が消失または変更"),
+    "未能核实原卸载器": ("Uninstaller unverified", "アンインストーラーを未確認"),
+    "原卸载器文件缺失": ("Uninstaller file missing", "アンインストーラーが見つかりません"),
+    "同一程序另有静默参数": ("Separate quiet arguments listed", "同じ実行ファイルに別のサイレント引数"),
+    "静默与常规命令相同": ("Quiet entry matches normal command", "通常とサイレントが同一"),
+    "静默声明指向其他程序": ("Quiet entry uses another executable", "サイレント登録は別の実行ファイル"),
+    "未登记静默命令": ("No quiet entry", "サイレント登録なし"),
+    "静默声明无法核对": ("Quiet entry could not be verified", "サイレント登録の確認不可"),
+    "未核对静默声明": ("Quiet entry not checked", "サイレント登録は未確認"),
+})
+
+# Refresh following a queued uninstall
+LABELS.update({
+    "刷新后仍发现原登记，请先核对卸载结果。": ("The original entry is still listed after refresh. Check the uninstall result first.", "更新後も元の登録が残っています。アンインストール結果を確認してください。"),
+})
+
+# Queue preflight navigation
+LABELS.update({
+    "定位提示": ("Find issue", "要確認項目へ"),
+    "定位下一项需留意的软件": ("Show the next app that needs attention", "次の要確認アプリを表示"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

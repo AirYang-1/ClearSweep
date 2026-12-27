@@ -1956,6 +1956,8 @@ class Backend(QObject):
     @Property(str, notify=changed)
     def confirmAcceptText(self):
         action = self._pending[0] if self._pending else ''
+        if action=="start-uninstall-queue" and self._pending[1].get("options",(False,False))[0]:
+            return "运行下一项"
         if action==privacy.ACTION:
             return "确认统计"
         if action==reminders.ACTION:
@@ -2223,6 +2225,8 @@ class Backend(QObject):
             self._history_query = ""
             self._recovery_only = False
             self._history_page = 1
+        if self.queuePage and (page!=0 or queue_view!="queue"):
+            self._uninstall_queue.invalidate_checks()
         self._page = page
         self._queue_view = queue_view
         self._msi_open = msi
@@ -2269,6 +2273,7 @@ class Backend(QObject):
             return
         if self.queuePage:
             if not self._uninstall_queue.running:
+                self._uninstall_queue.invalidate_checks()
                 self._uninstall_queue.open()
                 self._submit("inventory")
             return
@@ -2343,6 +2348,8 @@ class Backend(QObject):
             self._pending = None
 
     def _scan_scope(self, action):
+        if action=="queue-assess":
+            return self._page,self._queue_view,self._uninstall_queue.check_scope()
         if action in ("drivers",driver_backups.VERIFY):
             return self._scan_revision,self._page,self._maintenance_mode,self._driver_review.generation
         if action in disk_events.ACTIONS:
@@ -2379,6 +2386,11 @@ class Backend(QObject):
     def _submit(self, action, *, queued=False, **payload):
         if self._busy or (self._uninstall_queue.running and not queued):
             return False
+        if action=="queue-assess":
+            if (not self._uninstall_queue._can_configure() or not self._uninstall_queue.pendingCount
+                    or payload!={"targets":self._uninstall_queue._waiting_apps()}):
+                return False
+            payload["expectedAccount"]=self._session.process
         if action in driver_backups.ACTIONS and not self._driver_review.permit(action,payload):
             return False
         if action in system_review.ACTIONS:
@@ -2480,6 +2492,7 @@ class Backend(QObject):
             self._post_uninstall_stage = None
         self._status = {"inventory": "正在扫描应用与软件图标…", "store": "正在读取商店应用清单…", "startup": "正在读取启动入口…", "cleanup": "正在审阅关联目录…", "uninstall":"正在等待卸载程序及其安装助手结束…",
                         "startup-origins": "正在核对启动来源…",
+                        "queue-assess": "正在核对队列和厂商声明…",
                         "advanced-evidence": "正在核对高级证据…",
                         "shell-catalog": "正在核对桌面集成…", "shell-backup": "正在备份桌面集成…",
                         "uninstall-store": "正在核对包身份和账户，等待 Windows 卸载结果…",
@@ -2657,6 +2670,12 @@ class Backend(QObject):
                     data["cancelled"] = True
                 else:
                     stop_scan_result(data)
+        if action=="queue-assess":
+            if finished:
+                self._status=self._uninstall_queue.checked(data,error)
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action in driver_backups.ACTIONS:
             if finished:
                 cancelled=bool(finished.stop and finished.stop.is_set())
@@ -3447,7 +3466,7 @@ class Backend(QObject):
             if not self._check_uninstall_target(**pending[1]):
                 return
         if pending and pending[0] == "start-uninstall-queue":
-            self._uninstall_queue.start_confirmed(pending[1]["items"])
+            self._uninstall_queue.start_confirmed(pending[1]["items"],pending[1].get("options",(False,False)))
             return
         if pending and pending[0] == "hide-listing":
             app = self._hideable_listing(pending[1]["app"])

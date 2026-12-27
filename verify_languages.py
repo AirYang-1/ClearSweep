@@ -3901,6 +3901,62 @@ def verify(root, temp, output, mode=""):
             assert find("maintenanceNotice").property("text")!=find("operationStatus").property("text")
         assert not requests and len(prompts)==4
 
+    def queue_options_flow():
+        queue=backend.uninstallQueue
+        assert queue.open()
+        rows=[dict(app=queue._snapshot(dict(fixture,id="fixture"+str(i),name=name,
+                                      command=r'"C:\Example\Remove.exe" /review'+str(i))),
+                   state=WAITING,message="等待确认后启动原卸载器。")
+              for i,name in enumerate(("Example Studio","Reader 程序","Toolkit – Workspace"))]
+        assert queue._save(rows)
+        initial=queue._path.read_bytes()
+        findings=[dict(id=row["app"]["id"],revision="123",state=state,declaration=hint)
+                  for row,(state,hint) in zip(rows,[("found","declared"),("changed","unknown"),("msi","none")])]
+        callback=backend._submit
+        def enqueue(action,**payload):
+            requests.append(action)
+            return True
+        backend._submit=enqueue
+        backend.openUninstallQueue()
+        for language,theme,width in (("zh-CN","smoke",1120),("zh-TW","sand",840),("en-US","smoke",840),("ja-JP","sand",900)):
+            prefs.selectTheme(theme)
+            prefs.setOption("fontScale",1.15)
+            prefs.setOption("language",language)
+            window.resize(width,700)
+            QTest.qWait(160)
+            click("queueOptions")
+            click("queueCheck")
+            assert requests.pop()=="queue-assess"
+            queue.checked(dict(items=findings,incomplete=False),"")
+            click("queueOption_single")
+            click("queueOption_review")
+            click("queueLocate")
+            assert find("uninstallQueuePage").property("attentionIndex")==1
+            capture(language+"-preview")
+            assert queue.options["checked"]==3 and queue.options["attention"]==1
+            assert queue.options["single"] and queue.options["review"]
+            assert prefs.ui_text("同一程序另有静默参数") in find("queueCheckRow-fixture0").property("text")
+            click("uninstallQueueRun")
+            assert backend._pending[0]=="start-uninstall-queue" and len(backend._pending[1]["items"])==1
+            assert "/review0" in prompts[-1][1] and "/review1" not in prompts[-1][1]
+            assert find("confirmAccept").property("displayLabel")==prefs.ui_text("运行下一项")
+            assert prefs.ui_text("本次只运行第一项，其他软件继续排队。") in prompts[-1][1]
+            capture(language+"-confirm")
+            click("confirmCancel")
+            click("queueOption_single")
+            click("queueOption_review")
+            click("queueCheck")
+            assert requests.pop()=="queue-assess"
+            queue.checked(dict(items=[],incomplete=True),"")
+            capture(language+"-incomplete")
+            assert not queue.options["checked"]
+            click("queueOptions")
+            queue.invalidate_checks()
+            capture(language+"-closed")
+            assert not queue.options["single"] and not queue.options["review"]
+        backend._submit=callback
+        assert not requests and queue._path.read_bytes()==initial and not queue.running
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -5162,6 +5218,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: isolated icon confirmations, Open With, partial scans and default apps in four languages")
             return
+        if mode == "--queue-options":
+            queue_options_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: queue options, preflight, single-item confirmation and cancellation in four languages")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5479,4 +5541,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--references", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--queue-options", "--references", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

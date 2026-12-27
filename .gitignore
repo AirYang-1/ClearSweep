@@ -112,6 +112,7 @@
 !/ServiceTasks.cs
 !/AdvancedEvidence.cs
 !/BrokenReferences.cs
+!/QueueAssessment.cs
 !/ReleaseProof.cs
 !/ExplorerMenu.cs
 !/RegistryTransaction.cs

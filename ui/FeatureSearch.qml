@@ -38,7 +38,7 @@ GlassDialog {
         {title:"打开方式",area:"软件管理 · 软件来源",aliases:"openwith file association extension default handler 関連付け",terms:"扩展名 文件关联 默认程序 推荐应用",sources:"opener"},
         {title:"低频使用", area:"软件管理", aliases:"low use usage observation inactive usagehistory 使用頻度 観測", terms:"本机使用观察 活跃天数 前台样本 使用情况 低频使用 观察设置", usage:true},
         {title:"命令行用法", area:"软件管理", aliases:"CLI powershell command line --list json csv html コマンドライン", terms:"命令行只读清单 导出", cli:true},
-        {title:"卸载队列", area:"软件管理", aliases:"uninstall batch remove queue アンインストール 一括", terms:"多选 批量 串行 软件卸载", queue:true},
+        {title:"卸载队列", area:"软件管理", aliases:"uninstall batch remove queue アンインストール 一括 QuietUninstallString preflight", terms:"多选 批量 串行 软件卸载 检查队列 高级选项 静默声明 每次一项", queue:true},
         {title:"卸载救援", area:"软件管理", aliases:"uninstall rescue path locate shortcut exe drop window picker ウィンドウ ドロップ アンインストール 救済", terms:"定位软件 安装路径 EXE 快捷方式 拖入 定位窗口 拖到窗口 取点 粘贴定位", page:6},
         {title:"MSI 诊断", area:"软件管理 · 卸载救援", aliases:"repair modify 修復 変更", terms:"组件 Windows Installer 修复 修改 产品代码", msi:true},
         {title:"厂商工具", area:"软件管理 · 卸载救援", aliases:"vendor tools official cleaner Office Zoom Adobe AMD Docker Visual Studio Java .NET メーカー 公式", terms:"厂商清除器 厂商工具 官方卸载指南 卸载疑难解答", guides:true},

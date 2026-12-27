@@ -15,6 +15,13 @@ RUNNING = "卸载中"
 REVIEW = "待审阅残留"
 VERIFY = "待核对"
 TERMINAL = {REVIEW, VERIFY, "已取消", "待重启", "失败", "登记已变化", "已不在清单"}
+CHECK = "queue-assess"
+CHECK_STATES = {"found":"找到原卸载器", "msi":"Windows Installer 入口", "changed":"登记缺失或已变化",
+                "unverified":"未能核实原卸载器", "missing":"原卸载器文件缺失"}
+DECLARATIONS = {"declared":"同一程序另有静默参数", "identical":"静默与常规命令相同",
+                "other":"静默声明指向其他程序", "none":"未登记静默命令",
+                "invalid":"静默声明无法核对", "unknown":"未核对静默声明"}
+INVALID = "队列检查结果与当前项目不一致，请重新检查。"
 APP_FIELDS = ("id", "name", "publisher", "version", "location", "command", "key",
               "hive", "view", "source", "category", "registryRevision")
 
@@ -43,6 +50,24 @@ def matches_confirmation(current, target):
     return desktop_ready(current) and all(current[key] == target.get(key) for key in APP_FIELDS)
 
 
+def assessment(data, targets):
+    rows=data.get("items") if isinstance(data,dict) else None
+    if (not isinstance(rows,list) or data.get("incomplete") is not False or not targets
+            or len(rows)!=len(targets)):
+        return None
+    checked={}
+    for row,app in zip(rows,targets):
+        if (not isinstance(row,dict) or set(row)!={"id","revision","state","declaration"}
+                or row["id"]!=app["id"] or row["revision"]!=app["registryRevision"]
+                or row["id"] in checked or not isinstance(row["state"],str) or row["state"] not in CHECK_STATES
+                or not isinstance(row["declaration"],str) or row["declaration"] not in DECLARATIONS
+                or (row["state"]=="changed" and row["declaration"]!="unknown")):
+            return None
+        checked[row["id"]]=dict(status=CHECK_STATES[row["state"]],hint=DECLARATIONS[row["declaration"]],
+                                attention=row["state"] not in ("found","msi") or row["declaration"] in ("other","invalid"))
+    return checked
+
+
 def review_metadata(result):
     """Pass original paths and a native removal receipt only to residual reviews."""
     paths = result.get("previousPaths")
@@ -69,6 +94,12 @@ class UninstallQueue(QObject):
         self._pause = False
         self._active_id = ""
         self._feedback = ""
+        self._single = self._review_after = False
+        self._active_options = (False,False)
+        self._removed_ids = set()
+        self._checks = {}
+        self._check_message = ""
+        self._generation = 0
 
     @property
     def _path(self):
@@ -79,7 +110,8 @@ class UninstallQueue(QObject):
         return [
             dict(id=row["app"]["id"], name=row["app"]["name"], version=row["app"]["version"],
                  source=row["app"]["source"], view=row["app"]["view"], command=row["app"]["command"],
-                 state=row["state"], message=row["message"], canReview=row["state"] == REVIEW)
+                 state=row["state"], message=row["message"], canReview=row["state"] == REVIEW,
+                 check=self._checks.get(row["app"]["id"],{}))
             for row in self._rows
         ]
 
@@ -98,6 +130,66 @@ class UninstallQueue(QObject):
     @Property(int, notify=changed)
     def pendingCount(self):
         return sum(row["state"] == WAITING for row in self._rows)
+
+    @Property("QVariantMap",notify=changed)
+    def options(self):
+        return dict(single=self._single,review=self._review_after,checked=len(self._checks),
+                    attention=sum(row["attention"] for row in self._checks.values()),message=self._check_message)
+
+    def _can_start(self):
+        b=self._backend
+        return self.available and not self.running and not b.busy and not b._pending and not b._picker.active
+
+    def _can_configure(self):
+        return self._can_start() and self._backend.queuePage and not self._backend.batchResidualPage
+
+    @Slot(str,bool)
+    def choose(self,option,enabled):
+        if not self._can_configure():
+            return
+        if option=="single":
+            self._single=enabled
+        elif option=="review":
+            self._review_after=enabled
+        else:
+            return
+        self.changed.emit()
+
+    def invalidate_checks(self):
+        self._generation+=1
+        if self._checks or self._check_message:
+            self._checks={}
+            self._check_message=""
+            self.changed.emit()
+
+    def check_scope(self):
+        return self._generation,tuple(tuple(a[key] for key in APP_FIELDS) for a in self._waiting_apps())
+
+    @Slot()
+    def inspect(self):
+        if not self._can_configure() or not self.pendingCount:
+            return
+        self.invalidate_checks()
+        targets=[dict(a) for a in self._waiting_apps()]
+        if len(targets)>1024:
+            self._check_message="单次最多核对 1024 项。"
+        elif not self._backend._submit(CHECK,targets=targets):
+            self._check_message="无法开始核对，请重试。"
+        self.changed.emit()
+
+    def checked(self,data,error):
+        self._checks={}
+        if error or not isinstance(data,dict) or not isinstance(data.get("scan",{}),dict):
+            self._check_message="未完成核对，请重试。"
+        elif data.get("scan",{}).get("cancelled"):
+            self._check_message="检查已停止，未更改队列。"
+        elif data.get("incomplete"):
+            self._check_message="清单读取不完整，请重新检查。"
+        else:
+            self._checks=assessment(data,self._waiting_apps()) or {}
+            self._check_message="" if self._checks else INVALID
+        self.changed.emit()
+        return self._check_message or "队列检查完成，未运行卸载器。"
 
     @Property(bool, notify=changed)
     def needsCheck(self):
@@ -191,6 +283,7 @@ class UninstallQueue(QObject):
                 self._status("无法保存卸载队列。\n" + str(error))
             return False
         self._rows = rows
+        self.invalidate_checks()
         self.changed.emit()
         return True
 
@@ -264,31 +357,44 @@ class UninstallQueue(QObject):
 
     @Slot()
     def requestStart(self):
-        if not self.available or self.running or self._backend.busy:
+        if not self._can_start():
             return
         items = [dict(app) for app in self._waiting_apps()]
         if not items:
             return
+        if self._single:
+            items=items[:1]
         details = "\n\n".join(f"{index}. {app['name']} · {app['version']} · {app['publisher']}\n{app['source']} [{app['view']}]\n{app['command']}"
                                for index, app in enumerate(items, 1))
         tr = self._backend.ui_text
         notes = [tr("按下列顺序逐个重新核对登记并启动原卸载器。卸载器中的步骤由你确认。"),
                  tr("遇到未完成或待重启的结果会暂停队列。残留可在结果中按软件审阅。")]
+        options=(self._single,self._review_after)
+        if self._single:
+            notes.append(tr("本次只运行第一项，其他软件继续排队。"))
+        if self._review_after:
+            notes.append(tr("确认移除后打开批量审阅页。扫描和处理需要手动选择。"))
+        if any(self._checks.get(item["id"],{}).get("attention") for item in items):
+            notes.append(tr("检查发现需核对的项目。可先取消，回到高级选项查看。"))
         if any(row["state"] in (VERIFY, "待重启") for row in self._rows):
             notes.append(tr("仍有待核对或待重启的项目。确认相关原卸载器已经结束，再运行剩余项。"))
         self._backend._confirm("start-uninstall-queue", tr("运行 {count} 项卸载队列？").format(count=len(items)),
-                               "\n".join(notes) + "\n\n" + details, items=items)
+                               "\n".join(notes) + "\n\n" + details, items=items,options=options)
 
-    def start_confirmed(self, items):
-        if not self.available or self.running or self._backend.busy:
+    def start_confirmed(self, items, options=(False,False)):
+        if not self._can_start():
             return
-        if items != self._waiting_apps():
+        waiting=self._waiting_apps()
+        if options!=(self._single,self._review_after) or items!=(waiting[:1] if self._single else waiting):
             self._status("所选软件的登记已变化，请刷新后重新选择。")
             self._notify("未启动卸载")
             return
         if not items:
             return
+        self._active_options=options
+        self._removed_ids.clear()
         self._running = True
+        self.invalidate_checks()
         self._pause = False
         self._refresh()
 
@@ -302,6 +408,8 @@ class UninstallQueue(QObject):
         self._running = False
         self._active_id = ""
         self._pause = False
+        self._active_options = (False,False)
+        self._removed_ids.clear()
         self._status(message)
 
     def _refresh(self):
@@ -324,8 +432,15 @@ class UninstallQueue(QObject):
             self._finish("队列已暂停" if message == "完成当前步骤后暂停" else message)
             return
         items = self._waiting_apps()
-        if not items:
-            self._finish("本批卸载已结束，可按软件审阅残留。")
+        if not items or (self._active_options[0] and self._removed_ids):
+            review=(self._active_options[1] and bool(self._removed_ids) and self._backend.queuePage
+                    and not self._backend.batchResidualPage and not self._backend._pending)
+            if review and self._removed_ids.intersection(registration_index(self._backend._all)):
+                self._finish("刷新后仍发现原登记，请先核对卸载结果。")
+                return
+            self._finish("已完成一项，其余软件仍在排队。" if items else "本批卸载已结束，可按软件审阅残留。")
+            if review:
+                self._backend.openBatchResiduals()
             return
         target = items[0]
         identity = target["id"]
@@ -364,6 +479,8 @@ class UninstallQueue(QObject):
                                 operationId=record["id"] if record else "", **(review_metadata(result) if state == REVIEW else {})):
             self._finish(self._feedback)
             return
+        if state == REVIEW:
+            self._removed_ids.add(self._active_id.casefold())
         self._active_id = ""
         if state != REVIEW:
             self._pause = True

@@ -71,6 +71,7 @@ PUBLIC_FILES = (
     "ServiceTasks.cs", "ui/ServiceTaskDetails.qml",
     "AdvancedEvidence.cs", "ui/AdvancedEvidencePage.qml",
     "BrokenReferences.cs", "test_broken_references.py",
+    "QueueAssessment.cs",
     "ReleaseProof.cs", "ui/VerificationDialog.qml",
     "ExplorerMenu.cs", "explorer_integration.py", "test_explorer.py",
     "RegistryTransaction.cs",

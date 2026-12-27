@@ -54,7 +54,8 @@ LABELS[system_options.ACTION]="读取系统空间与行为"
 LABELS.update({windows_updates.BASE:"读取系统补丁与防护摘要",windows_updates.HISTORY:"读取更新历史",
                windows_updates.CATALOG:"读取本机更新目录"})
 LABELS[privacy.ACTION]="隐私审阅"
-NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence",privacy.ACTION))
+NATIVE_SCANS = frozenset(("cleanup", "maintenance", "shell-review", "cache-scan", "keyword-search", "startup-origins", "shell-catalog","advanced-evidence","queue-assess",privacy.ACTION))
+LABELS["queue-assess"]="核对队列和厂商声明"
 SPACE_RECYCLES = frozenset(("cache-recycle", "space-recycle", "installer-recycle", "organize-recycle",
                             "download-recycle", "duplicate-recycle", "tracking-recycle"))
 REGISTRY_CHANGES = frozenset(("remove-reference", "shell-change"))

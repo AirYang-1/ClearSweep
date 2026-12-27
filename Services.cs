@@ -475,7 +475,7 @@ namespace ClearSweep
                 &&(app.View==RegistryView.Registry32||app.View==RegistryView.Registry64);
         }
 
-        static bool SameRegistration(AppEntry first,AppEntry second)
+        internal static bool SameRegistration(AppEntry first,AppEntry second)
         {
             return String.Equals(first.Id,second.Id,StringComparison.OrdinalIgnoreCase)
                 &&first.Name==second.Name&&first.Publisher==second.Publisher&&first.Version==second.Version
