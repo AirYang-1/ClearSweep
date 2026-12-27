@@ -161,6 +161,57 @@ def verify(root, temp, output, mode=""):
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(220)
 
+    def startup_state_flow():
+        codes = ("enabled", "disabled", "registered", "unknown")
+        states = ("已启用", "已禁用", "已注册", "无法确认")
+        rows = [dict(name="Example " + str(n), command=r"C:\Demo\设置.exe /open", path="Run",
+                     source="Run / Registry64", approval=code, state=states[n], scope="当前用户",
+                     manage=code in ("enabled", "registered"), disabled=False, account=session.process)
+                for n, code in enumerate(codes)]
+        rows.append(dict(rows[0], scope="所有用户（只读）", manage=False))
+        rows.append(dict(rows[0], disabled=True, source="ClearSweep 备份", state="可恢复",
+                         backupStatus="present", record="fixture.xml", revision="B"*64, approval=""))
+        backend.navigate(2)
+        prefs.setOption("fontScale", 1.15)
+        for lang, theme, width in (("zh-CN","smoke",1120), ("zh-TW","sand",1280),
+                                   ("en-US","smoke",1120), ("ja-JP","sand",840)):
+            prefs.selectTheme(theme)
+            prefs.setOption("language", lang)
+            window.resize(width,700)
+            backend._completed("startup", dict(items=rows), "")
+            QTest.qWait(150)
+            assert find("startupList").property("count") == 5
+            for index, state in enumerate(states):
+                label = find("startupState_" + str(index))
+                assert label.property("text") == prefs.ui_text(state) and not label.property("truncated")
+            click("startupRow_0")
+            assert find("startupChange").isEnabled()
+            capture(lang+"-states")
+            click("startupStateFilter")
+            capture(lang+"-state-filter")
+            click("startupFilter_2")
+            assert find("startupList").property("count") == 1 and backend.startupIndex == -1
+            click("startupRow_1")
+            assert not find("startupChange").isEnabled() and not backend.startupBackups
+            capture(lang+"-windows-disabled")
+            with patch("qt_app.os.startfile") as system:
+                click("windowsStartupSettings")
+                system.assert_called_once_with("ms-settings:startupapps")
+            click("startupRecheck")
+            assert requests.pop() == "startup"
+            backend._completed("startup", dict(items=[rows[1],rows[0],*rows[2:]]), "")
+            QTest.qWait(120)
+            assert backend.startupIndex == 0 and not find("startupChange").isEnabled()
+            click("startupBackupsTab")
+            assert find("startupList").property("count") == 1
+            click("startupRow_5")
+            assert find("startupChange").isEnabled()
+            click("startupEntriesTab")
+            assert find("startupList").property("count") == 5
+            assert find("startupStateFilter").property("currentIndex") == 0
+            click("startupRow_4")
+            assert not find("startupChange").isEnabled() and not requests
+
     def account_flow():
         for language, width in (("zh-CN", 1280), ("zh-TW", 1120), ("en-US", 840), ("ja-JP", 840)):
             prefs.setOption("language", language)
@@ -1629,6 +1680,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: build identity, localized timings and official verification prompts", mode)
             return
+        if mode == "--startup-state":
+            startup_state_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: four languages, Windows approval states, recheck, backup separation and account scope")
+            return
         if mode == "--storage":
             storage_flow()
             assert not overflows, overflows
@@ -1803,4 +1860,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

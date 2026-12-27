@@ -45,7 +45,7 @@ PUBLIC_FILES = (
     "ui/LineIcon.qml", "ui/LockReviewPage.qml", "ui/MaintenancePage.qml", "ui/MotionOffset.qml", "ui/MsiPage.qml",
     "ui/RescuePage.qml", "ui/ResidualPage.qml", "ui/RimLight.qml", "ui/ScanExclusionsPage.qml",
     "ui/SelectionFace.qml", "ui/SelectionMarker.qml", "ui/SelectionRail.qml", "ui/SelectionRow.qml",
-    "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/UninstallQueuePage.qml",
+    "ui/SettingsPage.qml", "ui/SettingsToggleRow.qml", "ui/SpaceAnalysisPage.qml", "ui/StartupPage.qml", "ui/UninstallQueuePage.qml",
     *LICENSE_FILES,
 )
 

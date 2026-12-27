@@ -1305,6 +1305,37 @@ class FilterTests(unittest.TestCase):
 
 
 class DesktopAccountTests(unittest.TestCase):
+    def test_windows_startup_disabled_is_a_registration_and_recheck_does_not_drift(self):
+        backend = Backend()
+        backend._page = 2
+        user = dict(name="Same", command="sample", scope="当前用户", kind="Registry", path="Run",
+                    source="Run / Registry64", approval="enabled", manage=True, disabled=False,
+                    account=backend._session.process)
+        other = dict(user, scope="所有用户（只读）", manage=False)
+        def refresh(items):
+            backend._completed("startup", dict(items=items, warnings=[]), "")
+        refresh([user, other])
+        backend.selectStartup(0)
+        self.assertTrue(backend.startupCanChange)
+        for status in ("disabled", "unknown", "new-state"):
+            refresh([other, dict(user, approval=status)])
+            self.assertEqual(backend.startupIndex, 1)
+            self.assertFalse(backend.startupSelected["disabled"])
+            self.assertFalse(backend.startupCanChange)
+            backend.changeStartup()
+            self.assertIsNone(backend._pending)
+        refresh([dict(user, approval="registered"), other])
+        self.assertEqual(backend.startupIndex, 0)
+        self.assertTrue(backend.startupCanChange)
+        refresh([other, dict(user, command="replacement")])
+        self.assertEqual(backend.startupIndex, -1)
+        backend.selectStartup(0)
+        refresh([other, dict(other)])
+        self.assertEqual(backend.startupIndex, -1)
+        with patch("qt_app.os.startfile") as launch:
+            backend.openSystemTool(3)
+            launch.assert_called_once_with("ms-settings:startupapps")
+
     def test_current_desktop_agrees_with_engine(self):
         sid = desktop_account.require_account()
         self.assertEqual(native("store-account")["account"], sid)

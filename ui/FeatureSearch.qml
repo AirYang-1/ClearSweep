@@ -35,7 +35,7 @@ GlassDialog {
         {title:"重复文件", area:"空间管理 · 文件整理", aliases:"duplicates 重複", terms:"查重 同内容 硬链接 副本 SHA-256", page:4, section:7},
         {title:"回收站与剪贴板", area:"空间管理", aliases:"recycle bin clipboard クリップボード", terms:"回收站占用 逐盘 清空 剪贴板 清除 释放", page:4, section:4},
         {title:"AI 模型", area:"空间管理", aliases:"local models モデル", terms:"模型容量 本地模型", page:4, section:3},
-        {title:"启动项", area:"启动管理", aliases:"startup autorun 自動起動", terms:"开机 自启动 Run Startup", page:2},
+        {title:"启动项", area:"启动管理", aliases:"startup autorun startup status startup apps 自動起動 起動設定", terms:"开机 自启动 Run Startup 启动状态 已启用 已注册 Windows 启动应用 任务管理器", page:2},
         {title:"已禁用备份", area:"启动管理", aliases:"disabled startup restore 無効", terms:"恢复启动项 自启备份", page:2, backups:true},
         {title:"此电脑图标", area:"系统工具 · 桌面集成", aliases:"explorer icons アイコン", terms:"失效图标 资源管理器", mode:2},
         {title:"Windows 工具", area:"系统工具", aliases:"windows tools indexing storage インデックス", terms:"存储设置 搜索索引 可选功能 维护工具", mode:4},

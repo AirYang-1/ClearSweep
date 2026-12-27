@@ -1631,6 +1631,26 @@ LABELS.update({
     "本机模型已回复": ("Local model replied", "ローカルモデルから返信がありました"),
 })
 
+# Windows startup preferences and local backup status.
+LABELS.update({
+    "已启用": ("Enabled", "有効"),
+    "全部状态": ("All states", "すべての状態"),
+    "无法确认": ("Unknown", "未確認"),
+    "启动状态": ("Startup status", "起動状態"),
+    "ClearSweep 备份": ("ClearSweep backup", "ClearSweep バックアップ"),
+    "启动文件夹": ("Startup folder", "スタートアップフォルダー"),
+    "已在 Windows 中禁用。要恢复启动，请打开 Windows 启动应用。": ("Disabled in Windows. Use Windows startup apps to enable it.", "Windows で無効です。スタートアップ設定で有効にできます。"),
+    "无法识别或读取 Windows 状态，请在系统设置中核对。": ("Windows status unavailable. Check system settings.", "状態を取得できません。Windows の設定で確認してください。"),
+    "Windows 标记为启用，实际运行还取决于程序和系统策略。": ("Enabled in Windows. App and system policies can still affect startup.", "Windows では有効です。アプリやポリシーにより起動しない場合があります。"),
+    "发现启动入口，未找到对应的 Windows 启用标记。": ("Registered. No Windows startup preference was found.", "登録済みです。Windows の起動設定は見つかりません。"),
+    "Windows 启动应用": ("Windows startup apps", "Windows の起動設定"),
+    "打开 Windows 启动应用，调整后返回这里重新核对。": ("Open Windows startup apps, then return here and recheck after changes.", "Windows のスタートアップ設定で変更後、ここで再確認してください。"),
+    "状态来自 Windows。仅登记的项目尚未确认启用，系统范围只读。": ("Status comes from Windows. Registration alone does not confirm startup. System entries are read-only.", "Windows の状態を表示します。登録のみでは有効か不明です。システム項目は表示専用です。"),
+    "没有符合条件的启动项": ("No matching startup items", "該当する起動項目はありません"),
+    "Windows 启动状态已变化或无法核对，请刷新。": ("Windows startup status changed or could not be verified. Refresh the list.", "Windows の起動状態が変更されたか確認できません。再読み込みしてください。"),
+    "只移动启动入口及其备份，保留 Windows 的启动应用设置。": ("Only the entry and its backup are moved. Windows startup preferences are unchanged.", "項目とバックアップのみを移動します。Windows の起動設定は変更しません。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

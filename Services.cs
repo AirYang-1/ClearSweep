@@ -115,6 +115,8 @@ namespace ClearSweep
         public string State { get; set; }
         public bool Manage { get; set; }
         public bool Disabled { get; set; }
+        // Disabled means a ClearSweep backup, never an Explorer approval flag.
+        public string Approval, ApprovalSource;
         public string Kind;
         public string Path;
         public string Record;
@@ -926,8 +928,10 @@ namespace ClearSweep
     {
 #if INVENTORY_FIXTURE
         internal static readonly string Run=@"Software\ClearSweep.Test."+Guid.NewGuid().ToString("N");
+        internal static readonly string Approved=Run+@"\Approval";
 #else
         const string Run=@"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string Approved=@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 #endif
         internal static string TestFolder;
         internal static string TestStartup;
@@ -1048,6 +1052,55 @@ namespace ClearSweep
             StartupEntry entry;
             return Review(path,DesktopAccount.Require(),out entry);
         }
+        internal static string ApprovalState(byte[] data)
+        {
+            // Treat this Windows implementation detail as a hint, not proof
+            // that a process ran. Future or malformed records stay unknown.
+            if(data==null || data.Length!=12)return "unknown";
+            uint flag=BitConverter.ToUInt32(data,0);
+            long stamp=BitConverter.ToInt64(data,4);
+            if((flag==2 || flag==6) && stamp==0)return "enabled";
+            if(flag==3 || flag==7) {
+                try {DateTime.FromFileTimeUtc(stamp);return "disabled";}
+                catch(ArgumentOutOfRangeException){return "unknown";}
+            }
+            return "unknown";
+        }
+
+        static string ReadApproval(RegistryHive hive,string group,string name)
+        {
+            if(String.IsNullOrEmpty(name))return "unknown";
+            try {
+                using(var root=RegistryKey.OpenBaseKey(hive,RegistryView.Registry64))
+                using(var key=root.OpenSubKey(Approved+"\\"+group)) {
+                    if(key==null || !key.GetValueNames().Contains(name,StringComparer.OrdinalIgnoreCase))
+                        return "registered";
+                    if(key.GetValueKind(name)!=RegistryValueKind.Binary)return "unknown";
+                    return ApprovalState(key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames) as byte[]);
+                }
+            }catch(UnauthorizedAccessException){return "unknown";}
+            catch(System.Security.SecurityException){return "unknown";}
+            catch(IOException){return "unknown";}
+        }
+
+        static void ApplyApproval(StartupEntry item,RegistryHive hive,string group)
+        {
+            string status=ReadApproval(hive,group,item.Name);
+            item.Approval=status;
+            item.ApprovalSource=(hive==RegistryHive.CurrentUser?"HKCU":"HKLM")+"\\"+Approved+"\\"+group;
+            item.State=status=="enabled"?"已启用":status=="disabled"?"已禁用":status=="registered"?"已注册":"无法确认";
+            if(status=="disabled"||status=="unknown")item.Manage=false;
+        }
+
+        static void CheckApproval(StartupEntry item)
+        {
+            string group=item.Kind=="File"?"StartupFolder":"Run";
+            string current=ReadApproval(RegistryHive.CurrentUser,group,item.Name);
+            if(current=="disabled" || current=="unknown" ||
+                    current!=(String.IsNullOrEmpty(item.Approval)?"registered":item.Approval))
+                throw new InvalidOperationException("Windows 启动状态已变化或无法核对，请刷新。");
+        }
+
         public static List<StartupEntry> Scan(List<string> warnings)
         {
             string account=DesktopAccount.Require();
@@ -1061,7 +1114,11 @@ namespace ClearSweep
                         if(key==null)continue;
                         foreach(var name in key.GetValueNames()) {
                             var kind=key.GetValueKind(name); if(kind!=RegistryValueKind.String&&kind!=RegistryValueKind.ExpandString)continue;
-                            list.Add(new StartupEntry{Name=name,Command=Util.Text(key.GetValue(name,"",RegistryValueOptions.DoNotExpandEnvironmentNames)),Source="Run / "+view,Scope=hive==RegistryHive.CurrentUser?"当前用户":"所有用户（只读）",State="已注册",Manage=hive==RegistryHive.CurrentUser,Kind="Registry",Path=Run,ValueKind=kind});
+                            var item=new StartupEntry{Name=name,Command=key.GetValue(name,"",RegistryValueOptions.DoNotExpandEnvironmentNames) as string??"",
+                                Source="Run / "+view,Scope=hive==RegistryHive.CurrentUser?"当前用户":"所有用户（只读）",
+                                Manage=hive==RegistryHive.CurrentUser,Kind="Registry",Path=Run,ValueKind=kind};
+                            ApplyApproval(item,hive,view==RegistryView.Registry32?"Run32":"Run");
+                            list.Add(item);
                         }
                     }
                 }catch(Exception e){warnings.Add("启动项 "+hive+"/"+view+"："+e.Message);}
@@ -1072,7 +1129,11 @@ namespace ClearSweep
                     if(!Directory.Exists(path))continue;
                     foreach(string p in Directory.GetFiles(path)) {
                         if(!p.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))continue;
-                        list.Add(new StartupEntry{Name=System.IO.Path.GetFileName(p),Command=p,Path=p,Kind="File",Scope=folder==Environment.SpecialFolder.Startup?"当前用户":"所有用户（只读）",Source="启动文件夹",State="已注册",Manage=folder==Environment.SpecialFolder.Startup});
+                        bool user=folder==Environment.SpecialFolder.Startup;
+                        var item=new StartupEntry{Name=System.IO.Path.GetFileName(p),Command=p,Path=p,Kind="File",
+                            Scope=user?"当前用户":"所有用户（只读）",Source="启动文件夹",Manage=user};
+                        ApplyApproval(item,user?RegistryHive.CurrentUser:RegistryHive.LocalMachine,"StartupFolder");
+                        list.Add(item);
                     }
                 }catch(Exception e){warnings.Add(e.Message);}
             }
@@ -1100,6 +1161,7 @@ namespace ClearSweep
         {
             if(!item.Manage||item.Disabled)throw new InvalidOperationException("仅能禁用当前用户已注册项目。");
             DesktopAccount.Require(item.Account);
+            CheckApproval(item);
             Directory.CreateDirectory(Folder);
             string record=System.IO.Path.Combine(Folder,Guid.NewGuid().ToString("N")+".xml");
             BackupRecordPath(record);
@@ -1113,7 +1175,7 @@ namespace ClearSweep
                         throw new InvalidOperationException("启动项已改变，请刷新。");
                     x.Add(new XElement("Digest",Revision(x,null)));
                     SaveRecord(x,record);
-                    try {DesktopAccount.Require(item.Account);key.DeleteValue(item.Name);}
+                    try {DesktopAccount.Require(item.Account);CheckApproval(item);key.DeleteValue(item.Name);}
                     catch {
                         if(key.GetValue(item.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!=null)
                             File.Delete(record);
@@ -1122,14 +1184,16 @@ namespace ClearSweep
                 }
             } else if(item.Kind=="File") {
                 string original=Util.Full(item.Path),startup=Util.Full(UserStartup);
-                if(System.IO.Path.GetDirectoryName(original)!=startup||!original.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("启动文件夹来源不匹配。");
+                if(System.IO.Path.GetDirectoryName(original)!=startup||!original.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)
+                    ||System.IO.Path.GetFileName(original)!=item.Name||item.Command!=item.Path)
+                    throw new InvalidOperationException("启动文件夹来源不匹配。");
                 if(!File.Exists(original)||(File.GetAttributes(original)&FileAttributes.ReparsePoint)!=0)
                     throw new InvalidOperationException("启动快捷方式已改变，请刷新。");
                 string target=System.IO.Path.ChangeExtension(record,".lnk");
                 x.Add(new XElement("DisabledPath",target));
                 x.Add(new XElement("Digest",Revision(x,original)));
                 SaveRecord(x,record);
-                try {DesktopAccount.Require(item.Account);File.Move(original,target);}
+                try {DesktopAccount.Require(item.Account);CheckApproval(item);File.Move(original,target);}
                 catch {
                     if(!File.Exists(target))File.Delete(record);
                     throw;

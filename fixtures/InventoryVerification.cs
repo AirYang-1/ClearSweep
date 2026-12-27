@@ -616,6 +616,7 @@ internal static class InventoryVerification
 
     static void VerifyAccount()
     {
+        VerifyStartupApproval();
         var current=new SecurityIdentifier(DesktopAccount.Require());
         var other=new SecurityIdentifier("S-1-5-21-1-2-3-1234");
         Check(current.Value==DesktopAccount.Match(current,current),"current interactive desktop is verified");
@@ -638,6 +639,31 @@ internal static class InventoryVerification
                     key.SetValue(name,command,RegistryValueKind.ExpandString);
                     var entry=StartupStore.Scan(new List<string>()).Single(i=>i.Path==run&&i.Name==name);
                     Check(entry.Account==current.Value&&entry.Manage,"scanned entry is bound to the desktop SID");
+                    Check(entry.Approval=="registered"&&entry.State=="已注册","missing approval is registration only");
+                    const string group=@"Approval\Run";
+                    using(var approval=key.CreateSubKey(group)) {
+                        byte[] flag=new byte[12];
+                        flag[0]=2;
+                        approval.SetValue(name,flag,RegistryValueKind.Binary);
+                        Rejected(()=>StartupStore.Disable(entry),"new approval since review rejects pending disable");
+                        var active=StartupStore.Scan(new List<string>()).Single(i=>i.Path==run&&i.Name==name);
+                        Check(active.Approval=="enabled"&&active.Manage&&active.ApprovalSource.EndsWith(group),
+                              "Windows approval matches the user Run name and key");
+                        flag[0]=3;
+                        approval.SetValue(name,flag,RegistryValueKind.Binary);
+                        var blocked=StartupStore.Scan(new List<string>()).Single(i=>i.Path==run&&i.Name==name);
+                        Check(blocked.Approval=="disabled"&&!blocked.Disabled&&!blocked.Manage,
+                              "Windows-disabled registration is not a ClearSweep backup");
+                        Rejected(()=>StartupStore.Disable(active),"changed Windows state blocks local disable");
+                        Check(!Directory.Exists(folder)&&key.GetValue(name)!=null&&((byte[])approval.GetValue(name))[0]==3,
+                              "rejected action preserves registration and approval without a backup");
+                        approval.SetValue(name,"enabled",RegistryValueKind.String);
+                        var unknown=StartupStore.Scan(new List<string>()).Single(i=>i.Path==run&&i.Name==name);
+                        Check(unknown.Approval=="unknown"&&!unknown.Manage,"wrong registry type stays read-only");
+                        approval.DeleteValue(name);
+                    }
+                    key.DeleteSubKey(group);
+                    key.DeleteSubKey("Approval");
                     entry.Account=other.Value;
                     Rejected(()=>StartupStore.Disable(entry),"foreign registration cannot be disabled");
                     Check(!Directory.Exists(folder)&&key.GetValue(name)!=null,"failed check leaves registration and backup storage untouched");
@@ -697,6 +723,28 @@ internal static class InventoryVerification
                 }
             }
         }
+    }
+
+    static void VerifyStartupApproval()
+    {
+        foreach(byte flag in new byte[]{2,3,6,7}) {
+            var data=new byte[12];
+            data[0]=flag;
+            if(flag==3||flag==7)BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(data,4);
+            Check(StartupStore.ApprovalState(data)==(flag==2||flag==6?"enabled":"disabled"),"startup status "+flag);
+        }
+        Check(StartupStore.ApprovalState(null)=="unknown"&&StartupStore.ApprovalState(new byte[11])=="unknown"
+              &&StartupStore.ApprovalState(new byte[13])=="unknown","only complete approval flags are recognized");
+        foreach(byte flag in new byte[]{0,1,4,5,8,255}) {
+            var data=new byte[12];
+            data[0]=flag;
+            Check(StartupStore.ApprovalState(data)=="unknown","unsupported startup status "+flag);
+        }
+        var stale=new byte[12];
+        stale[0]=2;stale[4]=1;
+        Check(StartupStore.ApprovalState(stale)=="unknown","enabled with unexpected timestamp stays unknown");
+        stale[0]=3;stale[11]=255;
+        Check(StartupStore.ApprovalState(stale)=="unknown","invalid disable timestamp stays unknown");
     }
 
     static void VerifyFileRecovery()

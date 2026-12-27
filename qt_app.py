@@ -1048,7 +1048,7 @@ class Backend(QObject):
         if not item.get("manage"):
             return False
         if not item.get("disabled"):
-            return True
+            return item.get("approval") in (None, "", "registered", "enabled")
         return bool(item.get("backupStatus") in ("present", "startup-legacy")
                     and re.fullmatch(r"[0-9A-F]{64}", item.get("revision") or ""))
     @Property(int, notify=changed)
@@ -2111,6 +2111,7 @@ class Backend(QObject):
             if action == "space-recycle":
                 title = "移入回收站未完成"
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
+                action in ("disable", "restore") or
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
@@ -2244,6 +2245,7 @@ class Backend(QObject):
                 note = review_text(history_error, self.ui_text) if history_error else "可在「操作与恢复」查看本次记录。"
                 self.information.emit(title, self._status + "\n\n" + note)
         elif action == "startup":
+            previous = self.startupSelected
             self._startup = data["items"]
             self._startup_incomplete = bool(data.get("warnings"))
             self._startup_loaded = True
@@ -2256,6 +2258,13 @@ class Backend(QObject):
                 if self._startup_index < 0:
                     self.information.emit(self.ui_text("找不到这份启动项备份"),
                                           self.ui_text("备份可能已恢复、移除或无法读取。请核对启动管理中的当前状态。"))
+            elif (self._page == 2 and not self._startup_backups and previous.get("name")
+                  and not previous.get("disabled")):
+                fields = ("kind", "path", "source", "scope", "name", "command")
+                matches = [index for index, item in enumerate(self._startup) if not item.get("disabled")
+                           and all(item.get(key) == previous.get(key) for key in fields)]
+                if len(matches) == 1:
+                    self._startup_index = matches[0]
             self.startupsChanged.emit()
             self._status = self._context_status()
         elif action == "cleanup":
@@ -2892,6 +2901,8 @@ class Backend(QObject):
         try:
             if index in (0,1):
                 os.startfile(("ms-settings:optionalfeatures","ms-settings:storagesense")[index])
+            elif index == 3:
+                os.startfile("ms-settings:startupapps")
             elif index == 2:
                 control=Path(os.environ["WINDIR"])/"System32/control.exe"
                 subprocess.Popen([str(control),"/name","Microsoft.IndexingOptions"],creationflags=subprocess.CREATE_NO_WINDOW)
@@ -3121,6 +3132,7 @@ class Backend(QObject):
         if not self._pending and self.startupCanChange:
             restore = item["disabled"]
             note = self.ui_text("同名恢复冲突时将停止并保留备份。")
+            note += "\n" + self.ui_text("只移动启动入口及其备份，保留 Windows 的启动应用设置。")
             if restore and item["backupStatus"] == "startup-legacy":
                 note = self.ui_text("旧备份缺少创建时的校验值，请确认来源。") + "\n" + note
             self._confirm("restore" if restore else "disable", self.ui_text("恢复启动入口？" if restore else "备份并禁用启动入口？"),
