@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 软件来源、装机清单与本机打开方式
+
+[F097](FEATURE_MATRIX.md#f097) 与 [F098](FEATURE_MATRIX.md#f098)、[F099](FEATURE_MATRIX.md#f099) 共用 [固定来源目录](../source_catalog.py)，核对官网地址与支持格式，例如 [7-Zip](https://www.7-zip.org/download.html) 和 [SumatraPDF](https://www.sumatrapdfreader.org/download-free-pdf-viewer)。每项使用稳定 ID。导出以新建方式写本地 JSON，导入先检查结构、账户、最终目录和文件身份，确认时复读清单并核对预览时的原始字节与当前清单。
+
+通过 [AssocQueryStringW](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-assocquerystringw) 查询 [ProgID、可执行文件名及应用名](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/ne-shlwapi-assocstr)，只读取 [OpenWithProgids](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-include-an-application-on-the-open-with-dialog-box) 的登记名。每个来源最多 64 个，截断或失败显示提示。页面与任务标识、扩展名或桌面账户变化时丢弃失效结果。不会读取 OpenWithList 使用历史，也不把选中文件交给处理程序。
+
+运行 `python -m unittest test_source_review`，并复测共享文件选择器、语言目录、软件视图和导出。用 `verify_languages.py <输出目录> --sources` 覆盖软件管理页签、空结果、清单顺序与关联推荐。
+
 ### 便携偏好、上一份恢复与本机回退
 
 [F071](FEATURE_MATRIX.md#f071) 只为明确连接的 [本机或移动盘目录](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew) 加载界面与固定工具 ID。窗口位置和壁纸仍按原路径读写。位置绑定使用 [Windows 当前账户数据保护](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)，可携带的偏好文件本身是明文。启动画面只读取本机配色。连接前检查本机备份目录存在性，不读取备份内容。
