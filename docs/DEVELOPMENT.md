@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 短时文件观察与逻辑卷速率
+
+[F091](FEATURE_MATRIX.md#f091) 由 activity_engine.py 使用同一个目录句柄和 [GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex) 读取首层文件标识。采样前后核对目录、账户和排除规则。只对完整样本做比较，跨越保护边界时忽略该项。通过 [PDH 的语言无关计数器](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw) 采集逻辑卷速率，首个样本保留空值。占用查询复用 WindowsFileLocks 的只读入口，前后验证同一文件。Qt 用任务身份、页面和代次隔离异步结果。
+
+用 `python -m unittest test_folder_activity`、`python verify_languages.py <输出目录> --folder-activity` 检查。Windows 文件样本只在源码目录的临时子目录中创建，需支持文件标识的普通本机磁盘。
+
 ### 扫描提醒与只读报告
 
 [F064](FEATURE_MATRIX.md#f064) 由 scan_reminders.py 计算本地时段并管理独立的 ScanReminder.json。首次启用从下次开始，首帧后按需启动 30 秒计时器。窗口之间同步跳过与延后，配置变更要求重读。确认前与完成时核对配置、时段、账户和扫描代次。模块只允许固定范围的 cache-scan，先验证返回的清理规则或系统存储分类，再生成不含路径的统计行。中止、组读取失败与迟到结果不写完成标记。没有后台计划任务。
