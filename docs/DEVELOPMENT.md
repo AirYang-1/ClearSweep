@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 桌面集成来源与备份
+
+[F042](FEATURE_MATRIX.md#f042) 通过 [SendTo 已知文件夹](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)、[ShellEx 登记](https://learn.microsoft.com/en-us/windows/win32/shell/handlers)和 [InprocServer32](https://learn.microsoft.com/en-us/windows/win32/com/inprocserver32) 只读核对当前用户与系统的 64 位登记。登记枚举范围为 Classes 下的直接文件类、Directory 和 LibraryFolder 的 Background、SystemFileAssociations、Applications 子类以及图标覆盖处理程序。共用启动来源的唯一软件目录与程序匹配。上限为 16,384 个类与 4,096 行结果。
+
+备份按同一范围重新找到源项，复核内容、账户、排除和备份目录身份。只导出所选登记子树或已识别的单个发送到入口，文件和登记快照限制为 1 MiB。原有移除白名单没有扩大。
+
+运行 `VerifyInventory.ps1 -ShellOnly`，另测 `-OriginsOnly`、`-ScanRulesOnly`。执行 `python -m unittest test_qt.ShellCatalogTests test_qt.MaintenanceFlowTests test_qt.ScanLifecycleTests test_compatibility.BridgeFailureTests` 与 `verify_languages.py <输出目录> --shell`，用 `--tools` 复核相邻工具。
+
 ### 启动项备份批次
 
 [F101](FEATURE_MATRIX.md#f101) 在 Qt 后端创建每次运行的批次编号。原生引擎写入可选的批次、UTC 保存时间和校验信息，保留原有 XML 格式及恢复摘要。读取时不重写旧记录，不使用复制文件后的修改时间推算批次。索引只改变显示顺序，单项恢复仍重新核对账户、路径、内容和冲突。
