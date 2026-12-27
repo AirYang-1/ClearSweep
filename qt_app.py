@@ -189,6 +189,8 @@ def registry_location(app):
 def native(action: str, **payload):
     if action==system_review.READ:
         return system_review.collect(**payload)
+    if action==system_review.EXTRA:
+        return system_review.extra(**payload)
     if action in CONFIG_PROGRESS:
         return transfer_config(action, **payload)
     if action == 'store': return store_inventory()
@@ -1979,6 +1981,8 @@ class Backend(QObject):
             return "开始观察" if action==disk_events.OBSERVE else "查询占用"
         if action==component_review.INSPECT:
             return "授权读取"
+        if action==system_review.EXTRA:
+            return "读取历史"
         if action == search_index.INSPECT:
             return search_index.LABELS[action]
         if action in protection.APPROVAL:
@@ -2194,7 +2198,7 @@ class Backend(QObject):
         was_history = self._page == 5
         if page!=7 and self._maintenance_mode==8:
             self._system_review.forget()
-            if self._pending and self._pending[0]==component_review.INSPECT:
+            if self._pending and self._pending[0] in system_review.ACTIONS:
                 self._pending=None
         if page!=4 and self._space_section==10:
             self._forget_privacy()
@@ -3353,7 +3357,7 @@ class Backend(QObject):
             self.changed.emit()
             return
         if pending and not self._account_ok(*pending):
-            if pending[0]==component_review.INSPECT:
+            if pending[0] in system_review.ACTIONS:
                 self._system_review.forget()
             self._protection_approval=None
             self._index_approval=None

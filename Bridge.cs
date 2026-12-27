@@ -458,6 +458,9 @@ namespace ClearSweep
                         S(input,"revision"),input.ContainsKey("profile") ? S(input,"profile") : null,
                         input.ContainsKey("selection") ? S(input,"selection") : null,
                         action=="preview-undo-exclusions"||action=="undo-exclusions");
+                } else if(WindowsUpdates.Handles(action)) {
+                    if(input.Count!=3||!(input["request"] is string))throw new InvalidDataException();
+                    data=WindowsUpdates.Read(action,S(input,"desktopSid"),S(input,"request"));
                 } else if(action==ProvisionedApps.Inspect) {
                     if(input.Count!=3||!(input["request"] is string))throw new IOException(MachineActions.Invalid);
                     data=ProvisionedApps.Execute(S(input,"desktopSid"),S(input,"request"));

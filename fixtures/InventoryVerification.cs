@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--update-review") {
+            try {VerifyUpdateReview();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--provisioned-apps") {
             try {VerifyProvisionedApps();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -445,6 +450,67 @@ internal static class InventoryVerification
             ScanExclusions.TestFile=null;
             Directory.Delete(root,true);
         }
+    }
+
+    internal sealed class LocalUpdateSearch
+    {
+        public bool Online {get;set;}
+        public bool CanAutomaticallyUpgradeService {get;set;}
+        public bool Asked;
+        public object[] Current;
+        public List<object> History=new List<object>();
+        public int Result=2;
+        public int GetTotalHistoryCount(){return History.Count;}
+        public List<object> QueryHistory(int first,int count){
+            if(first!=0||count<1||count>WindowsUpdates.MaxEvents)throw new Exception();
+            return History.Take(count).ToList();
+        }
+        public object Search(string filter){
+            if(Online||CanAutomaticallyUpgradeService||filter!="IsInstalled=1 and Type='Software'")throw new Exception();
+            Asked=true;
+            return new {ResultCode=Result,Updates=Current.ToList()};
+        }
+    }
+
+    static void VerifyUpdateReview()
+    {
+        Check(!DesktopHost.Elevated(),"ordinary session only");
+        string sid=DesktopAccount.Require(),request=Guid.NewGuid().ToString("N");
+        foreach(string action in new[]{WindowsUpdates.Base,WindowsUpdates.History,WindowsUpdates.Catalog}){
+            Check(WindowsUpdates.Handles(action)&&!MachineActions.IsWorker(new[]{"--system-action",action,request}),"no UAC worker for "+action);
+            bool blocked=false;
+            try{WindowsUpdates.Read(action,sid,"not-an-id");}catch(InvalidDataException){blocked=true;}
+            Check(blocked,"reject noncanonical request "+action);
+        }
+        Check(!WindowsUpdates.Handles("remove-update"),"no remove command");
+        Check(WindowsUpdates.SafeTitle("A\r\nB\u202eC")=="ABC","safe one-line history title");
+        Check(WindowsUpdates.InstalledOn("03/04/2024")=="03/04/2024","ambiguous date retained as supplied");
+        Check(WindowsUpdates.InstalledOn("not-a-date")=="","unverified date omitted");
+        var identity=new {UpdateID=Guid.NewGuid().ToString("D"),RevisionNumber=7};
+        var item=new {Title="Example (KB1234567)",UpdateIdentity=identity,Operation=1,ResultCode=4,
+            Date=new DateTime(2025,02,03,15,20,21),HResult=unchecked((int)0x80070005)};
+        var local=new LocalUpdateSearch{Online=true,CanAutomaticallyUpgradeService=true};
+        Check(WindowsUpdates.Events(local).items.Count==0&&!local.Asked,"empty history stays local");
+        local.History.Add(item);
+        local.History.Add(new {Title="Missing identity"});
+        var history=WindowsUpdates.Events(local);
+        Check(history.partial&&history.total==2&&history.items.Count==1&&history.items[0].revision==7,"malformed events do not hide valid ones");
+        Check(history.items[0].code=="80070005"&&history.items[0].outcome==4&&history.items[0].removable==null,"HRESULT and operation are separate from current state");
+        local.History=Enumerable.Repeat((object)item,210).ToList();
+        history=WindowsUpdates.Events(local);
+        Check(history.partial&&history.total==210&&history.items.Count==200,"history capped at recent 200");
+        var installed=new {Title="Demo",Identity=identity,IsInstalled=true,IsUninstallable=true,KBArticleIDs=new List<string>{"1234567"}};
+        local.Current=new object[]{installed};
+        var rows=WindowsUpdates.Installed(local);
+        Check(local.Asked&&!local.Online&&!local.CanAutomaticallyUpgradeService,"local catalog only, no service upgrade");
+        Check(!rows.partial&&rows.items.Count==1&&rows.items[0].removable==true&&rows.items[0].articles.Single()=="KB1234567","installed flag and KB list");
+        local.Current=new object[]{new {IsInstalled=false},new {Title="Test",Identity=identity,IsInstalled=true}};
+        rows=WindowsUpdates.Installed(local);
+        Check(rows.partial&&rows.items.Count==1&&rows.items[0].removable==null,"unknown removal stays unknown");
+        local.Result=4;
+        bool failed=false;
+        try{WindowsUpdates.Installed(local);}catch(InvalidDataException){failed=true;}
+        Check(failed,"failed offline catalog never means zero");
     }
 
     static void VerifyProvisionedApps()

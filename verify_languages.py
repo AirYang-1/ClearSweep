@@ -2775,6 +2775,87 @@ def verify(root, temp, output, mode=""):
                 assert find("readSystemReview").isEnabled()
                 click("navPage0")
 
+    def update_status_flow():
+        import system_review as system
+        import update_review as updates
+        from test_update_review import source,FIX
+        prefs.setOption("fontScale",1.15)
+        view=backend.systemReview
+        with patch.object(Backend,"machineActionsAvailable",False),patch("qt_app.QThreadPool.globalInstance") as pool,\
+                patch("update_review._get",side_effect=source) as fetch,patch("os.startfile") as launch,\
+                patch("bridge_client.invoke",side_effect=AssertionError("real query")),\
+                patch("qt_app.invoke",side_effect=AssertionError("real query")):
+            del backend._submit
+            jobs=pool.return_value.start
+            def resolve(action):
+                job=jobs.call_args.args[0]
+                assert job.action==action and job.record is None
+                job.run()
+                QTest.qWait(155)
+                assert view.ready and not backend.busy
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage0")
+                jobs.reset_mock()
+                fetch.reset_mock()
+                search("wua",prefs.ui_text("更新与防护"))
+                assert backend.page==7 and backend.maintenanceMode==8 and not view.ready
+                jobs.assert_not_called()
+                assert view.current=="updates"
+                click("systemTopic")
+                capture(language+"-switch")
+                click("topic_components")
+                assert view.current=="components" and not view.ready
+                click("systemTopic")
+                click("topic_updates")
+                click("readSystemReview")
+                resolve(system.READ)
+                assert not view.selected["canCopy"] and view.canExpand and len(view.rows)==4
+                capture(language+"-small")
+                click("updateReviewHistory")
+                assert prompts[-1][0]==prefs.ui_text("补充本机更新历史？") and not backend.confirmExplorerMenu
+                capture(language+"-approval")
+                click("confirmCancel")
+                assert jobs.call_count==1 and not view.approval
+                click("updateReviewHistory")
+                click("confirmAccept")
+                resolve(system.EXTRA)
+                assert not view.canExpand and len(view.rows)==6
+                click("systemReviewFilter")
+                click("systemFilter_failed")
+                assert len(view.rows)==2 and view.category=="failed"
+                click("systemReviewSearch")
+                for code in (Qt.Key_8,Qt.Key_0,Qt.Key_0,Qt.Key_F):
+                    QTest.keyClick(window,code)
+                QTest.qWait(100)
+                assert len(view.rows)==1
+                assert FIX in view.selected["title"]
+                capture(language+"-filtered")
+                click("clearSystemReview")
+                click("systemReviewFilter")
+                click("systemFilter_removable")
+                assert len(view.rows)==1 and view.selected["canCopy"]
+                window.resize(1280,720)
+                QTest.qWait(110)
+                capture(language+"-desktop")
+                info=find("systemReviewDetails")
+                info.setProperty("contentY",max(0,info.property("contentHeight")-info.height()))
+                QTest.qWait(80)
+                capture(language+"-history")
+                click("systemReviewTool_update-history")
+                launch.assert_called_once_with("ms-settings:windowsupdate-history")
+                launch.reset_mock()
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(125)
+                resolve(system.READ)
+                assert view.canExpand and view.category=="all" and len(view.rows)==4
+                assert [c.args[1] for c in fetch.call_args_list]==[updates.BASE,updates.HISTORY,updates.CATALOG,updates.BASE]
+                click("windowsToolsTab")
+                assert not view.ready and not view.catalog and not view.rows
+                click("navPage0")
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -3946,6 +4027,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Windows components in four languages, package links, filters, explicit provisioning and F5")
             return
+        if mode == "--update-status":
+            update_status_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: update status and consent, filters, KB and error search, read-only settings handoff, F5 and topic switches")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4263,4 +4350,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

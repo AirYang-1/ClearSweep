@@ -11,6 +11,7 @@ ColumnLayout {
     readonly property var entries: review.rows
     readonly property bool compact: width < 686 * appearance.fontScale
     readonly property var topic: review.topics.find(t => t.key === review.current) || ({})
+    readonly property bool updates: review.current === "updates"
     readonly property var filter: review.filters.find(f => f.key === review.category) || ({})
     function label(key) { return appearance.localized(key || "", appearance.language) }
     function pick(index) {
@@ -39,16 +40,49 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true; spacing: 8
+        Action {
+            id: topicSelector
+            objectName: "systemTopic"; iconName: "chevron"
+            text: page.topic.title || ""; selected: true
+            onClicked: sections.open()
+            GlassPopup {
+                id: sections
+                y: topicSelector.height+4
+                width: Math.max(topicSelector.width,Math.round(225*appearance.fontScale))
+                implicitHeight: choices.implicitHeight+topPadding+bottomPadding
+                contentItem: Column {
+                    id: choices
+                    Repeater {
+                        model: page.review.topics
+                        delegate: GlassMenuItem {
+                            required property var modelData
+                            objectName: "topic_"+modelData.key
+                            width: choices.width
+                            text: modelData.title; highlighted: modelData.key===page.review.current
+                            onClicked: { sections.close(); page.review.choose(modelData.key) }
+                        }
+                    }
+                }
+            }
+        }
+        Item { Layout.fillWidth:true; Layout.minimumWidth:0 }
         Copy {
-            text: page.label(page.topic.title)
-            font.weight: Font.DemiBold; color: appearance.palette.text
-            font.pixelSize: Math.round(17 * appearance.fontScale)
-            wrapMode: Text.NoWrap; elide: Text.ElideRight
+            Layout.fillWidth: false
+            visible: !page.compact && page.review.ready && page.review.current==="components"
+            text: page.label("当前账户 %1 项").replace("%1", page.review.userCount)
+        }
+        Action {
+            objectName: "updateReviewHistory"
+            visible: page.review.canExpand
+            text: "补充更新历史"; iconName: page.compact ? "" : "clock"
+            onClicked: page.review.requestExtra()
+            DarkTip { visible: parent.hovered; text: page.label("单独读取本机更新历史与离线目录。") }
         }
         Copy {
             Layout.fillWidth: false
-            visible: !page.compact && page.review.ready
-            text: page.label("当前账户 %1 项").replace("%1", page.review.userCount)
+            visible: page.updates && page.review.ready && !backend.busy && !page.review.canExpand
+            text: page.label("历史和目录已核对")
+            color: appearance.primaryForeground
         }
         Action {
             objectName: "reviewProvisioned"
@@ -87,7 +121,7 @@ ColumnLayout {
                 border.color: Qt.alpha(appearance.accentColor,.24)
                 LineIcon {
                     anchors.centerIn: parent
-                    name: backend.busy ? "refresh" : "layers"
+                    name: backend.busy ? "refresh" : page.updates ? "pulse" : "layers"
                     width: 25; height: 25; ink: appearance.primaryForeground
                     RotationAnimator on rotation {
                         running: page.visible && backend.busy && appearance.motionScale > 0
@@ -123,7 +157,7 @@ ColumnLayout {
             objectName: "systemReviewSearch"
             Layout.fillWidth: true; Layout.minimumWidth: 30; implicitHeight: 36
             color: appearance.palette.text; placeholderTextColor: appearance.palette.muted
-            placeholderText: page.label("搜索名称、版本或软件包系列")
+            placeholderText: page.label(page.updates ? "搜索 KB、更新名称或错误码" : "搜索名称、版本或软件包系列")
             font.pixelSize: Math.round(13 * appearance.fontScale)
             enabled: !backend.busy; maximumLength: 180; selectByMouse: true
             leftPadding: 36; rightPadding: 34
@@ -220,7 +254,7 @@ ColumnLayout {
                             LineIcon {
                                 visible: logo.status!==Image.Ready
                                 anchors.centerIn: parent; width: 21; height:21
-                                name: "layers"; ink:record.selected?appearance.primaryForeground:appearance.palette.muted
+                                name: record.modelData.glyph; ink:record.selected?appearance.primaryForeground:appearance.palette.muted
                             }
                         }
                         ColumnLayout {
@@ -353,7 +387,7 @@ ColumnLayout {
             id: copy
             objectName:"copySystemIdentifier"; iconName:"copy"
             readonly property string label: copied.running ? "已复制" : "复制标识"
-            visible: !!page.chosen.id
+            visible: !!page.chosen.canCopy
             text: page.compact ? "" : label
             Accessible.name: page.label(label)
             onClicked: if (page.review.copyIdentifier()) copied.restart()

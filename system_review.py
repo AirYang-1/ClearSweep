@@ -6,12 +6,14 @@ from PySide6.QtCore import QObject, Property, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 import component_review as packages
+import update_review as updates
 import desktop_account
 import windows_tools
 
 READ = "system-review"
-ACTIONS = {READ, packages.INSPECT}
-TOPICS = {"components":packages}
+EXTRA = "review-update-catalog"
+ACTIONS = {READ, packages.INSPECT, EXTRA}
+TOPICS = {"components":packages,"updates":updates}
 IDLE = "系统检查 · 按 F5 重新核对当前范围"
 INVALID = "未取得完整的系统检查结果。请重试或打开 Windows 设置。"
 
@@ -30,6 +32,10 @@ def collect(topic,request,expectedAccount):
     value=module.collect(expectedAccount)
     desktop_account.require_account(expectedAccount)
     return Result(topic,expectedAccount,request,value)
+
+
+def extra(request,expectedAccount):
+    return Result("updates",expectedAccount,request,updates.expand(expectedAccount))
 
 
 class SystemReview(QObject):
@@ -54,6 +60,7 @@ class SystemReview(QObject):
     def _reset(self):
         self.snapshot=None
         self.provisioned=None
+        self.catalog=None
         self._message=""
         self._filter="all"
         self.query=""
@@ -92,7 +99,7 @@ class SystemReview(QObject):
         if self._message:
             return self._message
         if self.ready and self.snapshot.partial:
-            return "部分记录或依赖无法核对。未将未知项目归为普通应用。"
+            return self.module.PARTIAL
         return "" if self.ready else self.module.ABOUT
 
     @Property(bool,notify=changed)
@@ -101,12 +108,18 @@ class SystemReview(QObject):
 
     @property
     def progress(self):
+        if self.pending and self.pending[0]==EXTRA:
+            return updates.MORE
         return packages.PENDING if self.pending and self.pending[0]==packages.INSPECT else self.module.CURRENT
 
     @Property(bool,notify=changed)
     def canCompare(self):
         return (self.key=="components" and self.ready and self.provisioned is None
                 and self.backend.machineActionsAvailable and not self.pending)
+
+    @Property(bool,notify=changed)
+    def canExpand(self):
+        return self.key=="updates" and self.ready and not self.pending and (not self.catalog or self.catalog.partial)
 
     @Property(int,notify=changed)
     def provisionedCount(self):
@@ -146,6 +159,16 @@ class SystemReview(QObject):
         if not b._pending:
             self.approval=None
 
+    @Slot()
+    def requestExtra(self):
+        if not self._available() or not self.canExpand:
+            return
+        b=self.backend
+        self.approval=uuid4().hex
+        b._confirm(EXTRA,b.ui_text("补充本机更新历史？"),b.ui_text(updates.HISTORY_NOTICE),request=self.approval)
+        if not b._pending:
+            self.approval=None
+
     def permit(self,action,payload):
         if not self._available():
             return False
@@ -153,7 +176,8 @@ class SystemReview(QObject):
             return bool(self.pending and self.pending[0]==READ and
                         payload==dict(topic=self.key,request=self.pending[1]))
         approved,self.approval=self.approval,None
-        return bool(action==packages.INSPECT and approved and self.canCompare and payload==dict(request=approved))
+        allowed=(action==packages.INSPECT and self.canCompare or action==EXTRA and self.canExpand)
+        return bool(allowed and approved and payload==dict(request=approved))
 
     def started(self,action,request):
         self.pending=(action,request)
@@ -180,6 +204,16 @@ class SystemReview(QObject):
             else:
                 self.snapshot=data.snapshot
                 self._present()
+        elif action==EXTRA:
+            if (error or not isinstance(data,Result) or (data.topic,data.account,data.request)!=("updates",sid,request)
+                    or self.key!="updates" or not isinstance(data.snapshot,updates.Catalog)):
+                self._message=updates.INCOMPLETE
+                self.catalog=None
+            else:
+                self.catalog=data.snapshot
+                if self.catalog.partial:
+                    self._message=updates.INCOMPLETE
+            self._present()
         elif action==packages.INSPECT:
             if error or not packages.valid_report(data,dict(request=request,desktopSid=sid)):
                 self._message=packages.INVALID
@@ -191,7 +225,9 @@ class SystemReview(QObject):
         self.changed.emit()
 
     def _present(self):
-        self._rows=self.module.present(self.snapshot,self.provisioned)
+        if not any(choice["key"]==self._filter for choice in self.filters):
+            self._filter="all"
+        self._rows=self.module.present(self.snapshot,self.catalog if self.key=="updates" else self.provisioned)
         self._by_id={r["id"].casefold():r for r in self._rows}
         self._filter_rows()
 
@@ -200,7 +236,7 @@ class SystemReview(QObject):
         old=self._selected
         words=self.query.casefold().split()
         self._visible=[r for r in self._rows if
-                       (group=="all" or group==r["group"] or group=="provisioned" and r.get("planned"))
+                       (group=="all" or group==r["group"] or group in r.get("categories",()) or group=="provisioned" and r.get("planned"))
                        and all(w in r["keywords"].casefold() for w in words)]
         self._selected=next((r for r in self._visible if old and r["id"]==old["id"]),
                             self._visible[0] if self._visible else None)
@@ -211,6 +247,11 @@ class SystemReview(QObject):
     @Property("QVariantList",notify=changed)
     def filters(self):
         choices=list(self.module.FILTERS)
+        if self.key=="updates":
+            if self.catalog is None or self.catalog.history is None:
+                choices=[p for p in choices if p[0] not in ("events","failed")]
+            if self.catalog is None or self.catalog.installed is None:
+                choices=[p for p in choices if p[0]!="removable"]
         if self.provisioned is not None:
             choices.append(("provisioned","新用户预装"))
         return [dict(key=k,title=t) for k,t in choices]
@@ -221,15 +262,16 @@ class SystemReview(QObject):
 
     @Property("QVariantList",notify=resultsChanged)
     def rows(self):
-        return [{k:r[k] for k in ("id","title","subtitle","icon","tag")} for r in self._visible]
+        return [dict(id=r["id"],title=r["title"],subtitle=r["subtitle"],icon=r["icon"],
+                     tag=r["tag"],glyph=r.get("glyph","layers")) for r in self._visible]
 
     @Property("QVariantMap",notify=selectionChanged)
     def selected(self):
         row=self._selected
         if not row:
             return {}
-        fields,links=self.module.detail(row,self.provisioned)
-        return dict(id=row["id"],title=row["title"],tag=row["tag"],reason=row["reason"],
+        fields,links=self.module.detail(row,self.catalog if self.key=="updates" else self.provisioned)
+        return dict(id=row["id"],title=row["title"],tag=row["tag"],reason=row["reason"],canCopy=bool(row.get("copy",row["id"])),
                     fields=[dict(name=k,value=v,localize=t) for k,v,t in fields],
                     links=[dict(x,found=x["target"].casefold() in self._by_id) for x in links])
 
@@ -270,8 +312,10 @@ class SystemReview(QObject):
     @Slot(result=bool)
     def copyIdentifier(self):
         if self._available() and self._selected and self.backend._account_ok(READ,{}):
-            QGuiApplication.clipboard().setText(self._selected["id"])
-            return True
+            value=self._selected.get("copy",self._selected["id"])
+            if value:
+                QGuiApplication.clipboard().setText(value)
+                return True
         return False
 
     @Slot(str)
@@ -285,5 +329,12 @@ class SystemReview(QObject):
                 tr=self.backend.ui_text
                 self.backend.operationFailed.emit(tr("无法打开 Windows 维护入口"),
                                                   tr("请在 Windows 的已安装应用列表中查找此应用。"))
+        elif self.key=="updates" and key in updates.UPDATE_URI:
+            try:
+                updates.open_settings(key)
+            except OSError:
+                tr=self.backend.ui_text
+                self.backend.operationFailed.emit(tr("无法打开 Windows 维护入口"),
+                                                  tr("请在 Windows 设置中查找更新历史或 Windows 安全中心。"))
         elif key in windows_tools.KEYS:
             self.backend.openSystemTool(windows_tools.KEYS.index(key))

@@ -55,6 +55,7 @@ class Packages:
     partial: bool
 
 
+PARTIAL = "部分记录或依赖无法核对。未将未知项目归为普通应用。"
 SNAPSHOT = Packages
 
 
