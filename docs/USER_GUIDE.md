@@ -863,6 +863,24 @@ v2.2.0 的官方 EXE 只有第一项可核对。当前项目尚未配置独立�
 
 「AI 模型」可查看 Ollama 和 Hugging Face 模型库占用。ComfyUI 可选择本机 `models` 目录，在关闭相关程序后审阅指定分类中的 `.safetensors` 文件。共享模型库仍由其所属工具管理。
 
+### 核对隐私记录
+
+**主分支。** 「空间管理 → 隐私审阅」支持 Microsoft Edge、Google Chrome、Brave、Firefox、Microsoft Office 和 Windows。可按 `Ctrl+K` 搜索「浏览历史」「会话恢复」「Office 最近记录」等。从「应用缓存」的浏览器行点眼睛图标也可进入对应浏览器。切换页面会清空原缓存勾选。
+
+1. 选择来源与类别，先查看范围和影响。页面不会自动统计。点击「预览统计范围」，核对本次来源后点「确认统计」。按 F5 也需要重新确认，取消确认不会发起读取。
+2. 按配置档筛选结果。每次只查一个应用的一类数据。核对的是文件长度与数量，或 Office 登记项数。横线表示没有可用数值，查看每行的读取状态与跳过说明。浏览器运行时结果可能变化。文件长度不能当作可释放空间。
+3. 点击「官方说明」会用默认浏览器打开对应产品的固定帮助页面，不附加扫描结果。对敏感数据，请在原应用内核对同步范围及保留项。此页不删除文件、不读取网页或文档内容。停止扫描会丢弃本次统计，切换来源、类别或离开页面也会清空结果。统计不进入操作历史、配置导出或扫描解释。
+
+| 来源 | 本页的统计范围与处理方法 |
+| --- | --- |
+| [Edge](https://support.microsoft.com/en-us/edge/view-and-delete-browser-history-in-microsoft-edge)、[Chrome](https://support.google.com/chrome/answer/2392709?co=GENIE.Platform%3DDesktop&hl=en)、[Brave](https://support.brave.app/hc/en-us/articles/360048833872-How-Do-I-Clear-Cookies-And-Site-Data-In-Brave) | 分开统计默认位置各配置档的 Cache、Code Cache、GPUCache，History 主文件和 Sessions 目录。需回收已核验缓存时，返回「应用缓存」重新扫描并核对勾选。清除同步历史可能影响其他设备。 |
+| [Firefox](https://support.mozilla.org/en-US/kb/profiles-where-firefox-stores-user-data) | 分别看本机 cache2、places.sqlite 和会话恢复文件。places.sqlite 同时存放书签。配置档仅用本次序号，缓存与历史的编号不能跨次对应。不支持自定义配置档位置。 |
+| 登录与站点 | 只说明在浏览器内核对的步骤。不会读取密码、Cookie、令牌或站点存储。先确认保留的登录状态与同步范围。 |
+| [Office](https://support.microsoft.com/en-us/office/collab-files/customize-the-list-of-recently-used-files-in-office-apps) | 分别统计当前用户 Office 16.0 的 Word、Excel、PowerPoint 本机 File MRU 的条目数量。包括可读取的账户分支，可能重复，不含云端列表。请在「文件 → 打开 → 最近」核对固定项目。 |
+| [Windows](https://support.microsoft.com/en-us/windows/experience/fileexplorer/file-explorer-in-windows) | 统计最近使用目录中的快捷方式和两类跳转列表容器，不解析目标。容器数不等于记录条数。历史可在资源管理器选项中管理，「开始菜单设置」用于调整显示。 |
+
+每个浏览器最多检查默认位置下 256 个目录和 32 个配置档。每个 Office 应用不超过 32 个账户分支，每个列表至多检查 512 个登记值名称。超限、权限受限、路径或登记命中排除项会单独提示。没有找到这些位置不能说明未使用过该应用。
+
 ### 核对系统存储
 
 **主分支。** 打开「空间管理 → 缓存与临时文件 → 系统存储」，或在「系统工具 → Windows 工具」的「存储设置」旁点击分层图标。按 `Ctrl+K` 搜索 `Windows.old`、`DoSvc`、`WER`、`FontCache` 或 `memory.dmp` 可直达对应类别。

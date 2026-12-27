@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 浏览器配置档与隐私分类审阅
+
+[F053](FEATURE_MATRIX.md#f053) 和 [F095](FEATURE_MATRIX.md#f095) 合并。范围见[隐私使用说明](USER_GUIDE.md#核对隐私记录)。`privacy-review` 仅接受固定来源、分类及本次请求号。账户、请求与界面范围同时核对，离页撤销。早停、过期和异常结果不写入历史。帮助页为固定 HTTPS 链接。
+
+原生端复用缓存目录与只读文件元数据检查，遵循路径和登记排除规则。浏览器最多遍历 256 个目录、32 个配置档，单次遍历检查总量 32,000 项和 12 秒预算。Office 16.0 按应用计数，使用[登记值名称](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.getvaluenames?view=netframework-4.8)匹配编号，不读取值内容。登录类别没有引擎动作。
+
+用 `VerifyInventory.ps1 -PrivacyReviewOnly`、`python -m unittest test_privacy_review` 和 `python verify_languages.py <输出目录> --privacy` 复核。夹具使用临时目录和模拟 Office 数据。
+
 ### Windows 系统存储与诊断数据审阅
 
 [F077](FEATURE_MATRIX.md#f077) 与 [F078](FEATURE_MATRIX.md#f078)、[F093](FEATURE_MATRIX.md#f093) 共用 `WindowsStorage.cs` 的 15 个固定来源。只读 `cache-scan/managed` 不接受自选目录或清理规则。`system` 使用其中两项，规则版本为 `2026.12.27.3`。复用索引文件元数据和服务状态读取，DoSvc 运行时只查 `MSFT_DOCurrentStatus.CacheSizeBytes`，与[性能快照](https://learn.microsoft.com/en-us/powershell/module/deliveryoptimization/get-deliveryoptimizationperfsnap)的缓存总量口径一致。服务状态只查询，不主动启动。
