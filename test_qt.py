@@ -2622,6 +2622,68 @@ class UninstallQueueTests(unittest.TestCase):
             reopened.uninstallQueue._lock.unlock()
 
 
+class CacheCoverageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.backend = Backend()
+        self.backend.setSpaceSection(1)
+        self.row = dict(rule="browser", app="Edge", path=r"C:\Example\Cache", measured=True,
+                        bytes=0, size="0.0 KB", canClean=True, selected=False, stamp="A"*64)
+        self.gap = dict(rule="browser", app="Edge", path=r"C:\Example", reason="浏览器配置档上限",
+                        limit=32, canBrowse=True)
+
+    def test_zero_unmeasured_gap_empty_and_eligible_are_distinct(self):
+        b = self.backend
+        b._completed("cache-scan", dict(items=[self.row, dict(self.row, rule="social", measured=False),
+            dict(self.row, rule="ai", bytes=9, canClean=False), dict(self.row, rule="ai", bytes=17)],
+            coverage=[self.gap]), "")
+        stats = b.cacheRuleStats
+        self.assertEqual(stats["browser"]["measured"], "0.0 B")
+        self.assertTrue(stats["browser"]["partial"])
+        self.assertEqual(stats["editors"]["count"], 0)
+        self.assertFalse(stats["editors"]["partial"])
+        self.assertEqual(stats["social"]["measured"], "—")
+        self.assertEqual(stats["social"]["eligible"], "—")
+        self.assertEqual(stats["total"], dict(count=4, measured="26.0 B", eligible="17.0 B",
+                                               partial=True, unmeasured=1))
+        self.assertEqual(len(b.cacheCoverage), 2)
+        b.toggleCache(3, True)
+        self.assertEqual(b.cacheCount, 0)
+        b.toggleCache(0, True)
+        self.assertEqual(b.cacheCount, 1)
+        b.setCacheRule("social", False)
+        self.assertEqual((b.cacheCount, b.cacheCoverage, b.cacheRuleStats), (0, [], {}))
+
+    def test_cancel_preserves_measurement_and_disables_actions_even_on_empty_rules(self):
+        b = self.backend
+        b._completed("cache-scan", dict(items=[self.row], coverage=[self.gap],
+                     scan=dict(cancelled=True, stage="读取", reason="已取消")), "")
+        self.assertIn("已取消", b.cacheInterruption)
+        self.assertTrue(all(item["partial"] and item["eligible"]=="—" for item in b.cacheRuleStats.values()))
+        self.assertEqual(b.cacheRuleStats["ai"]["measured"], "—")
+        self.assertFalse(b.caches[0]["canClean"])
+        b._completed("cache-scan", dict(items=[]), "")
+        self.assertFalse(b.cacheCoverage or b.cacheInterruption or b.cacheRuleStats["total"]["partial"])
+
+    def test_drill_down_uses_only_reported_limited_folder_and_clears_old_scope(self):
+        b = self.backend
+        b.setSpaceSection(3)
+        gap = dict(self.gap, rule="models", reason="匹配文件上限", limit=1500)
+        b._completed("cache-scan", dict(items=[], coverage=[gap, dict(gap, limit=0, canBrowse=False)]), "")
+        self.assertTrue(b.cacheRuleStats["total"]["partial"])
+        with patch.object(b.space, "scan") as scan:
+            for invalid in (-1, 1, 2):
+                b.inspectCacheCoverage(invalid)
+            scan.assert_not_called()
+            b.inspectCacheCoverage(0)
+            scan.assert_called_once_with(gap["path"])
+            self.assertEqual(b.spaceSection, 0)
+            self.assertFalse(b.cacheCoverage or b.cacheRuleStats)
+
+
 class ScanLifecycleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

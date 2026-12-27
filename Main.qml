@@ -929,14 +929,27 @@ ApplicationWindow {
                             Item {Layout.fillWidth:true}
                         }
                         GlassTabBar {
+                            id: cacheTabs
                             objectName:"cacheTabs"
+                            readonly property bool compact: width < 840 * appearance.fontScale
                             visible:backend.spaceSection===1||backend.spaceSection===2||backend.spaceSection===4||backend.spaceSection===5||backend.spaceSection===8
                             Layout.fillWidth:true;spacing:6
-                            GlassButton {text:"应用缓存";iconName:"apps";selected:backend.spaceSection===1;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(1)}
-                            GlassButton {text:"临时文件";iconName:"file";selected:backend.spaceSection===2;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(2)}
-                            GlassButton {objectName:"installerReviewTab";text:appearance.localized("遗留安装包", appearance.language);iconName:"file";selected:backend.spaceSection===5;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(5)}
-                            GlassButton {objectName:"downloadReviewTab";text:appearance.localized("下载文件", appearance.language);iconName:"download";selected:backend.spaceSection===8;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(8)}
-                            GlassButton {objectName:"desktopCleanupTab";text:appearance.localized("回收站与剪贴板", appearance.language);iconName:"folder";selected:backend.spaceSection===4;quiet:true;selectionRail:true;implicitHeight:34;enabled:!backend.busy;onClicked:backend.setSpaceSection(4)}
+                            component CacheTab: GlassButton {
+                                required property int sectionId
+                                required property string glyph
+                                iconName: cacheTabs.compact ? "" : glyph
+                                selected: backend.spaceSection === sectionId
+                                quiet: true
+                                selectionRail: true
+                                implicitHeight: 34
+                                enabled: !backend.busy
+                                onClicked: backend.setSpaceSection(sectionId)
+                            }
+                            CacheTab {objectName:"appCacheTab";text:"应用缓存";glyph:"apps";sectionId:1}
+                            CacheTab {objectName:"tempCacheTab";text:"临时文件";glyph:"file";sectionId:2}
+                            CacheTab {objectName:"installerReviewTab";text:"遗留安装包";glyph:"file";sectionId:5}
+                            CacheTab {objectName:"downloadReviewTab";text:"下载文件";glyph:"download";sectionId:8}
+                            CacheTab {objectName:"desktopCleanupTab";text:"回收站与剪贴板";glyph:"folder";sectionId:4}
                             Item {Layout.fillWidth:true}
                         }
                         GlassTabBar {

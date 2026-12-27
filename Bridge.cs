@@ -290,20 +290,22 @@ namespace ClearSweep
                     data = items.Cast<Dictionary<string,object>>().Select(RecoveryStatus).ToArray();
                 } else if(action=="cache-scan") {
                     string section=S(input,"section"), note="";
+                    var coverage=new List<object>();
                     bool scopedReview=section=="installers"||section=="organize"||section=="duplicates"||section=="downloads";
                     if(scan!=null&&!scopedReview)scan.Begin("核验缓存位置和目录内容");
                     var cache=section=="installers"?InstallerReview.Scan(S(input,"custom"),scan,out note)
                         :section=="organize"?FileOrganizer.Scan(S(input,"custom"),scan,out note)
                         :section=="duplicates"?DuplicateReview.Scan(S(input,"custom"),scan,out note)
                         :section=="downloads"?DownloadReview.Scan(S(input,"custom"),Int32.Parse(S(input,"age")),scan,out note)
-                        :CacheReview.Scan(section,S(input,"custom"),scan,CacheRules(input));
+                        :CacheReview.Scan(section,S(input,"custom"),scan,CacheRules(input),coverage);
                     bool cancelled=scan!=null&&scan.Finish();
                     bool accountVerified=!String.IsNullOrEmpty(DesktopAccount.VerifiedSid());
                     data=new {items=cache.Select(item=>new{app=item.App,type=item.Type,path=item.Path,browsePath=item.BrowsePath,
                         reason=!accountVerified&&item.CanClean?"无法核对桌面账户，仅供查看":item.Reason,
-                        size=item.Size,bytes=item.Bytes,canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
+                        size=item.Size,bytes=item.Bytes,measured=!String.IsNullOrEmpty(item.Size)&&item.Size!="—",
+                        canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
                         version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
-                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,selected=false}).ToArray(),note};
+                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,selected=false}).ToArray(),note,coverage};
                 } else if(action=="duplicate-recycle") {
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()
                         .Select(item=>new DuplicateReview.Selection {Target=FolderTarget(item),Hash=S(item,"group"),

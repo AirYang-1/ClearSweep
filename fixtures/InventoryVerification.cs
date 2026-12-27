@@ -22,6 +22,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--cache-coverage") {
+            try { VerifyCacheCoverage(); }
+            catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
+            return;
+        }
         if (args.Length == 1 && args[0] == "--recovery") {
             try { VerifyFileRecovery(); VerifyShortcutBackup(); VerifyAccount(); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -148,6 +153,91 @@ internal static class InventoryVerification
         return new Maintenance.Record { Id=app.Id, Hive=app.Hive, View=app.View, Key=app.Key,
             Name=name, Publisher="Fixture", Location=path, Seen=DateTime.UtcNow.Ticks,
             Command=Util.Quote(Path.Combine(path,"removed.exe")) };
+    }
+
+    static IEnumerable<string> DeniedAfterOne()
+    {
+        yield return "readable";
+        throw new UnauthorizedAccessException();
+    }
+
+    static void VerifyCacheCoverage()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Coverage."+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        var serializer=new JavaScriptSerializer();
+        try {
+            var rules=ScanExclusions.Load();
+            var report=new CacheReview.Coverage(null,rules);
+            Action<int,string> checkGap=(limit,rule)=>{
+                Check(report.Gaps.Count==1,"one coverage event for "+rule);
+                var gap=serializer.Deserialize<Dictionary<string,object>>(serializer.Serialize(report.Gaps.Single()));
+                Check((int)gap["limit"]==limit && (string)gap["rule"]==rule &&
+                      (bool)gap["canBrowse"]==(limit>0),"scope and limit "+rule+" "+limit);
+                report.Gaps.Clear();
+            };
+            string browser=Path.Combine(root,"User Data");
+            for(int i=1;i<=33;i++) {
+                Directory.CreateDirectory(Path.Combine(browser,"Profile "+i));
+                if(i>=31) {
+                    var count=CacheReview.Browser(browser,"Chrome","chrome",report).Count();
+                    Check(count==Math.Min(i,32)*3,"profile candidates at "+i);
+                    if(i<=32)Check(report.Gaps.Count==0,"no false positive at "+i);
+                    else checkGap(32,"browser");
+                }
+            }
+            string other=Path.Combine(root,"Mixed");
+            for(int i=1;i<=257;i++) {
+                Directory.CreateDirectory(Path.Combine(other,"Other "+i));
+                if(i>=255) {
+                    Check(!CacheReview.Browser(other,"Chrome","chrome",report).Any(),"ignore non-profile directories at "+i);
+                    if(i<=256)Check(report.Gaps.Count==0,"directory limit not exceeded at "+i);
+                    else checkGap(256,"browser");
+                }
+            }
+            string models=Directory.CreateDirectory(Path.Combine(root,"models")).FullName;
+            for(int i=1;i<=1501;i++) {
+                File.WriteAllText(Path.Combine(models,"model"+i+".bin"),"");
+                if(i>=1499) {
+                    Check(CacheReview.Files(report,models,"*.bin","Test",false).Count()==Math.Min(i,1500),"matching files at "+i);
+                    if(i<=1500)Check(report.Gaps.Count==0,"file limit not exceeded at "+i);
+                    else checkGap(1500,"models");
+                }
+            }
+            string social=Path.Combine(root,"Tencent Files");
+            for(int i=1;i<=97;i++) {
+                Directory.CreateDirectory(Path.Combine(social,(10000+i).ToString()));
+                if(i>=95) {
+                    var rows=CacheReview.Social(social,"test",true,report).ToList();
+                    Check(rows.Count==Math.Min(i,96)+1 && (rows[0].SeparateRows==null)==(i>96),"account remainder at "+i);
+                    if(i<=96)Check(report.Gaps.Count==0,"account limit not exceeded at "+i);
+                    else checkGap(96,"social");
+                }
+            }
+            string ai=Path.Combine(root,"AI");
+            for(int i=1;i<=49;i++) {
+                Directory.CreateDirectory(Path.Combine(ai,"app-1."+i));
+                if(i>=47) {
+                    Check(CacheReview.RuntimeDirectories(ai,"Client",report).Count==Math.Min(i,48),"versions at "+i);
+                    if(i<=48)Check(report.Gaps.Count==0,"version limit not exceeded at "+i);
+                    else checkGap(48,"ai");
+                }
+            }
+            Check(report.Read(root,"temp","test",DeniedAfterOne,1500,"limit").Single()=="readable",
+                  "retain previously enumerated items on access denied");
+            checkGap(0,"temp");
+            Check(!report.Read(Path.Combine(root,"missing"),"temp","test",DeniedAfterOne,1500,"limit").Any()
+                  && report.Gaps.Count==0,"missing optional source is not a read failure");
+            var scan=new ScanControl((stage,count)=>{});
+            scan.Cancel();
+            var stopped=new CacheReview.Coverage(scan,rules);
+            Check(!CacheReview.Files(stopped,models,"*.bin","Test",false).Any() && stopped.Gaps.Count==0,
+                  "cancellation is not a file limit");
+        } finally {
+            ScanExclusions.TestFile=null;
+            Directory.Delete(root,true);
+        }
     }
 
     static void VerifyMsiResiduals()

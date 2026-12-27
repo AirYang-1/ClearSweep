@@ -294,6 +294,20 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
                 for row in data["items"]):
             raise RuntimeError("重复文件分组数据不完整，请重新扫描。")
     elif action in ("cleanup", "cache-scan"):
+        if action == "cache-scan":
+            gaps = data.get("coverage")
+            if (not isinstance(gaps, list) or not all(
+                    isinstance(gap, dict) and all(isinstance(gap.get(k), str) for k in ("rule", "app", "reason", "path"))
+                    and type(gap.get("limit")) is int and gap["limit"] >= 0
+                    and type(gap.get("canBrowse")) is bool
+                    and (not gap["canBrowse"] or (gap["limit"] > 0 and gap["path"]))
+                    for gap in gaps)):
+                raise RuntimeError("审阅数据不完整，请重新扫描。")
+            if not all(type(row.get("measured")) is bool and type(row.get("bytes")) is int
+                       and row["bytes"] >= 0 and type(row.get("canClean")) is bool
+                       and (row["measured"] or (row["bytes"] == 0 and not row["canClean"]))
+                       for row in data["items"]):
+                raise RuntimeError("审阅数据不完整，请重新扫描。")
         for row in data["items"]:
             if row.get("canClean") and (action == "cache-scan" or row.get("kind") == "文件夹"):
                 stamp = row.get("stamp")

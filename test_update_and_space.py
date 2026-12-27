@@ -363,6 +363,31 @@ class DownloadReviewTests(unittest.TestCase):
 
 
 class CacheRuleTests(unittest.TestCase):
+    def test_missing_custom_root_has_a_coverage_notice_without_a_cleanup_candidate(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            for section, name, rules in (("models", "models", []), ("apps", "Tencent Files", ["social"])):
+                with self.subTest(section=section):
+                    missing = str(Path(folder) / name)
+                    result = invoke("cache-scan", section=section, custom=missing, rules=rules)
+                    [gap] = [item for item in result["coverage"] if item["path"] == missing]
+                    self.assertEqual(gap["reason"], "手选目录已不可用")
+                    self.assertFalse(gap["canBrowse"])
+                    self.assertFalse(any(row["path"] == missing for row in result["items"]))
+
+    def test_account_limit_never_counts_extra_chats_as_shared_content(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder) / "Tencent Files"
+            for i in range(97):
+                account = root / str(10000 + i)
+                account.mkdir(parents=True)
+                (account / "chat.db").write_bytes(b"sample")
+            result = invoke("cache-scan", section="apps", custom=str(root), rules=["social"])
+            [gap] = [item for item in result["coverage"] if item["path"] == str(root)]
+            self.assertEqual((gap["limit"], gap["canBrowse"]), (96, True))
+            [row] = [item for item in result["items"] if item["path"] == str(root)]
+            self.assertFalse(row["measured"] or row["canClean"] or row["selected"] or row["bytes"])
+            self.assertEqual(len([item for item in result["items"] if Path(item["path"]).parent == root]), 96)
+
     def test_older_ai_runtime_requires_both_versions_and_cannot_be_recycled(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             root = Path(folder)

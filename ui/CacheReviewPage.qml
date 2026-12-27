@@ -10,6 +10,14 @@ ColumnLayout {
     readonly property bool downloadMode: backend.spaceSection === 8
     readonly property bool folderReviewMode: installerMode || organizerMode || duplicateMode || downloadMode
     readonly property bool rulesMode: backend.spaceSection === 1 || backend.spaceSection === 2
+    readonly property var totals: backend.cacheRuleStats.total
+    function label(key) { return appearance.localized(key, appearance.language) }
+    function amounts(stats) {
+        if (!stats) return ""
+        return (stats.partial ? label("部分结果") + " · " : "") + label("已测 %1").arg(stats.measured)
+            + " · " + label("可回收 %1").arg(stats.eligible)
+            + (stats.unmeasured ? " · " + label("%1 项未统计").arg(stats.unmeasured) : "")
+    }
     readonly property string scanText: downloadMode ? "扫描下载文件" : duplicateMode ? "扫描重复文件"
         : organizerMode ? "扫描快捷方式和空目录" : installerMode ? "扫描安装包"
         : ["扫描","扫描应用缓存","扫描临时文件","扫描模型"][backend.spaceSection] || "扫描"
@@ -59,7 +67,7 @@ ColumnLayout {
                 objectName: "cacheRulePopup"
                 x: rulesButton.width - width
                 y: rulesButton.height + 5
-                width: Math.min(380, page.width)
+                width: Math.min(backend.cachesScanned ? 480 : 380, page.width)
                 padding: 12
                 focus: true
                 onClosed: if (rulesButton.visible && rulesButton.enabled) rulesButton.forceActiveFocus(Qt.PopupFocusReason)
@@ -113,14 +121,12 @@ ColumnLayout {
                                 }
                                 Text {
                                     width: parent.width - parent.leftPadding
+                                    objectName: "cacheRuleStats_" + ruleCheck.modelData.key
                                     text: backend.cachesScanned && ruleCheck.stats
-                                        ? ruleCheck.stats.count + appearance.localized(" 项 · 已测 ", appearance.language)
-                                            + ruleCheck.stats.measured + appearance.localized(" · 可回收 ", appearance.language)
-                                            + ruleCheck.stats.eligible + (ruleCheck.stats.unmeasured ? " · " + ruleCheck.stats.unmeasured
-                                                + appearance.localized(" 项未统计", appearance.language) : "")
+                                        ? page.label("共 %1 项").arg(ruleCheck.stats.count) + " · " + page.amounts(ruleCheck.stats)
                                         : appearance.localized(ruleCheck.modelData.description, appearance.language)
                                     elide: Text.ElideRight
-                                    color: appearance.palette.muted
+                                    color: ruleCheck.stats?.partial ? appearance.palette.warning : appearance.palette.muted
                                     font.pixelSize: Math.round(11 * appearance.fontScale)
                                     textFormat: Text.PlainText
                                     DarkTip { visible: ruleCheck.hovered && parent.truncated; text: parent.text }
@@ -194,13 +200,143 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
     }
-    Text {
-        visible: (page.folderReviewMode || page.rulesMode) && !!backend.cacheInterruption
+    RowLayout {
+        visible: !!backend.cacheInterruption || (backend.cachesScanned && !!page.totals?.count)
         Layout.fillWidth: true
-        text: backend.cacheInterruption
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        color: appearance.palette.muted
+        Text {
+            objectName: "cacheScopeSummary"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: backend.cacheInterruption && backend.cacheInterruption !== "部分范围未统计"
+                ? appearance.localizedReview(backend.cacheInterruption, appearance.language) : page.amounts(page.totals)
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.pixelSize: Math.round(12 * appearance.fontScale)
+            color: page.totals?.partial || backend.cacheInterruption ? appearance.palette.warning : appearance.palette.muted
+        }
+        GlassButton {
+            id: scopeButton
+            objectName: "cacheScopeButton"
+            visible: backend.cacheCoverage.length > 0
+            text: page.label("统计范围") + "  " + backend.cacheCoverage.length
+            iconName: "info"
+            quiet: true
+            implicitHeight: 32
+            selected: scopePopup.opened
+            onClicked: scopePopup.open()
+            GlassPopup {
+                id: scopePopup
+                objectName: "cacheScopePopup"
+                parent: Overlay.overlay
+                anchors.centerIn: parent
+                width: Math.min(580, page.width)
+                height: Math.min(400, 140 + Math.max(100, problems.contentHeight))
+                modal: true
+                padding: 16
+                focus: true
+                onClosed: if (scopeButton.visible) scopeButton.forceActiveFocus(Qt.PopupFocusReason)
+                Connections {
+                    target: backend
+                    function onCachesChanged() { if (!backend.cacheCoverage.length) scopePopup.close() }
+                }
+                contentItem: ColumnLayout {
+                    spacing: 10
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: page.label("统计范围")
+                            Layout.fillWidth: true
+                            font.pixelSize: Math.round(16 * appearance.fontScale)
+                            font.weight: Font.DemiBold
+                            color: appearance.palette.text
+                        }
+                        GlassButton {
+                            objectName: "closeCacheScope"
+                            text: "关闭"
+                            quiet: true
+                            implicitHeight: 32
+                            onClicked: scopePopup.close()
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: page.label("仅统计已核验的项目。超出上限的目录可单独分析，结果不计入本次扫描。")
+                        color: appearance.palette.muted
+                        font.pixelSize: Math.round(12 * appearance.fontScale)
+                    }
+                    ListView {
+                        id: problems
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        model: scopePopup.visible ? backend.cacheCoverage : []
+                        clip: true
+                        spacing: 6
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Rectangle {
+                            id: gap
+                            required property var modelData
+                            required property int index
+                            width: ListView.view.width - 10
+                            height: gapRow.implicitHeight + 18
+                            radius: 9
+                            color: Qt.alpha(appearance.palette.overlay, .05)
+                            RowLayout {
+                                id: gapRow
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 12
+                                width: parent.width - 24
+                                spacing: 10
+                                ColumnLayout {
+                                    spacing: 3
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: page.label(gap.modelData.app)
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: Math.round(13 * appearance.fontScale)
+                                        color: appearance.palette.text
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        objectName: "cacheScopeReason_" + gap.index
+                                        Layout.fillWidth: true
+                                        text: appearance.localizedReview(gap.modelData.reason, appearance.language)
+                                            + (gap.modelData.limit ? " · " + gap.modelData.limit : "")
+                                        color: appearance.palette.warning
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        font.pixelSize: Math.round(12 * appearance.fontScale)
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: !!text
+                                        text: gap.modelData.path
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideMiddle
+                                        color: appearance.palette.muted
+                                        font.pixelSize: Math.round(11 * appearance.fontScale)
+                                        HoverHandler { id: pathHover }
+                                        DarkTip { visible: pathHover.hovered && parent.truncated; text: parent.text }
+                                    }
+                                }
+                                GlassButton {
+                                    objectName: "cacheInspectScope_" + gap.index
+                                    text: "分目录查看"
+                                    visible: gap.modelData.canBrowse
+                                    enabled: !backend.busy && !backend.space.busy
+                                    iconName: "disk"
+                                    quiet: true
+                                    implicitHeight: 34
+                                    onClicked: backend.inspectCacheCoverage(gap.index)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     GlassPanel {
         Layout.fillWidth: true
@@ -321,9 +457,11 @@ ColumnLayout {
                     }
                     Text {
                         Layout.preferredWidth: 85
-                        text: entry.modelData.size
+                        objectName: "cacheSize_" + entry.index
+                        text: entry.modelData.measured === false ? page.label("未统计") : entry.modelData.size
                         horizontalAlignment: Text.AlignRight
-                        color: appearance.palette.text
+                        color: entry.modelData.measured === false ? appearance.palette.warning : appearance.palette.text
+                        font.pixelSize: Math.round(12 * appearance.fontScale)
                     }
                     GlassButton {
                         iconName:"info";implicitWidth:29;quiet:true
@@ -351,11 +489,11 @@ ColumnLayout {
             }
             Text {
                 anchors.centerIn: parent
-                visible: !cacheList.count&&!backend.scanActive&&!backend.cacheInterruption
+                visible: !cacheList.count&&!backend.scanActive
                 width: parent.width - 20
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: backend.busy ? "正在核验项目…" : page.rulesMode && !backend.cacheRuleSelection.length
+                text: backend.busy ? "正在核验项目…" : backend.cacheInterruption ? page.label("暂无已核验结果") : page.rulesMode && !backend.cacheRuleSelection.length
                     ? appearance.localized("请在清理规则中至少启用一个扫描类别", appearance.language) :
                     backend.cachesScanned ? "未发现支持的项目" : "点击「" + page.scanText + "」开始"
                 color: appearance.palette.muted

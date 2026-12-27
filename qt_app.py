@@ -448,7 +448,6 @@ class Backend(QObject):
         self._scan_job = None
         self._registry_backup_count = 0
         self._residual_interruption = ""
-        self._cache_interruption = ""
         self._uninstall_target = {}
         self._post_uninstall_stage = None
         self._residuals_scanned = False
@@ -465,8 +464,7 @@ class Backend(QObject):
         self._maintenance_detail_text = ""
         self._explanation_context = ""
         self._space_section = 0
-        self._caches = []
-        self._caches_scanned = False
+        self._clear_cache_results()
         self._cache_roots = {}
         self._cache_rules = {section: {key for key, _, _ in rules} for section, rules in CACHE_RULES.items()}
         self._downloads_age = 30
@@ -514,9 +512,7 @@ class Backend(QObject):
         if self._busy or section == self._space_section or not 0 <= section <= 8:
             return
         self._space_section = section
-        self._caches = []
-        self._caches_scanned = False
-        self._cache_interruption = ""
+        self._clear_cache_results()
         self.cacheSectionChanged.emit()
         self.cachesChanged.emit()
         if self._page == 4:
@@ -612,17 +608,56 @@ class Backend(QObject):
             self._cache_roots.pop("apps")
             self.scanCaches()
 
+    def _clear_cache_results(self):
+        self._caches = []
+        self._caches_scanned = False
+        self._cache_interruption = ""
+        self._cache_coverage = []
+        self._cache_stats = {}
+
+    def _summarize_cache(self, gaps, cancelled):
+        self._cache_coverage = list(gaps)
+        groups = {key: [] for key in self.cacheRuleSelection}
+        partial = {gap["rule"] for gap in gaps}
+        for row in self._caches:
+            key = row.get("rule", "")
+            if key in groups:
+                groups[key].append(row)
+            row["measured"] = row.get("measured", row.get("size") not in (None, "", "—"))
+            if row["measured"]:
+                row["size"] = size_text(row["bytes"])
+            else:
+                row.update(selected=False, canClean=False, size="—")
+                self._cache_coverage.append(dict(rule=key, app=row.get("app", ""), path=row.get("path", ""),
+                    reason=row.get("reason", "未统计"), limit=0, canBrowse=False))
+        groups["total"] = self._caches
+        self._cache_stats = {}
+        for key, items in groups.items():
+            measured = [row for row in items if row["measured"]]
+            self._cache_stats[key] = dict(
+                count=len(items), unmeasured=len(items)-len(measured),
+                measured=size_text(sum(row["bytes"] for row in measured)) if measured else "—",
+                eligible=size_text(sum(row["bytes"] for row in measured if row["canClean"]))
+                    if measured and not cancelled else "—",
+                partial=cancelled or len(items)!=len(measured) or (bool(partial) if key=="total" else key in partial))
+
     @Property("QVariantMap", notify=cachesChanged)
     def cacheRuleStats(self):
-        rows = {key: [] for key in self.cacheRuleSelection}
-        for row in self._caches:
-            if row.get("rule") in rows:
-                rows[row["rule"]].append(row)
-        return {key: dict(count=len(items),
-                          measured=size_text(sum(row["bytes"] for row in items)),
-                          eligible=size_text(sum(row["bytes"] for row in items if row["canClean"])),
-                          unmeasured=sum(row["size"] == "—" for row in items))
-                for key, items in rows.items()}
+        return self._cache_stats
+
+    @Property("QVariantList", notify=cachesChanged)
+    def cacheCoverage(self):
+        return self._cache_coverage
+
+    @Slot(int)
+    def inspectCacheCoverage(self, index):
+        if (self._busy or self._pending or self._space.busy or not self._caches_scanned
+                or not 0 <= index < len(self._cache_coverage)):
+            return
+        gap = self._cache_coverage[index]
+        if gap.get("canBrowse") and gap.get("limit") and gap.get("path"):
+            self.setSpaceSection(0)
+            self._space.scan(gap["path"])
 
     @Slot(str, bool)
     def setCacheRule(self, key, enabled):
@@ -636,9 +671,7 @@ class Backend(QObject):
             chosen.add(key)
         else:
             chosen.remove(key)
-        self._caches = []
-        self._caches_scanned = False
-        self._cache_interruption = ""
+        self._clear_cache_results()
         self._status = "清理规则已更新，点击扫描查看结果。" if chosen else "请至少启用一项清理规则。"
         self.cachesChanged.emit()
         self.changed.emit()
@@ -654,9 +687,7 @@ class Backend(QObject):
     @Property(str, notify=cachesChanged)
     def cacheSize(self):
         total = sum(row["bytes"] for row in self._caches if row["selected"])
-        if self._cache_section() in ("installers", "organize", "duplicates", "downloads"):
-            return size_text(total)
-        return size_label(total / 1048576)
+        return size_text(total)
 
     @Slot()
     def scanCaches(self):
@@ -669,9 +700,7 @@ class Backend(QObject):
             if section in ("installers", "organize", "duplicates", "downloads") and (not custom or not Path(custom).is_dir()):
                 self.chooseCacheRoot()
                 return
-            self._caches = []
-            self._caches_scanned = False
-            self._cache_interruption = ""
+            self._clear_cache_results()
             self.cachesChanged.emit()
             parameters = {"age": self._downloads_age} if section == "downloads" else {}
             if section in self._cache_rules:
@@ -1286,9 +1315,7 @@ class Backend(QObject):
         self._maintenance_diagnostics = False
         self._maintenance_message = "排除规则已更新，请重新扫描。"
         self._maintenance_notice = ""
-        self._caches = []
-        self._caches_scanned = False
-        self._cache_interruption = ""
+        self._clear_cache_results()
         self._app_measurements.clear()
         self._space.invalidate_exclusions()
         self._batch_residuals.rules_changed()
@@ -1970,8 +1997,7 @@ class Backend(QObject):
                 self._clipboard_status = error
                 title = "剪贴板操作未完成"
             if action in ("cache-recycle", "installer-recycle", "organize-recycle", "duplicate-recycle", "download-recycle"):
-                self._caches = []
-                self._caches_scanned = False
+                self._clear_cache_results()
                 self.cachesChanged.emit()
                 if action == "installer-recycle":
                     title = "安装包回收未完成"
@@ -2243,14 +2269,16 @@ class Backend(QObject):
                     row["groupTitle"] = labels.get(row["group"], "")
             self._caches_scanned = True
             self._cache_interruption = interruption or data.get("note", "").strip()
+            if rules or self._cache_section() == "models":
+                self._summarize_cache(data.get("coverage", []), bool(interruption))
+                if self._cache_coverage and not self._cache_interruption:
+                    self._cache_interruption = "部分范围未统计"
             self.cachesChanged.emit()
             label = {"installers": "安装包", "organize": "快捷方式或空文件夹",
                      "duplicates": "重复文件路径", "downloads": "下载文件"}.get(self._cache_section(), "缓存或数据目录")
             self._status = self._cache_interruption or f"共发现 {len(self._caches)} 个{label}"
         elif action == "cache-recycle":
-            self._caches = []
-            self._caches_scanned = False
-            self._cache_interruption = ""
+            self._clear_cache_results()
             self.cachesChanged.emit()
             self._status = str(data)
         elif action in ("installer-recycle", "organize-recycle") and finished:
@@ -2260,9 +2288,7 @@ class Backend(QObject):
             self.cachesChanged.emit()
             self._status = str(data)
         elif action in ("duplicate-recycle", "download-recycle"):
-            self._caches = []
-            self._caches_scanned = False
-            self._cache_interruption = ""
+            self._clear_cache_results()
             self.cachesChanged.emit()
             self._status = str(data) + "请重新扫描查看剩余文件。"
         elif action in MSI_OPERATIONS or action == 'uninstall':

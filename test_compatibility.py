@@ -47,11 +47,21 @@ class BridgeFailureTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):invoke(action)
         for action in ("cleanup", "cache-scan"):
             for stamp in (None, "FF", "Z"*64):
-                row = dict(kind="文件夹", path=r"C:\sample", canClean=True, stamp=stamp)
-                result = self.result(json.dumps(dict(ok=True, data=dict(items=[row]))))
+                row = dict(kind="文件夹", path=r"C:\sample", canClean=True, stamp=stamp, bytes=0, measured=True)
+                result = self.result(json.dumps(dict(ok=True, data=dict(items=[row], coverage=[]))))
                 with self.subTest(action=action, stamp=stamp), patch('bridge_client.subprocess.run', return_value=result):
                     with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
                         invoke(action)
+
+    def test_invalid_coverage_and_unmeasured_cleanup_are_rejected(self):
+        gap = dict(rule="temp", app="Temp", reason="匹配文件上限", path=r"C:\temp", limit=1500, canBrowse=True)
+        row = dict(measured=False, bytes=0, canClean=False)
+        for gaps, item in (([None], row), ([dict(gap, path="")], row), ([dict(gap, limit=0)], row),
+                           ([], dict(row, bytes=55)), ([], dict(row, canClean=True, path="X", stamp="F"*64))):
+            result = self.result(json.dumps(dict(ok=True, data=dict(items=[item], coverage=gaps))))
+            with self.subTest(gaps=gaps, item=item), patch('bridge_client.subprocess.run', return_value=result):
+                with self.assertRaisesRegex(RuntimeError, "审阅数据不完整"):
+                    invoke("cache-scan", section="system")
 
     def test_engine_success_cannot_override_a_timeout_or_stop(self):
         row = dict(kind="文件夹", path=r"C:\Fixture", stamp="A"*64, selected=True, canClean=True)

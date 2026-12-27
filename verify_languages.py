@@ -977,6 +977,45 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def coverage_flow():
+        click("navPage4")
+        click("cacheTab")
+        root = str(temp / "Browser")
+        row = dict(app="Edge · Default", rule="browser", path=root + r"\Default\Cache",
+                   type="Cache", measured=True, bytes=0, size="0.0 KB", canClean=True, canBrowse=True,
+                   selected=False, source="", risk="", reason="可重建的缓存")
+        gap = dict(rule="browser", app="Edge", path=root, limit=32, canBrowse=True, reason="浏览器配置档上限")
+        for language in ("zh-CN", "zh-TW", "en-US", "ja-JP"):
+            prefs.setOption("language", language)
+            window.resize(1120, 700)
+            prefs.setOption("fontScale", 1.15)
+            backend._completed("cache-scan", dict(items=[dict(row), dict(row, measured=False, rule="social",
+                app="QQ", reason="账户目录未核对完整，未统计根目录其他内容")], coverage=[gap]), "")
+            QTest.qWait(150)
+            assert prefs.ui_text("部分结果") in find("cacheScopeSummary").property("text")
+            assert find("cacheSize_0").property("text") == "0.0 B"
+            assert find("cacheSize_1").property("text") == prefs.ui_text("未统计")
+            click("cacheRuleButton")
+            assert prefs.ui_text("部分结果") in find("cacheRuleStats_browser").property("text")
+            QTest.keyClick(window, Qt.Key_Escape)
+            QTest.qWait(120)
+            click("cacheScopeButton")
+            assert prefs.ui_text(gap["reason"]) in find("cacheScopeReason_0").property("text")
+            capture(language + "-coverage")
+            click("closeCacheScope")
+        backend.setSpaceSection(3)
+        backend._completed("cache-scan", dict(items=[], coverage=[dict(gap, rule="models", limit=1500,
+                           reason="匹配文件上限")]), "")
+        QTest.qWait(150)
+        click("cacheScopeButton")
+        assert "1500" in find("cacheScopeReason_0").property("text")
+        capture("models-limit")
+        with patch.object(backend.space, "scan") as scan:
+            click("cacheInspectScope_0")
+            assert backend.spaceSection == 0, (backend.spaceSection, backend.cacheCoverage, warnings)
+            scan.assert_called_once_with(root)
+        assert backend.spaceSection == 0 and not backend.cacheCoverage and not requests
+
     def preferences_flow():
         prefs.save()
         other = Appearance(prefs.path)
@@ -1376,6 +1415,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode == "--coverage":
+            coverage_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: coverage details, measured zero, unmeasured, limits and folder inspection")
+            return
         if mode == "--preferences":
             preferences_flow()
             assert not overflows, overflows
@@ -1532,4 +1577,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences", "--coverage")), ""))

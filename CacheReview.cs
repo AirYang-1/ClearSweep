@@ -19,7 +19,7 @@ namespace ClearSweep
             public bool CanClean, CanBrowse;
         }
 
-        sealed class Location
+        internal sealed class Location
         {
             public string App, Path, Process, Note, Rule, Type, Source, Risk;
             public ISet<string> SeparateRows;
@@ -35,29 +35,85 @@ namespace ClearSweep
         static readonly string[] SystemRules = {"temp","shader","thumbnails","windows"};
         static readonly string[] AiClients = {"Cursor","Windsurf","Trae","Claude","Codex"};
 
-        static IEnumerable<Location> Browser(string root, string app, string process)
+        // Missing optional directories are normal. An unreadable or truncated
+        // source must not look like a completely measured, empty directory.
+        internal sealed class Coverage
         {
-            if (!Directory.Exists(root) || !Cleanup.AllowedPath(root)) yield break;
-            string[] profiles;
-            try {
-                profiles = Directory.EnumerateDirectories(root).Take(256)
-                    .Where(path => Path.GetFileName(path) == "Default" || BrowserProfile.IsMatch(Path.GetFileName(path)))
-                    .Take(32).ToArray();
+            internal readonly List<object> Gaps;
+            readonly ScanControl scan;
+            readonly ScanExclusions exclusions;
+
+            internal Coverage(ScanControl control,ScanExclusions rules,List<object> gaps=null)
+            {
+                scan=control;
+                exclusions=rules;
+                Gaps=gaps??new List<object>();
             }
-            catch (IOException) { yield break; }
-            catch (UnauthorizedAccessException) { yield break; }
-            foreach (var profile in profiles)
+
+            internal void Gap(string rule,string app,string path,string reason,int limit=0)
+            {
+                Gaps.Add(new {rule,app,path,reason,limit,canBrowse=limit>0});
+            }
+
+            internal bool Available(string root,string rule,string app,bool required=false)
+            {
+                try {
+                    if(scan!=null && scan.Cancelled)return false;
+                    var attrs=Util.AttributesOrMissing(root);
+                    if(!attrs.HasValue || (attrs.Value&FileAttributes.Directory)==0) {
+                        if(required)Gap(rule,app,root,"手选目录已不可用");
+                        return false;
+                    }
+                    if(!Cleanup.AllowedPath(root)) {
+                        Gap(rule,app,root,"受保护路径，或路径经过链接");
+                        return false;
+                    }
+                    if(exclusions.SkipsSearchPath(ScanExclusions.NormalizePath(root))) {
+                        Gap(rule,app,root,"命中路径排除规则");
+                        return false;
+                    }
+                    return true;
+                } catch(UnauthorizedAccessException) {Gap(rule,app,root,"没有目录读取权限");}
+                catch(IOException) {Gap(rule,app,root,"目录读取不完整");}
+                return false;
+            }
+
+            // Probe one extra item, not one extra full page. Retain what was
+            // enumerated if an I/O failure interrupts a directory mid-read.
+            internal List<string> Read(string root,string rule,string app,Func<IEnumerable<string>> enumerate,
+                                       int limit,string reason)
+            {
+                var items=new List<string>();
+                if(!Available(root,rule,app))return items;
+                try {
+                    foreach(string path in enumerate()) {
+                        if(scan!=null&&!scan.Step())break;
+                        if(items.Count==limit) {
+                            Gap(rule,app,root,reason,limit);
+                            break;
+                        }
+                        items.Add(path);
+                    }
+                } catch(UnauthorizedAccessException) {Gap(rule,app,root,"没有目录读取权限");}
+                catch(IOException) {Gap(rule,app,root,"目录读取不完整");}
+                return items;
+            }
+        }
+
+        internal static IEnumerable<Location> Browser(string root, string app, string process, Coverage coverage)
+        {
+            var directories=coverage.Read(root,"browser",app,()=>Directory.EnumerateDirectories(root),256,"浏览器子目录上限");
+            var profiles=directories.Where(path => Path.GetFileName(path) == "Default" || BrowserProfile.IsMatch(Path.GetFileName(path)))
+                .Take(33).ToArray();
+            if(profiles.Length>32)coverage.Gap("browser",app,root,"浏览器配置档上限",32);
+            foreach (var profile in profiles.Take(32))
                 foreach (var name in CacheNames)
                     yield return new Location { App=app+" · "+Path.GetFileName(profile), Path=Path.Combine(profile,name), Process=process, Rule="browser" };
         }
 
-        static IEnumerable<Location> Files(string root, string pattern, string app, bool aged, string process="", string rule="")
+        internal static IEnumerable<Location> Files(Coverage coverage,string root, string pattern, string app, bool aged, string process="", string rule="models")
         {
-            if (!Directory.Exists(root)) yield break;
-            string[] paths;
-            try { paths=Directory.EnumerateFiles(root,pattern).Take(1500).ToArray(); }
-            catch (IOException) { yield break; }
-            catch (UnauthorizedAccessException) { yield break; }
+            var paths=coverage.Read(root,rule,app,()=>Directory.EnumerateFiles(root,pattern),1500,"匹配文件上限");
             foreach (string path in paths) yield return new Location { App=app, Path=path, File=true, Aged=aged, Process=process, Rule=rule };
         }
 
@@ -73,7 +129,7 @@ namespace ClearSweep
             return false;
         }
 
-        static bool TrySocialRoot(string input,out string path)
+        static bool TrySocialRoot(string input,out string path,Coverage coverage)
         {
             path="";
             if(!Util.LocalPath(input))return false;
@@ -81,32 +137,30 @@ namespace ClearSweep
                 var drive=new DriveInfo(Path.GetPathRoot(input));
                 if(drive.DriveType!=DriveType.Fixed && drive.DriveType!=DriveType.Removable)return false;
                 string normalized=ScanExclusions.NormalizePath(input);
-                if(!IsSocialRoot(Path.GetFileName(normalized)) || !Directory.Exists(normalized))return false;
+                if(!IsSocialRoot(Path.GetFileName(normalized)) || !Util.AttributesOrMissing(normalized).HasValue)return false;
                 path=normalized;
                 return true;
             } catch(ArgumentException) {return false;}
-            catch(IOException) {return false;}
-            catch(UnauthorizedAccessException) {return false;}
+            catch(IOException) {coverage.Gap("social","社交软件",input,"目录读取不完整");return false;}
+            catch(UnauthorizedAccessException) {coverage.Gap("social","社交软件",input,"没有目录读取权限");return false;}
         }
 
-        static IEnumerable<Location> Social(string root,string source,bool measure)
+        internal static IEnumerable<Location> Social(string root,string source,bool measure,Coverage coverage)
         {
             bool qq=Path.GetFileName(root).Equals("Tencent Files",StringComparison.OrdinalIgnoreCase);
             string app=qq?"QQ":"微信";
-            string[] accounts=null;
-            try {
-                if(Cleanup.AllowedPath(root))
-                    accounts=Directory.EnumerateDirectories(root).Take(96)
-                        .Where(path=>Regex.IsMatch(Path.GetFileName(path),qq?@"^[0-9]{5,16}$":@"^wxid_[a-zA-Z0-9_]{3,64}$"))
-                        .ToArray();
-            } catch(IOException) {}
-            catch(UnauthorizedAccessException) {}
+            int previous=coverage.Gaps.Count;
+            var accounts=coverage.Read(root,"social",app,()=>Directory.EnumerateDirectories(root),96,"社交数据子目录上限")
+                .Where(path=>Regex.IsMatch(Path.GetFileName(path),qq?@"^[0-9]{5,16}$":@"^wxid_[a-zA-Z0-9_]{3,64}$"))
+                .ToArray();
+            bool complete=coverage.Gaps.Count==previous;
             if(measure) {
+                // Without a full list of accounts the rest of the root could
+                // contain unexamined conversations. Do not total it as "other".
                 yield return new Location { App=app, Path=root, ReadOnly=true, Rule="social", Source=source, Risk="personal",
-                    Type="根目录其他内容", Note=accounts==null?"无法核对账户目录，仅供查看":"账户目录另列，此项统计其余文件",
-                    SeparateRows=accounts==null?null:new HashSet<string>(accounts,StringComparer.OrdinalIgnoreCase) };
+                    Type="根目录其他内容", Note=complete?"账户目录另列，此项统计其余文件":"账户目录未核对完整，未统计根目录其他内容",
+                    SeparateRows=complete?new HashSet<string>(accounts,StringComparer.OrdinalIgnoreCase):null };
             }
-            if(accounts==null)yield break;
             foreach(var account in accounts) {
                 string cache=qq?Path.Combine(account,"nt_qq","nt_data"):Path.Combine(account,"cache");
                 string label=app+" · "+Path.GetFileName(account);
@@ -115,7 +169,7 @@ namespace ClearSweep
                     yield return new Location { App=label, Path=account, ReadOnly=true, Rule="social", Source=source, Risk="personal",
                         Type="账户数据", Note="聊天记录、附件及其他账户文件，仅供查看。渲染缓存另列",
                         SeparateRows=new HashSet<string>(caches,StringComparer.OrdinalIgnoreCase) };
-                if(!Cleanup.AllowedPath(cache))continue;
+                if(!coverage.Available(cache,"social",label))continue;
                 foreach(var path in caches)
                     yield return new Location { App=label, Path=path, Process=qq?"QQ;QQNT":"WeChat;Weixin",
                         Rule="social", Source=source, Risk="cache" };
@@ -161,12 +215,21 @@ namespace ClearSweep
             catch(System.ComponentModel.Win32Exception) {return null;}
         }
 
-        static IEnumerable<Location> OlderRuntimes(ScanControl scan)
+        internal static List<string> RuntimeDirectories(string root,string product,Coverage coverage)
+        {
+            return coverage.Read(root,"ai",product,()=>Directory.EnumerateDirectories(root,"app-*"),48,"AI 版本目录上限");
+        }
+
+        static IEnumerable<Location> OlderRuntimes(ScanControl scan,Coverage coverage)
         {
             var warnings=new List<string>();
             if(scan!=null)scan.Begin("核对 AI 工具登记与应用版本");
             var apps=Inventory.Scan(warnings,true,false,scan);
-            if(warnings.Count>0 || (scan!=null&&scan.Cancelled))yield break;
+            if(scan!=null&&scan.Cancelled)yield break;
+            if(warnings.Count>0) {
+                coverage.Gap("ai","较早版本目录","","清单读取不完整");
+                yield break;
+            }
             foreach(var app in apps) {
                 if(scan!=null&&scan.Cancelled)yield break;
                 string product=AiClients.FirstOrDefault(name=>String.Equals(name,app.Name,StringComparison.OrdinalIgnoreCase));
@@ -176,19 +239,15 @@ namespace ClearSweep
                 try {
                     if(new DriveInfo(Path.GetPathRoot(app.Location)).DriveType!=DriveType.Fixed)continue;
                     root=Rescue.RequireDirectory(app.Location);
-                    if(!Cleanup.AllowedPath(root))continue;
-                } catch(IOException) {continue;}
+                    if(!coverage.Available(root,"ai",product))continue;
+                } catch(IOException) {coverage.Gap("ai",product,app.Location,"目录读取不完整");continue;}
                 catch(ArgumentException) {continue;}
-                catch(UnauthorizedAccessException) {continue;}
+                catch(UnauthorizedAccessException) {coverage.Gap("ai",product,app.Location,"没有目录读取权限");continue;}
                 if(Path.GetFileName(root).StartsWith("app-",StringComparison.OrdinalIgnoreCase)) {
                     if(VerifyRuntime(root,product)!=registered)continue;
                     root=Path.GetDirectoryName(root);
                 }
-                if(!Cleanup.AllowedPath(root))continue;
-                string[] versions;
-                try {versions=Directory.EnumerateDirectories(root,"app-*").Take(48).ToArray();}
-                catch(IOException) {continue;}
-                catch(UnauthorizedAccessException) {continue;}
+                var versions=RuntimeDirectories(root,product,coverage);
                 var identified=new Dictionary<string,Version>(StringComparer.OrdinalIgnoreCase);
                 foreach(string directory in versions) {
                     if(scan!=null&&!scan.Step())yield break;
@@ -205,7 +264,7 @@ namespace ClearSweep
             }
         }
 
-        static IEnumerable<Location> Catalog(string section,string custom,HashSet<string> rules,bool measure=false)
+        static IEnumerable<Location> Catalog(string section,string custom,HashSet<string> rules,Coverage coverage,bool measure=false)
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -214,11 +273,11 @@ namespace ClearSweep
             if (section=="system") {
                 if (Util.LocalPath(local)) {
                     if(rules.Contains("temp"))
-                        foreach(var file in Files(Path.Combine(local,"Temp"),"*","用户临时文件",true,rule:"temp")) yield return file;
+                        foreach(var file in Files(coverage,Path.Combine(local,"Temp"),"*","用户临时文件",true,rule:"temp")) yield return file;
                     if(rules.Contains("shader"))
                         yield return new Location { App="DirectX 着色器", Path=Path.Combine(local,"D3DSCache"), Rule="shader" };
                     if(rules.Contains("thumbnails"))
-                        foreach(var file in Files(Path.Combine(local,"Microsoft","Windows","Explorer"),"thumbcache_*.db","缩略图",false,"explorer","thumbnails")) yield return file;
+                        foreach(var file in Files(coverage,Path.Combine(local,"Microsoft","Windows","Explorer"),"thumbcache_*.db","缩略图",false,"explorer","thumbnails")) yield return file;
                 }
                 string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                 if (rules.Contains("windows") && Util.LocalPath(windows)) {
@@ -242,15 +301,22 @@ namespace ClearSweep
                 yield return new Location { App="Hugging Face 模型库",Path=hf,ReadOnly=true,Note="模型快照和数据块可能共享，仅供分析" };
                 string checkpoints=Util.LocalPath(custom) && Path.GetFileName(custom).Equals("models",StringComparison.OrdinalIgnoreCase)
                     ?custom:Path.Combine(home,"ComfyUI","models");
+                if(!String.IsNullOrEmpty(custom)) {
+                    if(checkpoints!=custom) {
+                        coverage.Gap("models","ComfyUI",custom,"手选目录已不可用");
+                        yield break;
+                    }
+                    if(!coverage.Available(custom,"models","ComfyUI",true))yield break;
+                }
                 foreach(string kind in new[]{"checkpoints","loras","embeddings","vae"})
-                    foreach(var file in Files(Path.Combine(checkpoints,kind),"*.safetensors","ComfyUI · "+kind,false,"python;pythonw;ComfyUI"))
+                    foreach(var file in Files(coverage,Path.Combine(checkpoints,kind),"*.safetensors","ComfyUI · "+kind,false,"python;pythonw;ComfyUI"))
                         yield return file;
                 yield break;
             }
             if (rules.Contains("browser") && Util.LocalPath(local)) {
-                foreach (var location in Browser(Path.Combine(local,"Google","Chrome","User Data"),"Chrome","chrome")) yield return location;
-                foreach (var location in Browser(Path.Combine(local,"Microsoft","Edge","User Data"),"Edge","msedge")) yield return location;
-                foreach (var location in Browser(Path.Combine(local,"BraveSoftware","Brave-Browser","User Data"),"Brave","brave")) yield return location;
+                foreach (var location in Browser(Path.Combine(local,"Google","Chrome","User Data"),"Chrome","chrome",coverage)) yield return location;
+                foreach (var location in Browser(Path.Combine(local,"Microsoft","Edge","User Data"),"Edge","msedge",coverage)) yield return location;
+                foreach (var location in Browser(Path.Combine(local,"BraveSoftware","Brave-Browser","User Data"),"Brave","brave",coverage)) yield return location;
             }
             if (Util.LocalPath(roaming)) {
                 if (rules.Contains("editors"))
@@ -267,14 +333,17 @@ namespace ClearSweep
             }
             if (!rules.Contains("social")) yield break;
             string chosen;
-            if(TrySocialRoot(custom,out chosen)) {
-                foreach(var location in Social(chosen,"手选位置",measure))yield return location;
+            int previous=coverage.Gaps.Count;
+            if(TrySocialRoot(custom,out chosen,coverage)) {
+                foreach(var location in Social(chosen,"手选位置",measure,coverage))yield return location;
+            } else if(!String.IsNullOrEmpty(custom) && coverage.Gaps.Count==previous) {
+                coverage.Gap("social","社交软件",custom,"手选目录已不可用");
             }
             if (!Util.LocalPath(docs))yield break;
             foreach(var name in SocialRoots) {
                 string root;
-                if(!TrySocialRoot(Path.Combine(docs,name),out root) || Util.Under(root,chosen) || Util.Under(chosen,root))continue;
-                foreach(var location in Social(root,"默认位置",measure))yield return location;
+                if(!TrySocialRoot(Path.Combine(docs,name),out root,coverage) || Util.Under(root,chosen) || Util.Under(chosen,root))continue;
+                foreach(var location in Social(root,"默认位置",measure,coverage))yield return location;
             }
         }
 
@@ -350,26 +419,33 @@ namespace ClearSweep
             return entry;
         }
 
-        public static List<Entry> Scan(string section,string custom,ScanControl scan=null,IEnumerable<string> rules=null)
+        public static List<Entry> Scan(string section,string custom,ScanControl scan=null,IEnumerable<string> rules=null,List<object> gaps=null)
         {
+            RequireCacheSection(section);
             var exclusions = ScanExclusions.Load();
+            var coverage=new Coverage(scan,exclusions,gaps);
             var rows=new List<Entry>();
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var selectedRules=ResolveRules(section,rules);
             string scope=ReviewScope(section,custom,selectedRules);
-            var locations=Catalog(section,custom,selectedRules,true);
+            var locations=Catalog(section,custom,selectedRules,coverage,true);
             if(section!="system" && section!="models" && selectedRules.Contains("ai")) {
                 string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 if(Util.LocalPath(roaming)) locations=locations.Concat(AiClients.Select(app=>DiagnosticLog(app,Path.Combine(roaming,app,"logs"))));
                 if(Util.LocalPath(home)) locations=locations.Concat(new[]{DiagnosticLog("Codex CLI",Path.Combine(home,".codex","log"))});
-                locations=locations.Concat(OlderRuntimes(scan));
+                locations=locations.Concat(OlderRuntimes(scan,coverage));
             }
             foreach (var location in locations) {
                 if(scan!=null&&!scan.Step())break;
-                if(!(location.File?File.Exists(location.Path):Directory.Exists(location.Path))||!seen.Add(location.Path))continue;
-                try { rows.Add(Inspect(location,scope,exclusions,scan)); }
+                if(!seen.Add(location.Path))continue;
+                try {
+                    if(!Util.AttributesOrMissing(location.Path).HasValue)continue;
+                    rows.Add(Inspect(location,scope,exclusions,scan));
+                }
                 catch(OperationCanceledException) { break; }
+                catch(UnauthorizedAccessException) {coverage.Gap(location.Rule??"models",location.App,location.Path,"没有目录读取权限");}
+                catch(IOException) {coverage.Gap(location.Rule??"models",location.App,location.Path,"目录读取不完整");}
             }
             return rows.OrderByDescending(entry=>entry.CanClean).ThenByDescending(entry=>entry.Bytes).ToList();
         }
@@ -392,7 +468,7 @@ namespace ClearSweep
             foreach (string path in paths) exclusions.RequirePath(path);
             var selectedRules=ResolveRules(section,rules);
             string scope=ReviewScope(section,custom,selectedRules);
-            var catalog=Catalog(section,custom,selectedRules).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
+            var catalog=Catalog(section,custom,selectedRules,new Coverage(null,exclusions)).Where(location=>!location.ReadOnly&&(location.File?System.IO.File.Exists(location.Path):Directory.Exists(location.Path)))
                 .GroupBy(location=>location.Path,StringComparer.OrdinalIgnoreCase).Select(group=>group.First())
                 .ToDictionary(location=>location.Path,StringComparer.OrdinalIgnoreCase);
             Action<Location,ScanExclusions> verify=(location,active)=>{
