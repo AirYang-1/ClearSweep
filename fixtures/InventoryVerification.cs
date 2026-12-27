@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--models") {
+            try {VerifyModelFamilies();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--system-protection") {
             try {VerifySystemProtection();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -205,6 +210,86 @@ internal static class InventoryVerification
     {
         yield return "readable";
         throw new UnauthorizedAccessException();
+    }
+
+    static void VerifyModelFamilies()
+    {
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ClearSweep.Models."+Guid.NewGuid().ToString("N"));
+        string models=Path.Combine(root,"ComfyUI","models");
+        string folder=Directory.CreateDirectory(Path.Combine(models,"checkpoints")).FullName;
+        string path=Path.Combine(folder,"standalone.safetensors"),index=Path.Combine(folder,"claimed.index.json");
+        string hub=Path.Combine(root,"hub"),ollama=Path.Combine(root,"ollama");
+        Environment.SetEnvironmentVariable("HF_HUB_CACHE",hub);
+        Environment.SetEnvironmentVariable("OLLAMA_MODELS",ollama);
+        ScanExclusions.TestFile=Path.Combine(root,"rules.json");
+        try {
+            File.WriteAllBytes(path,new byte[]{0,1,2});
+            var rules=ScanExclusions.Load();
+            Func<List<CacheReview.Location>> catalog=()=>ModelReview.Catalog(root,models,
+                new CacheReview.Coverage(null,ScanExclusions.Load()),false).ToList();
+            var single=catalog().Single();
+            Check(single.Path==path&&single.Model.bytes==3&&!single.ReadOnly&&single.File,"standalone eligible before process check");
+            Check(single.Process=="python;pythonw;ComfyUI","active client check retained");
+            ModelReview.VerifySingle(path,rules);
+            string shard=Path.Combine(folder,"sample-00001-of-00002.safetensors");
+            File.WriteAllText(shard,"a");
+            Check(catalog().Single(r=>r.Path==shard).ReadOnly,"incomplete set locked");
+            Check(!catalog().Single(r=>r.Path==path).ReadOnly,"a known missing shard does not block unrelated files");
+            MustBlock(()=>ModelReview.VerifySingle(shard,rules),"shard blocked in final check");
+            File.WriteAllText(index,"{\"weight_map\":{\"layer\":\"standalone.safetensors\"}}");
+            Check(!catalog().Any(r=>!r.ReadOnly||r.Path==path),"a new index consumes a formerly eligible file");
+            MustBlock(()=>ModelReview.VerifySingle(path,rules),"unchanged file newly claimed before shell callback");
+            File.WriteAllText(index,"{\"weight_map\":{\"layer\":\"..\\\\other.safetensors\"}}");
+            Check(catalog().All(r=>r.ReadOnly),"unknown references freeze candidates");
+            MustBlock(()=>ModelReview.VerifySingle(path,rules),"traversal rejected before final operation");
+            File.WriteAllText(index,"{}");
+            MustBlock(()=>ModelReview.VerifySingle(path,rules),"unrecognized index blocks callback");
+            File.WriteAllBytes(index,new byte[2*1024*1024+1]);
+            MustBlock(()=>ModelReview.VerifySingle(path,rules),"metadata size limit before callback");
+            File.Delete(index);
+            File.WriteAllText(ScanExclusions.TestFile,new JavaScriptSerializer().Serialize(new {
+                version=1,paths=new[]{path},keys=new string[0]
+            }));
+            Check(!catalog().Any(r=>r.Path==path),"excluded weights never listed");
+            MustBlock(()=>ModelReview.VerifySingle(path,ScanExclusions.Load()),"late path exclusion blocks candidate");
+            File.Delete(ScanExclusions.TestFile);
+            string repo=Path.Combine(hub,"models--test--example");
+            string link=Path.Combine(repo,"snapshots","one","name.safetensors");
+            string blobs=Path.Combine(repo,"blobs");
+            Func<string,byte[]> linkBytes=(relative)=>{
+                var text=System.Text.Encoding.Unicode.GetBytes(relative);
+                byte[] data=new byte[20+text.Length];
+                BitConverter.GetBytes(0xa000000cu).CopyTo(data,0);
+                BitConverter.GetBytes((ushort)(data.Length-8)).CopyTo(data,4);
+                BitConverter.GetBytes((ushort)text.Length).CopyTo(data,10);
+                BitConverter.GetBytes(1u).CopyTo(data,16);
+                text.CopyTo(data,20);
+                return data;
+            };
+            var valid=linkBytes(@"..\..\blobs\hash");
+            Check(ModelReview.LinkDestination(valid,valid.Length,link,blobs)==Path.Combine(blobs,"hash"),
+                  "relative snapshot link resolves to the known blob directory");
+            foreach(var value in new[]{@"..\..\..\outside",@".\not-a-blob",@"\\server\share\weight",path,@"..\..\blobs\hash:extra"}) {
+                var bytes=linkBytes(value);
+                Check(ModelReview.LinkDestination(bytes,bytes.Length,link,blobs)=="","never follow a foreign link or stream");
+            }
+            Check(ModelReview.LinkDestination(valid,valid.Length-1,link,blobs)=="","truncated link rejected");
+            valid[16]=0;
+            Check(ModelReview.LinkDestination(valid,valid.Length,link,blobs)=="","absolute link flag rejected");
+            string unmanaged=Directory.CreateDirectory(Path.Combine(ollama,"blobs")).FullName;
+            File.WriteAllText(Path.Combine(unmanaged,"unused"),"test");
+            ScanControl stop=null;
+            stop=new ScanControl((stage,count)=>{if(stage.Contains("分片"))stop.Cancel();});
+            var partial=CacheReview.Scan("models",models,stop);
+            Check(stop.Cancelled&&partial.Count==1&&partial[0].Bytes==4,"cancel retains the completed library");
+            Check(!partial[0].CanClean&&!partial[0].CanBrowse&&partial[0].Stamp=="","interrupted scan carries no action");
+            Check(ModelReview.IsModelPath(shard)&&ModelReview.IsModelPath(Path.Combine(unmanaged,"file")),
+                  "shared model path shield");
+            Check(!ModelReview.IsModelPath(Path.Combine(root,"outputs","photo.png")),"ordinary files unaffected");
+        } finally {
+            ScanExclusions.TestFile=null;
+            Directory.Delete(root,true);
+        }
     }
 
     static void VerifyCacheCoverage()

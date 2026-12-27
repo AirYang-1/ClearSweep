@@ -11,7 +11,7 @@ namespace ClearSweep
     {
         // Bump when a catalog location, eligibility condition or review scope changes.
         // This identifies the native policy, independently of the application version.
-        internal const string RuleVersion="2026.12.27.1";
+        internal const string RuleVersion="2026.12.27.2";
 
         internal static void RequireRuleVersion(string version)
         {
@@ -27,12 +27,14 @@ namespace ClearSweep
             public string Source="", Risk="";
             public long Bytes;
             public bool CanClean, CanBrowse;
+            public ModelReview.Detail Model;
         }
 
         internal sealed class Location
         {
             public string App, Path, Process, Note, Rule, Type, Source, Risk;
             public ISet<string> SeparateRows;
+            public ModelReview.Detail Model;
             public bool ReadOnly, File, Aged;
         }
 
@@ -50,8 +52,8 @@ namespace ClearSweep
         internal sealed class Coverage
         {
             internal readonly List<object> Gaps;
-            readonly ScanControl scan;
-            readonly ScanExclusions exclusions;
+            internal readonly ScanControl scan;
+            internal readonly ScanExclusions exclusions;
 
             internal Coverage(ScanControl control,ScanExclusions rules,List<object> gaps=null)
             {
@@ -307,28 +309,9 @@ namespace ClearSweep
                 yield break;
             }
             if (section=="models") {
-                if (!Util.LocalPath(home)) yield break;
-                string ollama=Environment.GetEnvironmentVariable("OLLAMA_MODELS");
-                if (!Util.LocalPath(ollama)) ollama=Path.Combine(home,".ollama","models");
-                yield return new Location { App="Ollama 模型库",Path=ollama,ReadOnly=true,Note="模型层可能被共享，请使用 Ollama 管理模型" };
-                string hf=Environment.GetEnvironmentVariable("HF_HUB_CACHE");
-                if (!Util.LocalPath(hf)) {
-                    string hfHome=Environment.GetEnvironmentVariable("HF_HOME");
-                    hf=Path.Combine(Util.LocalPath(hfHome)?hfHome:Path.Combine(home,".cache","huggingface"),"hub");
-                }
-                yield return new Location { App="Hugging Face 模型库",Path=hf,ReadOnly=true,Note="模型快照和数据块可能共享，仅供分析" };
-                string checkpoints=Util.LocalPath(custom) && Path.GetFileName(custom).Equals("models",StringComparison.OrdinalIgnoreCase)
-                    ?custom:Path.Combine(home,"ComfyUI","models");
-                if(!String.IsNullOrEmpty(custom)) {
-                    if(checkpoints!=custom) {
-                        coverage.Gap("models","ComfyUI",custom,"手选目录已不可用");
-                        yield break;
-                    }
-                    if(!coverage.Available(custom,"models","ComfyUI",true))yield break;
-                }
-                foreach(string kind in new[]{"checkpoints","loras","embeddings","vae"})
-                    foreach(var file in Files(coverage,Path.Combine(checkpoints,kind),"*.safetensors","ComfyUI · "+kind,false,"python;pythonw;ComfyUI"))
-                        yield return file;
+                if(Util.LocalPath(home))
+                    foreach(var family in ModelReview.Catalog(home,custom,coverage,measure))
+                        yield return family;
                 yield break;
             }
             if (rules.Contains("browser") && Util.LocalPath(local)) {
@@ -384,6 +367,7 @@ namespace ClearSweep
         static Entry Inspect(Location location,string scope,ScanExclusions exclusions,ScanControl scan=null)
         {
             var entry = new Entry { App=location.App, Path=location.Path, Size="—", Rule=location.Rule??"",
+                Model=location.Model,
                 Source=location.Source??"", Risk=location.Risk??"",
                 Type=location.Type??(location.ReadOnly && location.Note==null ? "聊天数据目录" : Path.GetFileName(location.Path)) };
             try {
@@ -393,12 +377,15 @@ namespace ClearSweep
                 }
                 entry.CanBrowse=true;
                 entry.BrowsePath=location.File?Path.GetDirectoryName(location.Path):location.Path;
-                if (exclusions.BlocksPath(entry.Path)) {
+                if (location.Model==null&&exclusions.BlocksPath(entry.Path)) {
                     entry.Reason="命中路径排除规则或包含已排除的子项";
                     return entry;
                 }
                 if (location.ReadOnly) {
-                    if (location.Note!=null && (location.Risk!="personal" || location.SeparateRows!=null)) {
+                    if(location.Model!=null) {
+                        entry.Bytes=location.Model.bytes;
+                        if(!location.Model.incomplete||location.Model.files>0)entry.Size=Util.Size(entry.Bytes);
+                    } else if (location.Note!=null && (location.Risk!="personal" || location.SeparateRows!=null)) {
                         entry.Bytes=Cleanup.Measure(entry.Path,scan,location.SeparateRows);
                         entry.Size=Util.Size(entry.Bytes);
                     }
@@ -414,15 +401,19 @@ namespace ClearSweep
                 }
                 if (location.Aged && System.IO.File.GetLastWriteTimeUtc(entry.Path)>DateTime.UtcNow.AddDays(-7))
                     entry.Reason="近 7 天修改，仅供查看";
+                else if (location.Aged && ModelReview.IsModelPath(entry.Path))
+                    entry.Reason=ModelReview.Protected;
                 else if (location.Aged && IsProtectedFileExtension(entry.Path))
                     entry.Reason="程序、安装包或脚本，仅供查看";
                 else if (Running(location.Process))
                     entry.Reason="应用仍在运行，请退出后重新扫描";
                 if (entry.Reason!=null) {
-                    entry.Bytes=location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path,scan);
+                    entry.Bytes=location.Model!=null?location.Model.bytes:
+                        location.File?new FileInfo(entry.Path).Length:Cleanup.Measure(entry.Path,scan);
                 } else {
                     long bytes;
                     entry.Stamp=ReviewSnapshot.Capture(entry.Path,directory,scope,exclusions,scan,out bytes);
+                    if(location.Model!=null&&location.Model.bytes!=bytes)throw new IOException(ModelReview.Protected);
                     entry.Bytes=bytes;
                     entry.CanClean=true;
                     entry.Reason=location.Aged?"七天未修改的临时文件":
@@ -432,6 +423,8 @@ namespace ClearSweep
             } catch(OperationCanceledException) { throw; }
             catch(Exception error) {
                 entry.CanClean=false;
+                entry.Bytes=0;
+                entry.Stamp="";
                 entry.Reason="无法完整核验目录："+error.Message;
             }
             return entry;
@@ -455,7 +448,16 @@ namespace ClearSweep
                 locations=locations.Concat(OlderRuntimes(scan,coverage));
             }
             foreach (var location in locations) {
-                if(scan!=null&&!scan.Step())break;
+                if(scan!=null&&!scan.Step()) {
+                    // The library pass has already assembled these rows. Keep only
+                    // the metadata we saw before cancellation, with no further I/O.
+                    if(location.Model==null)break;
+                    if(seen.Add(location.Path))rows.Add(new Entry { App=location.App, Path=location.Path,
+                        Rule=location.Rule, Type=location.Type, Model=location.Model, Reason="已取消",
+                        Source="", Risk="", Size=location.Model.files>0?Util.Size(location.Model.bytes):"—",
+                        Bytes=location.Model.bytes });
+                    continue;
+                }
                 if(!seen.Add(location.Path))continue;
                 try {
                     if(!Util.AttributesOrMissing(location.Path).HasValue)continue;
@@ -490,6 +492,7 @@ namespace ClearSweep
                 .GroupBy(location=>location.Path,StringComparer.OrdinalIgnoreCase).Select(group=>group.First())
                 .ToDictionary(location=>location.Path,StringComparer.OrdinalIgnoreCase);
             Action<Location,ScanExclusions> verify=(location,active)=>{
+                if(section=="models")ModelReview.VerifySingle(location.Path,active);
                 var row=Inspect(location,scope,active);
                 if(!row.CanClean) throw new IOException("目录已变化或应用仍在运行，请重新扫描："+location.Path);
                 ReviewSnapshot.Require(location.Path,requested[location.Path],row.Stamp);
@@ -531,6 +534,7 @@ namespace ClearSweep
                 throw new IOException("保护范围内的文件不能回收。");
             if(IsSocialDataFile(ScanExclusions.NormalizePath(path)))
                 throw new IOException("微信或 QQ 数据目录只可查看占用。已核验的渲染缓存可在应用缓存中审阅。");
+            if(ModelReview.IsModelPath(path))throw new IOException(ModelReview.Protected);
             if(IsProtectedFileExtension(path)
                 || new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,
                     Environment.SpecialFolder.CommonApplicationData,Environment.SpecialFolder.ApplicationData,

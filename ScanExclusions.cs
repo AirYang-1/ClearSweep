@@ -129,6 +129,11 @@ namespace ClearSweep
             return paths.Any(rule => Util.Under(path,rule));
         }
 
+        internal bool SkipsModelPath(string path)
+        {
+            return paths.Count!=0 && SkipsSearchPath(NormalizePath(path));
+        }
+
         internal bool SkipsSearchKey(string key)
         {
             return keys.Any(rule => Util.Under(key,rule));

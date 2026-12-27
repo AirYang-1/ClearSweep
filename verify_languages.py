@@ -2602,6 +2602,59 @@ def verify(root, temp, output, mode=""):
                     assert backend.cacheCount == 1 and not requests, (name, requests)
         assert not unlocalized, unlocalized[:12]
 
+    def models_flow():
+        search("LoRA", prefs.ui_text("AI 模型"))
+        assert backend.page==4 and backend.spaceSection==3
+        prefs.setOption("fontScale", 1.15)
+        title = "示例 <b> · 设置 %1.safetensors"
+        path = r"C:\Demo\ComfyUI\models\loras" + "\\" + title + ".index.json"
+        sizes = [i * 1024**2 for i in range(1, 50)]
+        info = dict(provider="comfy", kind="lora", family=title, incomplete=True,
+                    expected=49, shards=48, missing=1, snapshots=0, files=49, sharedFiles=1,
+                    bytes=sum(sizes), counted=sum(sizes[1:]), sharedBytes=sizes[0],
+                    members=[dict(name=f"示例-{i+1:05}-of-00049.safetensors", bytes=size,
+                                  references=2 if i==0 else 1, shared=i==0) for i, size in enumerate(sizes[:48])])
+        sample = dict(app="ComfyUI", rule="models", path=path, type=title, modelInfo=info,
+                      measured=True, bytes=info["bytes"], size="", canClean=False, canBrowse=True,
+                      selected=False, source="", risk="", stamp="", reason="模型引用未核实，保留文件")
+        for n, language in enumerate(("zh-CN", "zh-TW", "en-US", "ja-JP")):
+            prefs.setOption("language", language)
+            for width in (1120, 1280):
+                window.resize(width, 700 if width==1120 else 720)
+                backend._completed("cache-scan", dict(items=[dict(sample)], coverage=[],
+                    ruleSet=dict(cache_scope(),version="2026.12.27.2")), "")
+                QTest.qWait(145)
+                data = backend.modelFamily(0, path)
+                assert data["category"] == "LoRA" and not backend.modelFamily(0, path+".old")
+                assert data["addedSize"] in find("cacheScopeSummary").property("text")
+                assert title in find("cacheEntryName_0").property("text")
+                if n == 0:
+                    capture(f"{language}-{width}-models")
+                click("modelDetails_0")
+                QTest.qWait(190)
+                assert find("modelFamilyName").property("text") == title
+                assert "48/49" in find("modelSummary").property("text")
+                shown = prefs.ui_text("显示 %1 / %2").replace("%1", "48").replace("%2", "49")
+                assert shown == find("modelMemberCount").property("text")
+                assert "≥ 2" in find("modelReferences0").property("text")
+                for k, field in enumerate(("size", "shareSize", "addedSize")):
+                    assert find("modelMetric"+str(k)).property("text") == data[field]
+                assert prefs.ui_text(sample["reason"]) in find("modelProtection").property("text")
+                assert find("modelMemberList").height() > 84
+                QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)
+                QTest.keyClick(window, Qt.Key_F5)
+                assert backend.page==4 and backend.spaceSection==3 and not requests
+                capture(f"{language}-{width}-family")
+                if width == 1120:
+                    click("closeModelFamily")
+                elif n==0:
+                    backend.cachesChanged.emit()
+                else:
+                    QTest.keyClick(window, Qt.Key_Escape)
+                QTest.qWait(215)
+                assert not any(i.isVisible() and i.objectName()=="modelFamilyName" for i in visual_items(window.contentItem()))
+        assert not requests and backend.cacheCount==0
+
     def coverage_flow():
         click("navPage4")
         click("cacheTab")
@@ -3308,6 +3361,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four languages, two widths, eight storage tabs, rules, review and cancelled confirmations")
             return
+        if mode == "--models":
+            models_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: model references, unique size, literal names, narrow layout and modal shortcuts in four languages")
+            return
         if mode == "--coverage":
             coverage_flow()
             assert not overflows, overflows
@@ -3565,4 +3624,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

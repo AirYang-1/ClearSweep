@@ -490,7 +490,8 @@ namespace ClearSweep
                         size=item.Size,bytes=item.Bytes,measured=!String.IsNullOrEmpty(item.Size)&&item.Size!="—",
                         canClean=!cancelled&&accountVerified&&item.CanClean,canBrowse=item.CanBrowse,
                         version=item.Version,modified=item.Modified,stamp=item.Stamp,target=item.Target,
-                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,selected=false}).ToArray(),note,coverage,
+                        group=item.Group,groupTitle=item.GroupTitle,rule=item.Rule,source=item.Source,risk=item.Risk,
+                        modelInfo=item.Model,selected=false}).ToArray(),note,coverage,
                         ruleSet=scopedReview?null:new {version=CacheReview.RuleVersion,section,rules=applied}};
                 } else if(action=="duplicate-recycle") {
                     var choices=((System.Collections.ArrayList)input["items"]).Cast<Dictionary<string,object>>()

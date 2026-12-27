@@ -83,6 +83,7 @@ namespace ClearSweep
 
         static string Protection(FileRecord file, List<AppEntry> apps, bool complete)
         {
+            if (ModelReview.IsModelPath(file.Path)) return ModelReview.Protected;
             if (file.Links>1) return "硬链接指向同一份文件，仅供查看";
             if (!complete) return "软件清单读取不完整，仅供查看";
             if (CacheReview.IsProtectedFileExtension(file.Path) || StorePackages.Contains(Path.GetExtension(file.Path),Names)

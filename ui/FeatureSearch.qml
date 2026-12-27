@@ -42,7 +42,7 @@ GlassDialog {
         {title:"文件整理", area:"空间管理", aliases:"shortcuts empty folders 空 フォルダー", terms:"失效快捷方式 .lnk 空文件夹 空目录 缺失目标", page:4, section:6},
         {title:"重复文件", area:"空间管理 · 文件整理", aliases:"duplicates 重複", terms:"查重 同内容 硬链接 副本 SHA-256", page:4, section:7},
         {title:"回收站与剪贴板", area:"空间管理", aliases:"recycle bin clipboard クリップボード", terms:"回收站占用 逐盘 清空 剪贴板 清除 释放", page:4, section:4},
-        {title:"AI 模型", area:"空间管理", aliases:"local models モデル", terms:"模型容量 本地模型", page:4, section:3},
+        {title:"AI 模型", area:"空间管理", aliases:"local models family shards LoRA Embedding ComfyUI Hugging Face Ollama モデル 分割 共有", terms:"模型容量 本地模型 模型族详情 共享文件 分片", page:4, section:3},
         {title:"启动项", area:"启动管理", aliases:"startup autorun startup status startup apps 自動起動 起動設定", terms:"开机 自启动 Run Startup 启动状态 已启用 已注册 Windows 启动应用 任务管理器", page:2},
         {title:"已禁用备份", area:"启动管理", aliases:"disabled startup restore 無効", terms:"恢复启动项 自启备份", page:2, backups:true},
         {title:"来源与归属", area:"启动管理", aliases:"RunOnce logon tasks owners ログオン", terms:"一次性启动 登录任务 启动来源 归属软件 运行账户", page:2, origins:true},

@@ -54,6 +54,7 @@ import rescue_inputs
 import vendor_guides
 import scan_explanation
 import cache_rules
+import model_families
 from backup_catalog import BackupCatalog
 from cache_rules import CACHE_RULES
 from scan_explanation import ask_local_model
@@ -735,14 +736,30 @@ class Backend(QObject):
                     reason=row.get("reason", "未统计"), limit=0, canBrowse=False))
         groups["total"] = self._caches
         self._cache_stats = {}
+        models = self._cache_section() == "models"
+
+        def contribution(row):
+            if models and row.get("modelInfo"):
+                return row["modelInfo"]["counted"]
+            return row["bytes"]
+
         for key, items in groups.items():
             measured = [row for row in items if row["measured"]]
             self._cache_stats[key] = dict(
                 count=len(items), unmeasured=len(items)-len(measured),
-                measured=size_text(sum(row["bytes"] for row in measured)) if measured else "—",
+                measured=size_text(sum(contribution(row) for row in measured)) if measured else "—",
                 eligible=size_text(sum(row["bytes"] for row in measured if row["canClean"]))
                     if measured and not cancelled else "—",
-                partial=cancelled or len(items)!=len(measured) or (bool(partial) if key=="total" else key in partial))
+                partial=cancelled or len(items)!=len(measured) or (bool(partial) if key=="total" else key in partial) or
+                    any((row.get("modelInfo") or {}).get("incomplete",False) for row in measured))
+
+    @Slot(int,str,result="QVariantMap")
+    def modelFamily(self,index,path):
+        if not self._busy and self._cache_section()=="models" and 0<=index<len(self._caches):
+            row=self._caches[index]
+            if row.get("modelInfo") and row.get("path")==path:
+                return model_families.detail(row,size_text)
+        return {}
 
     @Property("QVariantMap", notify=cachesChanged)
     def cacheRuleStats(self):
@@ -2805,6 +2822,10 @@ class Backend(QObject):
             self._caches = data["items"]
             self._cache_locked = bool(interruption)
             section = self._cache_section()
+            if section == "models":
+                for row in self._caches:
+                    if row.get("modelInfo"):
+                        row["modelRole"] = model_families.KINDS[row["modelInfo"]["kind"]]
             if section in cache_rules.SECTIONS:
                 applied = data.get("ruleSet")
                 self._cache_applied = {}
@@ -2831,7 +2852,7 @@ class Backend(QObject):
                 if self._cache_coverage and not self._cache_interruption:
                     self._cache_interruption = "部分范围未统计"
             self.cachesChanged.emit()
-            label = {"installers": "安装包", "organize": "快捷方式或空文件夹",
+            label = {"models": "模型族或数据组", "installers": "安装包", "organize": "快捷方式或空文件夹",
                      "duplicates": "重复文件路径", "downloads": "下载文件"}.get(self._cache_section(), "缓存或数据目录")
             self._status = self._cache_interruption or f"共发现 {len(self._caches)} 个{label}"
         elif action == "cache-recycle":

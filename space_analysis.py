@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, QUrl, Sign
 from PySide6.QtGui import QDesktopServices
 from bridge_client import invoke
 from operations import write_atomic
+import model_families
 
 
 SNAPSHOT_ENTRIES = 10_000
@@ -199,10 +200,14 @@ def scan_space(path, stop, progress, *, max_entries=500_000, max_seconds=30, exc
     total = walk(root, 0)
 
     def rows(items):
-        return [dict(bytes=size, path=path, name=name, size=size_text(size), modified=modified,
-                     protectedData=bool(modified) and any(folder.casefold() in SOCIAL_DATA_FOLDERS for folder in
-                         (Path(resolved_scope or root) / Path(path).relative_to(root)).parent.parts))
-                for size, path, name, modified in sorted(items, reverse=True)]
+        output=[]
+        for size,path,name,modified in sorted(items, reverse=True):
+            absolute=Path(resolved_scope or root)/Path(path).relative_to(root)
+            social=bool(modified) and any(folder.casefold() in SOCIAL_DATA_FOLDERS for folder in absolute.parent.parts)
+            model=bool(modified) and model_families.protected(absolute)
+            output.append(dict(bytes=size,path=path,name=name,size=size_text(size),modified=modified,
+                               protectedData=social or model,modelDataProtected=model))
+        return output
 
     limited = bool(reason or snapshot_limited)
     details = dict(reason=limit_detail or ("已达快照记录上限" if snapshot_limited else ""),

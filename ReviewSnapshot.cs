@@ -29,6 +29,32 @@ namespace ClearSweep
             public FileAttributes Attributes;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct StandardInfo
+        {
+            public long Allocated, Length;
+            public uint Links;
+            public byte DeletePending, Directory;
+        }
+        [DllImport("kernel32.dll", EntryPoint="GetFileInformationByHandleEx", SetLastError=true)]
+        static extern bool Standard(SafeFileHandle file,int kind,out StandardInfo info,int size);
+
+        // Count named files by volume and full file ID. Do not read any weights.
+        internal static string FileIdentity(string path,out long bytes,out uint links)
+        {
+            using(var handle=CreateFile(path,ReadAttributes,FileShare.ReadWrite|FileShare.Delete,
+                IntPtr.Zero,FileMode.Open,OpenReparsePoint,IntPtr.Zero)) {
+                FileIdInfo id;BasicInfo basic;StandardInfo info;
+                if(handle.IsInvalid||!ReadIdentity(handle,18,out id,IdSize)||(id.Low==0&&id.High==0)||
+                   !ReadBasic(handle,0,out basic,BasicSize)||(basic.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))!=0||
+                   !Standard(handle,1,out info,Marshal.SizeOf(typeof(StandardInfo)))||info.Links==0||
+                   info.DeletePending!=0||info.Directory!=0||info.Length<0)throw new IOException();
+                bytes=info.Length;
+                links=info.Links;
+                return String.Format(System.Globalization.CultureInfo.InvariantCulture,"{0:X16}:{1:X16}:{2:X16}",id.Volume,id.High,id.Low);
+            }
+        }
+
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
         static extern SafeFileHandle CreateFile(string path,uint access,FileShare share,IntPtr security,
             FileMode mode,uint flags,IntPtr template);

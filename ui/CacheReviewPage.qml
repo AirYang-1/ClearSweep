@@ -4,12 +4,14 @@ import QtQuick.Layouts
 
 ColumnLayout {
     id: page
+    signal familyRequested(int index, string path)
     readonly property bool installerMode: backend.spaceSection === 5
     readonly property bool organizerMode: backend.spaceSection === 6
     readonly property bool duplicateMode: backend.spaceSection === 7
     readonly property bool downloadMode: backend.spaceSection === 8
     readonly property bool folderReviewMode: installerMode || organizerMode || duplicateMode || downloadMode
     readonly property bool rulesMode: backend.spaceSection === 1 || backend.spaceSection === 2
+    readonly property bool modelsMode: backend.spaceSection === 3
     readonly property var totals: backend.cacheRuleStats.total
     readonly property bool narrow: width < 800 * appearance.fontScale
     function label(key) { return appearance.localized(key, appearance.language) }
@@ -24,6 +26,7 @@ ColumnLayout {
         // A folder review's app field is a file name. Cache types can also be
         // actual file names, even when they happen to equal a translated label.
         const title = folderReviewMode ? row.app : appLabel(row.app)
+        if (modelsMode && row.modelRole) return title + " · " + label(row.modelRole) + " · " + row.type
         const generated = ["根目录其他内容", "账户数据", "诊断日志", "较早版本目录", "聊天数据目录"].includes(row.type)
         const kind = folderReviewMode || (generated && row.type !== row.path.split(/[\\/]/).pop())
             ? message(row.type) : row.type
@@ -31,7 +34,7 @@ ColumnLayout {
     }
     function amounts(stats) {
         if (!stats) return ""
-        return (stats.partial ? label("部分结果") + " · " : "") + label("已测 %1").arg(stats.measured)
+        return (stats.partial ? label("部分结果") + " · " : "") + label(modelsMode ? "去重合计 %1" : "已测 %1").arg(stats.measured)
             + " · " + label("可回收 %1").arg(stats.eligible)
             + (stats.unmeasured ? " · " + label("%1 项未统计").arg(stats.unmeasured) : "")
     }
@@ -51,7 +54,7 @@ ColumnLayout {
                 : page.installerMode ? appearance.localized("查找至少 30 天未修改的安装包，扫描选定目录的第一层。", appearance.language)
                 : page.organizerMode ? appearance.localized("查找失效快捷方式和空文件夹，扫描选定目录及可访问的子目录。", appearance.language)
                 : backend.spaceSection===2 ? page.label("审阅七天未修改的用户临时文件、DirectX 缓存与缩略图")
-                : backend.spaceSection===3 ? page.label("查看 Ollama、Hugging Face 和默认 ComfyUI 模型位置")
+                : page.modelsMode ? page.label("按模型族查看分片和共享引用。合计仅计算一次共用文件。")
                 : page.label("可重建缓存 · 关闭相关应用后可选\n聊天数据与附件 · 仅供查看占用")
             color: appearance.palette.muted
             font.pixelSize: Math.round(13 * appearance.fontScale)
@@ -501,6 +504,18 @@ ColumnLayout {
                         font.pixelSize: Math.round(12 * appearance.fontScale)
                     }
                     GlassButton {
+                        objectName: "modelDetails_"+entry.index
+                        visible: page.modelsMode && !!entry.modelData.modelInfo
+                        iconName: "layers"
+                        text: page.narrow ? "" : "模型族详情"
+                        sideInset: page.narrow ? 6 : 10
+                        implicitHeight: 36; quiet: true
+                        Accessible.name: page.label("模型族详情")
+                        enabled: !backend.busy
+                        onClicked: page.familyRequested(entry.index,entry.modelData.path)
+                        DarkTip { visible: parent.hovered && page.narrow; text: page.label("模型族详情") }
+                    }
+                    GlassButton {
                         objectName: "cacheExplain_" + entry.index
                         iconName:"info";implicitWidth:29;quiet:true
                         Accessible.name: page.label("解释此项")
@@ -518,7 +533,7 @@ ColumnLayout {
                 }
                 HoverHandler { id: hover }
                 DarkTip {
-                    visible: hover.hovered
+                    visible: hover.hovered && !page.modelsMode
                     text: entry.modelData.path + (page.organizerMode && entry.modelData.target
                         ? "\n" + page.label("目标 ") + entry.modelData.target : "") + "\n" + entry.evidence
                 }

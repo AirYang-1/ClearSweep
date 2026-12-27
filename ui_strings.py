@@ -1573,6 +1573,7 @@ LABELS.update({
     "共发现 {count} 个重复文件路径": ("Duplicate file paths: {count}", "重複ファイルのパス {count} 件"),
     "共发现 {count} 个下载文件": ("Downloads found: {count}", "ダウンロード {count} 件"),
     "共发现 {count} 个缓存或数据目录": ("Cache or data items: {count}", "キャッシュまたはデータ {count} 件"),
+    "共发现 {count} 个模型族或数据组": ("Model or data groups found: {count}", "モデル群・データ群 {count} 件"),
     "正在核对安装包…": ("Checking installers…", "インストーラーを確認中…"),
     "正在检查快捷方式和空文件夹…": ("Checking shortcuts and empty folders…", "ショートカットと空フォルダーを確認中…"),
     "正在按大小和内容检查重复文件…": ("Checking duplicates by size and contents…", "サイズと内容で重複を確認中…"),
@@ -2629,6 +2630,60 @@ LABELS.update({
 # System Protection access
 LABELS.update({
     "Windows 仍未允许读取。请打开系统保护核对。": ("Access is still restricted. Check System Protection in Windows.", "依然として読み取れません。Windows のシステムの保護で確認してください。"),
+})
+
+# F076 model family details, references and coverage
+LABELS.update({
+    "%1 个引用缺失": ("%1 missing references", "参照先不明 %1 件"),
+    "%1 个快照": ("%1 snapshots", "スナップショット %1 件"),
+    "%1 个文件": ("%1 files", "ファイル %1 件"),
+    "主模型": ("Checkpoint", "チェックポイント"),
+    "其中共享": ("Shared portion", "共有分"),
+    "分片 %1/%2": ("Shards %1/%2", "分割 %1/%2"),
+    "分片索引无效或引用缺失": ("Invalid shard index or missing reference", "分割インデックスが無効か、参照先がありません"),
+    "去重合计 %1": ("Unique size %1", "重複を除く合計 %1"),
+    "同一文件只计入首个扫描到的模型族。文件长度合计不代表可释放空间。": ("Each file counts once, under the first family scanned. File sizes do not indicate how much space can be freed.", "ファイルは最初に検出したモデル群で一度だけ集計します。ファイルサイズと解放できる容量は異なります。"),
+    "多个引用或硬链接共用文件，仅供查看": ("Shared references or hard links. Read only.", "複数の参照やハードリンクがあります。表示のみです。"),
+    "大小写冲突，引用未核实": ("Names differ only in case. References unverified.", "大文字と小文字だけが異なるため参照を確認できません"),
+    "引用或链接 ≥ %1": ("References or links ≥ %1", "参照またはリンク ≥ %1"),
+    "引用文件大小": ("Referenced files", "参照ファイルの合計"),
+    "快照库": ("Snapshot repository", "スナップショット庫"),
+    "快照链接或模型引用未核实": ("Snapshot links or model references could not be verified", "スナップショットのリンクまたはモデルの参照を確認できません"),
+    "扩散模型": ("Diffusion model", "拡散モデル"),
+    "按模型族查看分片和共享引用。合计仅计算一次共用文件。": ("Review shards and references by model family. Shared files count once in the total.", "モデル群ごとに分割ファイルと共有参照を確認できます。共有ファイルは一度だけ集計します。"),
+    "放大模型": ("Upscaler", "拡大モデル"),
+    "文件与引用": ("Files and references", "ファイルと参照"),
+    "文本编码器": ("Text encoder", "テキストエンコーダー"),
+    "显示 %1 / %2": ("Showing %1 of %2", "%1 / %2 件を表示"),
+    "未关联数据块": ("Unmatched blobs", "未関連のデータブロック"),
+    "未匹配清单的数据块，保留在库中": ("No matching manifest. Keep these blobs in the library.", "一致するマニフェストがないデータブロックはライブラリに残します。"),
+    "未发现共享": ("No sharing found", "共有未検出"),
+    "本次计入合计": ("Added to total", "合計への加算分"),
+    "核对模型分片与共享文件": ("Checking model shards and shared files", "分割モデルと共有ファイルを確認中"),
+    "核对模型层与快照引用": ("Checking model layers and snapshot references", "モデル層とスナップショットの参照を確認中"),
+    "模型、分片或模型库文件，请在 AI 模型中核对": ("Model, shard or library file. Review under AI models.", "モデル、分割データまたはライブラリのファイルです。AI モデルで確認してください。"),
+    "模型分片需要整组保留": ("Keep all model shards together", "分割モデルはすべてまとめて保持してください"),
+    "模型层": ("Model layers", "モデル層"),
+    "模型库位置重叠": ("Model library paths overlap", "モデルライブラリの場所が重複しています"),
+    "模型库由原应用管理，按文件标识去重": ("Managed by the original app. Counted once per file ID.", "元のアプリが管理します。ファイル ID ごとに一度だけ集計します。"),
+    "模型库目录上限": ("Model repository limit", "モデル格納先の上限"),
+    "模型库项目上限": ("Model library item limit", "モデルライブラリ項目数の上限"),
+    "模型引用未核实，保留文件": ("Unverified model references. Keep these files.", "モデルの参照を確認できないため、ファイルを保持します。"),
+    "模型引用超出已核验目录": ("Model references outside verified folders", "モデルの参照が確認済みフォルダーの範囲外です"),
+    "模型文件 · 只读": ("Model file · Read only", "モデルファイル · 読み取り専用"),
+    "模型文件信息不完整": ("Incomplete model file metadata", "モデルファイルの情報が不完全です"),
+    "模型族上限": ("Model family limit", "モデル群の上限"),
+    "模型族或文件引用信息不完整，请重新扫描。": ("Model family or reference details are incomplete. Scan again.", "モデル群または参照情報が不完全です。再スキャンしてください。"),
+    "模型族详情": ("Model details", "モデル群の詳細"),
+    "模型清单损坏或缺少数据块": ("Invalid model manifest or missing blobs", "モデルのマニフェストが無効か、データブロックがありません"),
+    "模型目录层级上限": ("Model folder depth limit", "モデルフォルダーの深さの上限"),
+    "组合模型或附属文件，仅供审阅": ("Model bundle or supporting file. Read only.", "モデル一式または付属ファイルです。表示のみです。"),
+    "链接或脱机项目未计入": ("Links or offline items excluded", "リンクとオフラインの項目は集計対象外です"),
+})
+
+# Local model roots
+LABELS.update({
+    "仅支持本机固定磁盘": ("Only local fixed drives are supported", "ローカルの固定ドライブのみ対応"),
 })
 
 # These are complete messages from Backend._context_status, never substrings

@@ -7,6 +7,7 @@ from threading import Thread
 from time import monotonic
 from desktop_account import require_account
 import cache_rules
+import model_families
 import explorer_integration as explorer
 import system_protection as protection
 
@@ -546,6 +547,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         if any(not isinstance(row.get("rule"),str) or row["rule"] not in allowed
                for group in ("items","coverage") for row in data[group]):
             raise RuntimeError(cache_rules.MISMATCH)
+        if applied["section"]=="models" and not all(model_families.valid(row) for row in data["items"]):
+            raise RuntimeError(model_families.INVALID)
     if scan_stop is not None and action in NATIVE_SCANS:
         scan = result.get("scan")
         if (not isinstance(scan, dict) or type(scan.get("cancelled")) is not bool

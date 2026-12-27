@@ -275,7 +275,7 @@ ColumnLayout {
                         Text {
                             objectName: "protectedSpaceData"
                             visible: page.showingFiles && !page.showingChanges && !!row.modelData.protectedData
-                            text: page.label("社交数据 · 只读")
+                            text: page.label(row.modelData.modelDataProtected ? "模型文件 · 只读" : "社交数据 · 只读")
                             Layout.preferredWidth: Math.round(150 * appearance.fontScale)
                             horizontalAlignment: Text.AlignHCenter
                             color: appearance.palette.warning

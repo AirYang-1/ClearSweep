@@ -50,6 +50,9 @@
 !/ExplorerMenu.cs
 !/RegistryTransaction.cs
 !/ReviewSnapshot.cs
+!/ModelReview.cs
+!/model_families.py
+!/test_model_families.py
 !/ShellRecycle.cs
 !/DesktopCleanup.cs
 !/InstallerReview.cs
