@@ -36,8 +36,8 @@ from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCAN
                            SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance, history_keywords
-from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text
-from app_meta import VERSION
+from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text, verification_text
+from app_meta import VERSION, running_build
 from inventory_timeline import activity_date, display_date, observe_inventory
 from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListings, InventoryView,
                         HISTORY_PAGE_SIZE, HistoryIndex, OperationJournal, TRACKED, has_recovery,
@@ -46,7 +46,7 @@ from operations import (BACKUP_ID, FILE_BACKUP_KIND, MSI_OPERATIONS, HiddenListi
 from uninstall_queue import UninstallQueue, desktop_ready, matches_confirmation, registration_index, review_metadata
 from batch_residual import (ACTION as BATCH_RESIDUAL_ACTION, BatchResidualReview, marked_rows,
                             remaining_rows, scan_batch, selected_roots)
-from updates import Updates, verify_download
+from updates import DEVELOPMENT_FILE, Updates, verify_download
 from space_analysis import SpaceAnalysis, linked, scan_space, size_text
 from store_apps import store_inventory, uninstall_store
 IMPORTS_READY = perf_counter()
@@ -352,6 +352,15 @@ class Backend(QObject):
     def appVersion(self): return VERSION
 
     @Property(str, constant=True)
+    def buildChannel(self):
+        return {"source": "源码运行", "development": "开发版", "release": "正式构建"}.get(
+            self._build["channel"], "渠道未知")
+
+    @Property(str, constant=True)
+    def buildRevision(self):
+        return self._build["revision"][:10] + ("+" if self._build["dirty"] else "")
+
+    @Property(str, constant=True)
     def settingsDataDirectory(self):
         return str(self._journal.root.parent)
 
@@ -373,7 +382,8 @@ class Backend(QObject):
         if not self._session.verified:
             raise PermissionError(desktop_account.BLOCKED)
         self._account_verified = True
-        self._updates = Updates(self)
+        self._build = running_build()
+        self._updates = Updates(self, channel=self._build["channel"])
         # Translate the prompt template before inserting external names, paths or commands.
         self.ui_text = str
         self._picker = FilePicker(self)
@@ -1366,6 +1376,7 @@ class Backend(QObject):
 
     @Slot()
     def showStartupDiagnostics(self):
+        tr = self.ui_text
         timings = self._startup_timings
         mode = "源码"
         if getattr(sys, "frozen", False):
@@ -1374,14 +1385,19 @@ class Backend(QObject):
         architecture = os.environ.get("PROCESSOR_ARCHITECTURE", "未知架构")
         if architecture == "AMD64":
             architecture = "x64"
-        lines = [f"ClearSweep v{VERSION} · {mode}",
-                 f"Windows 内部版本 {build} · {architecture}", "",
-                 "本次启动耗时（从 Python 开始，解包与 UAC 确认另计）"]
+        channel = tr(self.buildChannel)
+        if self.buildRevision:
+            channel += " · " + self.buildRevision
+        lines = [f"ClearSweep v{VERSION} · {channel}",
+                 f"{tr(mode)} · {tr('Windows 内部版本')} {build} · {architecture}"]
+        if self._build["dirty"]:
+            lines.append(tr("构建时包含未提交的修改。"))
+        lines.extend(["", tr("本次启动耗时（从 Python 开始，解包与 UAC 确认另计）")])
         for key, label in (("firstFrame", "主窗口首帧"), ("inventoryReady", "应用清单可用")):
             value = timings.get(key)
-            elapsed = f"{value - PYTHON_STARTED:.2f} 秒" if value is not None else "尚未完成"
-            lines.append(f"{label}　{elapsed}")
-        self.information.emit("关于与诊断", "\n".join(lines))
+            elapsed = f"{value - PYTHON_STARTED:.2f} {tr('秒')}" if value is not None else tr("尚未完成")
+            lines.append(f"{tr(label)}　{elapsed}")
+        self.information.emit(tr("关于与诊断"), "\n".join(lines))
 
     @Property(str, notify=changed)
     def status(self): return self._status
@@ -1773,7 +1789,7 @@ class Backend(QObject):
         if action == "download-recycle":
             self._status = "正在复核下载文件并移入回收站…"
         if action == "verify-download":
-            self._verification_status = self._status = "正在获取官方校验文件并核对所选 EXE…"
+            self._verification_status = self._status = "正在核对所选 EXE 的构建渠道和官方校验值…"
         if action in ("recycle-bin-summary", "recycle-bin-empty"):
             self._bin_status = self._status = ("正在读取逐盘占用…" if action == "recycle-bin-summary"
                                                else "正在复核并清空所选磁盘的回收站…")
@@ -1889,6 +1905,11 @@ class Backend(QObject):
                     stop_scan_result(data)
         if action == "inventory":
             self._inventory_incomplete = bool(error) or data.get("warnings") != []
+        if action == "verify-download" and error == DEVELOPMENT_FILE:
+            self._verification_status = self._status = DEVELOPMENT_FILE
+            self.information.emit(self.ui_text("未进行官方校验"), self.ui_text(DEVELOPMENT_FILE))
+            self.changed.emit()
+            return
         if action == "recycle-bin-empty":
             self._recovery_statuses = {}
             self.recoveryStatusesChanged.emit()
@@ -2021,6 +2042,8 @@ class Backend(QObject):
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
+            if action == "verify-download":
+                display_error = verification_text(error, self.ui_text)
             if action in ("restore-files", "recycle", "cache-recycle", "cleanup", "cache-scan"):
                 display_error = review_text(error, self.ui_text)
             if isinstance(data, dict) and data.get("unverified"):
@@ -2228,7 +2251,7 @@ class Backend(QObject):
             self._space.scan(self._space.path)
         elif action == "verify-download":
             self._verification_status = self._status = str(data)
-            self.information.emit("官方文件校验",self._status)
+            self.information.emit(self.ui_text("官方文件校验"), verification_text(self._status, self.ui_text))
         elif action == "recycle-bin-summary":
             self._recycle_account = data["account"]
             self._recycle_bins = data["items"]

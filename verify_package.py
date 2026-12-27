@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pefile
 from PyInstaller.archive.readers import CArchiveReader
-from app_meta import VERSION
+from app_meta import BUILD_FILE, DEV_MARKER, VERSION, read_build_info
 
 
 def main():
@@ -36,7 +36,10 @@ def main():
     normalized={name.replace('\\','/'):name for name in names}
     def payload(name):
         return (external/name).read_bytes() if portable else archive.extract(normalized[name])
-    for name in ('ClearSweep.Engine.exe', 'Main.qml', 'ClearSweep.ico'):
+    info = read_build_info(root / BUILD_FILE)
+    if '--release' in sys.argv:
+        assert not portable and info['channel']=='release' and not info['dirty'], 'Not a clean release build'
+    for name in ('ClearSweep.Engine.exe', 'Main.qml', 'ClearSweep.ico', BUILD_FILE):
         assert payload(name) == (root / name).read_bytes(), f'Stale payload: {name}'
     for path in (root/'ui').glob('*.qml'):
         key='ui/'+path.name
@@ -57,6 +60,13 @@ def main():
     filevers=pe.VS_FIXEDFILEINFO[0]
     actual=(filevers.FileVersionMS>>16,filevers.FileVersionMS&65535,filevers.FileVersionLS>>16,filevers.FileVersionLS&65535)
     assert actual==tuple(map(int,VERSION.split('.')))+(0,),('PE version mismatch',actual)
+    is_dev = info['channel']=='development'
+    assert (filevers.FileFlags & filevers.FileFlagsMask & 0x0a)==(0x0a if is_dev else 0), 'PE channel mismatch'
+    strings=next(table.entries for group in pe.FileInfo for block in group
+                 if block.Key==b'StringFileInfo' for table in block.StringTable)
+    assert strings.get(b'PrivateBuild')==(DEV_MARKER.encode() if is_dev else None), 'PE private build marker mismatch'
+    assert strings[b'ProductVersion'].decode()==VERSION
+    assert strings[b'Comments'].decode()==info['channel']+' '+info['revision'][:10]+('+' if info['dirty'] else '')
     required=['python314.dll', 'Qt6Core.dll', 'Qt6Quick.dll', 'qwindows.dll', 'Qt6QuickEffects.dll', 'effectsplugin.dll', 'qschannelbackend.dll','libcrypto-3.dll','libssl-3.dll','Qt6LabsFolderListModel.dll','qmlfolderlistmodelplugin.dll']
     required += ['imageformats/qjpeg.dll', 'imageformats/qwebp.dll']
     if not portable:required += ['tcl86t.dll', 'tk86t.dll']
@@ -68,13 +78,14 @@ def main():
         splash=archive.extract(next(name for name,entry in archive.toc.items() if entry[-1]=='l'))
         assert (root/'startup_activity.tcl').read_text(encoding='utf-8').encode('utf-8') in splash,'Stale or missing animated splash script'
         from startup_splash import theme_script
-        assert theme_script().encode('utf-8') in splash,'Stale startup theme catalog or logo'
+        assert theme_script(info['channel']).encode('utf-8') in splash,'Stale startup channel, theme catalog or logo'
         assert (root/'startup.png').read_bytes() in splash,'Stale splash background'
     assert not any(name.endswith(('QtQuick.pyd','QtQuickControls2.pyd','QtOpenGL.pyd')) for name in names),'Unused Python Quick bindings remain bundled'
     assert not any(name.replace('\\','/').rsplit('/',1)[-1].lower() in {'qopensslbackend.dll','libcrypto-3-x64.dll','libssl-3-x64.dll'} for name in names),'Duplicate optional Qt TLS backend remains'
     assert not any(name.endswith(('QtWidgets.pyd','Qt6Widgets.dll')) for name in names),'Unused Qt Widgets runtime is bundled'
     report = dict(sizeBytes=exe.stat().st_size, sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
-                  adminManifest=levels[0], bundledEntries=len(names), payloadMatchesSource=True,version=VERSION,layout='portable' if portable else 'singlefile')
+                  adminManifest=levels[0], bundledEntries=len(names), payloadMatchesSource=True,
+                  layout='portable' if portable else 'singlefile', **info)
     (root / ('portable-package-verification.json' if portable else 'package-verification.json')).write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report))
 

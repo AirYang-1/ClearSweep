@@ -111,6 +111,45 @@ LABELS = {
     "检查更新": ("Updates", "更新確認"),
     "检查新版本": ("Check for updates", "更新を確認"),
     "已是最新版本": ("Up to date", "最新版です"),
+    "没有更高版本的正式发行包": ("No newer stable release", "新しい正式版はありません"),
+    "开发版": ("Development", "開発版"),
+    "正式构建": ("Release build", "正式ビルド"),
+    "源码运行": ("From source", "ソース実行"),
+    "渠道未知": ("Unknown build", "ビルド不明"),
+    "关于与诊断": ("About and diagnostics", "情報と診断"),
+    "源码": ("Source", "ソース"),
+    "文件夹构建": ("Folder build", "フォルダー版"),
+    "单文件 EXE": ("Single EXE", "単体 EXE"),
+    "Windows 内部版本": ("Windows build", "Windows ビルド"),
+    "构建时包含未提交的修改。": ("This build includes uncommitted changes.", "未コミットの変更を含むビルドです。"),
+    "本次启动耗时（从 Python 开始，解包与 UAC 确认另计）": ("Time from Python startup, excluding extraction and UAC", "Python 起動後の時間（展開と UAC 確認を除く）"),
+    "主窗口首帧": ("First frame", "最初の描画"),
+    "应用清单可用": ("App list ready", "アプリ一覧の準備完了"),
+    "尚未完成": ("Pending", "処理中"),
+    "秒": ("s", "秒"),
+    "请选择 GitHub Releases 的正式版文件。开发版不参与官方 SHA-256 校验。": ("Select an EXE from GitHub Releases. Development builds are excluded from official SHA-256 checks.", "GitHub Releases の正式版を選択してください。開発版は公式 SHA-256 照合の対象外です。"),
+    "所选 EXE 标记为开发版，未进行官方校验。请选择从 GitHub Releases 下载的正式版。": ("The EXE is marked as a development build and was not verified. Select a file from GitHub Releases.", "開発版と表示された EXE のため検証していません。GitHub Releases から入手した正式版を選択してください。"),
+    "未进行官方校验": ("Verification skipped", "公式版の検証をスキップしました"),
+    "官方文件校验": ("Release file verification", "公式ファイルの検証"),
+    "官方 EXE 校验未通过": ("Release EXE verification failed", "公式 EXE の検証に失敗しました"),
+    "正在核对所选 EXE 的构建渠道和官方校验值…": ("Checking the selected EXE and published checksum…", "EXE の種類と公式チェックサムを確認中…"),
+    "SHA-256 与官方 v{version} 发布文件一致。": ("SHA-256 matches the official v{version} file.", "SHA-256 が公式 v{version} のファイルと一致しました。"),
+    "该文件与官方 v{version} 的 SHA-256 不一致。自行构建的文件可能不同。请从官方发布页重新下载后校验。": ("SHA-256 differs from v{version}. Local builds can differ. Download the official EXE again to verify it.", "公式 v{version} の SHA-256 と異なります。独自ビルドでは差異が生じます。公式版を再ダウンロードして検証してください。"),
+    "v{version} 暂无公开校验文件。可核对一个已经发布的版本。": ("No checksum published for v{version}. Select a released version.", "v{version} のチェックサムは未公開です。公開済みのバージョンを選択してください。"),
+    "该 EXE 没有可读取的产品版本。": ("This EXE has no readable version.", "この EXE のバージョンを読み取れません。"),
+    "无法读取 EXE 版本。": ("Could not read the EXE version.", "EXE のバージョンを読み取れません。"),
+    "EXE 版本信息不完整。": ("Incomplete EXE version.", "EXE のバージョン情報が不足しています。"),
+    "EXE 版本信息无效。": ("Invalid EXE version.", "EXE のバージョン情報が無効です。"),
+    "无法找到所选 EXE，请重新选择文件。": ("EXE not found. Select the file again.", "EXE が見つかりません。選択し直してください。"),
+    "校验文件地址无效。": ("Invalid checksum URL.", "チェックサムの URL が無効です。"),
+    "获取官方校验文件超时，请稍后重试。": ("Checksum request timed out. Retry later.", "照合ファイルの取得がタイムアウトしました。後でお試しください。"),
+    "无法连接 GitHub，请检查网络后重新校验。": ("Cannot reach GitHub. Check the network and verify again.", "GitHub に接続できません。ネットワークを確認して再検証してください。"),
+    "官方校验文件下载中断，请检查网络后重试。": ("Checksum download interrupted. Check your network.", "照合ファイルのダウンロードが中断されました。ネットワークを確認してください。"),
+    "官方校验文件格式无效，请稍后重试。": ("Invalid checksum file. Retry later.", "照合ファイルが無効です。後でお試しください。"),
+    "无法读取所选 EXE，请检查文件位置和读取权限后重试。": ("Cannot read the EXE. Check location and permissions.", "EXE を読み取れません。場所と読み取り権限を確認してください。"),
+    "GitHub 查询次数已达上限，请稍后重试。": ("GitHub rate limit reached. Retry later.", "GitHub のリクエスト上限に達しました。後でお試しください。"),
+    "GitHub 服务暂不可用，请稍后重试。": ("GitHub unavailable. Retry later.", "GitHub は一時的に利用できません。後でお試しください。"),
+    "GitHub 请求失败（HTTP {status}），请稍后重试。": ("GitHub request failed (HTTP {status}). Retry later.", "GitHub リクエスト失敗（HTTP {status}）。後でお試しください。"),
     "校验官方 EXE": ("Verify official EXE", "公式 EXE の検証"),
     "核对文件与对应版本发布的 SHA-256": ("Compare the file with the SHA-256 published for its version.", "該当バージョンの公式 SHA-256 と照合します。"),
     "选择 EXE…": ("Select EXE…", "EXE を選択…"),
@@ -1549,8 +1588,22 @@ def review_text(text, tr):
     return " · ".join(parts) if all(parts) else text
 
 
+def verification_text(message, tr):
+    version = re.search(r"v(\d+\.\d+\.\d+)", message)
+    if version:
+        key = message.replace(version.group(), "v{version}", 1)
+        if key in LABELS:
+            return tr(key).format(version=version[1])
+    http = re.fullmatch(r"GitHub 请求失败（HTTP (\d+)），请稍后重试。", message)
+    if http:
+        return tr("GitHub 请求失败（HTTP {status}），请稍后重试。").format(status=http[1])
+    return tr(message) if message in LABELS else message
+
+
 def status_text(message, language, tr=None):
     if tr and language != "zh-CN":
+        if "GitHub" in message or "SHA-256" in message or "公开校验文件" in message:
+            return verification_text(message, tr)
         localized = review_text(message, tr)
         if localized != message:
             return localized

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from threading import Event
 import time
@@ -18,7 +19,8 @@ from PySide6.QtNetwork import QNetworkReply
 from space_analysis import SpaceAnalysis, compare_snapshot, scan_space, snapshot_comparison
 from bridge_client import invoke
 from qt_app import ask_local_model, driver_inventory
-from updates import MAX_MANIFEST, MAX_RESPONSE, Updates, newest_release, verify_download
+from app_meta import BUILD_FILE, VERSION, read_build_info, running_build
+from updates import DEVELOPMENT_FILE, MAX_MANIFEST, MAX_RESPONSE, Updates, executable_version, newest_release, verify_download
 
 
 def release(tag, **changes):
@@ -27,7 +29,120 @@ def release(tag, **changes):
                 **changes)
 
 
+class BuildChannelTests(unittest.TestCase):
+    def test_only_frozen_metadata_drives_channel_and_invalid_data_cannot_claim_release(self):
+        from make_version import identity
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            info = identity(root, True)
+            self.assertEqual((info["version"], info["revision"], info["channel"]), (VERSION, "", "release"))
+            path = root / BUILD_FILE
+            path.write_text(json.dumps(info), encoding="utf-8")
+            with patch.object(sys, "_MEIPASS", folder, create=True):
+                self.assertEqual(running_build()["channel"], "source")
+                with patch.object(sys, "frozen", True, create=True):
+                    self.assertEqual(running_build(), info)
+                    for invalid in (dict(info, version="0.1.2"), dict(info, revision="bad"),
+                                    dict(info, dirty=1), dict(info, channel="preview"), []):
+                        path.write_text(json.dumps(invalid), encoding="utf-8")
+                        with self.assertRaises(ValueError):
+                            read_build_info(path)
+                        self.assertEqual(running_build()["channel"], "unknown")
+                    path.unlink()
+                    self.assertEqual(running_build()["channel"], "unknown")
+
+    def test_default_build_uses_verified_git_revision_and_records_uncommitted_state(self):
+        from make_version import identity
+        root = Path(__file__).parent
+        with tempfile.TemporaryDirectory(dir=root / "fixtures") as folder:
+            checkout = Path(folder)
+            (checkout / ".git").mkdir()
+            with patch("make_version.subprocess.check_output", side_effect=[b"f"*40 + b"\n", b" M file"]):
+                info = identity(checkout)
+            self.assertEqual(info, dict(version=VERSION, channel="development", revision="f"*40, dirty=True))
+            with patch("make_version.subprocess.check_output", side_effect=FileNotFoundError):
+                self.assertEqual(identity(checkout)["revision"], "")
+
+    def test_windows_reads_both_channel_resources_without_executing_the_file(self):
+        from make_version import identity, resource_text
+        from PyInstaller.utils.win32 import versioninfo
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            source = root / "channel.cs"
+            source.write_text("class Example {static void Main(){}}", encoding="utf-8")
+            compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            path = root / "arbitrary-name.exe"
+            subprocess.run([str(compiler), "/nologo", f"/out:{path}", str(source)], capture_output=True, check=True, timeout=20)
+            resource = root / "metadata.txt"
+            for release_build in (False, True):
+                info = dict(identity(root, release_build), revision="a"*40)
+                resource.write_text(resource_text(info), encoding="utf-8")
+                versioninfo.write_version_info_to_executable(str(path), versioninfo.load_version_info_from_text_file(str(resource)))
+                if release_build:
+                    self.assertEqual(executable_version(path), VERSION)
+                else:
+                    with patch("urllib.request.urlopen") as opener, self.assertRaises(ValueError) as result:
+                        verify_download(path)
+                    self.assertEqual(str(result.exception), DEVELOPMENT_FILE)
+                    opener.assert_not_called()
+
+    def test_publication_rejects_dirty_development_stale_or_non_singlefile_reports(self):
+        from tools.prepare_publication import require_release_verification
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
+            root = Path(folder)
+            path = root / "package-verification.json"
+            report = dict(version=VERSION, sha256="0"*64, channel="release", dirty=False,
+                          payloadMatchesSource=True, layout="singlefile")
+            path.write_text(json.dumps(report), encoding="utf-8")
+            require_release_verification(root, report["sha256"])
+            for field, value in (("channel", "development"), ("dirty", True), ("sha256", "1"*64),
+                                 ("layout", "portable"), ("payloadMatchesSource", False), ("version", "0.0.1")):
+                path.write_text(json.dumps(dict(report, **{field:value})), encoding="utf-8")
+                with self.subTest(field=field), self.assertRaises(RuntimeError):
+                    require_release_verification(root, report["sha256"])
+
+    def test_update_channels_compare_only_release_numbers(self):
+        for channel in ("source", "development", "release", "unknown"):
+            client = Updates(channel=channel)
+            for version in (VERSION, "99.0.0"):
+                reply = Mock()
+                reply.error.return_value = QNetworkReply.NetworkError.NoError
+                reply.bytesAvailable.return_value = 0
+                reply.attribute.return_value = 200
+                reply.readAll.return_value = json.dumps(release("v"+version)).encode()
+                client._reply = reply
+                client._finished()
+                if version == VERSION:
+                    self.assertEqual(client.version, "")
+                    self.assertEqual(client.status, "已是最新版本" if channel=="release" else "没有更高版本的正式发行包")
+                else:
+                    self.assertEqual(client.version, version)
+                    self.assertEqual(client._url, "https://github.com/AirYang-1/ClearSweep/releases/tag/v99.0.0")
+
+
 class UpdateTests(unittest.TestCase):
+    def test_dispose_and_recreate_update_controller_across_event_loop_turns(self):
+        # A local Qt data reply exercises the same deferred deletion as HTTPS.
+        # Isolate a native failure from the rest of the test process.
+        script = """
+from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+import updates
+app = QCoreApplication([])
+updates.LATEST_URL = "data:text/plain,fixture"
+for index in range(20):
+    client = updates.Updates()
+    loop = QEventLoop()
+    client.changed.connect(lambda: loop.quit() if not client.checking else None)
+    client.check()
+    QTimer.singleShot(1000, loop.quit)
+    if client.checking:
+        loop.exec()
+    assert client._reply is None and client._timeout is None
+"""
+        result = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parent,
+                                timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_download_verifier_matches_only_expected_file_hash(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent / "fixtures") as folder:
             filename=Path(folder)/"ClearSweep.exe"

@@ -1,4 +1,4 @@
-[CmdletBinding()]param([switch]$EngineOnly,[switch]$Portable)
+[CmdletBinding()]param([switch]$EngineOnly,[switch]$Portable,[switch]$ReleaseBuild)
 $ErrorActionPreference='Stop'
 $f=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $w=Join-Path $f 'WPF'
@@ -15,7 +15,9 @@ if($EngineOnly){return}
 $python=Join-Path $PSScriptRoot '.venv-qt\Scripts\python.exe'
 & $python (Join-Path $PSScriptRoot 'make_icon.py')
 if($LASTEXITCODE -ne 0){throw 'Icon generation failed'}
-& $python (Join-Path $PSScriptRoot 'make_version.py')
+$versionArgs = @()
+if ($ReleaseBuild) { $versionArgs += '--release' }
+& $python (Join-Path $PSScriptRoot 'make_version.py') @versionArgs
 if($LASTEXITCODE -ne 0){throw 'Version resource generation failed'}
 & $python (Join-Path $PSScriptRoot 'make_splash.py')
 if($LASTEXITCODE -ne 0){throw 'Startup image generation failed'}

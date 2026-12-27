@@ -8,7 +8,8 @@ from startup_splash import ActivitySplash
 a = Analysis(
     [str(root / "qt_app.py")], pathex=[str(root)],
     binaries=[(str(root / "ClearSweep.Engine.exe"), ".")],
-    datas=[(str(root / "Main.qml"), "."), (str(root / "ClearSweep.ico"), "."), (str(root / "ui"), "ui")],
+    datas=[(str(root / "Main.qml"), "."), (str(root / "ClearSweep.ico"), "."), (str(root / "ui"), "ui"),
+           (str(root / "build-info.json"), ".")],
     hiddenimports=[], hookspath=[], runtime_hooks=[],
     excludes=["PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtOpenGL", "PySide6.QtWidgets", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtPdf", "PySide6.QtPdfWidgets"],
     noarchive=False,

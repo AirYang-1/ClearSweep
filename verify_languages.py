@@ -15,6 +15,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from appearance import Appearance
+from app_meta import VERSION
+from updates import DEVELOPMENT_FILE
 from batch_residual import ACTION as BATCH_RESIDUAL_ACTION
 from operations import OperationJournal
 from qt_app import Backend, Job, check_desktop
@@ -74,7 +76,14 @@ def verify(root, temp, output, mode=""):
     prefs = Appearance(temp / "appearance.json")
     prefs.setOption("animationsEnabled", False)
     session = desktop_account.probe()
-    backend = Backend(desktop_account.DesktopSession(session.process, session.desktop, r"WORKSTATION\Example"))
+    account = desktop_account.DesktopSession(session.process, session.desktop, r"WORKSTATION\Example")
+    if mode in ("--build", "--release-build"):
+        info = dict(channel="development" if mode=="--build" else "release", revision="fb6630a88e"*4,
+                    dirty=mode=="--build", version=VERSION)
+        with patch("qt_app.running_build", return_value=info):
+            backend = Backend(account)
+    else:
+        backend = Backend(account)
     backend._journal = OperationJournal(temp / "Operations")
     backend.ui_text = prefs.ui_text
     prompts = []
@@ -977,6 +986,45 @@ def verify(root, temp, output, mode=""):
             QTest.qWait(180)
             assert not backend._pending and not requests
 
+    def channel_flow():
+        dev = mode == "--build"
+        backend._updates._status = "没有更高版本的正式发行包" if dev else "已是最新版本"
+        backend._updates.changed.emit()
+        click("appVersionLabel")
+        assert backend.page == 3 and window.property("settingsSection") == "about"
+        assert ("DEV" in [item.property("text").split()[-1] for item in visual_items(window.contentItem())
+               if item.objectName()=="developmentMark" and item.isVisible()]) == dev
+        for language in ("zh-CN", "zh-TW", "en-US", "ja-JP"):
+            prefs.setOption("language", language)
+            window.resize(1120, 700)
+            prefs.setOption("fontScale", 1.15)
+            QTest.qWait(180)
+            title = find("currentBuild").property("title")
+            revision = "fb6630a88e" + ("+" if dev else "")
+            assert title == window.title() and revision in title and VERSION in title, (title, window.title())
+            assert prefs.ui_text("开发版" if dev else "正式构建") in title
+            label, update = find("appVersionLabel"), find("updateAction")
+            assert label.mapToScene(QPointF(label.width(), 0)).x() <= update.mapToScene(QPointF(0, 0)).x()
+            click("startupDiagnosticsAction")
+            dialog = window.findChild(QObject, "informationDialog")
+            assert title in dialog.property("message") and dialog.property("visible")
+            capture(language + "-channel-diagnostics")
+            click("informationClose")
+            backend._completed("verify-download", None, DEVELOPMENT_FILE)
+            QTest.qWait(120)
+            assert dialog.property("message") == prefs.ui_text(DEVELOPMENT_FILE)
+            assert dialog.property("title") == prefs.ui_text("未进行官方校验")
+            click("informationClose")
+            assert find("officialVerification").property("detail") == prefs.ui_text(DEVELOPMENT_FILE)
+            capture(language + "-channel")
+            backend._completed("verify-download", f"SHA-256 与官方 v{VERSION} 发布文件一致。", "")
+            QTest.qWait(100)
+            expected = prefs.ui_text("SHA-256 与官方 v{version} 发布文件一致。").format(version=VERSION)
+            assert dialog.property("message") == expected
+            click("informationClose")
+            assert find("officialVerification").property("detail") == expected
+        assert not requests
+
     def coverage_flow():
         click("navPage4")
         click("cacheTab")
@@ -1415,6 +1463,12 @@ def verify(root, temp, output, mode=""):
             assert not requests and queue._path.read_bytes() == snapshot
 
     try:
+        if mode in ("--build", "--release-build"):
+            channel_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: build identity, localized timings and official verification prompts", mode)
+            return
         if mode == "--coverage":
             coverage_flow()
             assert not overflows, overflows
@@ -1577,4 +1631,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences", "--coverage")), ""))
+               if arg in ("--review", "--scan", "--tools", "--rescue", "--history", "--disk", "--uninstall", "--account", "--closing", "--dates", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

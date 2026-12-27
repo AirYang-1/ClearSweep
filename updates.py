@@ -7,7 +7,7 @@ import re
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
-from app_meta import VERSION
+from app_meta import DEV_MARKER, VERSION, running_build
 
 
 REPOSITORY = "AirYang-1/ClearSweep"
@@ -15,6 +15,7 @@ LATEST_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 MAX_RESPONSE = 256 * 1024
 MAX_MANIFEST = 4096
+DEVELOPMENT_FILE = "所选 EXE 标记为开发版，未进行官方校验。请选择从 GitHub Releases 下载的正式版。"
 VERSION_TAG = re.compile(r"v?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
 
 
@@ -40,6 +41,13 @@ def executable_version(filename):
     words = ctypes.cast(value, ctypes.POINTER(ctypes.c_uint32 * 13)).contents
     if words[0] != 0xFEEF04BD:
         raise ValueError("EXE 版本信息无效。")
+    if words[6] & words[7] & 0x08:  # VS_FF_PRIVATEBUILD. Never treat a marker as proof of a match.
+        marker = ctypes.c_void_p()
+        field = r"\StringFileInfo\080404B0\PrivateBuild"
+        if (library.VerQueryValueW(data, field, ctypes.byref(marker), ctypes.byref(length))
+                and length.value == len(DEV_MARKER) + 1
+                and ctypes.wstring_at(marker, len(DEV_MARKER)) == DEV_MARKER):
+            raise ValueError(DEVELOPMENT_FILE)
     return f"{words[2] >> 16}.{words[2] & 65535}.{words[3] >> 16}"
 
 
@@ -82,7 +90,7 @@ def verify_download(filename):
     except OSError as error:
         raise ValueError("无法读取所选 EXE，请检查文件位置和读取权限后重试。") from error
     if actual != match.group(1):
-        raise ValueError(f"该文件与官方 v{version} 的 SHA-256 不一致。请从官方发布页重新下载后校验。")
+        raise ValueError(f"该文件与官方 v{version} 的 SHA-256 不一致。自行构建的文件可能不同。请从官方发布页重新下载后校验。")
     return f"SHA-256 与官方 v{version} 发布文件一致。"
 
 
@@ -111,10 +119,12 @@ def newest_release(payload, installed=VERSION):
 class Updates(QObject):
     changed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, channel=None):
         super().__init__(parent)
+        self._channel = channel or running_build()["channel"]
         self._manager = None
         self._reply = None
+        self._timeout = None
         self._version = self._url = ""
         self._status = ""
         self._manual = False
@@ -161,12 +171,19 @@ class Updates(QObject):
         reply.setReadBufferSize(MAX_RESPONSE + 1)
         reply.readyRead.connect(self._limit_response)
         reply.finished.connect(self._finished)
-        timeout = QTimer(reply)
+        # Use a bound slot. A closure keeping the reply and its owner alive can
+        # release the network manager from inside deferred reply destruction.
+        self._timeout = timeout = QTimer(reply)
         timeout.setSingleShot(True)
-        timeout.timeout.connect(lambda: self._abort(reply, "检查更新超时，请稍后重试。"))
+        timeout.timeout.connect(self._timed_out)
         timeout.start(8000)
         self._status = ""
         self.changed.emit()
+
+    @Slot()
+    def _timed_out(self):
+        if self._reply is not None and self.sender() is self._timeout:
+            self._abort(self._reply, "检查更新超时，请稍后重试。")
 
     @Slot()
     def _limit_response(self):
@@ -182,6 +199,9 @@ class Updates(QObject):
     def _finished(self):
         from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 
+        if self._timeout is not None:
+            self._timeout.stop()
+            self._timeout = None
         reply, self._reply = self._reply, None
         try:
             status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
@@ -208,7 +228,8 @@ class Updates(QObject):
                 self._status = "GitHub 返回的版本信息过大，请稍后重试。"
             else:
                 self._version, self._url = newest_release(json.loads(bytes(reply.readAll())))
-                self._status = "" if self._version else "已是最新版本"
+                self._status = "" if self._version else (
+                    "已是最新版本" if self._channel == "release" else "没有更高版本的正式发行包")
         except (ValueError, TypeError, RecursionError):
             self._status = "GitHub 返回的版本信息无效，请稍后重试。"
         finally:

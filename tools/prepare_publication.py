@@ -55,12 +55,21 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def require_release_verification(root, digest):
+    report = json.loads((root / "package-verification.json").read_text(encoding="utf-8"))
+    if (not isinstance(report, dict) or report.get("version") != VERSION or report.get("sha256") != digest
+            or report.get("channel") != "release" or report.get("dirty") is not False
+            or report.get("payloadMatchesSource") is not True or report.get("layout") != "singlefile"):
+        raise RuntimeError("Build the release with BuildQt.ps1 -ReleaseBuild and verify_package.py --release first")
+
+
 def prepare():
     for name in sorted(set(PUBLIC_FILES) - {"SHA256SUMS.txt", "ThirdPartyNotices.txt"}):
         if not (ROOT / name).is_file():
             raise FileNotFoundError(ROOT / name)
 
     digest = sha256(ROOT / ASSETS[0])
+    require_release_verification(ROOT, digest)
     (ROOT / ASSETS[1]).write_bytes(f"{digest}  {ASSETS[0]}\n".encode("ascii"))
 
     notices = [(ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8").rstrip()]

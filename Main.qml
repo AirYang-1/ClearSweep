@@ -33,7 +33,9 @@ ApplicationWindow {
         backend.navigate(3)
     }
     width:1380;height:860;minimumWidth:1120;minimumHeight:700
-    visible:true;color:"transparent";title:"ClearSweep v"+backend.appVersion
+    visible:true;color:"transparent"
+    title:"ClearSweep v" + backend.appVersion + " · " + win.uiText(backend.buildChannel)
+        + (backend.buildRevision ? " · " + backend.buildRevision : "")
     onClosing: close => {
         close.accepted = backend.requestClose()
         if (!close.accepted && !backend.uninstallQueue.running && !closeGuard.visible)
@@ -189,6 +191,7 @@ ApplicationWindow {
                                 font.underline:versionLink.hovered||versionLink.visualFocus
                             }
                             HoverHandler {cursorShape:Qt.PointingHandCursor}
+                            DarkTip {visible:versionLink.hovered; text:win.title}
                         }
                         Item {Layout.fillWidth:true;Layout.minimumWidth:0}
                         AbstractButton {
@@ -223,14 +226,14 @@ ApplicationWindow {
                             HoverHandler {cursorShape:Qt.PointingHandCursor}
                             DarkTip {
                                 visible:updateLink.hovered
-                                text:appearance.localized(backend.updates.status||(backend.updates.version?"打开 GitHub 发布页":"检查 GitHub 最新版本"),appearance.language)
+                                text:appearance.localizedStatus(backend.updates.status||(backend.updates.version?"打开 GitHub 发布页":"检查 GitHub 最新版本"),appearance.language)
                             }
                         }
                     }
                     SmallText {
                         objectName:"updateFeedback"
                         visible:text!==""&&(backend.page!==3||win.settingsSection!=="about")
-                        text:appearance.localized(backend.updates.sidebarStatus,appearance.language)
+                        text:appearance.localizedStatus(backend.updates.sidebarStatus,appearance.language)
                         Layout.fillWidth:true;Layout.minimumWidth:0
                         font.pixelSize:Math.round(11 * appearance.fontScale);elide:Text.ElideRight
                     }
@@ -244,6 +247,15 @@ ApplicationWindow {
                             anchors.verticalCenter:parent.verticalCenter
                         }
                         SmallText {text:appearance.localized("本地运行", appearance.language);font.pixelSize:Math.round(11 * appearance.fontScale)}
+                        SmallText {
+                            objectName:"developmentMark"
+                            visible:backend.buildChannel!=="正式构建"
+                            text:backend.buildChannel==="渠道未知"?"·  ?":"·  DEV"
+                            font.pixelSize:Math.round(11 * appearance.fontScale)
+                            color:win.accent
+                            HoverHandler {id:channelHover}
+                            DarkTip {visible:channelHover.hovered;text:win.title}
+                        }
                     }
                 }
             }
