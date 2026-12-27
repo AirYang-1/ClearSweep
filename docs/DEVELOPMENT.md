@@ -22,6 +22,10 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 从窗口、文件和剪贴板定位软件
+
+[F029](FEATURE_MATRIX.md#f029) 新增 `rescue_inputs.py`，仅对用户松开鼠标时命中的外部窗口使用 [WindowFromPoint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-windowfrompoint) 和 [QueryFullProcessImageNameW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)。读取前后复核顶层窗口、线程及进程，关闭查询句柄。窗口、[Qt 拖放](https://doc.qt.io/qt-6/qml-qtquick-droparea.html)与剪贴板共用既有原生定位。回执须与请求路径一致，部分清单不得返回可执行操作。未更改 Windows 消息过滤。复验 `test_qt.RescueInputTests`、`test_compatibility.NativeCompatibilityTests.test_target_window_belongs_to_owned_hidden_child`、`test_compatibility.NativeCompatibilityTests.test_qt_rescue_local_directory_exe_and_shortcut_never_select_an_action`，以及 `verify_languages.py 输出目录 --target` 和 `--rescue`。
+
 ### 命令行只读查询和清单导出
 
 [F020](FEATURE_MATRIX.md#f020) 共用 `inventory_listing.py` 与原有导出格式。桥接只读请求跳过安装历史和图标缓存，仅读取上次完整观察中匹配的软件身份。命令行在启动 QML 前分流。桌面打包按 [PyInstaller 的无控制台行为](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html) 处理空标准流，通过 [Windows 标准句柄](https://learn.microsoft.com/en-us/windows/console/getstdhandle) 支持重定向。输出同目录临时文件，在复核账户后用 Windows 不覆盖的重命名提交。
