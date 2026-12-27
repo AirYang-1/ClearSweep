@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### Windows 搜索索引占用与重建提示
+
+[F079](FEATURE_MATRIX.md#f079) `SearchIndex.cs` 只查询 WSearch 状态，从本机 64 位 Windows Search 登记读取数据位置，缺省时使用[默认索引目录](https://learn.microsoft.com/zh-cn/troubleshoot/windows-client/shell-experience/windows-search-performance-issues)。`StorageMetadata.cs` 核验固定盘和父目录，不跟随重解析点。以属性权限读取[文件长度和分配量](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_standard_info)，压缩或稀疏文件另读[压缩信息](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_compression_info)。实测与 [GetCompressedFileSizeW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getcompressedfilesizew) 对照。
+
+普通请求遇到权限不足后，单文件允许用户另行确认 [F072](FEATURE_MATRIX.md#f072) 的受限只读动作。授权端不接收目录、文件名、命令或重建选项。普通端检查排除规则、账户、请求编号、两项固定文件顺序、查询位置和各字段。切换页签清空报告。
+
+运行 `VerifyInventory.ps1 -SearchIndexOnly`、`-SystemProtectionOnly`、`-PrivilegesOnly`，定向检查 `test_search_index`、`test_system_protection`、`test_privileges`、`test_qt.WindowsToolsTests`。用 `verify_languages.py 输出目录` 分别加 `--index`、`--windows-tools`、`--tools` 和 `--protection`。真实 UAC 另在测试机核验。
+
 ### 模型族、分片与共享占用
 
 [F076](FEATURE_MATRIX.md#f076) `ModelReview.cs` 在固定本机磁盘上读取 [Ollama 清单](https://github.com/ollama/ollama/blob/main/manifest/manifest.go)、[Hugging Face 快照和数据块](https://huggingface.co/docs/huggingface_hub/en/guides/manage-cache) 与 [ComfyUI 模型目录](https://github.com/Comfy-Org/ComfyUI/blob/master/folder_paths.py)。支持 `OLLAMA_MODELS`、`HF_HUB_CACHE` 和 `HF_HOME`，另选目录只改变 ComfyUI 根目录。解析 [weight_map 分片索引](https://huggingface.co/docs/transformers/main/big_models) 时只接受当前目录内的文件名。快照符号链接只解析[相对链接记录](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer)，仅与同库已枚举的 blobs 匹配，不沿链接打开。
