@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 模型族、分片与共享占用
+
+[F076](FEATURE_MATRIX.md#f076) `ModelReview.cs` 在固定本机磁盘上读取 [Ollama 清单](https://github.com/ollama/ollama/blob/main/manifest/manifest.go)、[Hugging Face 快照和数据块](https://huggingface.co/docs/huggingface_hub/en/guides/manage-cache) 与 [ComfyUI 模型目录](https://github.com/Comfy-Org/ComfyUI/blob/master/folder_paths.py)。支持 `OLLAMA_MODELS`、`HF_HUB_CACHE` 和 `HF_HOME`，另选目录只改变 ComfyUI 根目录。解析 [weight_map 分片索引](https://huggingface.co/docs/transformers/main/big_models) 时只接受当前目录内的文件名。快照符号链接只解析[相对链接记录](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer)，仅与同库已枚举的 blobs 匹配，不沿链接打开。
+
+按[卷和文件 ID、链接数及文件长度](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)核算，未按摘要推断物理共享，也不校验权重内容。最多 25,000 个遍历项目、2,500 组，元数据单文件最多 2 MiB、累计 16 MiB，每组最多展示 48 个成员，另有全局预览预算。上限、损坏索引、链接和排除规则分别留痕。回收目录重建与 Shell 回调分开检查。前端验证明细与去重计数，详情绑定行号和路径。
+
+定向检查使用 `test_model_families`、`VerifyInventory.ps1 -ModelsOnly`、`-CacheCoverageOnly`、`-ReviewSnapshotOnly` 和 `verify_languages.py 输出目录 --models`。缓存、文件整理、磁盘分析与语言的关联用例一并核对。测试只用生成的短文件，不依赖实际模型。
+
 ### 还原点查看与创建结果核对
 
 [F037](FEATURE_MATRIX.md#f037) `SystemProtection.cs` 从本机 `root\default` 的 [SystemRestore](https://learn.microsoft.com/en-us/windows/win32/sr/systemrestore) 提供程序读取序号、名称、类型与创建时间。普通查询不会弹出 UAC。每次操作分别验证范围、桌面账户和请求编号，受限查询与创建使用独立的 [F072](FEATURE_MATRIX.md#f072) 固定操作。授权端不接收自由文本、脚本、路径或修改保护选项的参数。最多检查 1,024 条，返回最多 24 条，枚举截断时不提交创建。
