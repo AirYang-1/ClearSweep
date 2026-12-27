@@ -23,6 +23,11 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--broken-references") {
+            try {VerifyBrokenReferences();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
         if(args.Length==1&&args[0]=="--hosts-review") {
             try {VerifyHostsReview();}
             catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
@@ -496,6 +501,108 @@ internal static class InventoryVerification
             if(Online||CanAutomaticallyUpgradeService||filter!="IsInstalled=1 and Type='Software'")throw new Exception();
             Asked=true;
             return new {ResultCode=Result,Updates=Current.ToList()};
+        }
+    }
+
+    static void VerifyBrokenReferences()
+    {
+        const string icon=BrokenReferences.Icon,cmd=BrokenReferences.Command,alias=BrokenReferences.AppPath;
+        string root=Path.Combine(Path.GetTempPath(),"ClearSweep-reference-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string name="Example 软件.exe",target=Path.Combine(root,name),raw="\""+target+"\",-7";
+        string leaf=@"Software\Classes\Applications\"+name+@"\DefaultIcon";
+        string fixture=@"Software\ClearSweepReferenceTest-"+Guid.NewGuid().ToString("N");
+        var apps=new List<AppEntry>();
+        ScanExclusions.TestFile=Path.Combine(root,"Rules.json");
+        try {
+            Check(BrokenReferences.IsIconKey(leaf)&&!BrokenReferences.IsIconKey(leaf+@"\Child")&&
+                  !BrokenReferences.IsIconKey(leaf.Replace(".exe",".com"))&&!BrokenReferences.IsIconKey(leaf.Replace("Example",@"Dir\Example")),
+                  "only one particular Applications executable and DefaultIcon leaf can be recovered");
+            Check(BrokenReferences.Parse(cmd,"\""+target+"\" \"%1\" /a",false)==target&&
+                  BrokenReferences.Parse(cmd,target+" %1",false)==""&&BrokenReferences.Parse(icon,raw,false)==target,
+                  "a quoted command yields only the executable, icons allow an index and an ambiguous command is refused");
+            foreach(string bad in new[]{@"\\host\share\app.exe",@"C:\x\..\app.exe",@"C:\x\app.exe:bad.exe",@"C:\aux.exe",
+                                         @"C:\%MISSING%\x.exe","C:\\x\\a.exe\0",@"C:\x\app.exe,foo","shell:appsFolder"}) {
+                Check(BrokenReferences.Parse(icon,bad,false)=="","unsupported reference skipped");
+            }
+            var item=new BrokenReferences.Entry{kind=icon,name=name,user=true,simple=true,raw=raw,
+                                                type="String",revision=18,view=RegistryView.Registry64};
+            Func<Maintenance.Reference> review=()=>BrokenReferences.Review(item,apps,ScanExclusions.Load());
+            var ready=review();
+            Check(ready.CanRemove&&ready.Revision.Length==64&&ready.Path=="HKEY_CURRENT_USER\\"+leaf,
+                  "verified user icon produces a revision bound to the exact key");
+            BrokenReferences.RequireMatch(ready,ready.Revision);
+            item.revision++;
+            bool refused=false;
+            try {BrokenReferences.RequireMatch(review(),ready.Revision);}catch(IOException){refused=true;}
+            Check(refused,"recreated leaf with identical values fails the previous confirmation");
+            item.related=true;Check(!review().CanRemove,"other registration or file association blocks icon removal");
+            item.related=false;item.simple=false;Check(!review().CanRemove,"extra values or subkeys block removal");
+            item.simple=true;item.user=false;Check(!review().CanRemove,"machine entries are read-only");
+            item.user=true;item.kind=cmd;item.raw="\""+target+"\" \"%1\"";
+            Check(!review().CanRemove&&review().Target==target,"Open With commands remain diagnostic");
+            item.kind=alias;item.raw=target;
+            Check(review().CanRemove&&review().Revision!=ready.Revision,"App Paths and icons have distinct receipts");
+            item.name="Alias.exe";Check(!review().CanRemove,"non-matching name is kept");item.name=name;
+            apps.Add(new AppEntry{Name="Owner",Location=root,Command=""});
+            Check(!review().CanRemove&&review().OwnerName=="Owner","live inventory claims block removal");apps.Clear();
+            ScanExclusions.Change("path",root,true);
+            Check(!review().CanRemove,"target path exclusion applies to App Paths");
+            item.kind=icon;item.raw=raw;
+            Check(!review().CanRemove,"target path exclusion applies to icons");
+            ScanExclusions.Change("path",root,false);ScanExclusions.Change("registry",ready.Path,true);
+            Check(!review().CanRemove,"registration exclusions apply to icons");
+            ScanExclusions.Change("registry",ready.Path,false);
+            File.WriteAllText(target,"sample");
+            Check(review()==null,"a file that reappears revokes removal");
+            File.Delete(target);
+            string header="Windows Registry Editor Version 5.00\r\n\r\n["+item.Path+"]\r\n";
+            string text=header+"@=\""+raw.Replace("\\","\\\\").Replace("\"","\\\"")+"\"\r\n";
+            Func<string,bool> matches=body=>{
+                var bytes=System.Text.Encoding.Unicode.GetBytes("\ufeff"+body);
+                using(var stream=new MemoryStream(bytes))return BrokenReferences.ValidExport(stream,item);
+            };
+            Check(matches(text)&&!matches(text.Replace(name,"other.exe"))&&!matches(text+"\r\n[HKEY_CURRENT_USER\\Extra]\r\n")&&
+                  !matches(text.Replace("-7","-6"))&&!matches(text+"\"extra\"=\"1\"\r\n"),"backup must match a single key and exact value");
+            item.kind=alias;item.raw=target;item.searchType="ExpandString";item.search="%Path%";
+            string other=text.Replace(ready.Path,item.Path).Replace("\\\"","").Replace(",-7","")+
+                "\"Path\"=hex(2):25,00,50,00,61,00,\\\r\n  74,00,68,00,25,00,00,00\r\n";
+            Check(matches(other)&&!matches(other.Replace("25,00","24,00")),"wrapped expandable search paths round-trip exactly");
+            foreach(string kind in new[]{cmd,"Unknown"}) {
+                refused=false;
+                try {BrokenReferences.Remove(name,kind,ready.Revision,apps,null);}catch(InvalidOperationException){refused=true;}
+                Check(refused,"unapproved reference types fail before export");
+            }
+            var stop=new ScanControl((stage,count)=>{});
+            stop.Cancel();
+            Check(!BrokenReferences.Scan(apps,new List<string>(),stop,ScanExclusions.Load()).Any(),"early cancel has no actionable results");
+            using(var tx=new RegistryTransaction()) {
+                string sid=DesktopAccount.Require();
+                var links=new BrokenReferences.Associations(tx,sid,null);
+                string example="Test-"+Guid.NewGuid().ToString("N")+".exe";
+                Check(!links.Uses(example),"file association catalog can be read without executing a command");
+                links.Add("Applications\\"+example);
+                Check(links.Uses(example.ToUpperInvariant()),"Applications ProgID blocks removal across letter case");
+            }
+            using(var tx=new RegistryTransaction()) {
+                using(var key=tx.Create(fixture)) {
+                    key.SetValue("",raw,RegistryValueKind.String);
+                    var actual=BrokenReferences.Inspect(key,true,RegistryView.Registry64,name,icon);
+                    Check(actual.raw==raw&&actual.simple&&actual.revision>0,"strict native value read includes the last-write stamp");
+                    key.SetValue("Path",root,RegistryValueKind.String);
+                    Check(!BrokenReferences.Inspect(key,true,RegistryView.Registry64,name,icon).simple,"icon cannot own other named values");
+                    key.DeleteValue("Path");
+                    key.SetValue("",target+"\0extra",RegistryValueKind.String);
+                    Check(BrokenReferences.Inspect(key,true,RegistryView.Registry64,name,icon)==null,"embedded NUL is never treated as a valid target");
+                    key.SetValue("",raw,RegistryValueKind.String);
+                }
+                tx.Delete(fixture);
+                using(var absent=tx.Open(new IntPtr(unchecked((int)0x80000001)),fixture))Check(absent==null,"only the test leaf is staged for deletion");
+            }
+            using(var absent=Registry.CurrentUser.OpenSubKey(fixture))Check(absent==null,"no live test registration after rollback");
+        } finally {
+            ScanExclusions.TestFile=null;
+            if(Directory.Exists(root))Directory.Delete(root,true);
         }
     }
 

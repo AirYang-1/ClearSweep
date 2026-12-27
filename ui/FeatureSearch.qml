@@ -45,7 +45,7 @@ GlassDialog {
         {title:"占用与重试", area:"操作与恢复", aliases:"process locks retry プロセス", terms:"文件占用 进程 关闭 重启 卸载失败", locks:true},
         {title:"按软件审阅", area:"残留审阅", aliases:"leftover scan 残留 スキャン", terms:"指定目录 卸载残留 关联登记", page:1, related:true},
         {title:"历史残留", area:"残留审阅", aliases:"old remnants 履歴 残留", terms:"旧残留 历史目录", mode:0},
-        {title:"失效登记", area:"残留审阅", aliases:"registry reference レジストリ", terms:"App Paths 孤立登记 失效引用", mode:6},
+        {title:"失效登记", area:"残留审阅", aliases:"registry reference レジストリ DefaultIcon OpenWith", terms:"App Paths 孤立登记 失效引用 应用图标登记 打开方式登记", mode:6},
         {title:"磁盘占用", area:"空间管理", aliases:"storage snapshot size ディスク 容量", terms:"分析 目录大小 空间 快照历史 体积增长 保存快照", page:4, section:0},
         {title:"应用缓存", area:"空间管理", aliases:"cache browser ai logs ブラウザ キャッシュ", terms:"缓存 清理规则 浏览器 配置档 社交 AI 日志 旧运行时", page:4, section:1},
         {title:"隐私审阅", area:"空间管理", aliases:"privacy browser profiles Edge プライバシー", terms:"浏览器配置档 浏览器缓存", privacy:"edge",kind:"cache"},

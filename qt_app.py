@@ -75,7 +75,7 @@ from backup_catalog import BackupCatalog
 from cache_rules import CACHE_RULES
 from scan_explanation import ask_local_model
 from bridge_client import (invoke, lock_scan_rows, stop_scan_result, NATIVE_SCANS, ACTIVITY_ACTIONS,
-                           SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult)
+                           SPACE_RECYCLES, REGISTRY_CHANGES, PERMANENT_ACTIONS, UnverifiedResult, removable_reference)
 from configuration import PROGRESS as CONFIG_PROGRESS, transfer as transfer_config
 from appearance import Appearance, history_keywords
 from ui_strings import LABELS as UI_LABELS, maintenance_text, review_text, storage_text, verification_text
@@ -1278,6 +1278,13 @@ class Backend(QObject):
     @Property(int, notify=changed)
     def maintenanceDiagnosticCount(self):
         return len(self._maintenance_rows)-self.maintenanceActionCount
+
+    @Property("QVariantList", notify=changed)
+    def referenceCounts(self):
+        if self._maintenance_mode != 6 or not self._maintenance_rows:
+            return []
+        return [sum(row.get("kind") == kind for row in self._maintenance_rows)
+                for kind in ("App Paths", "应用图标登记", "打开方式登记")]
 
     @Slot(bool)
     def showMaintenanceDiagnostics(self, show):
@@ -2509,7 +2516,7 @@ class Backend(QObject):
             self._clipboard_status = self._status = ("正在核对剪贴板状态…" if action == "clipboard-inspect"
                                                      else "正在清除当前剪贴板…")
         if action == "maintenance":
-            self._status = "正在核对历史安装记录和 App Paths…"
+            self._status = "正在核对历史安装记录和程序引用…"
         if action == "keyword-search":
             self._status = "正在核对关键词查找范围…"
         if action == "cleanup" and "manualPath" in payload:
@@ -2546,7 +2553,7 @@ class Backend(QObject):
             self._status = {"file-locks": "正在查询 Windows 报告的文件占用…", "retry-review": "正在重新核对卸载登记与文件…",
                             "lock-close": "正在重新核对占用并请求关闭…", "lock-end": "正在重新核对占用并结束进程…"}[action]
         if action == "maintenance" and payload.get("section") == "references":
-            self._status = "正在核对失效的 App Paths 登记…"
+            self._status = "正在核对程序路径、图标和打开方式…"
         if action == "maintenance" and payload.get("section") == "history":
             self._status = "正在核对历史安装目录…"
         if "fileBatch" in payload:
@@ -2898,7 +2905,7 @@ class Backend(QObject):
             if action == "space-recycle":
                 title = "移入回收站未完成"
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
-                action in explorer.ACTIONS or action in ("disable","restore","shell-catalog","shell-backup","remove-registry","drivers") or
+                action in explorer.ACTIONS or action in ("disable","restore","shell-catalog","shell-backup","remove-registry","drivers","remove-reference") or
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
@@ -3143,6 +3150,10 @@ class Backend(QObject):
             self.information.emit(self.ui_text("已保存桌面集成备份"), data["archive"])
         elif action in ("maintenance", "shell-review", "drivers"):
             self._maintenance_rows = data["items"]
+            if action=="maintenance" and self._maintenance_mode==6:
+                for row in self._maintenance_rows:
+                    row["canReview"] = False
+                    row["canRemove"] = removable_reference(row)
             self._maintenance_notice = interruption
             self._maintenance_message = (f"可处理 {self.maintenanceActionCount} 项"
                                          if self.maintenanceActionCount else "没有可处理的项目")
@@ -3162,7 +3173,7 @@ class Backend(QObject):
                                           if r["path"] != finished.payload["path"]]
             elif finished:
                 self._maintenance_rows = [r for r in self._maintenance_rows
-                    if not (r["kind"] == "App Paths" and r["canRemove"]
+                    if not (r["kind"] == finished.payload.get("referenceKind","App Paths") and r["canRemove"]
                             and r["name"] == finished.payload["name"] and r["revision"] == finished.payload["revision"])]
             self._maintenance_diagnostics = bool(self._maintenance_rows) and not self.maintenanceActionCount
             self._maintenance_message = "已备份并移除 1 条登记"
@@ -4037,6 +4048,12 @@ class Backend(QObject):
             self._last_error=str(error)
             self.operationFailed.emit(self.ui_text("无法打开 Windows 维护入口"), self._last_error)
 
+    @Slot()
+    def openReferenceDefaults(self):
+        if (self._page==1 and self._maintenance_view and self._maintenance_mode==6
+                and not self._busy and not self._pending and not self._picker.active):
+            self.openSystemTool(windows_tools.KEYS.index("defaults"))
+
     @Slot(int)
     def verifyDriverBackup(self,index):
         rows=self.maintenanceRows
@@ -4046,7 +4063,7 @@ class Backend(QObject):
     @Slot(int)
     def reviewMaintenanceRow(self, index):
         rows = self.maintenanceRows
-        if self._busy or not 0 <= index < len(rows): return
+        if self._busy or self._pending or not 0 <= index < len(rows): return
         row = rows[index]
         if self._maintenance_mode == 5:
             if row.get("searchReview") == "审阅目录":
@@ -4070,11 +4087,14 @@ class Backend(QObject):
                           + "\n\n" + row["path"] + "\n\n" + row["target"],
                           mode="icons" if self._maintenance_mode==2 else "verbs",
                           path=row["path"],revision=row["revision"])
-        elif row["canRemove"]:
-            self._confirm("remove-reference", self.ui_text("备份并移除这条 App Paths 登记？"),
-                          self.ui_text("程序会先导出 .reg 备份，再移除这一条失效的程序路径登记。")
+        elif (self._maintenance_mode==6 and self._page==1 and self._maintenance_view
+              and removable_reference(row)):
+            icon=row["kind"]=="应用图标登记"
+            self._confirm("remove-reference", self.ui_text("备份并移除这条图标登记？" if icon else "备份并移除这条 App Paths 登记？"),
+                          self.ui_text("先核对 .reg 备份，随后只移除这个 DefaultIcon 子项。保留文件关联、上层登记和文件。"
+                                       if icon else "程序会先导出 .reg 备份，再移除这一条失效的程序路径登记。")
                           + "\n\n" + row["path"] + "\n\n" + self.ui_text("目标文件已不存在：") + "\n" + row["target"],
-                          name=row["name"], revision=row["revision"])
+                          name=row["name"], revision=row["revision"], **({"referenceKind":row["kind"]} if icon else {}))
 
     def _maintenance_folder(self):
         for key in ("target","path"):

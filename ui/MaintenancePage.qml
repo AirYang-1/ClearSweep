@@ -6,6 +6,7 @@ ColumnLayout {
     id:page
     spacing:13
     readonly property bool keywordMode: backend.maintenanceMode===5
+    readonly property bool referenceMode: backend.maintenanceMode===6
     readonly property bool driverMode: backend.maintenanceMode===3
     readonly property bool narrowDrivers: driverMode && width<810*appearance.fontScale
     readonly property bool catalogMode: backend.maintenanceMode===7
@@ -25,6 +26,12 @@ ColumnLayout {
 
     function label(text) { return appearance.localized(text, appearance.language) }
     function evidence(text) { return appearance.localizedMaintenance(text || "", appearance.language) }
+    function referenceSummary() {
+        const totals=backend.referenceCounts
+        if (!totals.length)
+            return label("检查目标程序缺失的路径、图标和打开方式")
+        return label("程序路径")+"  "+totals[0]+"     "+label("应用图标")+"  "+totals[1]+"     "+label("打开方式")+"  "+totals[2]
+    }
     function emptyMessage() {
         if (backend.busy)
             return appearance.localizedStatus(backend.status, appearance.language)
@@ -78,9 +85,10 @@ ColumnLayout {
         GlassButton {objectName:"shellSourcesTab";visible:page.desktopMode;text:"发送到与扩展";selected:page.catalogMode;quiet:!selected;enabled:!backend.busy;onClicked:backend.openMaintenance(7)}
         Text {
             visible:!page.desktopMode
-            text:page.label(["核对卸载后留下的历史安装目录","","","对照设备关联、同类旧版与驱动备份","","按名称或路径查找文件、目录和注册表登记","核对目标文件已丢失的 App Paths 登记",""][backend.maintenanceMode])
+            objectName:"maintenanceSummary"
+            text:page.referenceMode?page.referenceSummary():page.label(["核对卸载后留下的历史安装目录","","","对照设备关联、同类旧版与驱动备份","","按名称或路径查找文件、目录和注册表登记","",""][backend.maintenanceMode])
             color:appearance.palette.muted;font.pixelSize:Math.round(13 * appearance.fontScale);wrapMode:Text.Wrap
-            Layout.fillWidth:true
+            Layout.fillWidth:true;Layout.minimumWidth:0
         }
         Item {visible:page.desktopMode;Layout.fillWidth:true}
         GlassButton {
@@ -89,6 +97,13 @@ ColumnLayout {
             Accessible.name:page.label("应用入口");enabled:!backend.busy
             onClicked:backend.entryReview.showDesktop("menu")
             DarkTip {visible:parent.hovered;text:page.label("桌面右键入口、运行别名与 Windows 终端")}
+        }
+        GlassButton {
+            objectName:"referenceDefaults";visible:page.referenceMode
+            text:"默认应用";iconName:page.width<730*appearance.fontScale?"":"file"
+            quiet:true;sideInset:12;enabled:!backend.busy
+            onClicked:backend.openReferenceDefaults()
+            DarkTip {visible:parent.hovered;text:page.label("在 Windows 设置中核对文件打开方式")}
         }
         GlassButton {
             objectName:"maintenanceScan";visible:!page.keywordMode
@@ -224,7 +239,8 @@ ColumnLayout {
                     anchors.margins:12
                     spacing:page.narrowDrivers?6:13
                     LineIcon {
-                        name:page.driverMode?"chip":entry.modelData.canReview||entry.modelData.directory?"folder":"layers"
+                        name:page.driverMode?"chip":entry.modelData.kind==="打开方式登记"?"file"
+                            :entry.modelData.kind==="应用图标登记"?"apps":entry.modelData.canReview||entry.modelData.directory?"folder":"layers"
                         Layout.preferredWidth:19;Layout.preferredHeight:19
                         ink:appearance.primaryForeground
                     }
@@ -302,16 +318,19 @@ ColumnLayout {
     }
     Text {
         objectName:"maintenanceNotice"
-        visible:(page.keywordMode||page.driverMode) && !!backend.maintenanceNotice && results.count>0
+        visible:(page.keywordMode||page.driverMode||page.referenceMode) && !!backend.maintenanceNotice && results.count>0
         Layout.fillWidth:true
         color:appearance.palette.warning
         font.pixelSize:Math.round(12 * appearance.fontScale)
-        text:appearance.localizedStatus(backend.maintenanceNotice, appearance.language)
+        text:page.referenceMode && backend.status===backend.maintenanceNotice
+             ? page.label("请点「开始扫描」重试，完整核对后才能移除登记。")
+             : appearance.localizedStatus(backend.maintenanceNotice, appearance.language)
         textFormat:Text.PlainText
         wrapMode:Text.Wrap
     }
     Text {
         visible:backend.maintenanceMode!==4&&!page.catalogMode&&(!page.keywordMode||(!backend.maintenanceMessage&&!backend.busy))
+                && !(page.referenceMode&&backend.maintenanceNotice)
         Layout.fillWidth:true
         color:appearance.palette.muted
         font.pixelSize:Math.round(12 * appearance.fontScale)
@@ -320,6 +339,7 @@ ColumnLayout {
              :backend.maintenanceMode===0
              ?"历史记录只用于定位目录，审阅时会重新核对归属。"
              :backend.maintenanceMode===3?"未匹配的驱动仍可能供断开的设备使用。这里不删除或安装驱动。"
+             :page.referenceMode?"仅逐条备份并移除独立登记。打开方式只供核对。"
              :"在诊断详情中可以核对原因和复制登记信息。")
         wrapMode:Text.Wrap
     }

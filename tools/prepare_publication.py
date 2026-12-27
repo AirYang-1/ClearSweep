@@ -70,6 +70,7 @@ PUBLIC_FILES = (
     "usage_observation.py", "test_usage_observation.py", "ui/UsageDialog.qml",
     "ServiceTasks.cs", "ui/ServiceTaskDetails.qml",
     "AdvancedEvidence.cs", "ui/AdvancedEvidencePage.qml",
+    "BrokenReferences.cs", "test_broken_references.py",
     "ReleaseProof.cs", "ui/VerificationDialog.qml",
     "ExplorerMenu.cs", "explorer_integration.py", "test_explorer.py",
     "RegistryTransaction.cs",

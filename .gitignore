@@ -81,6 +81,7 @@
 !/test_network_review.py
 !/hosts_review.py
 !/test_hosts_review.py
+!/test_broken_references.py
 !/privacy_policy.py
 !/test_privacy_policy.py
 !/repair_guides.py
@@ -110,6 +111,7 @@
 !/StartupOrigins.cs
 !/ServiceTasks.cs
 !/AdvancedEvidence.cs
+!/BrokenReferences.cs
 !/ReleaseProof.cs
 !/ExplorerMenu.cs
 !/RegistryTransaction.cs

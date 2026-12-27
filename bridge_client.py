@@ -76,10 +76,25 @@ def activity_paths(action, payload):
     if action in SPACE_RECYCLES:
         return [item["path"] for item in payload["items"]]
     if action == "remove-reference":
+        if payload.get("referenceKind")=="应用图标登记":
+            return [r"HKEY_CURRENT_USER\Software\Classes\Applications" + "\\" + payload["name"] + r"\DefaultIcon"]
         return [r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + payload["name"]]
     if action == "recycle-bin-empty":
         return [payload["root"]]
     return []
+
+
+def removable_reference(row):
+    name, kind = row.get("name"), row.get("kind")
+    target, path = row.get("target"), row.get("path")
+    return (row.get("canRemove") is True and kind in ("App Paths", "应用图标登记")
+            and not row.get("ownerId") and isinstance(name, str) and name.strip()==name
+            and re.fullmatch(r'[^\\<>:"/|?*\[\]\x00-\x1f]{1,176}\.exe', name, re.I) is not None
+            and isinstance(row.get("revision"), str) and re.fullmatch("[A-F0-9]{64}",row["revision"]) is not None
+            and isinstance(target,str) and re.match(r"^[A-Za-z]:\\",target) is not None
+            and ntpath.basename(target).casefold()==name.casefold() and ntpath.normpath(target)==target
+            and isinstance(path,str) and path.casefold()==activity_paths(
+                "remove-reference",dict(name=name,referenceKind=kind))[0].casefold())
 
 
 def check_change_receipt(action, payload, data):

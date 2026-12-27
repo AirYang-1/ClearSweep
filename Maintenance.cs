@@ -33,6 +33,7 @@ namespace ClearSweep
 
         internal sealed class Reference
         {
+            public string Kind=BrokenReferences.AppPath;
             public string Name, Path, Target, Scope, Revision, Reason, OwnerName, OwnerId;
             public bool CanRemove;
             public bool Registered;
@@ -326,102 +327,16 @@ namespace ClearSweep
             return history.ToApp();
         }
 
-        static Reference Broken(RegistryKey key, string name, RegistryHive hive, RegistryView view, List<AppEntry> installed)
-        {
-            if (key==null || key.GetValue("",null,RegistryValueOptions.DoNotExpandEnvironmentNames)==null) return null;
-            var kind=key.GetValueKind("");
-            if (kind!=RegistryValueKind.String && kind!=RegistryValueKind.ExpandString) return null;
-            string raw=Util.Text(key.GetValue("",null,RegistryValueOptions.DoNotExpandEnvironmentNames));
-            string target=raw.Trim().Trim('"');
-            if (kind==RegistryValueKind.ExpandString) target=Environment.ExpandEnvironmentVariables(target);
-            if (!Util.LocalPath(target) || target.IndexOfAny(Path.GetInvalidPathChars())>=0) return null;
-            try { target=Path.GetFullPath(target); }
-            catch (Exception error) { if (!PathError(error)) throw; return null; }
-            if (!String.Equals(Path.GetFileName(target),name,StringComparison.OrdinalIgnoreCase)
-                || !IsMissingExecutable(target)) return null;
-            var searchPath=key.GetValue("Path",null,RegistryValueOptions.DoNotExpandEnvironmentNames);
-            string searchPathKind=searchPath==null?"":key.GetValueKind("Path").ToString();
-            var owner=installed.FirstOrDefault(a => Cleanup.ReferencesPath(a,target));
-            bool simple=key.SubKeyCount==0
-                && key.GetValueNames().All(n => n.Length==0 || n.Equals("Path",StringComparison.OrdinalIgnoreCase))
-                && (searchPath==null || searchPathKind=="String" || searchPathKind=="ExpandString");
-            bool writable=hive==RegistryHive.CurrentUser && view==RegistryView.Registry64;
-            bool safe=writable && simple && owner==null;
-            var facts=new List<string>{"登记指向的 EXE 不存在"};
-            if(owner!=null)facts.Add("路径仍在「"+owner.Name+"」的登记目录内");
-            if(!writable)facts.Add("此登记为系统范围，改动会影响所有用户");
-            if(!simple)facts.Add("登记还包含额外字段或子项");
-            return new Reference { Name=name, Path=key.Name, Target=target,
-                Scope=(hive==RegistryHive.CurrentUser?"当前用户":"系统")+" / "+(view==RegistryView.Registry64?"64 位":"32 位"),
-                CanRemove=safe, Reason=String.Join("。",facts),
-                OwnerName=owner==null?"":owner.Name,OwnerId=owner==null?"":owner.Id,
-                Revision=Json.Serialize(new[]{kind.ToString(),raw,searchPathKind,Util.Text(searchPath)}) };
-        }
-
         public static IEnumerable<Reference> ScanReferences(List<AppEntry> installed, List<string> warnings,
             ScanControl scan=null, ScanExclusions exclusions=null)
         {
-            exclusions = exclusions ?? ScanExclusions.Load();
-            var result=new List<Reference>();
-            foreach (var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
-            foreach (var view in new[]{RegistryView.Registry64,RegistryView.Registry32})
-            {
-                if (hive==RegistryHive.CurrentUser && view==RegistryView.Registry32) continue;
-                try
-                {
-                    using (var root=RegistryKey.OpenBaseKey(hive,view))
-                    using (var parent=root.OpenSubKey(AppPaths))
-                    {
-                        if (parent==null) continue;
-                        foreach (string name in parent.GetSubKeyNames())
-                        {
-                            if (scan!=null&&!scan.Step())break;
-                            using (var entry=parent.OpenSubKey(name))
-                            {
-                                var row=Broken(entry,name,hive,view,installed);
-                                if (row!=null) {
-                                    if (exclusions.BlocksKey(row.Path)) {
-                                        row.CanRemove=false;
-                                        row.Reason+="。命中注册表排除规则或包含已排除的子项";
-                                    }
-                                    result.Add(row);
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (Exception error) { if (!PathError(error)) throw; warnings.Add("App Paths："+error.Message); }
-            }
-            return result.OrderByDescending(r => r.CanRemove).ThenBy(r => r.Name,StringComparer.CurrentCultureIgnoreCase);
+            return BrokenReferences.Scan(installed,warnings,scan,exclusions??ScanExclusions.Load());
         }
 
-        public static string RemoveReference(string name, string revision, List<AppEntry> installed, Action<string,string> saved=null)
+        public static string RemoveReference(string name, string revision, List<AppEntry> installed,
+            Action<string,string> saved=null,string kind=BrokenReferences.AppPath)
         {
-            if (String.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars())>=0
-                || !name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("仅支持单条当前用户 App Paths 登记。");
-            ScanExclusions.Load().RequireKey("HKEY_CURRENT_USER\\"+AppPaths+"\\"+name);
-            using (var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64))
-            using (var parent=root.OpenSubKey(AppPaths,true))
-            {
-                if (parent==null) throw new InvalidOperationException("登记已变化，请重新扫描。");
-                Reference current;
-                using (var key=parent.OpenSubKey(name))
-                    current=Broken(key,name,RegistryHive.CurrentUser,RegistryView.Registry64,installed);
-                if (current==null || !current.CanRemove || current.Revision!=revision)
-                    throw new InvalidOperationException("登记或目标文件已变化，请重新扫描。");
-                string file=Cleanup.ExportRegistry(current.Path,RegistryView.Registry64);
-                if(saved!=null)saved(current.Path,file);
-                return ScanExclusions.ProtectKey(current.Path, () => {
-                    using (var key=parent.OpenSubKey(name))
-                        current=Broken(key,name,RegistryHive.CurrentUser,RegistryView.Registry64,installed);
-                    if (current==null || !current.CanRemove || current.Revision!=revision)
-                        throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
-                    DesktopAccount.Require();
-                    parent.DeleteSubKey(name);
-                    return file;
-                });
-            }
+            return BrokenReferences.Remove(name,kind,revision,installed,saved);
         }
     }
 }

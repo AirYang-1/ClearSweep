@@ -63,6 +63,8 @@ def activity_target(action, payload):
         return {"system": "临时文件", "models": "AI 模型"}.get(payload.get("section"), "应用缓存")
     if action == "shell-change":
         return "此电脑图标" if payload.get("mode") == "icons" else "右键菜单"
+    if action == "remove-reference" and payload.get("referenceKind")=="应用图标登记":
+        return "应用图标登记"
     return {"space-recycle": "磁盘占用", "tracking-recycle": "安装跟踪", "installer-recycle": "遗留安装包",
             "organize-recycle": "文件整理", "download-recycle": "下载文件",
             "duplicate-recycle": "重复文件", "remove-reference": "App Paths",

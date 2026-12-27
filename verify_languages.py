@@ -2094,9 +2094,9 @@ def verify(root, temp, output, mode=""):
         dialog = window.findChild(QObject, "informationDialog")
         query = "设置 · 文件。测试 %1"
         location = str(temp / "设置.exe")
-        key = r"HKCU\Software\设置"
+        key = r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\设置.exe"
         ref = dict(kind="App Paths", id="ref", name="设置.exe", scope="当前用户 / 64 位",
-                   path=key, target=location, canReview=False, canRemove=True, revision="original",
+                   path=key, target=location, canReview=False, canRemove=True, revision="A"*64,
                    reason="登记指向的 EXE 不存在")
         protected = dict(ref, id="owner", name="工具 · " + "Network Tools " * 11,
                          scope="系统 / 32 位", canRemove=False, ownerName=query, ownerId=fixture["id"],
@@ -2201,7 +2201,7 @@ def verify(root, temp, output, mode=""):
             backend._completed("maintenance", dict(items=[ref, protected]), "")
             capture(language + "-app-paths")
             click("removeAppPath")
-            assert backend._pending == ("remove-reference", dict(name=ref["name"], revision="original"))
+            assert backend._pending == ("remove-reference", dict(name=ref["name"], revision=ref["revision"]))
             assert find("confirmAccept").property("displayLabel") == prefs.ui_text("备份并移除")
             assert key in prompts[-1][1] and prompts[-1][1].endswith(location)
             click("confirmCancel")
@@ -2234,7 +2234,7 @@ def verify(root, temp, output, mode=""):
                 click(tab)
                 click("maintenanceScan")
                 assert requests.pop() == "shell-review"
-                menu = dict(ref, kind="右键菜单" if mode == "verbs" else "此电脑图标",
+                menu = dict(ref, kind="右键菜单" if mode == "verbs" else "此电脑图标", revision="original",
                             scope="当前用户 · 目标 EXE 不存在" if mode == "verbs" else "当前用户 · 目标标识未注册",
                             reason="静态菜单指向的 EXE 已不存在" if mode == "verbs" else "图标指向的 Windows 标识已不存在")
                 backend._completed("shell-review", dict(items=[menu], ignored=5), "")
@@ -3853,6 +3853,54 @@ def verify(root, temp, output, mode=""):
                 capture(language+"-desktop")
             assert not prompts and len(snapshots)==12 and launch.call_count==4 and console.call_count==4
 
+    def references_flow():
+        import windows_tools
+        icon = dict(kind="应用图标登记", id="icon", name="Example.exe", scope="当前用户 / 共享视图",
+                    path=r"HKEY_CURRENT_USER\Software\Classes\Applications\Example.exe\DefaultIcon",
+                    target=r"C:\Example Studio\Example.exe", canReview=False, canRemove=True, revision="C"*64,
+                    reason="登记指向的 EXE 不存在。仅移除独立的 DefaultIcon 子项，保留上层登记")
+        other = dict(icon, kind="打开方式登记", id="other", name="Reader.exe", target=r"C:\Viewer\Reader.exe",
+                     path=r"HKEY_CURRENT_USER\Software\Classes\Applications\Reader.exe\shell\open\command",
+                     reason="登记指向的 EXE 不存在。打开方式可能被文件关联使用，请在默认应用中核对")
+        alias = dict(icon,kind="App Paths", id="alias",name="Studio.exe",target=r"C:\Studio\Studio.exe",
+                     path=r"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\Studio.exe",
+                     scope="系统 / 64 位",canRemove=False,reason="登记指向的 EXE 不存在。此登记为系统范围，改动会影响所有用户")
+        click("navPage1")
+        click("registryReferencesTab")
+        for language, theme, width in (("zh-CN","smoke",1120),("zh-TW","sand",840),("en-US","smoke",840),("ja-JP","sand",920)):
+            prefs.selectTheme(theme)
+            prefs.setOption("fontScale",1.15)
+            prefs.setOption("language",language)
+            window.resize(width,710)
+            QTest.qWait(180)
+            click("maintenanceScan")
+            assert requests.pop()=="maintenance"
+            backend._completed("maintenance",dict(items=[dict(icon),dict(other),dict(alias)]),"")
+            capture(language+"-icons")
+            assert backend.referenceCounts==[1,1,1] and backend.maintenanceRows==[icon]
+            assert prefs.ui_text("打开方式") in find("maintenanceSummary").property("text")
+            click("removeAppPath")
+            assert backend._pending==("remove-reference",dict(referenceKind=icon["kind"],name=icon["name"],revision=icon["revision"]))
+            assert icon["path"] in prompts[-1][1] and "DefaultIcon" in prompts[-1][1]
+            capture(language+"-confirm")
+            click("confirmCancel")
+            click("maintenanceDiagnostics")
+            capture(language+"-commands")
+            assert all(not row["canRemove"] for row in backend.maintenanceRows)
+            click("maintenanceDetails")
+            dialog=window.findChild(QObject,"informationDialog")
+            assert other["path"] in dialog.property("message")
+            assert prefs.ui_text(other["reason"].split("。")[1]) in dialog.property("message")
+            click("informationClose")
+            with patch("qt_app.windows_tools.launch") as launch:
+                click("referenceDefaults")
+                launch.assert_called_once_with(windows_tools.KEYS.index("defaults"))
+            backend._completed("maintenance",dict(items=[dict(icon)],warnings=["partial"]),"")
+            capture(language+"-incomplete")
+            assert backend.maintenanceActionCount==0 and find("maintenanceNotice").isVisible()
+            assert find("maintenanceNotice").property("text")!=find("operationStatus").property("text")
+        assert not requests and len(prompts)==4
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -5108,6 +5156,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: Symptom search, readings, tool handoff, re-entry, F5 comparison and partial probes")
             return
+        if mode == "--references":
+            references_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: isolated icon confirmations, Open With, partial scans and default apps in four languages")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -5425,4 +5479,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--references", "--repair", "--policy", "--hosts", "--network", "--path-review", "--desktop-entries", "--entries", "--packages", "--sources", "--portable", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

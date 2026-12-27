@@ -3994,6 +3994,41 @@ LABELS.update({
     "系统工具 · 修复指引": ("Tools · Repair guides", "ツール · 修復ガイド"),
 })
 
+# Broken application references
+LABELS.update({
+    "应用图标登记": ("App icon registration", "アプリアイコンの登録"),
+    "打开方式登记": ("Open With registration", "「プログラムから開く」の登録"),
+    "打开方式可能被文件关联使用，请在默认应用中核对": ("A file association may use this command. Review it in Default apps.", "ファイルの関連付けに使用されている可能性があります。既定のアプリで確認してください。"),
+    "文件名与登记名称不同，可能是程序别名": ("The file and entry names differ. This could be an alias.", "ファイル名と登録名が異なります。エイリアスの可能性があります。"),
+    "存在同名入口或其他引用，保留登记": ("Another entry or association may still refer to this app. Keep the entry.", "同名の項目または別の参照があるため、登録を保持します。"),
+    "无法核对登记时间": ("The registration date could not be verified.", "登録時刻を確認できません。"),
+    "目标命中路径排除规则": ("The target matches a path exclusion.", "対象はパスの除外ルールに一致します。"),
+    "仅移除独立的 DefaultIcon 子项，保留上层登记": ("Only the standalone DefaultIcon key is removed. The parent entry is kept.", "単独の DefaultIcon サブキーだけを削除し、親の登録は保持します。"),
+    "部分程序引用无法完整核对，结果仅供查看。": ("Some app references could not be checked. Results are read-only.", "アプリ参照の一部を確認できません。結果は表示のみです。"),
+    "登记、目标或关联状态已变化，请重新扫描。": ("An entry, target or association has changed. Scan again.", "登録、対象または関連付けが変わりました。再スキャンしてください。"),
+    "备份与所选登记不一致，已取消移除。": ("The backup did not match the selected entry. Removal canceled.", "バックアップが選択した登録と一致しないため、削除を中止しました。"),
+    "检查应用图标和打开方式": ("Checking app icons and Open With commands", "アプリのアイコンと開くコマンドを確認中"),
+    "正在核对历史安装记录和程序引用…": ("Checking installation history and app references…", "インストール履歴とアプリ参照を確認中…"),
+    "正在核对程序路径、图标和打开方式…": ("Checking app paths, icons and Open With commands…", "アプリのパス、アイコン、開くコマンドを確認中…"),
+    "备份并移除这条图标登记？": ("Back up and remove this icon entry?", "アイコンの登録を保存して削除しますか？"),
+    "先核对 .reg 备份，随后只移除这个 DefaultIcon 子项。保留文件关联、上层登记和文件。": ("Verify the .reg backup, then remove only this DefaultIcon key. File associations, the parent entry and files stay in place.", ".reg バックアップを確認後、この DefaultIcon サブキーだけを削除します。関連付け、親の登録、ファイルは保持します。"),
+    "检查目标程序缺失的路径、图标和打开方式": ("Check paths, icons and file handlers for missing apps.", "アプリが見つからないパス、アイコン、開くコマンドを確認します。"),
+    "程序路径": ("App paths", "パス"),
+    "应用图标": ("Icons", "アイコン"),
+    "在 Windows 设置中核对文件打开方式": ("Review file associations in Windows Settings.", "Windows の設定でファイルの関連付けを確認します。"),
+    "仅逐条备份并移除独立登记。打开方式只供核对。": ("Only standalone entries can be backed up and removed, one at a time. Open With is read-only.", "独立した登録を 1 件ずつ保存して削除します。開くコマンドは確認のみです。"),
+})
+
+# Incomplete registration scans
+LABELS.update({
+    "请点「开始扫描」重试，完整核对后才能移除登记。": ("Select Scan to retry. Removal requires a complete check.", "「スキャン」で再試行してください。すべての確認が終わるまで削除できません。"),
+})
+
+# Shared registration views
+LABELS.update({
+    "共享视图": ("Shared view", "共有ビュー"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

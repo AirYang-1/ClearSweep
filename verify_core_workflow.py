@@ -395,7 +395,7 @@ try:
     index=next(i for i,row in enumerate(backend.maintenanceRows) if row['name']==app_path_name)
     broken=backend.maintenanceRows[index]
     check(broken['canRemove'] and broken['target']==str(app_path_target) and
-          all(row["kind"]=="App Paths" for row in backend._maintenance_rows),
+          all(row["kind"] in ("App Paths","应用图标登记","打开方式登记") for row in backend._maintenance_rows),
           'reference workspace detects the missing App Paths executable without mixing in history directories')
     backend.reviewMaintenanceRow(index);check(backend._pending[0]=='remove-reference','App Paths removal requires confirmation')
     backend.cancel();check(exists(app_path_key),'cancel leaves App Paths entry intact')

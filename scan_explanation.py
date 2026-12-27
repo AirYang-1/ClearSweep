@@ -12,7 +12,8 @@ SOURCES = {
     "installers": "遗留安装包", "organize": "文件整理", "duplicates": "重复文件",
     "downloads": "下载文件", "disk": "磁盘大文件",
 }
-KINDS = {"文件夹", "文件", "注册表", "注册表数值", "注册表项", "目录", "App Paths", "驱动包", "快捷方式", "空文件夹"}
+KINDS = {"文件夹", "文件", "注册表", "注册表数值", "注册表项", "目录", "App Paths",
+         "应用图标登记", "打开方式登记", "驱动包", "快捷方式", "空文件夹"}
 # Only reviewed program literals may be carried across. Never attempt to find
 # every possible spelling of a private path by editing untrusted free text.
 EVIDENCE = {
