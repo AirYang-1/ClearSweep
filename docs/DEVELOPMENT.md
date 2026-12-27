@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 发布文件的三项校验
+
+[F084](FEATURE_MATRIX.md#f084) `updates.verification_report` 校验本机路径、版本及文件身份，分别取得受限大小的清单和可选分离签名。`ReleaseProof.cs` 在同一个只读文件句柄上计算摘要和调用 [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust)。只接受零返回值，使用[本机缓存选项](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_data)，从[实际签名者](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-wthelpergetprovsignerfromchain)读取证书，随后释放验证状态。
+
+独立签名使用 [SignedCms.CheckSignature](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.pkcs.signedcms.checksignature?view=netframework-4.8.1) 校验清单原始字节，仅接受单一签名者和 SHA-256、SHA-384 或 SHA-512 摘要。项目授权按签名证书 DER 的 SHA-256 指纹单独核对，未采用操作系统证书链作为发布授权依据。`ReleaseSigners` 初始为空。正式启用前需通过独立渠道确认签名证书与轮换策略，经审阅提交公开指纹，私钥留在发布环境之外的受控签名设施。网络附件不能添加受信证书。
+
+定向检查 `VerifyInventory.ps1 -SignatureOnly`、`test_update_and_space.UpdateTests`、`test_update_and_space.BuildChannelTests`、桥接和卸载救援测试，界面使用 `verify_languages.py 输出目录 --build` 和 `--release-build`。开发包不请求对应清单，仍可显示本地摘要和 Windows 状态。
+
 ### 配置差异与逐项撤回
 
 [F112](FEATURE_MATRIX.md#f112) `configuration.py` 将配置文件变为按列、显示开关、软件分组、收藏、排除项划分的差异。导入与撤回重新读取状态并校验预览。写入按配置锁、视图锁和引擎规则互斥锁的顺序执行。原生规则导入只接受预览内的子集，撤回只接受原记录中已新增且当前拼写一致的规则。两份存储分别保留结果，不承诺跨文件原子提交。
@@ -353,5 +361,5 @@ try {
 ### 正式版发布
 
 1. 更新 `app_meta.py`、更新日志和第三方声明，提交准备发布的源码。确认已跟踪文件没有未提交修改，再运行 `.\BuildQt.ps1 -ReleaseBuild` 与 `python verify_package.py --release`。默认构建用于开发，不能直接作为正式发布包。
-2. 运行 `python tools/prepare_publication.py` 生成校验文件及第三方声明。审阅并提交计划中的文件，再将 `main` 推送到公开仓库。
-3. 配置指向 `https://github.com/AirYang-1/ClearSweep.git` 的 Git 远端后，使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`，并在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。
+2. 运行 `python tools/prepare_publication.py` 生成校验文件及第三方声明。审阅并提交计划中的文件，再将 `main` 推送到公开仓库。 若正式启用了签名流程，使用清单原始字节生成分离 CMS，放在同目录的 `SHA256SUMS.txt.p7s`，再运行准备检查。出现附件但内容无效、签名者未获授权或文件变化时停止发布。
+3. 配置指向 `https://github.com/AirYang-1/ClearSweep.git` 的 Git 远端后，使用已授权的 GitHub CLI 运行 `python tools/publish_github.py`。脚本检查当前提交、公开仓库和版本标签，发布 `ClearSweep.exe`、`SHA256SUMS.txt`、`ThirdPartyNotices.txt` 和 `LICENSE`。有已核实的独立签名时加发 `SHA256SUMS.txt.p7s`。在发布说明链接到该版本的源码归档。发布后匿名校验 EXE 的 SHA-256。
