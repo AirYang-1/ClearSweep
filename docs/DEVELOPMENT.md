@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 安装前后变化跟踪
+
+[F008](FEATURE_MATRIX.md#f008) `tracking_engine.py` 比较受限目录快照及四个[卸载登记来源](https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key)，保留视图、身份和缺口。前后账户、范围与规则须一致。读取失败、数量或时间截断的范围内不宣称项目消失。会话日志按随机编号独立写入，原记录不覆盖。
+
+`install_tracking.py` 用独立后台任务管理基线、打开、比较和保存。晚到的进度、取消后的完成回复和过期确认不能推进新会话。打开安装包仅接受本机 EXE/MSI，原生引擎重验账户、文件标识及规则后通过 [Windows Shell](https://learn.microsoft.com/en-us/windows/win32/shell/launch) 请求打开，不附带参数。进程号与创建时刻仅在可确认时返回。
+
+定向复核 `test_install_tracking`、`test_qt.WindowCloseTests`、`test_compatibility.BridgeFailureTests`。界面验证使用 `verify_languages.py 输出目录 --tracking`，启动请求由测试替身接收。
+
 ### 恢复中心查找旧备份文件
 
 [F004](FEATURE_MATRIX.md#f004) `backup_catalog.py` 在后台枚举应用自有目录中的固定名称，只取元数据，并与全部可读历史按类型和完整位置匹配。界面仅接收显示字段和本次查找的临时标识。定位时再次核对账户、目录链、文件身份和清单状态，只让资源管理器选中项目。刷新或离开页面时取消上次查找，丢弃晚到的响应。
