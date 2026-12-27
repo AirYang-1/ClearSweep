@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 清理规则版本与历史核对
+
+[F052](FEATURE_MATRIX.md#f052) 内置类别、候选范围或处理条件变化时，更新 `CacheReview.RuleVersion`，格式为年.月.日.当日修订序号。引擎把版本、页面和排序后的类别纳入审阅凭据。桌面端校验扫描与回收回执，确认期间锁定选择。操作历史只保存类别标识与版本，显示时按当前语言生成摘要，不能用新版规则推断历史选择。
+
+定向复核 `test_update_and_space.CacheRuleTests`、`test_qt.CacheCoverageTests`、`test_qt.ActivityHistoryTests`、桥接回执检查与 `VerifyInventory.ps1 -CacheCoverageOnly`。界面可用 `verify_languages.py 输出目录 --coverage`、`--storage` 与 `--activity` 分别核对规则、确认与记录。
+
 ### 扫描依据与本机模型提交预览
 
 [F075](FEATURE_MATRIX.md#f075) `scan_explanation.py` 将原始详情和可提交摘要分别构造。提交时核对同一个结果对象、内容、状态和扫描代次，预览只能消费一次。依据 [Ollama 接口](https://github.com/ollama/ollama/blob/main/docs/api.md) 先查询模型元数据，拒绝 [云端模型](https://docs.ollama.com/cloud) 标识及不明结构，再按预览生成的内容调用 [本机对话](https://docs.ollama.com/api/chat)。不自动读取或安装模型，不把请求和回复写入操作历史。
