@@ -22,6 +22,12 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 低频使用与本机观察
+
+[F014](FEATURE_MATRIX.md#f014) 通过 [GetLastInputInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getlastinputinfo) 跳过本会话空闲期，读取[前台窗口](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow)、[进程编号](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid)与[程序路径](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)，复核进程账户和窗口仍一致。采样前在文件锁内重读授权与隐藏状态。按带随机盐的登记、目录、版本和修订标识汇总，排除清单读取失败、路径冲突、归属不明和样本不足的情形。清空时重新核对本机文件，避免覆盖另一窗口的变化。低频分类仅用于图形界面，不扩充命令行语法。
+
+定向复测 `test_usage_observation`、`test_qt.FilterTests`、`test_qt.RescueInputTests`、视图、清单导出和 `test_inventory_cli`，界面使用 `verify_languages.py 输出目录 --usage` 和 `--cli`。
+
 ### 按跟踪记录核对卸载与单个文件回退
 
 [F034](FEATURE_MATRIX.md#f034) 在比较阶段仅为基线前不存在、完成后唯一匹配软件目录的新增普通文件采集原生标识。登记需要子进程与目录匹配或精确的 MSI 成功事件。动作前重读会话和标注，再由 `TrackedReview.cs` 核验账户、来源与登记修订、排除规则、目录共享及本机历史。回收前重新核验目录与文件身份、硬链接和更改时间。卸载、孤立登记备份和回收回执复用「操作与恢复」。
