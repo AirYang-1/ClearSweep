@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 驱动版本证据、独立备份与逐文件核对
+
+[F081](FEATURE_MATRIX.md#f081) [PnPUtil](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax) 的清单与 [Win32_PnPSignedDriver](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/whqlprov/win32-pnpsigneddriver) 的关联数分开读取，只返回汇总，不传回设备标识。通过 [SetupGetInfDriverStoreLocation](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupgetinfdriverstorelocationw) 核对系统仓库的 INF。仅比较可解析的 [Manufacturer](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-manufacturer-section) 与 [Models](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-models-section) 声明及 [DriverVer](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-driverver-directive)，不推断 Windows 的实际设备优先级。
+
+备份或比对绑定当前账户、代次、OEM 编号、原始名称、INF 摘要和目标目录身份。执行前后重查原包和排除规则，目录句柄阻止替换，备份中的硬链接、重解析点、占位项和含混路径会中断核对。只比对原包中已有的文件，额外子树按一个额外项目计。执行一次固定的导出命令并检查返回目录。SHA-256 一致不等于驱动签名、硬件兼容和恢复验收。
+
+运行 `python -m unittest test_driver_review test_update_and_space.MaintenanceTests.test_driver_reader_keeps_only_store_packages_and_reports_device_association test_qt.WindowCloseTests.test_close_policy_is_based_on_dispatched_action_not_busy_or_confirmation test_qt.ScanLifecycleTests.test_late_stop_covers_cache_search_shell_and_driver_actions`。界面脚本 `python verify_languages.py <输出目录> --drivers` 用合成数据，复用工具页面另跑 `--tools`。测试不需要安装、移除或导出实际驱动。
+
 ### 休眠文件、快速启动与 Windows 选项
 
 [F080](FEATURE_MATRIX.md#f080) 与 [F110](FEATURE_MATRIX.md#f110) 共用只读卡片和系统检查的请求、账户校验。以系统目录推导磁盘根，读取账户可用空间和三个指定文件的元数据。优先复用 StorageMetadata 的文件句柄检查。遇到共享或权限限制时，只接受非链接、非离线的指定文件目录项长度，不补算分配量。
