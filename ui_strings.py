@@ -2413,6 +2413,81 @@ LABELS.update({
     "路径或登记匹配不能证明文件可删除。": ("A matching path or registration does not establish that removal is safe.", "パスや登録の一致だけでは削除の可否を判断できません。"),
 })
 
+# Configuration differences and per-item undo
+LABELS.update({
+    "分组": ("Group", "グループ"),
+    "排除路径": ("Excluded path", "除外するパス"),
+    "排除登记": ("Excluded registry key", "除外するレジストリキー"),
+    "未写入": ("Not applied", "未適用"),
+    "尚未核实": ("Not verified", "未確認"),
+    "撤回结果待核对": ("Undo not verified", "取り消し結果は未確認"),
+    "已撤回": ("Undone", "取り消し済み"),
+    "无法匹配当前软件": ("No matching app", "一致するソフトなし"),
+    "当前值已变化": ("Edited since import", "インポート後に変更済み"),
+    "已收藏": ("Starred", "お気に入り"),
+    "未收藏": ("Not starred", "お気に入りなし"),
+    "已排除": ("Excluded", "除外する"),
+    "未排除": ("Not excluded", "除外しない"),
+    "开启": ("On", "オン"),
+    "当前值": ("Now", "現在値"),
+    "搜索变更": ("Find a change", "変更を検索"),
+    "核对配置差异": ("Review changes", "設定の差分を確認"),
+    "核对配置变更": ("Review import", "インポートの確認"),
+    "没有匹配的变更": ("No matching changes", "一致する変更なし"),
+    "这是撤回记录，只供核对。": ("Read-only receipt for an undo operation.", "取り消しの記録です。参照のみ可能です。"),
+    "这条记录没有可撤回的项目。": ("There are no changes to undo in this record.", "この記録に取り消せる変更はありません。"),
+    "选中 %1 / %2": ("%1 / %2 selected", "選択 %1 / %2"),
+    "选择匹配项": ("Select matches", "一致項目を選択"),
+    "取消匹配项": ("Clear matches", "一致項目を解除"),
+    "操作记录": ("Activity", "操作履歴"),
+    "配置变更记录": ("Settings activity", "設定の変更履歴"),
+    "当前账户 · ClearSweep 配置": ("Current account · ClearSweep settings", "現在のアカウント · ClearSweep の設定"),
+    "已跳过 %1 条重复或未匹配的记录": ("Skipped %1 duplicate or unmatched entries", "重複または不一致の %1 件をスキップ"),
+    "仅可恢复仍匹配的项目。撤回排除规则后，后续扫描会重新检查相应位置。": ("Only unchanged settings can be restored. Removing an exclusion lets future scans check that location again.", "変更のない項目だけ復元できます。除外を取り消すと、今後のスキャンでその場所を再び調べます。"),
+    "只写入勾选的本机偏好。排除项只改变后续扫描范围，不改系统登记。": ("Only selected local preferences will change. Exclusions affect future scans and leave the registry intact.", "選択したローカル設定のみ適用します。除外は今後のスキャン範囲に反映され、レジストリは変更しません。"),
+    "勾选要恢复的项目，确认时会再次核对当前值。": ("Select changes to undo. Current values are checked again on confirmation.", "復元する項目を選択してください。確定時に現在値を再確認します。"),
+    "核对导入前后的值，逐项撤回仍匹配的更改。": ("Compare values and undo individual changes that still match.", "インポート前後の値を確認し、一致する変更を項目ごとに取り消します。"),
+    "软件视图与扫描规则": ("App view and scan rules", "ソフトの表示とスキャンルール"),
+    "正在核对配置差异…": ("Checking settings…", "設定の差分を確認中…"),
+    "正在导出配置…": ("Exporting settings…", "設定を書き出し中…"),
+    "正在应用配置…": ("Applying settings…", "設定を適用中…"),
+    "正在撤回所选配置…": ("Undoing selected changes…", "選択した変更を取り消し中…"),
+    "导入配置": ("Import settings", "設定を読み込む"),
+    "撤回配置": ("Undo import", "インポートを取り消す"),
+    "撤回所选配置": ("Undo selected", "選択を取り消す"),
+    "配置导出未完成": ("Export incomplete", "書き出し未完了"),
+    "配置导入未完成": ("Import incomplete", "読み込み未完了"),
+    "无法核对配置差异": ("Unable to verify changes", "設定の差分を確認できません"),
+    "配置撤回未完成": ("Undo incomplete", "取り消し未完了"),
+    "未撤回任何配置。": ("No changes were undone.", "設定を取り消しませんでした。"),
+    "配置变更尚未核实，请核对当前设置。": ("Changes are unverified. Check the current settings.", "未確認の変更です。現在の設定を確認してください。"),
+    "配置变更 · 已核实 {done} / {total} 项。": ("Settings · {done} of {total} changes verified.", "設定の変更 · {total} 件中 {done} 件を確認済み。"),
+    "等待确认导入": ("Waiting for approval", "読み込み確認待ち"),
+    "已取消导入，未更改配置。": ("Import canceled. Nothing was changed.", "読み込みをキャンセルしました。設定は変更されていません。"),
+    "没有需要导入的变更。": ("No new changes to import.", "読み込む変更はありません。"),
+    "软件视图已更新": ("App view updated", "ソフトの表示を更新しました"),
+    "软件视图已恢复": ("App view restored", "ソフトの表示を復元しました"),
+    "软件视图未保存，请重新核对": ("App view was not saved. Review it again", "ソフトの表示を保存できませんでした。再確認してください"),
+    "已合并 {count} 条规则，请重新扫描": ("Merged {count} rules. Scan again", "ルールを {count} 件統合しました。再スキャンしてください"),
+    "已撤回 {count} 条规则，请重新扫描": ("Undid {count} rules. Scan again", "ルールを {count} 件取り消しました。再スキャンしてください"),
+    "配置差异无法核对。请检查操作记录和当前账户。": ("Check this record and the current account before reviewing changes.", "差分を確認できません。記録と現在のアカウントを確認してください。"),
+    "配置记录未能完整写回，请核对实际设置。": ("Receipt incomplete. Check the current settings.", "記録が不完全です。現在の設定を確認してください。"),
+    "记录、配置或软件匹配结果已变化，请重新核对。": ("The record, settings or app matches have changed. Review again.", "記録、設定またはソフトの一致結果が変わりました。再確認してください。"),
+})
+
+# Configuration review controls
+LABELS.update({
+    "已开启": ("On", "オン"),
+    "已关闭": ("Off", "オフ"),
+    "已显示": ("Shown", "表示"),
+    "已隐藏": ("Hidden", "非表示"),
+    "搜索隐藏了 %1 个已选项，清空搜索后再确认。": ("%1 selected items are hidden. Clear the search before confirming.", "選択済みの %1 項目が非表示です。検索をクリアしてから確定してください。"),
+    "只恢复仍与本次导入一致的值。手动修改和未选项目会保留。": ("Restore only values that still match this import. Other changes are kept.", "インポート時のままの値だけを復元します。手動で変更した設定は保持します。"),
+    "仅应用勾选的偏好。可在操作记录里核对并撤回。": ("Apply checked settings only. Review or undo them in Activity.", "選択した設定のみ適用します。操作履歴で確認、取り消しができます。"),
+    "已核实 %1 / %2 项": ("%1 of %2 changes verified", "%2 件中 %1 件を確認済み"),
+    "全部操作记录": ("All activity", "すべての操作履歴"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")
@@ -2616,6 +2691,21 @@ def review_text(text, tr):
     """Localize known review messages, leaving interpolated user data verbatim."""
     if not text or text in LABELS:
         return tr(text)
+    receipt = re.fullmatch(r"配置变更 · 已核实 (\d+) / (\d+) 项。", text)
+    if receipt:
+        return tr("配置变更 · 已核实 {done} / {total} 项。").format(done=receipt[1],total=receipt[2])
+    if text.startswith("没有需要导入的变更。"):
+        return text if tr("没有需要导入的变更。")=="没有需要导入的变更。" else tr("没有需要导入的变更。")
+    transfer = re.fullmatch(r"(?:(已合并|已撤回) (\d+) 条规则，请重新扫描，?)?(软件视图已更新|软件视图已恢复|软件视图未保存，请重新核对)?。",text)
+    if transfer and (transfer[1] or transfer[3]):
+        if tr("软件视图已更新")=="软件视图已更新":
+            return text
+        parts = []
+        if transfer[1]:
+            parts.append(tr(transfer[1]+" {count} 条规则，请重新扫描").format(count=transfer[2]))
+        if transfer[3]:
+            parts.append(tr(transfer[3]))
+        return " · ".join(parts)
     if "\n" in text and ("审阅后项目或扫描规则已变化，请重新扫描并确认：" in text or
                          "目录已变化或应用仍在运行，请重新扫描：" in text):
         return "\n".join(review_text(line, tr) for line in text.split("\n"))

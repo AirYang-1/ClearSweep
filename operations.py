@@ -628,6 +628,13 @@ class OperationJournal:
                     raise ValueError("记录格式无效")
                 if discover_backups and record.get("fileBatch") and not any(item["kind"] == FILE_BACKUP_KIND for item in record["items"]):
                     record["items"].extend(self._discover_backups(record))
+                # Load protected settings details only for an explicit review.
+                record.pop("settingsReceipt", None)
+                counts = record.get("settingsCount")
+                if not (isinstance(counts,dict) and set(counts)=={"layout","assignments","rules","applied"}
+                        and all(type(n) is int and 0<=n<=20000 for n in counts.values())
+                        and counts["applied"]<=counts["layout"]+counts["assignments"]+counts["rules"]):
+                    record.pop("settingsCount",None)
                 records.append(record)
             except (OSError, ValueError, RecursionError):
                 skipped += 1

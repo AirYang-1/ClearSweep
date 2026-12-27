@@ -417,9 +417,12 @@ namespace ClearSweep
                     data=ScanExclusions.Change(S(input,"kind"),S(input,"value"),operation=="add");
                 } else if(action=="export-exclusions") {
                     data=ScanExclusions.Export(S(input,"filename"));
-                } else if(action=="preview-exclusions" || action=="import-exclusions") {
-                    data=ScanExclusions.Import(S(input,"filename"),action=="import-exclusions",S(input,"revision"),
-                        input.ContainsKey("profile") ? S(input,"profile") : null);
+                } else if(action=="preview-exclusions" || action=="import-exclusions" ||
+                          action=="preview-undo-exclusions" || action=="undo-exclusions") {
+                    data=ScanExclusions.Import(S(input,"filename"),action=="import-exclusions"||action=="undo-exclusions",
+                        S(input,"revision"),input.ContainsKey("profile") ? S(input,"profile") : null,
+                        input.ContainsKey("selection") ? S(input,"selection") : null,
+                        action=="preview-undo-exclusions"||action=="undo-exclusions");
                 } else if(action=="rescue") {
                     var path = Rescue.Inspect(S(input,"path"));
                     var apps = Inventory.Scan(warnings,true,false);

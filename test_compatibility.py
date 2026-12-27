@@ -18,6 +18,22 @@ from qt_app import Backend, native
 
 
 class BridgeFailureTests(unittest.TestCase):
+    def test_rule_reversal_rejects_incoherent_counts_and_unverifiable_changes(self):
+        rules=dict(version=1,paths=[],keys=[])
+        def call(action,data):
+            with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=data)))):
+                return invoke(action,profile="{}",selection="{}")
+        preview=dict(paths=[r"C:\Example"],keys=[],revision="A"*44,skipped=0)
+        self.assertEqual(call("preview-undo-exclusions",preview),preview)
+        self.assertEqual(call("undo-exclusions",dict(rules=rules,removed=1))["rules"],rules)
+        for item in [dict(preview,revision="x"),dict(preview,skipped=True),dict(preview,paths=["p"]*257)]:
+            with self.assertRaises(RuntimeError):
+                call("preview-undo-exclusions",item)
+        for invalid in [dict(removed=True,rules=rules),dict(removed=1),dict(removed=0,rules=dict(rules,paths=[""])),
+                        dict(added=1,rules=rules),dict(removed=257,rules=rules),None]:
+            with self.assertRaises(UnverifiedResult):
+                call("undo-exclusions",invalid)
+
     def test_rescue_reply_must_match_the_explicit_input_and_permissions(self):
         def read(value):
             with patch("bridge_client.subprocess.run",return_value=self.result(json.dumps(dict(ok=True,data=value)))):

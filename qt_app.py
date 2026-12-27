@@ -263,8 +263,9 @@ class Signals(QObject):
 
 REVIEW_SCANS = NATIVE_SCANS | {"drivers", BATCH_RESIDUAL_ACTION}
 UNINSTALL_JOBS = MSI_OPERATIONS | {"uninstall", "uninstall-store"}
-# These file and settings changes do not create an operation journal entry.
-EXTRA_WRITES = {"import-config": "应用所列变更", "export-config": "导出配置…",
+# Configuration transfers create their own receipts under the settings lock.
+CONFIG_WRITES = ("import-config","undo-config")
+EXTRA_WRITES = {"import-config": "应用所列变更", "undo-config":"撤回所选配置", "export-config": "导出配置…",
                 "change-exclusion": "排除规则", "export-driver": "备份驱动…"}
 
 
@@ -315,6 +316,7 @@ class Backend(QObject):
     startupBackupViewChanged = Signal()
     originsChanged = Signal()
     advancedChanged = Signal()
+    configReviewChanged = Signal()
     rescueInputChanged = Signal(str)
     residualsChanged = Signal()
     historyRowsChanged = Signal()
@@ -418,6 +420,7 @@ class Backend(QObject):
         self._history_warning = ""
         self._history_write_warning = ""
         self._history_app = {}
+        self._config_history = False
         self._recovery_group = ""
         self._recovery_request = None
         self._recovery_job = None
@@ -453,6 +456,7 @@ class Backend(QObject):
         self._exclusion_status = ""
         self._exclusion_transfer_status = ""
         self._config_status = ""
+        self._config_review = {}
         self._jobs = []
         self._scan_job = None
         self._registry_backup_count = 0
@@ -1276,7 +1280,7 @@ class Backend(QObject):
     def historyRows(self):
         # Don't send every receipt, path and retry command to the list delegates.
         return [dict({key: row[key] for key in ("id", "app", "label", "state", "time")},
-                     activity=row["action"] in ACTIVITY_ACTIONS) for row in self.history]
+                     activity=row["action"] in ACTIVITY_ACTIONS or row["action"] in CONFIG_WRITES) for row in self.history]
 
     @Property(int, notify=historyRowsChanged)
     def historyTotal(self):
@@ -1304,6 +1308,8 @@ class Backend(QObject):
     def setHistoryView(self, query, recovery, group):
         query = query.strip().casefold()
         group = group if recovery else ""
+        if recovery:
+            self._config_history = False
         if (query, recovery, group) != (self._history_query, self._recovery_only, self._recovery_group):
             self._history_query, self._recovery_only, self._recovery_group = query, recovery, group
             self._filter_history()
@@ -1494,6 +1500,49 @@ class Backend(QObject):
     def configStatus(self):
         return self._config_status
 
+    @Property("QVariantMap",notify=configReviewChanged)
+    def configReview(self):
+        return self._config_review
+
+    @Property(bool,notify=changed)
+    def configHistoryOnly(self):
+        return self._config_history and self._page==5
+
+    @Slot()
+    def showConfigHistory(self):
+        if self._busy or self._pending:
+            return
+        self._history_app = {}
+        self._config_history = True
+        self._history_query = self._recovery_group = self._selected_history = ""
+        self._recovery_only = False
+        self._navigate(5)
+
+    @Slot()
+    def clearConfigScope(self):
+        if self._config_history:
+            self._config_history = False
+            self._filter_history()
+
+    @Slot()
+    def previewConfigHistory(self):
+        record = self.selectedHistory
+        if (self._page==5 and not self._busy and not self._pending and not self.historyLoading
+                and record.get("action") in CONFIG_WRITES and not self._uninstall_queue.running):
+            self._submit("preview-undo-config",filename=record["id"],scopes=["layout","assignments","scanExclusions"])
+
+    @Slot("QVariantList")
+    def acceptConfig(self, picks):
+        if self._pending and self._pending[0] in CONFIG_WRITES and self._config_review:
+            # JS numbers in QVariantList arrive as doubles in PySide6.
+            self._pending[1]["picks"] = [int(n) if type(n) is float and n.is_integer() else n for n in picks]
+            self.accept()
+
+    def _close_config_review(self):
+        if self._config_review:
+            self._config_review = {}
+            self.configReviewChanged.emit()
+
     @Slot(bool, bool, bool, bool)
     def chooseConfiguration(self, exporting, layout, assignments, rules):
         scopes = [key for key, enabled in (("layout", layout), ("assignments", assignments),
@@ -1665,6 +1714,8 @@ class Backend(QObject):
             return self._pending[1]["accept"]
         if action == "import-config":
             return "合并规则" if self._pending[1]["scopes"] == ["scanExclusions"] else "应用所列变更"
+        if action == "undo-config":
+            return "撤回所选配置"
         if action in ("lock-close", "lock-end"):
             return "请求关闭" if action == "lock-close" else "结束进程"
         if action in MSI_OPERATIONS:
@@ -1828,6 +1879,7 @@ class Backend(QObject):
     def navigate(self, page):
         if page == 5:
             self._history_app = {}
+            self._config_history = False
         self._navigate(page)
 
     def _navigate(self, page, *, queue_view="", msi=False, locks=False):
@@ -1842,6 +1894,7 @@ class Backend(QObject):
             self.setMaintenanceMode(mode)
         was_history = self._page == 5
         if page != 5 or locks:
+            self._config_history = False
             self.showBackupFiles(False)
             self._stop_history_load()
             self._recovery_group = ""
@@ -2327,8 +2380,15 @@ class Backend(QObject):
             if action in ("exclusions", "change-exclusion"):
                 self._exclusion_status = "排除规则操作未完成，请查看错误详情。"
             if action in CONFIG_PROGRESS:
-                title = "配置导出未完成" if action == "export-config" else "配置导入未完成"
+                title = {"export-config":"配置导出未完成","preview-undo-config":"无法核对配置差异",
+                         "undo-config":"配置撤回未完成"}.get(action,"配置导入未完成")
                 self._set_config_status(title, finished.payload["scopes"])
+                if action in CONFIG_WRITES:
+                    if "scanExclusions" in finished.payload["scopes"]:
+                        self._exclusion_rules = None
+                        self._refresh_exclusion_results()
+                    if self._page==5:
+                        self._load_history()
             if action in ("maintenance", "remove-reference", "shell-review", "shell-change", "drivers", "keyword-search"):
                 self._maintenance_rows = []
                 self._maintenance_notice = ""
@@ -2385,9 +2445,21 @@ class Backend(QObject):
             if data.get("warning"):
                 self._last_error = data["warning"]
                 self.operationFailed.emit(self._status, self._last_error)
-            if action == "preview-config" and data.get("revision"):
-                self._confirm("import-config", "核对配置变更", data["message"], filename=finished.payload["filename"],
-                              scopes=finished.payload["scopes"], revision=data["revision"])
+            if action in ("preview-config","preview-undo-config") and data.get("revision"):
+                undo = action=="preview-undo-config"
+                name = finished.payload["filename"]
+                if not undo or (self._page==5 and self.selectedHistory.get("id")==name):
+                    self._config_review = dict(undo=undo,receipt=data.get("receipt",False),caption=data["caption"],
+                                               skipped=data.get("skipped",0),changes=data["changes"])
+                    self.configReviewChanged.emit()
+                    self._confirm("undo-config" if undo else "import-config",
+                                  self.ui_text("核对配置差异" if undo else "核对配置变更"),"",filename=name,
+                                  scopes=finished.payload["scopes"],revision=data["revision"])
+                    if not self._pending:
+                        self._close_config_review()
+            if action in CONFIG_WRITES and self._page==5:
+                self._selected_history = data.get("operation","")
+                self._load_history()
         elif action in ("exclusions", "change-exclusion"):
             rules = data if action == "exclusions" else data["rules"]
             if (rules != self._exclusion_rules and (self._exclusion_rules is not None or rules["paths"] or rules["keys"])
@@ -2767,6 +2839,11 @@ class Backend(QObject):
     @Slot()
     def accept(self):
         pending, self._pending = self._pending, None
+        self._close_config_review()
+        if pending and pending[0]=="undo-config" and (
+                self._page!=5 or self.selectedHistory.get("id")!=pending[1]["filename"] or not pending[1].get("picks")):
+            self.changed.emit()
+            return
         if pending and not self._account_ok(*pending):
             return
         if pending and pending[0] in ("tracking-launch","tracking-discard"):
@@ -2826,6 +2903,9 @@ class Backend(QObject):
 
     @Slot()
     def cancel(self):
+        self._close_config_review()
+        if self._pending and self._pending[0]=="undo-config":
+            self._set_config_status("未撤回任何配置。",self._pending[1]["scopes"])
         if self._pending and self._pending[0]=="tracking-action":
             self._tracking._review = None
         if self._pending and self._pending[0] == "import-config":
@@ -3706,6 +3786,8 @@ class Backend(QObject):
 
     def _filter_history(self, refresh=False):
         rows = self._history_index.scope(self._history_app, self._recovery_only, self._recovery_group)
+        if self._config_history:
+            rows = [row for row in rows if row["action"] in CONFIG_WRITES]
         if self._history_query:
             rows = [row for row in rows if HistoryIndex.matches(row, self._history_query, history_keywords)]
         self._history_filtered = rows if rows is not self._history else None
@@ -3937,7 +4019,7 @@ class Backend(QObject):
             scope = review_details(row, show_paths, tr)
             if scope:
                 detail = scope + "\n" + detail
-            target = tr(row["app"]) if row["action"] in ACTIVITY_ACTIONS else row["app"]
+            target = tr(row["app"]) if row["action"] in ACTIVITY_ACTIONS or row["action"] in CONFIG_WRITES else row["app"]
             rows.append((row["id"], row["time"], target, tr(row["label"]), tr(row["state"]), detail))
         headings = ("操作编号", "时间", "目标", "操作", "结果", "详情")
         self._choose_html("卸载结果报告", "ClearSweep-report.html",

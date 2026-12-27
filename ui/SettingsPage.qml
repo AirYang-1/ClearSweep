@@ -380,7 +380,16 @@ Item {
             ColumnLayout {
                 width: data.availableWidth
                 spacing: 10
-                SectionHeading { text: appearance.localized("配置导入导出", appearance.language) }
+                RowLayout {
+                    Layout.fillWidth:true
+                    SectionHeading { text: appearance.localized("配置导入导出", appearance.language) }
+                    GlassButton {
+                        objectName:"configHistoryAction";text:"操作记录";iconName:"clock";implicitHeight:32;quiet:true
+                        enabled:!backend.busy;onClicked:backend.showConfigHistory()
+                        Accessible.description:appearance.localized("核对导入前后的值，逐项撤回仍匹配的更改。",appearance.language)
+                        DarkTip {visible:parent.hovered;text:appearance.localized("核对导入前后的值，逐项撤回仍匹配的更改。",appearance.language)}
+                    }
+                }
                 SettingsBlock {
                     GridLayout {
                         Layout.fillWidth: true
@@ -407,7 +416,7 @@ Item {
                             objectName: "configStatus"
                             Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.leftMargin: 6
                             color: backend.configStatus ? appearance.palette.text : appearance.palette.muted
-                            text: appearance.localized(backend.configStatus || "JSON 文件 · 兼容旧版扫描规则", appearance.language)
+                            text: appearance.localizedReview(backend.configStatus || "JSON 文件 · 兼容旧版扫描规则", appearance.language)
                         }
                         RowLayout {
                             Layout.alignment: Qt.AlignRight

@@ -1122,9 +1122,10 @@ ApplicationWindow {
     }
     GlassDialog {
         id:confirmDialog;objectName:"confirmationDialog";property string message:"";property bool backupChosen:false
-        modal:true;anchors.centerIn:parent;width:Math.min(630,win.width-80)
+        readonly property bool config:!!backend.configReview.changes
+        modal:true;anchors.centerIn:parent;width:Math.min(config?760:630,win.width-80)
         readonly property real preferredMinimum:backend.confirmMsiOperation?319:backend.confirmStoreUninstall?285:380
-        height:Math.min(win.height-80, Math.max(preferredMinimum, implicitHeaderHeight+confirmBody.implicitHeight
+        height:Math.min(win.height-80, config?630:Math.max(preferredMinimum, implicitHeaderHeight+confirmBody.implicitHeight
                         +implicitFooterHeight+2*padding+2*spacing))
         padding:25;closePolicy:Popup.CloseOnEscape
         header:Column {
@@ -1141,26 +1142,37 @@ ApplicationWindow {
                 DarkTip {visible:confirmationAccountHover.hovered&&parent.truncated;text:backend.accountLabel}
             }
         }
-        contentItem:ScrollView {
-            id:confirmScroll;objectName:"confirmationScroll"
-            clip:true;contentWidth:availableWidth
-            ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
-            ScrollBar.vertical:SlimBar {active:size<1;policy:ScrollBar.AsNeeded}
-            TextArea {
-                id:confirmBody;objectName:"confirmationBody"
-                text:(confirmTitle.truncated?confirmDialog.title+"\n\n":"")+confirmDialog.message
-                readOnly:true;selectByMouse:true;rightPadding:16;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText
-                color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}
+        contentItem:Item {
+            ScrollView {
+                id:confirmScroll;objectName:"confirmationScroll";anchors.fill:parent;visible:!confirmDialog.config
+                clip:true;contentWidth:availableWidth
+                ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                ScrollBar.vertical:SlimBar {active:size<1;policy:ScrollBar.AsNeeded}
+                TextArea {
+                    id:confirmBody;objectName:"confirmationBody"
+                    text:(confirmTitle.truncated?confirmDialog.title+"\n\n":"")+confirmDialog.message
+                    readOnly:true;selectByMouse:true;rightPadding:16;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText
+                    color:win.muted;font.pixelSize:Math.round(13 * appearance.fontScale);background:Item {}
+                }
+            }
+            Loader {
+                id:configDiff;anchors.fill:parent;active:confirmDialog.config
+                sourceComponent:ConfigurationReview {}
             }
         }
         onAboutToShow:{confirmBody.cursorPosition=0;confirmScroll.contentItem.contentY=0}
         footer:Row {
             spacing:10;layoutDirection:Qt.RightToLeft;rightPadding:25;bottomPadding:22
-            GlassButton {objectName:"confirmAccept";text:backend.confirmAcceptText;primary:!backend.confirmCanBackup;onClicked:confirmDialog.accept()}
+            GlassButton {
+                objectName:"confirmAccept";text:backend.confirmAcceptText;primary:!backend.confirmCanBackup
+                visible:!confirmDialog.config || !!configDiff.item?.available.length
+                enabled:!confirmDialog.config || (!!configDiff.item?.picked.length && !configDiff.item.hiddenCount)
+                onClicked:confirmDialog.accept()
+            }
             GlassButton {objectName:"confirmBackupAndRecycle";visible:backend.confirmCanBackup;text:"先备份再回收";primary:true;onClicked:{confirmDialog.backupChosen=true;confirmDialog.accept()}}
             GlassButton {objectName:"confirmCancel";text:backend.confirmCancelText;onClicked:confirmDialog.reject()}
         }
-        onAccepted:if(backupChosen)backend.acceptWithBackup();else backend.accept()
+        onAccepted:if(config)backend.acceptConfig(configDiff.item.picked);else if(backupChosen)backend.acceptWithBackup();else backend.accept()
         onRejected:backend.cancel()
         Overlay.modal:Rectangle {color:"#99060609";radius:shell.radius;antialiasing:true}
     }

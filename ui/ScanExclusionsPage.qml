@@ -121,7 +121,7 @@ ColumnLayout {
         objectName: "scanRulesTransferStatus"
         Layout.fillWidth: true
         visible: text !== ""
-        text: appearance.localized(backend.exclusionTransferStatus, appearance.language)
+        text: appearance.localizedReview(backend.exclusionTransferStatus, appearance.language)
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: appearance.palette.muted

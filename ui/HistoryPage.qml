@@ -27,7 +27,7 @@ ColumnLayout {
     Timer { id: copied; interval: 1300 }
 
     function label(key) { return appearance.localized(key, appearance.language) }
-    function target(row) { return row.activity ? label(row.app) : row.app }
+    function target(row) { return row.activity || ["import-config","undo-config"].includes(row.action) ? label(row.app) : row.app }
     function summary(row) { return label(row.label) + " · " + label(row.state) }
     function updateFilter() {
         if (!switching && searchBox && backend.page === 5)
@@ -36,6 +36,7 @@ ColumnLayout {
     onQueryChanged: updateFilter()
 
     function switchView(restore, group) {
+        backend.clearConfigScope()
         backend.showBackupFiles(false)
         switching = true
         recovery = restore
@@ -126,18 +127,19 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
     }
     RowLayout {
-        Layout.fillWidth:true;visible:!page.filesOpen&&(!!backend.historyAppName||!!page.recoveryGroup)
+        Layout.fillWidth:true;visible:!page.filesOpen&&(!!backend.historyAppName||!!page.recoveryGroup||backend.configHistoryOnly)
         LabelText {
             text: [page.recoveryGroup ? page.label("当前操作的关联备份") : "",
-                   backend.historyAppName].filter(Boolean).join(" · ")
+                   backend.historyAppName,backend.configHistoryOnly?page.label("配置变更记录"):""].filter(Boolean).join(" · ")
             Layout.fillWidth:true;elide:Text.ElideRight
         }
         GlassButton {
             objectName: "historyClearScope"
-            text: page.recoveryGroup ? (backend.historyAppName ? "查看此软件的备份" : "查看所有备份") : "查看所有软件的记录"
+            text: backend.configHistoryOnly?"全部操作记录":page.recoveryGroup ? (backend.historyAppName ? "查看此软件的备份" : "查看所有备份") : "查看所有软件的记录"
             quiet:true;implicitHeight:32
             onClicked:{
-                if (page.recoveryGroup) page.recoveryGroup = ""
+                if (backend.configHistoryOnly) backend.clearConfigScope()
+                else if (page.recoveryGroup) page.recoveryGroup = ""
                 else backend.clearHistoryApp()
             }
         }
@@ -369,6 +371,34 @@ ColumnLayout {
                         text: [page.detail.location, page.detail.source,
                                ...(page.detail.reviewScope || page.detail.spaceReceipt ? [] : page.detail.requested || [])].filter(Boolean).join("\n")
                         Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                    }
+                    GlassPanel {
+                        visible:!page.recovery && ["import-config","undo-config"].includes(page.detail.action) && !!page.detail.settingsCount
+                        Layout.fillWidth:true
+                        implicitHeight:impact.implicitHeight+24
+                        ColumnLayout {
+                            id:impact;anchors.fill:parent;anchors.margins:12;spacing:7
+                            readonly property var tally:page.detail.settingsCount||{}
+                            LabelText {
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                                color:appearance.palette.text;font.weight:Font.DemiBold
+                                text:page.label("已核实 %1 / %2 项").arg(impact.tally.applied||0)
+                                     .arg((impact.tally.layout||0)+(impact.tally.assignments||0)+(impact.tally.rules||0))
+                            }
+                            LabelText {
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                                objectName:"historyConfigImpact"
+                                text:[["列与分组显示","layout"],["分组与收藏","assignments"],["扫描排除规则","rules"]]
+                                    .filter(r=>impact.tally[r[1]]).map(r=>page.label(r[0])+"  "+impact.tally[r[1]]).join("    ·    ")
+                            }
+                        }
+                    }
+                    GlassButton {
+                        objectName:"historyConfigReview"
+                        visible:!page.recovery && ["import-config","undo-config"].includes(page.detail.action)
+                        text:"核对配置差异";iconName:"layers";quiet:true;alignLeft:true;Layout.fillWidth:true
+                        enabled:!backend.busy && !backend.historyLoading
+                        onClicked:backend.previewConfigHistory()
                     }
                     GlassButton {
                         objectName:"historyLockReview"

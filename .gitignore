@@ -16,6 +16,7 @@
 !/test_inventory_cli.py
 !/operations.py
 !/configuration.py
+!/config_history.py
 !/uninstall_queue.py
 !/batch_residual.py
 !/store_apps.py

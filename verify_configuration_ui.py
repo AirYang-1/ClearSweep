@@ -27,7 +27,9 @@ def main(root, output):
     font.setPixelSize(13)
     app.setFont(font)
     backend = Backend()
+    backend._session = type(backend._session)(backend._session.process,backend._session.desktop,r"EXAMPLE\Tester")
     appearance = Appearance(root / "test-settings.json")
+    backend.ui_text = appearance.ui_text
     appearance.setOption("animationsEnabled", False)
     fixture = dict(id="test", name="测试软件", publisher="示例厂商", version="3.0", view="Registry64",
                    date="2026-12-12", sizeMB=12, size="12 MB", category="apps", iconUrl="")
@@ -104,8 +106,13 @@ def main(root, output):
     backend.resetAppColumns()
     choose("configImport")
     dialog = window.findChild(QObject, "confirmationDialog")
-    assert dialog.property("visible") and "旧分组 → 常用工具" in dialog.property("message")
+    assert dialog.property("visible") and find("configDelta1").property("text")=="旧分组 → 常用工具"
     assert window.grabWindow().save(str(output / "preview.png"))
+    find("configReviewSearch").setProperty("text","测试软件")
+    QTest.qWait(120)
+    assert not find("confirmAccept").isEnabled()
+    click("clearConfigSearch")
+    assert find("confirmAccept").isEnabled()
     click("confirmCancel")
     QTest.qWait(240)
     assert backend.selectedAppGroup == "旧分组" and "已取消" in backend.configStatus
@@ -123,8 +130,66 @@ def main(root, output):
     assert window.grabWindow().save(str(output / "config-light.png"))
     backend.setCategory(FAVORITES_CATEGORY)
     assert len(backend.apps) == 1 and backend.apps[0]["viewGroupTitle"] == "常用工具"
+    assert backend.setAppGroup("test","后来手动修改")
+    click("configHistoryAction")
+    assert backend.configHistoryOnly and backend.historyTotal==1
+    assert "分组与收藏" in find("historyConfigImpact").property("text")
+    original = backend.selectedHistory["id"]
+
+    def finish():
+        deadline = monotonic()+8
+        while backend.busy and monotonic()<deadline:
+            QTest.qWait(20)
+        QTest.qWait(290)
+        assert not backend.busy and not warnings,warnings
+
+    appearance.setOption("animationsEnabled",False)
+    for lang, theme, width in (("zh-CN","smoke",1280), ("zh-TW","sand",1120),
+                               ("en-US","smoke",840), ("ja-JP","sand",840)):
+        appearance.selectTheme(theme)
+        appearance.setOption("language",lang)
+        appearance.setOption("fontScale",1.15 if width<1120 else 1.0)
+        window.resize(width,700)
+        QTest.qWait(180)
+        assert window.grabWindow().save(str(output / (lang+"-activity.png")))
+        click("historyConfigReview")
+        finish()
+        assert dialog.property("visible") and backend.configReview["undo"]
+        assert not find("confirmAccept").isEnabled() and not find("configCheck1").isEnabled()
+        assert "后来手动修改" in find("configBlock1").property("text")
+        assert window.grabWindow().save(str(output / (lang+"-conflict.png")))
+        find("configReviewSearch").setProperty("text", "测试软件")
+        QTest.qWait(85)
+        assert find("configReviewRows").property("count")==2
+        click("configReviewSelect")
+        assert find("confirmAccept").isEnabled() and find("configCheck2").property("checked")
+        find("configReviewSearch").setProperty("text","")
+        QTest.qWait(85)
+        assert not find("configCheck0").property("checked")
+        click("configCheck2")
+        assert not find("confirmAccept").isEnabled()
+        if lang!="ja-JP":
+            click("confirmCancel")
+        else:
+            click("configCheck0")
+            click("confirmAccept")
+        finish()
+    assert backend.historyTotal==2 and backend.selectedHistory["action"]=="undo-config"
+    assert "version" not in backend.appColumns and backend.selectedAppGroup=="后来手动修改"
+    assert backend._inventory_view.is_favorite(fixture)
+    click("historyConfigReview")
+    finish()
+    assert not find("configCheck0").isEnabled() and backend.configReview["receipt"]
+    click("confirmCancel")
+    backend.selectHistory(original)
+    click("historyConfigReview")
+    finish()
+    assert not find("configCheck0").isEnabled() and find("configCheck2").isEnabled()
+    click("confirmCancel")
+    click("historyClearScope")
+    assert not backend.configHistoryOnly
     assert not warnings, warnings
-    print("PASS: 840/1120/1280, scope selection, disabled actions, export, cancel, merge, repeat, favorites, no QML warnings")
+    print("PASS: 840/1120/1280, four languages, merge, cancel, conflict, search, selective undo and read-only receipt")
     window.close()
     engine.deleteLater()
     QTest.qWait(50)

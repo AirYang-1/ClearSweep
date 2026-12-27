@@ -122,7 +122,12 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "规则已变化"):
             self.run_config("import-config", revision=preview["revision"])
         self.assertEqual(previous, self.view.path.read_bytes())
-        self.assertEqual(list(self.view.path.parent.iterdir()), [self.view.path])
+        self.assertEqual(set(self.view.path.parent.iterdir()), {self.view.path,self.view.path.parent/"Operations"})
+        records = list((self.view.path.parent/"Operations").glob("*.json"))
+        self.assertEqual(len(records),1)
+        logged = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(logged["state"],"失败")
+        self.assertNotIn("原分组",str(logged))
 
     def test_legacy_profile_does_not_require_a_working_inventory_database(self):
         self.view.path.parent.mkdir()
@@ -214,6 +219,176 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(len(backend.exclusionRows), 2)
             self.assertFalse(self.view.path.exists())
 
+    def imported(self, picks=None):
+        scopes = ["layout","assignments"]
+        preview = self.run_config("preview-config",scopes)
+        applied = self.run_config("import-config",scopes,revision=preview["revision"],picks=picks)
+        return applied["operation"]
+
+    def restore(self, identity, preview=None, picks=None):
+        if not preview:
+            return transfer("preview-undo-config",identity,SCOPES,self.view.path,self.apps)
+        return transfer("undo-config",identity,SCOPES,self.view.path,self.apps,preview["revision"],picks)
+
+    def test_individual_columns_groups_and_favorites_are_independently_reversible(self):
+        self.view.assign_group(self.app,"旧组")
+        identity = self.imported()
+        self.view.show_column("size",False)
+        self.view.assign_group(self.app,"用户后改")
+        preview = self.restore(identity)
+        self.assertEqual([r["kind"] for r in preview["changes"]],["column","group","favorite"])
+        self.assertEqual(preview["changes"][1]["current"],"用户后改")
+        self.assertEqual(preview["changes"][1]["block"],"conflict")
+        before = self.view.path.read_bytes()
+        for picks in [[],None,[False],[0.5],[-1],[99],[1],[0,1],[2,2]]:
+            with self.assertRaisesRegex(ValueError,"预览"):
+                self.restore(identity,preview,picks)
+        self.assertEqual(before,self.view.path.read_bytes())
+        applied = self.restore(identity,preview,[0])
+        self.view.load()
+        self.assertTrue(self.view.is_favorite(self.app))
+        self.assertEqual(self.view.group_for(self.app),"用户后改")
+        self.assertEqual(self.view.state["columns"],["publisher","date"])
+        child = self.restore(applied["operation"])
+        self.assertTrue(child["receipt"])
+        self.assertEqual(child["changes"][0]["block"],"undone")
+        with self.assertRaises(ValueError):
+            self.restore(applied["operation"],child,[0])
+        self.view.show_column("version",True)
+        again = self.restore(identity)
+        self.assertEqual(again["changes"][0]["block"],"undone")
+        self.restore(identity,again,[2])
+        self.view.load()
+        self.assertFalse(self.view.is_favorite(self.app))
+        self.assertIn("version",self.view.state["columns"])
+        self.engine.assert_not_called()
+
+    def test_apply_selected_subset_and_restore_group_without_moving_other_products(self):
+        self.view.assign_group(self.app,"原组")
+        self.view.assign_group(self.apps[1],"保留")
+        identifier = self.imported([1])
+        self.view.load()
+        self.assertEqual(self.view.group_for(self.app),"办公")
+        self.assertNotIn("version",self.view.state["columns"])
+        self.assertFalse(self.view.is_favorite(self.app))
+        preview = self.restore(identifier)
+        self.assertEqual(len(preview["changes"]),1)
+        self.restore(identifier,preview,[0])
+        self.view.load()
+        self.assertEqual(self.view.group_for(self.app),"原组")
+        self.assertEqual(self.view.group_for(self.apps[1]),"保留")
+
+    def test_changed_product_and_simultaneous_edits_revoke_selection_before_undo(self):
+        identity = self.imported()
+        preview = self.restore(identity)
+        self.apps[0] = dict(self.app,publisher="不同发布者")
+        with self.assertRaisesRegex(ValueError,"已变化"):
+            self.restore(identity,preview,[0])
+        changed = self.restore(identity)
+        self.assertEqual([r["block"] for r in changed["changes"]][-2:],["unmatched","unmatched"])
+        self.view.show_column("publisher",False)
+        with self.assertRaisesRegex(ValueError,"已变化"):
+            self.restore(identity,changed,[0])
+        self.view.load()
+        self.assertIn("version",self.view.state["columns"])
+        self.assertTrue(self.view.is_favorite(self.app))
+
+    def test_protected_receipt_not_exposed_to_list_or_reports_and_changes_fail_closed(self):
+        from config_history import ConfigHistory
+        identity = self.imported()
+        history = ConfigHistory(self.view.path.parent)
+        rows, skipped = history.journal.list_entries()
+        self.assertEqual((skipped,len(rows)),(0,1))
+        self.assertNotIn("settingsReceipt",rows[0])
+        path = history.journal.root/(identity+".json")
+        data = path.read_text(encoding="utf-8")
+        self.assertNotIn("办公",data)
+        self.assertNotIn(self.app["name"],data)
+        saved = json.loads(data)
+        for change in [dict(id="another"),dict(account="S-1-5-18"),dict(action="undo-config"),
+                       dict(settingsReceipt="broken"),dict(settingsReceipt=saved["settingsReceipt"][:-8])]:
+            path.write_text(json.dumps(dict(saved,**change)),encoding="utf-8")
+            with self.assertRaises((OSError,ValueError)):
+                self.restore(identity)
+        for name in ("../InventoryView",identity+".json",identity+"/../other",""):
+            with self.assertRaises(ValueError):
+                self.restore(name)
+        path.write_text(data,encoding="utf-8")
+        with patch("config_history.require_account",side_effect=PermissionError("account")):
+            with self.assertRaises(PermissionError):
+                self.restore(identity)
+        self.view.load()
+        self.assertTrue(self.view.is_favorite(self.app))
+
+    def test_journal_save_failure_and_concurrent_undo_have_no_write_permission(self):
+        from config_history import ConfigHistory
+        with patch.object(ConfigHistory,"save",side_effect=OSError("cannot save")):
+            with self.assertRaisesRegex(OSError,"cannot save"):
+                self.imported()
+        self.assertFalse(self.view.path.exists())
+        identity = self.imported()
+        preview = self.restore(identity)
+        lock = QLockFile(str(self.view.path.parent/"ConfigurationChanges.lock"))
+        self.assertTrue(lock.tryLock(0))
+        try:
+            with self.assertRaisesRegex(BlockingIOError,"另一实例"):
+                self.restore(identity,preview,[0])
+        finally:
+            lock.unlock()
+        self.restore(identity,preview,[0])
+        with self.assertRaisesRegex(ValueError,"已变化"):
+            self.restore(identity,preview,[0])
+
+    def test_rule_rollback_previews_only_successful_additions_and_invalidates_stale_scan(self):
+        self.engine.return_value = dict(revision="first",skipped=0,**self.rules)
+        preview = self.run_config("preview-config")
+        index = next(i for i,row in enumerate(preview["changes"]) if row["kind"]=="registry")
+        self.engine.side_effect = [self.engine.return_value,dict(added=1,rules=dict(paths=[],keys=self.rules["keys"]))]
+        operation = self.run_config("import-config",revision=preview["revision"],picks=[index])["operation"]
+        self.assertFalse(self.view.path.exists())
+        expected = dict(paths=[],keys=self.rules["keys"])
+        self.assertEqual(json.loads(self.engine.call_args.kwargs["selection"])["scanExclusions"],expected)
+        before = dict(revision="second",skipped=0,**expected)
+        self.engine.side_effect = [before,before,dict(removed=1,rules=dict(paths=[],keys=[]))]
+        backend = Backend()
+        backend._inventory_view = self.view
+        from config_history import ConfigHistory
+        backend._journal = ConfigHistory(self.view.path.parent).journal
+        backend._residuals = ["old"]
+        with patch("qt_app.QThreadPool.globalInstance"):
+            backend.showConfigHistory()
+            self.assertEqual(backend.selectedHistory["id"],operation)
+            backend.previewConfigHistory()
+            job = backend._jobs[0]
+            backend._completed(job.action,transfer(job.action,**job.payload),"")
+            self.assertEqual(json.loads(self.engine.call_args.kwargs["profile"])["scanExclusions"],expected)
+            backend.acceptConfig([0.0])
+            job = backend._jobs[0]
+            result=transfer(job.action,**job.payload)
+            self.assertEqual(self.engine.call_args.args,("undo-exclusions",))
+            self.assertEqual(self.engine.call_args.kwargs["revision"],"second")
+            self.assertEqual(json.loads(self.engine.call_args.kwargs["selection"])["scanExclusions"],expected)
+            backend._completed(job.action,result,"")
+            self.assertEqual(backend._residuals,[])
+            self.assertEqual(backend.historyTotal,2)
+            self.assertEqual(backend.selectedHistory["action"],"undo-config")
+
+    def test_unverified_rule_undo_reserves_only_affected_entries(self):
+        from bridge_client import UnverifiedResult
+        before = dict(revision="initial",skipped=0,**self.rules)
+        after = dict(revision="next",skipped=0,**self.rules)
+        self.engine.side_effect = [before,before,dict(added=2,rules=self.rules),after,after,UnverifiedResult("unknown")]
+        preview = self.run_config("preview-config")
+        identity = self.run_config("import-config",revision=preview["revision"])["operation"]
+        rollback = self.restore(identity)
+        index = next(i for i,row in enumerate(rollback["changes"]) if row["kind"]=="registry")
+        with self.assertRaisesRegex(UnverifiedResult,"unknown"):
+            self.restore(identity,rollback,[index])
+        self.engine.side_effect = [dict(revision="next",skipped=0,paths=self.rules["paths"],keys=[])]
+        check = self.restore(identity)
+        self.assertEqual(check["changes"][index]["block"],"locked")
+        self.assertEqual([r["block"] for i,r in enumerate(check["changes"]) if i!=index],[""]*(len(check["changes"])-1))
+
     def test_late_view_commit_failure_reports_which_part_was_applied(self):
         self.engine.side_effect = [dict(revision="r", skipped=0, **self.rules)] * 2 + [dict(added=2, rules=self.rules)]
         preview = self.run_config("preview-config")
@@ -228,3 +403,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("软件视图未保存", result["status"])
         self.assertNotIn("view", result)
         self.assertFalse(self.view.path.exists())
+        self.engine.side_effect = [dict(revision="rollback",skipped=0,**self.rules)]
+        rows = self.restore(result["operation"])["changes"]
+        self.assertEqual([r["kind"] for r in rows if not r["block"]], ["path","registry"])
+        self.assertTrue(all(r["block"]=="failed" for r in rows if r["kind"] not in ("path","registry")))

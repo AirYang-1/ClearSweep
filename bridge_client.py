@@ -24,6 +24,7 @@ LABELS['rescue']='按路径定位卸载登记'
 LABELS['backup-registry']='备份卸载登记'
 LABELS.update({'exclusions':'读取排除规则','change-exclusion':'保存排除规则'})
 LABELS.update({'export-exclusions':'导出扫描规则','preview-exclusions':'预览扫描规则','import-exclusions':'导入扫描规则'})
+LABELS.update({'preview-undo-exclusions':'核对排除规则原值','undo-exclusions':'撤回选中的排除规则'})
 RECOVERY_STATES = {'', 'unknown', 'offline', 'present', 'missing', 'incomplete', 'conflict', 'blocked',
                    'registry-unlinked', 'registry-clear', 'registry-conflict', 'registry-original-present', 'startup-unlinked',
                    'other-account', 'modified', 'backup-incomplete', 'shortcut-missing', 'restricted', 'startup-legacy'}
@@ -357,17 +358,20 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
         raise RuntimeError("剪贴板状态无法核验。")
     if action == 'clipboard-clear' and (not isinstance(data, dict) or type(data.get("cleared")) is not bool):
         raise UnverifiedResult("剪贴板清除结果无法核验。")
-    if action in ('exclusions', 'change-exclusion', 'import-exclusions', 'preview-exclusions', 'export-exclusions'):
+    if action in ('exclusions', 'change-exclusion', 'import-exclusions', 'preview-exclusions', 'export-exclusions',
+                  'preview-undo-exclusions', 'undo-exclusions'):
+        invalid = UnverifiedResult if action in ('import-exclusions','undo-exclusions') else RuntimeError
         if not isinstance(data, dict):
-            raise RuntimeError(label+'失败，操作结果不完整。')
+            raise invalid(label+'失败，操作结果不完整。')
         if action == 'change-exclusion' and type(data.get('changed')) is not bool:
             raise RuntimeError(label+'失败，操作结果不完整。')
-        counts = {'import-exclusions': 'added', 'preview-exclusions': 'skipped', 'export-exclusions': 'count'}
-        if action in counts and (type(data.get(counts[action])) is not int or data[counts[action]] < 0):
-            raise RuntimeError(label+'失败，操作结果不完整。')
+        counts = {'import-exclusions': 'added', 'preview-exclusions': 'skipped', 'export-exclusions': 'count',
+                  'preview-undo-exclusions': 'skipped', 'undo-exclusions': 'removed'}
+        if action in counts and (type(data.get(counts[action])) is not int or not 0<=data[counts[action]]<=256):
+            raise invalid(label+'失败，操作结果不完整。')
         if action != 'export-exclusions':
-            rules = data.get('rules') if action in ('change-exclusion', 'import-exclusions') else data
-            if action == 'preview-exclusions':
+            rules = data.get('rules') if action in ('change-exclusion', 'import-exclusions','undo-exclusions') else data
+            if action in ('preview-exclusions','preview-undo-exclusions'):
                 revision = data.get('revision')
                 valid_header = isinstance(revision, str) and len(revision) == 44
             else:
@@ -375,8 +379,9 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             if (not valid_header or
                     not all(isinstance(rules.get(key), list) and all(isinstance(rule, str) and rule for rule in rules[key])
                             for key in ('paths', 'keys')) or
+                    len(rules["paths"])+len(rules["keys"])>256 or
                     (payload.get("directory") and not isinstance(rules.get("scope"), str))):
-                raise RuntimeError(label+'失败，排除规则数据不完整。')
+                raise invalid(label+'失败，排除规则数据不完整。')
     if action == 'backup-registry':
         item = payload["item"]
         if (not isinstance(data, dict) or not all(isinstance(data.get(key), str) and data[key]

@@ -1326,6 +1326,31 @@ internal static class InventoryVerification
             Check((int)result(ScanExclusions.Import(exported, false))["skipped"] == 2,
                   "repeated imports do not create duplicate rules");
 
+            Func<string[],string[],string> subset=(p,k)=>json.Serialize(new {format="ClearSweep.Configuration",version=1,
+                scanExclusions=new {paths=p,keys=k}});
+            string extra=Path.Combine(folder,"选择导入");
+            string chosen=subset(new[]{extra},new string[0]);
+            string all=subset(new[]{extra,extra+"-unselected"},new[]{existingKey});
+            string partial=(string)result(ScanExclusions.Import(null,false,null,all))["revision"];
+            try { ScanExclusions.Import(null,true,partial,all,profile); throw new Exception("Accepted unlisted rules"); }
+            catch(IOException){Check(File.ReadAllText(destination).Contains("保留目录"),"refuse selection outside preview");}
+            Check((int)result(ScanExclusions.Import(null,true,partial,all,chosen))["added"]==1&&
+                  !ScanExclusions.Load().BlocksPath(extra+"-unselected"),"import only the selected addition");
+            string undo=(string)result(ScanExclusions.Import(null,false,null,chosen,null,true))["revision"];
+            try {ScanExclusions.Import(null,true,undo,chosen,null,true);throw new Exception("Unselected rollback");}
+            catch(IOException){Check(ScanExclusions.Load().BlocksPath(extra),"rollback requires explicit selection");}
+            try {ScanExclusions.Import(null,true,undo,chosen,profile,true);throw new Exception("Unrelated rollback");}
+            catch(IOException){Check(ScanExclusions.Load().BlocksKey(sharedKey),"rollback rejects unrelated key");}
+            ScanExclusions.Change("registry",@"HKCU\Software\ConcurrentRule",false);
+            try {ScanExclusions.Import(null,true,undo,chosen,chosen,true);throw new Exception("Stale rollback");}
+            catch(IOException){Check(ScanExclusions.Load().BlocksPath(extra),"rollback rejected under lock after another edit");}
+            undo=(string)result(ScanExclusions.Import(null,false,null,chosen,null,true))["revision"];
+            var restored=result(ScanExclusions.Import(null,true,undo,chosen,chosen,true));
+            Check((int)restored["removed"]==1&&!ScanExclusions.Load().BlocksPath(extra)&&
+                  ScanExclusions.Load().BlocksPath(pathRule)&&ScanExclusions.Load().BlocksKey(existingKey),
+                  "withdraw just the verified rule and keep existing local protection");
+            try {ScanExclusions.Import(null,true,undo,chosen,chosen,true);throw new Exception("Repeated rollback");}
+            catch(IOException){Check(!ScanExclusions.Load().BlocksPath(extra),"reject repeated rollback");}
             before = File.ReadAllText(destination);
             File.WriteAllText(invalid, profile.Replace("\"version\":1", "\"version\":2"));
             try { ScanExclusions.Import(invalid, false); throw new Exception("Accepted an unsupported format"); }

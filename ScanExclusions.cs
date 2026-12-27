@@ -281,29 +281,53 @@ namespace ClearSweep
             return new ScanExclusions(pathRules.Cast<string>(), keyRules.Cast<string>());
         }
 
-        public static object Import(string filename, bool apply, string expectedRevision = null, string profile = null)
+        public static object Import(string filename, bool apply, string expectedRevision = null, string profile = null,
+                                    string selection = null, bool undo = false)
         {
             // A combined profile supplies only its selected rules, using the same v1 validation.
+            if(undo && profile==null)throw new IOException("撤回排除项需要原操作记录。");
             string source = profile == null ? TransferPath(filename) : null;
             return Locked<object>(() => {
                 var active = Load();
                 int count;
                 var incoming = ParseTransfer(profile ?? ReadTransfer(source), out count);
-                var newPaths = incoming.paths.Except(active.paths,Names).OrderBy(x=>x,Names).ToArray();
-                var newKeys = incoming.keys.Except(active.keys,Names).OrderBy(x=>x,Names).ToArray();
+                // Exact matches only when withdrawing protection. A replacement
+                // with different spelling must be reviewed rather than removed.
+                var newPaths = (undo ? incoming.paths.Intersect(active.paths,StringComparer.Ordinal)
+                                     : incoming.paths.Except(active.paths,Names)).OrderBy(x=>x,Names).ToArray();
+                var newKeys = (undo ? incoming.keys.Intersect(active.keys,StringComparer.Ordinal)
+                                    : incoming.keys.Except(active.keys,Names)).OrderBy(x=>x,Names).ToArray();
                 int added = newPaths.Length + newKeys.Length;
-                if (active.paths.Count + active.keys.Count + added > MaximumRules)
+                if (!undo && active.paths.Count + active.keys.Count + added > MaximumRules)
                     throw new IOException("合并后最多保存 " + MaximumRules + " 条排除规则。");
-                foreach (string path in newPaths)
+                if(!undo)foreach (string path in newPaths)
                     RequireUnlinkedPath(path, "请为链接选择实际文件或目录：");
                 string revision;
                 using (var hash = SHA256.Create()) {
-                    string snapshot = Json.Serialize(active.Pack()) + "\n" + Json.Serialize(incoming.Pack()) + "\n" + count;
+                    string snapshot = (undo?"undo\n":"") + Json.Serialize(active.Pack()) + "\n" + Json.Serialize(incoming.Pack()) + "\n" + count;
                     revision = Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(snapshot)));
                 }
                 if (!apply) return new {revision, paths=newPaths, keys=newKeys, skipped=count-added};
                 if (!String.Equals(expectedRevision, revision, StringComparison.Ordinal))
                     throw new IOException("配置或本机排除规则已变化，请重新导入并核对预览。");
+                if (selection!=null) {
+                    int selected;
+                    var picked=ParseTransfer(selection,out selected);
+                    if(selected==0||selected!=picked.paths.Count+picked.keys.Count||
+                       picked.paths.Except(newPaths,StringComparer.Ordinal).Any()||
+                       picked.keys.Except(newKeys,StringComparer.Ordinal).Any())
+                        throw new IOException("所选排除规则不在本次预览中。");
+                    newPaths=picked.paths.ToArray();
+                    newKeys=picked.keys.ToArray();
+                    added=selected;
+                }
+                if (undo) {
+                    if (selection==null)throw new IOException("请先选择要撤回的排除规则。");
+                    active.paths.ExceptWith(newPaths);
+                    active.keys.ExceptWith(newKeys);
+                    active.Save();
+                    return new {rules=active.Pack(),removed=added};
+                }
                 if (added > 0) {
                     active.paths.UnionWith(newPaths);
                     active.keys.UnionWith(newKeys);
