@@ -540,11 +540,23 @@ class OperationJournal:
     def complete(self, record, data, error):
         result = data if isinstance(data, dict) else {}
         action = record["action"]
-        if action in ACTIVITY_ACTIONS:
+        if action in ACTIVITY_ACTIONS or action=="remove-registry":
             error = error or result.get("error", "")
         state, message = ("失败", error) if error else ("完成", result.get("message", str(data or "操作已完成。")))
         attachments = []
-        if result.get("unverified"):
+        if action=="remove-registry":
+            if result.get("backup"):
+                attachments.append(dict(kind="注册表备份", path=result["path"], backup=result["backup"],
+                                        view=result["view"], account=result["account"], digest=result["digest"]))
+            elif not error and message.startswith("已备份："):
+                attachments.append(dict(kind="注册表备份", path=record["source"], backup=message[len("已备份："):]))
+            if result.get("unverified"):
+                state="待核对"
+            elif result.get("cancelled") and not error:
+                state="已取消"
+            elif attachments and error:
+                state="部分完成"
+        elif result.get("unverified"):
             state = "待核对"
         elif action in REGISTRY_CHANGES:
             if result.get("backup"):
@@ -573,13 +585,6 @@ class OperationJournal:
             if error and attachments:
                 state = "部分完成"
             message = error or result.get("message", message)
-        elif action == "remove-registry" and not error:
-            prefix = "已备份："
-            if result.get("backup"):
-                attachments.append(dict(kind="注册表备份", path=result["path"], backup=result["backup"],
-                                        view=result["view"], account=result["account"], digest=result["digest"]))
-            elif message.startswith(prefix):
-                attachments.append(dict(kind="注册表备份", path=record["source"], backup=message[len(prefix):]))
         elif action == "disable" and not error:
             attachments.append(dict(kind="启动项备份", path=record["location"], backup=result.get("record", "")))
         record = {**record, "state": state, "message": message, "items": attachments}

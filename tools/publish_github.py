@@ -49,7 +49,7 @@ def release_notes(tag, digest):
     site = f"https://github.com/{REPOSITORY}"
     return f"""ClearSweep {tag} · Windows 10/11 x64
 
-下载 **ClearSweep.exe** 后双击运行。系统需 .NET Framework 4.8，打开时请求管理员权限。
+下载 **ClearSweep.exe** 后从普通桌面双击运行。系统需 .NET Framework 4.8，部分系统操作单独请求授权。
 
 [使用说明]({site}/blob/{tag}/docs/USER_GUIDE.md) · [更新日志]({site}/blob/{tag}/CHANGELOG.md)
 

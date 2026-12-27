@@ -95,6 +95,36 @@ def check_change_receipt(action, payload, data):
         raise UnverifiedResult("登记备份回执与确认的项目不一致，请检查备份目录。")
 
 
+def validate_orphan_receipt(payload, data):
+    app = payload.get("app", {})
+    fields = {"message","backup","path","view","account","digest","error"}
+    invalid = "无法确认系统操作结果。请先刷新核对，勿重复提交。"
+    if (not isinstance(data,dict) or set(data)!=fields|{"cancelled","unverified"}
+            or not all(isinstance(data.get(k),str) for k in fields)
+            or type(data["cancelled"]) is not bool or type(data["unverified"]) is not bool
+            or data["account"]!=payload["desktopSid"] or data["view"] not in ("Registry32","Registry64")
+            or data["view"]!=app.get("view") or data["path"]!=app.get("source")
+            or not re.fullmatch(r"HKEY_(?:CURRENT_USER|LOCAL_MACHINE)\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+",
+                                data["path"],re.I)):
+        raise UnverifiedResult(invalid)
+    machine = app.get("hive")=="LocalMachine"
+    if machine!=data["path"].upper().startswith("HKEY_LOCAL_MACHINE\\"):
+        raise UnverifiedResult(invalid)
+    if data["cancelled"]:
+        if (not machine or data["backup"] or data["error"] or data["digest"] or data["unverified"]
+                or data["message"]!="已取消管理员授权，未更改目标。"):
+            raise UnverifiedResult(invalid)
+        return
+    if data["unverified"] and (not data["error"] or not machine):
+        raise UnverifiedResult(invalid)
+    if data["error"] and not data["backup"] and not data["digest"] and not data["message"]:
+        return
+    if (not re.fullmatch(r"[A-Za-z]:\\(?:[^\\]+\\)*ClearSweep\\Backups\\\d{8}-\d{6}-[a-f0-9]{32}\.reg",data["backup"],re.I)
+            or not re.fullmatch(r"[a-fA-F0-9]{64}",data["digest"])
+            or (data["error"] and data["message"]) or (not data["error"] and data["message"]!="已备份："+data["backup"])):
+        raise UnverifiedResult(invalid)
+
+
 def lock_scan_rows(rows):
     """Keep evidence for inspection, revoke every action granted by a scan."""
     for row in rows:
@@ -297,6 +327,8 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             timeout = 25
         if action in explorer.ACTIONS:
             timeout = 20
+        if action == "remove-registry" and payload.get("app",{}).get("hive")=="LocalMachine":
+            timeout = None  # Never detach a live UAC dialog and offer a second attempt.
         if action in DIAGNOSTIC_QUERIES:
             timeout = 12
         if action == "advanced-evidence":
@@ -553,8 +585,10 @@ def invoke(action, *, scan_stop=None, scan_progress=None, **payload):
             if (len(returned) != len(data[kind]) or not returned <= requested
                     or (not data["error"] and returned != requested)):
                 raise RuntimeError("回收回执与确认的目录不一致，请到回收站和恢复中心核对。")
-    elif action in ('remove-registry', 'disable') and payload.get('receipt'):
-        fields = ('message', 'backup', 'path', 'view', 'account', 'digest') if action == 'remove-registry' else ('message', 'record')
+    elif action=='remove-registry' and payload.get('receipt'):
+        validate_orphan_receipt(payload,data)
+    elif action=='disable' and payload.get('receipt'):
+        fields = ('message', 'record')
         if not isinstance(data, dict) or not all(isinstance(data.get(field), str) and data[field] for field in fields):
             raise RuntimeError(label+'未返回完整的备份记录。请到备份目录核对。')
     elif action in ('recycle','remove-registry','disable','restore','cache-recycle','installer-recycle','organize-recycle','duplicate-recycle','download-recycle','remove-reference','space-recycle','shell-change','restore-files') and not isinstance(data,str):

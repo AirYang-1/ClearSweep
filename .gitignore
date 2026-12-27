@@ -34,6 +34,10 @@
 !/space_analysis.py
 !/Bridge.cs
 !/DesktopAccount.cs
+!/DesktopHost.cs
+!/MachineActions.cs
+!/DesktopHost.manifest
+!/test_privileges.py
 !/desktop_account.py
 !/Services.cs
 !/StartupOrigins.cs
@@ -41,6 +45,7 @@
 !/AdvancedEvidence.cs
 !/ReleaseProof.cs
 !/ExplorerMenu.cs
+!/RegistryTransaction.cs
 !/ReviewSnapshot.cs
 !/ShellRecycle.cs
 !/DesktopCleanup.cs

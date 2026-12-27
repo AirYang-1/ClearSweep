@@ -2248,7 +2248,7 @@ def verify(root, temp, output, mode=""):
         import explorer_integration as menu
         exe=r"D:\Apps & Tools\ClearSweep.exe"
         backend._build=dict(backend._build,channel="development")
-        with patch.object(sys,"frozen",True,create=True):
+        with patch.object(sys,"frozen",True,create=True),patch.dict(os.environ,CLEARSWEEP_HOST=exe):
             for language in ("zh-CN","zh-TW","en-US","ja-JP"):
                 backend.navigate(0)
                 window.setProperty("settingsSection","general")
@@ -2265,6 +2265,7 @@ def verify(root, temp, output, mode=""):
                     QTest.qWait(110)
                 show(("off",)*3)
                 assert find("explorerCommand").property("text")==menu._command(exe)
+                assert find("currentPrivilegeLevel").property("text")==prefs.ui_text("普通权限")
                 assert find("explorerState_exe").property("text")==prefs.ui_text("未启用")
                 capture(language+"-off")
                 click("changeExplorerMenu")
@@ -2308,6 +2309,28 @@ def verify(root, temp, output, mode=""):
                 requests.clear()
                 assert find("rescuePathField").property("text")==r"D:\Apps & Tools\sample.lnk"
                 assert not backend.rescueSelected and backend._pending is None
+                from test_privileges import registration as system_entry
+                target=system_entry()
+                backend._begin_residual_review(target)
+                assert requests==["cleanup"],requests
+                requests.clear()
+                row=dict(kind="注册表",path=target["source"],selected=False,canClean=True,
+                         evidence="已验证登记的安装目录和原卸载程序均已缺失",risk="需要单独确认并先备份 .reg")
+                backend._completed("cleanup",dict(items=[row]),"")
+                QTest.qWait(140)
+                click("residualGroup注册表")
+                for action in ("confirmCancel","confirmAccept"):
+                    click("removeCleanupRegistryAction")
+                    message=prompts[-1][1]
+                    assert target["source"] in message and target["view"] in message
+                    assert prefs.ui_text("仅为这一条系统登记请求管理员权限。请使用当前桌面账户，在 Windows 授权后再次核对目标。") in message
+                    if action=="confirmCancel":
+                        capture(language+"-system-approval")
+                    click(action)
+                    assert backend._pending is None
+                    assert requests==([] if action=="confirmCancel" else ["remove-registry"])
+                    requests.clear()
+                backend._set_cleanup_target({})
 
     def channel_flow():
         dev = mode == "--build"

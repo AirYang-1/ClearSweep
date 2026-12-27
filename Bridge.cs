@@ -246,6 +246,37 @@ namespace ClearSweep
             using (var hash = SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","");
         }
 
+        static object RemoveRegistration(Dictionary<string,object> input,AppEntry app)
+        {
+            string sid=DesktopAccount.Require(),file="",digest="",error="";
+            bool machine=app.Hive==RegistryHive.LocalMachine,cancelled=false,uncertain=false;
+            if(!Flag(input,"receipt")) {
+                if(machine)throw new IOException(MachineActions.Invalid);
+                return "已备份："+Cleanup.RemoveOrphan(app);
+            }
+            Action<Action> prepare=commit=>{
+                DesktopAccount.Require(sid);
+                CheckTrackedAction(input,app,true);
+                Cleanup.RemoveOrphan(app,backup=>{
+                    file=backup;
+                    digest=BackupDigest(file);
+                },commit);
+            };
+            try {
+                if(machine)cancelled=!MachineActions.Remove(app,prepare);
+                else prepare(null);
+            } catch(Exception problem) {
+                error=problem.Message;
+                if(file!=""&&machine) {
+                    uncertain=true;
+                    error=MachineActions.Incomplete;
+                }
+            }
+            string message=cancelled?MachineActions.Cancelled:error.Length==0?"已备份："+file:"";
+            return new {account=sid,backup=file,path=app.NativeKey,view=app.View.ToString(),
+                        digest,message,error,cancelled,unverified=uncertain};
+        }
+
         static string CurrentAccount()
         {
             using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
@@ -652,7 +683,12 @@ namespace ClearSweep
                     var before=MsiDiagnostics.BeforeUninstall(app);
                     var previousPaths=Cleanup.CapturePaths(app);
                     int exitCode;
-                    using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
+                    try {
+                        using(var process=Util.LaunchUninstaller(app))exitCode=UninstallWatch.Wait(process);
+                    } catch(System.ComponentModel.Win32Exception e) {
+                        if(e.NativeErrorCode!=1223)throw;
+                        exitCode=1602;
+                    }
                     bool present=true;
                     for(int attempt=0;attempt<6;attempt++) {
                         using(var root=Microsoft.Win32.RegistryKey.OpenBaseKey(app.Hive,app.View))
@@ -726,11 +762,7 @@ namespace ClearSweep
                     var app=App((Dictionary<string,object>)input["app"]);
                     CheckTrackedAction(input,app,true);
                     if(app.ReadOnly)throw new InvalidOperationException("系统和隐藏项目仅供查看。");
-                    if (Flag(input,"receipt")) {
-                        string account = CurrentAccount(), digest = "";
-                        string backup = Cleanup.RemoveOrphan(app, file => digest = BackupDigest(file));
-                        data = new {message="已备份："+backup, backup, path=app.NativeKey, view=app.View.ToString(), account, digest};
-                    } else data="已备份："+Cleanup.RemoveOrphan(app);
+                    data=RemoveRegistration(input,app);
                 } else if(action=="disable"||action=="restore") {
                     var i=(Dictionary<string,object>)input["item"];
                     var entry=new StartupEntry{Name=S(i,"name"),Command=S(i,"command"),Kind=S(i,"kind"),Path=S(i,"path"),Record=S(i,"record"),Account=S(i,"account"),Manage=i.ContainsKey("manage")&&(bool)i["manage"],Disabled=i.ContainsKey("disabled")&&(bool)i["disabled"]};

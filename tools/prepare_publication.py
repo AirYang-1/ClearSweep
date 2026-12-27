@@ -66,6 +66,8 @@ PUBLIC_FILES = (
     "AdvancedEvidence.cs", "ui/AdvancedEvidencePage.qml",
     "ReleaseProof.cs", "ui/VerificationDialog.qml",
     "ExplorerMenu.cs", "explorer_integration.py", "test_explorer.py",
+    "RegistryTransaction.cs",
+    "DesktopHost.cs", "MachineActions.cs", "DesktopHost.manifest", "test_privileges.py",
     "tracking_logs.py", "tracking_browser.py", "test_tracking_logs.py", "ui/TrackingLogsPage.qml",
     *LICENSE_FILES,
 )
@@ -80,6 +82,8 @@ def require_release_verification(root, digest):
     report = json.loads((root / "package-verification.json").read_text(encoding="utf-8"))
     if (not isinstance(report, dict) or report.get("version") != VERSION or report.get("sha256") != digest
             or report.get("channel") != "release" or report.get("dirty") is not False
+            or report.get("adminManifest")!="asInvoker" or report.get("uiManifest")!="asInvoker"
+            or report.get("hostInputsMatch") is not True
             or report.get("payloadMatchesSource") is not True or report.get("layout") != "singlefile"):
         raise RuntimeError("Build the release with BuildQt.ps1 -ReleaseBuild and verify_package.py --release first")
 

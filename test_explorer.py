@@ -1,5 +1,6 @@
 """Explorer command boundary, data validation, launch and confirmation flows."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -63,11 +64,16 @@ class ExplorerTests(unittest.TestCase):
         frozen=patch.object(sys,"frozen",True,create=True)
         frozen.start()
         self.addCleanup(frozen.stop)
+        host=patch.dict(os.environ,CLEARSWEEP_HOST=sys.executable)
+        host.start()
+        self.addCleanup(host.stop)
 
     def test_only_package_on_integration_page_permits_read(self):
         b=self.b
         with patch.object(b,"_submit") as submit:
             with patch.object(sys,"frozen",False):
+                b.readExplorerMenu("zh-CN")
+            with patch.dict(os.environ,CLEARSWEEP_HOST=""):
                 b.readExplorerMenu("zh-CN")
             with patch.object(b,"_page",6):
                 b.readExplorerMenu("zh-CN")

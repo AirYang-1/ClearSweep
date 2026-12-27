@@ -181,6 +181,9 @@ def native(action: str, **payload):
     if action == 'store': return store_inventory()
     if action == 'uninstall-store': return uninstall_store(**payload)
     if action == "inventory":
+        if {"--probe-privileges","--exit-after-startup","--startup-report"} <= set(sys.argv[1:]):
+            # Keep packaged permission probes out of the native user's icon cache and install history.
+            return invoke("inventory-readonly")
         result = invoke(action, **payload)
         # Only an explicitly complete native inventory can establish an absence.
         return observe_inventory(result) if result.get("warnings") == [] else result
@@ -303,7 +306,7 @@ class Job(QRunnable):
                 result = native(self.action, **self.payload)
             self.signals.done.emit(self.action, result, "")
         except Exception as error:
-            uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS | explorer.WRITES and isinstance(error, UnverifiedResult)
+            uncertain = self.action in ACTIVITY_ACTIONS | UNINSTALL_JOBS | explorer.WRITES | {"remove-registry"} and isinstance(error, UnverifiedResult)
             self.signals.done.emit(self.action, {"unverified": True} if uncertain else None, str(error))
 
 
@@ -360,6 +363,15 @@ class Backend(QObject):
     @Property(bool, notify=changed)
     def accountVerified(self):
         return self._account_verified
+
+    @Property(bool, constant=True)
+    def elevatedSession(self):
+        from ctypes import windll
+        return bool(windll.shell32.IsUserAnAdmin())
+
+    @Property(bool, constant=True)
+    def machineActionsAvailable(self):
+        return self.menuSupported and not self.elevatedSession
 
     @Property(bool, notify=startupsChanged)
     def startupIncomplete(self):
@@ -2097,6 +2109,12 @@ class Backend(QObject):
                 self._post_uninstall_stage = None
                 self.changed.emit()
             return False
+        if action=="remove-registry":
+            payload["expectedAccount"]=self._session.process
+            if payload.get("app",{}).get("hive")=="LocalMachine" and not self.machineActionsAvailable:
+                self.information.emit(self.ui_text("按操作申请管理员权限"),
+                                      self.ui_text("请使用本机固定磁盘上的 ClearSweep 单文件程序完成此操作。"))
+                return False
         record = None
         if action in TRACKED:
             target = payload.get("app") or payload.get("item") or self._target
@@ -2172,6 +2190,8 @@ class Backend(QObject):
         if action in explorer.ACTIONS:
             self._explorer = {}
             self._explorer_status = self._status = "正在核对资源管理器菜单…"
+        if action=="remove-registry" and payload["app"].get("hive")=="LocalMachine":
+            self._status="请核对 Windows 授权窗口和本次系统登记。"
         if action == "msi-inspect":
             self._status = "正在读取 Windows Installer 的登记和组件…"
         if action in MSI_OPERATIONS:
@@ -2285,7 +2305,7 @@ class Backend(QObject):
         if action == "recycle-bin-empty":
             self._recovery_statuses = {}
             self.recoveryStatusesChanged.emit()
-        if action in ACTIVITY_ACTIONS and isinstance(data, dict):
+        if (action in ACTIVITY_ACTIONS or action=="remove-registry") and isinstance(data, dict):
             error = error or data.get("error", "")
         if action == "recycle" and isinstance(data, dict):
             error = error or data["error"]
@@ -2325,6 +2345,11 @@ class Backend(QObject):
                     if data.get("exitCode") == 0:
                         self._submit("inventory")
                     return
+        if action=="remove-registry" and not error and isinstance(data,dict) and data.get("cancelled"):
+            self._status=data["message"]
+            self.changed.emit()
+            self._load_startup_if_needed()
+            return
         if action in SPACE_RECYCLES | REGISTRY_CHANGES and not error and isinstance(data, dict):
             data = data["message"]
         if action in LOCK_JOBS:
@@ -2369,6 +2394,8 @@ class Backend(QObject):
                 self.startupsChanged.emit()
             if action == "cleanup":
                 self._freeze_cleanup("扫描失败 · 上次结果仅供查看" if self._residuals else "扫描失败")
+            if action=="remove-registry" and not (finished and finished.payload.get("tracking")):
+                self._freeze_cleanup("需重新扫描")
             if error == desktop_account.BLOCKED:
                 self._account_verified = False
             if action in MSI_OPERATIONS or action == 'msi-inspect':
@@ -2433,7 +2460,7 @@ class Backend(QObject):
             if action == "space-recycle":
                 title = "移入回收站未完成"
             known_error = error == desktop_account.BLOCKED or (error in UI_LABELS and (
-                action in explorer.ACTIONS or action in ("disable", "restore","shell-catalog","shell-backup") or
+                action in explorer.ACTIONS or action in ("disable","restore","shell-catalog","shell-backup","remove-registry") or
                 action in MSI_OPERATIONS or action in ("msi-inspect", "rescue", "space-recycle", "uninstall")))
             display_error = self.ui_text(error) if known_error else error
             if action == "verify-download":
@@ -3158,7 +3185,8 @@ class Backend(QObject):
 
     @Property(bool, constant=True)
     def menuSupported(self):
-        return self._build["channel"] in ("release","development") and bool(getattr(sys,"frozen",False))
+        return (self._build["channel"] in ("release","development") and bool(getattr(sys,"frozen",False))
+                and bool(os.environ.get("CLEARSWEEP_HOST")))
 
     @Property("QVariantMap", notify=changed)
     def explorerMenu(self):
@@ -3679,8 +3707,17 @@ class Backend(QObject):
             return
         rows = [x for x in self._residuals if x["kind"] == "注册表" and x["canClean"]]
         if len(rows) == 1:
+            app = dict(self._target)
+            details = [self.ui_text("先导出 .reg 备份，成功后移除孤立卸载记录。"),rows[0]["path"]]
+            if app.get("hive")=="LocalMachine":
+                if not self.machineActionsAvailable:
+                    self.information.emit(self.ui_text("按操作申请管理员权限"),
+                                          self.ui_text("请使用本机固定磁盘上的 ClearSweep 单文件程序完成此操作。"))
+                    return
+                details.insert(0,self.ui_text("仅为这一条系统登记请求管理员权限。请使用当前桌面账户，在 Windows 授权后再次核对目标。"))
+                details.append(app["name"]+"  ·  "+app["view"])
             self._confirm("remove-registry", self.ui_text("备份并移除这条记录？"),
-                          self.ui_text("先导出 .reg 备份，成功后移除孤立卸载记录。") + "\n\n" + rows[0]["path"], app=self._target)
+                          "\n\n".join(details),app=app)
 
     def _hideable_listing(self, target):
         identity = target.get("id", "").casefold()
@@ -4185,6 +4222,16 @@ class Startup(QObject):
         if '--check-tls' in sys.argv:
             from PySide6.QtNetwork import QSslSocket
             self.runtime_check=dict(tlsBackends=QSslSocket.availableBackends(),activeTlsBackend=QSslSocket.activeBackend(),tlsSupported=QSslSocket.supportsSsl())
+        if {"--probe-privileges","--exit-after-startup","--startup-report"} <= set(sys.argv[1:]):
+            self.runtime_check=getattr(self,"runtime_check",{})
+            self.runtime_check.update(machineHost=self.backend.machineActionsAvailable,
+                                      accountVerified=self.backend.accountVerified,readOnlyProbe=True)
+            if self.backend.machineActionsAvailable:
+                try:
+                    response=invoke(explorer.READ,language="zh-CN",expectedAccount=self.backend._session.process)
+                    self.runtime_check["verifiedHost"]=len(response["rows"])==3
+                except RuntimeError:
+                    self.runtime_check["verifiedHost"]=False
         self.write_report()
 
     def write_report(self):

@@ -2562,6 +2562,27 @@ LABELS.update({
     "已核对资源管理器菜单": ("Explorer commands checked", "メニューを確認しました"),
 })
 
+# Per-operation elevation
+LABELS.update({
+    "账户与权限": ("Account and permissions", "アカウントと権限"),
+    "管理员权限": ("Administrator", "管理者権限"),
+    "普通权限": ("Standard access", "通常権限"),
+    "浏览、查询和当前用户操作无需提权。移除系统级孤立登记时逐项授权。": ("Browsing, queries and personal settings need no elevation. Removing a system-wide orphan entry requires separate approval.", "閲覧、検索、個人設定に昇格は不要です。システム全体の孤立した登録は 1 件ずつ承認します。"),
+    "管理系统级登记需要使用单文件 EXE。": ("Managing system-wide entries requires the single-file EXE.", "システム全体の登録の操作には単一ファイル版の EXE が必要です。"),
+    "安装器和卸载器可能自行请求授权。若 Windows 要求其他账户，请取消操作。": ("Installers and uninstallers may show their own prompts. Cancel if Windows asks for another account.", "インストーラーやアンインストーラーが独自に権限を要求する場合があります。別のアカウントが必要な場合はキャンセルしてください。"),
+    "请确认安装包来源。安装器可能单独请求管理员权限，也可取消后自行安装。": ("Check the source first. The installer may request elevation. You can also cancel and install manually.", "入手元をご確認ください。インストーラーが管理者権限を要求する場合があります。キャンセルして手動でも導入できます。"),
+    "请核对 Windows 授权窗口和本次系统登记。": ("Check the Windows consent prompt and the requested system entry.", "Windows の確認画面と対象の登録を確認してください。"),
+    "仅为这一条系统登记请求管理员权限。请使用当前桌面账户，在 Windows 授权后再次核对目标。": ("Elevation applies only to this system entry. Use the current desktop account and check the target again after Windows approval.", "この登録のみに管理者権限を要求します。現在のデスクトップのアカウントを使用し、Windows の承認後に対象を再確認してください。"),
+    "请使用本机固定磁盘上的 ClearSweep 单文件程序完成此操作。": ("Run the single-file ClearSweep EXE from a local fixed drive for this action.", "ローカル固定ドライブ上の単一ファイル版 ClearSweep から実行してください。"),
+    "已取消管理员授权，未更改目标。": ("Administrator approval was cancelled. The target was unchanged.", "管理者権限の承認を取り消しました。対象は変更されていません。"),
+    "系统操作核验失败。请刷新目标与账户后重试。": ("The system request could not be verified. Refresh the target and account before retrying.", "システム操作を確認できません。対象とアカウントを再確認してください。"),
+    "无法确认系统操作结果。请先刷新核对，勿重复提交。": ("The system change is unconfirmed. Check its current state before trying again.", "システム操作の結果が不明です。再実行する前に更新して状態を確認してください。"),
+    "系统登记已变化、包含子项或不再符合移除条件。": ("The system entry has changed, contains subkeys or is no longer eligible for removal.", "登録が変更されたか、サブキーがあるため削除できません。"),
+    "无法核对注册表事务。请刷新检查登记状态。": ("The registry transaction could not be verified. Refresh to check the entries.", "レジストリの処理を確認できません。更新して状態を確認してください。"),
+    "登记在确认后发生变化。请重新核对。": ("The entry changed after confirmation. Review it again.", "確認後に登録が変更されました。再確認してください。"),
+    "此项需要单独确认管理员权限。": ("Only this action needs administrator approval.", "この操作には個別の管理者承認が必要です。"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

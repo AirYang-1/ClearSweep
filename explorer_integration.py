@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ntpath
+import os
 import re
 import sys
 
@@ -49,9 +50,10 @@ def _key(kind):
 
 
 def valid_report(data, action, payload):
+    origin = os.environ.get("CLEARSWEEP_HOST") or sys.executable
     if (not isinstance(data, dict) or set(data) != {"account", "target", "command", "caption", "revision", "rows"}
             or data["account"] != payload["desktopSid"] or not isinstance(data["target"],str)
-            or ntpath.normcase(data["target"]) != ntpath.normcase(sys.executable)
+            or ntpath.normcase(data["target"]) != ntpath.normcase(origin)
             or data["command"] != _command(data["target"]) or data["caption"] != LANGUAGES.get(payload.get("language"))
             or not data["caption"] or not isinstance(data["revision"], str)
             or not re.fullmatch("[0-9a-f]{64}", data["revision"])

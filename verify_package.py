@@ -1,14 +1,55 @@
-"""Check the final one-file payload and its administrator manifest, without launching it."""
+"""Check the as-invoker host, independent UI payload and bundled source without launching them."""
 from pathlib import Path
 import hashlib
 import json
 import marshal
+import struct
 import sys
 import xml.etree.ElementTree as ET
 
 import pefile
 from PyInstaller.archive.readers import CArchiveReader
 from app_meta import BUILD_FILE, DEV_MARKER, VERSION, read_build_info
+
+
+def manifest_level(pe):
+    manifests = []
+    for resource in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+        if resource.id == 24:
+            for name in resource.directory.entries:
+                for language in name.directory.entries:
+                    entry = language.data.struct
+                    manifests.append(pe.get_data(entry.OffsetToData, entry.Size))
+    levels = [(node.attrib.get('level'),node.attrib.get("uiAccess","false")) for raw in manifests
+              for node in ET.fromstring(raw).iter()
+              if node.tag.endswith('requestedExecutionLevel')]
+    assert levels == [('asInvoker','false')], levels
+    return levels[0][0]
+
+
+def host_stamp(root):
+    from tools.prepare_publication import PUBLIC_FILES
+    inputs=[name for name in PUBLIC_FILES if name.endswith(".cs") and "/" not in name]
+    inputs.extend(["DesktopHost.manifest","BuildQt.ps1"])
+    records=[name+"="+hashlib.sha256((root/name).read_bytes()).hexdigest().upper()
+             for name in sorted(inputs,key=str.casefold)]
+    return ("ClearSweepHost-v1|"+"|".join(records)).encode("ascii")
+
+
+def inner_payload(pe, *, expected_stamp=None):
+    clr = pe.OPTIONAL_HEADER.DATA_DIRECTORY[14]
+    assert clr.Size >= 32, "Missing .NET desktop host"
+    offset,size = struct.unpack_from("<II",pe.get_data(clr.VirtualAddress,32),24)
+    assert 0 < size <= 256 * 1024**2, "Unexpected desktop resource size"
+    content = pe.get_data(offset,size)
+    length = struct.unpack_from("<I",content)[0]
+    assert 0 < length <= size-4 and content[4:6]==b'MZ'
+    if expected_stamp is not None:
+        stamp=struct.pack("<I",len(expected_stamp))+expected_stamp
+        tail=content[4+length:]
+        index=tail.find(stamp)
+        assert 0<=index<8 and not any(tail[:index]) and not any(tail[index+len(stamp):]), "Stale desktop host inputs"
+    return content[4:length+4]
 
 
 def main():
@@ -18,17 +59,16 @@ def main():
     exe = folder / 'ClearSweep.exe' if portable else root / 'ClearSweep.exe'
     external = folder / '_internal'
     pe = pefile.PE(str(exe))
-    manifests = []
-    for resource in pe.DIRECTORY_ENTRY_RESOURCE.entries:
-        if resource.id == 24:
-            for name in resource.directory.entries:
-                for language in name.directory.entries:
-                    entry = language.data.struct
-                    manifests.append(pe.get_data(entry.OffsetToData, entry.Size))
-    levels = [node.attrib.get('level') for raw in manifests
-              for node in ET.fromstring(raw).iter()
-              if node.tag.endswith('requestedExecutionLevel')]
-    assert levels == ['requireAdministrator'], levels
+    level = manifest_level(pe)
+    ui_level = level
+    if not portable:
+        desktop = inner_payload(pe,expected_stamp=host_stamp(root))
+        intermediate = root/'.qt-build'/'ui'/'ClearSweep.exe'
+        if intermediate.exists():
+            assert desktop==intermediate.read_bytes(), 'Different desktop payload'
+        with pefile.PE(data=desktop) as ui:
+            ui_level=manifest_level(ui)
+        del desktop
     archive = CArchiveReader(str(exe))
     names = list(archive.toc)
     if portable:
@@ -88,7 +128,8 @@ def main():
     assert not any(name.replace('\\','/').rsplit('/',1)[-1].lower() in {'qopensslbackend.dll','libcrypto-3-x64.dll','libssl-3-x64.dll'} for name in names),'Duplicate optional Qt TLS backend remains'
     assert not any(name.endswith(('QtWidgets.pyd','Qt6Widgets.dll')) for name in names),'Unused Qt Widgets runtime is bundled'
     report = dict(sizeBytes=exe.stat().st_size, sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
-                  adminManifest=levels[0], bundledEntries=len(names), payloadMatchesSource=True,
+                  adminManifest=level, uiManifest=ui_level, hostInputsMatch=not portable,
+                  bundledEntries=len(names), payloadMatchesSource=True,
                   layout='portable' if portable else 'singlefile', **info)
     (root / ('portable-package-verification.json' if portable else 'package-verification.json')).write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report))

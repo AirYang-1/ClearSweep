@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
-using Microsoft.Win32.SafeHandles;
 
 namespace ClearSweep
 {
@@ -29,23 +27,6 @@ namespace ClearSweep
         static readonly IntPtr User=new IntPtr(unchecked((int)0x80000001));
         readonly IntPtr machine;
         readonly string root, machineRoot, account, target, caption;
-        const int Read=0x20019|0x100;
-        const int Set=0x0002;
-
-        [DllImport("ktmw32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
-        static extern IntPtr CreateTransaction(IntPtr attributes,IntPtr id,uint options,uint level,uint flags,uint timeout,string name);
-        [DllImport("ktmw32.dll",SetLastError=true)] static extern bool CommitTransaction(IntPtr tx);
-        [DllImport("ktmw32.dll",SetLastError=true)] static extern bool RollbackTransaction(IntPtr tx);
-        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
-        static extern int RegOpenKeyTransactedW(IntPtr hive,string path,int options,int access,out SafeRegistryHandle key,IntPtr tx,IntPtr reserved);
-        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
-        static extern int RegCreateKeyTransactedW(IntPtr hive,string path,int reserved,string cls,int options,int access,
-            IntPtr security,out SafeRegistryHandle key,out int disposition,IntPtr tx,IntPtr extended);
-        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
-        static extern int RegDeleteKeyTransactedW(IntPtr hive,string path,int view,int reserved,IntPtr tx,IntPtr extended);
-        [DllImport("advapi32.dll",CharSet=CharSet.Unicode)]
-        static extern int RegQueryValueExW(SafeRegistryHandle key,string name,IntPtr reserved,out int type,byte[] value,ref int length);
         [DllImport("shell32.dll")] static extern void SHChangeNotify(int change,uint flags,IntPtr first,IntPtr second);
 
         internal sealed class Row {
@@ -83,72 +64,13 @@ namespace ClearSweep
             account=sid;target=exe;caption=Captions[language];
         }
 #if !INVENTORY_FIXTURE
-        static string Caller() {
-            using(var current=Process.GetCurrentProcess())
-            using(var parent=Process.GetProcessById(UninstallWatch.ParentOf(current.Id))) {
-                if(current.SessionId!=parent.SessionId||parent.StartTime>current.StartTime)throw new IOException(Unsupported);
-                var path=Rescue.RequireExecutable(parent.MainModule.FileName);
-                var version=FileVersionInfo.GetVersionInfo(path);
-                if(new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed||
-                   version.ProductName!="ClearSweep"||version.OriginalFilename!="ClearSweep.exe")
-                    throw new IOException(Unsupported);
-                return path;
-            }
-        }
         internal static Report Execute(string action,string sid,string language,string revision) {
-            var menu=new ExplorerMenu(sid,Caller(),language);
+            var menu=new ExplorerMenu(sid,MachineActions.HostPath(),language);
             Report report=menu.Run(action,revision);
             if(action!="explorer-menu")SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);
             return report;
         }
 #endif
-
-        sealed class Transaction:IDisposable {
-            internal IntPtr Handle;
-            bool committed;
-            internal Transaction() {
-                Handle=CreateTransaction(IntPtr.Zero,IntPtr.Zero,0,0,0,10000,"ClearSweep Explorer");
-                if(Handle==new IntPtr(-1)||Handle==IntPtr.Zero)throw new IOException(Error);
-            }
-            internal void Commit() {
-                if(!CommitTransaction(Handle))throw new IOException(Changed);
-                committed=true;
-            }
-            public void Dispose() {
-                if(!committed)RollbackTransaction(Handle);
-                CloseHandle(Handle);
-            }
-            internal RegistryKey Open(IntPtr hive,string path,string sid=null) {
-                SafeRegistryHandle h;
-                int code=RegOpenKeyTransactedW(hive,path,8,Read,out h,Handle,IntPtr.Zero); // REG_OPTION_OPEN_LINK
-                if(code==2||code==3)return null;
-                if(code!=0)throw new IOException(Error);
-                var key=RegistryKey.FromHandle(h,RegistryView.Registry64);
-                try {
-                    if(key.GetValueNames().Contains("SymbolicLinkValue",StringComparer.OrdinalIgnoreCase)) {
-                        // HKCU\Software\Classes itself normally links to the logged-on
-                        // user's Classes hive. No descendant or other destination qualifies.
-                        if(hive!=User||path!=@"Software\Classes"||String.IsNullOrEmpty(sid))throw new IOException(Error);
-                        var link=new byte[512];int length=link.Length,type;
-                        if(RegQueryValueExW(h,"SymbolicLinkValue",IntPtr.Zero,out type,link,ref length)!=0||type!=6||
-                           !String.Equals(Encoding.Unicode.GetString(link,0,length).TrimEnd('\0'),
-                                @"\Registry\User\"+sid+"_Classes",StringComparison.OrdinalIgnoreCase))throw new IOException(Error);
-                    }
-                    return key;
-                }catch{key.Dispose();throw;}
-            }
-            internal RegistryKey Create(string path) {
-                SafeRegistryHandle h;int disposition;
-                int code=RegCreateKeyTransactedW(User,path,0,null,0,Read|Set,IntPtr.Zero,out h,out disposition,Handle,IntPtr.Zero);
-                if(code!=0)throw new IOException(Error);
-                if(disposition!=1){h.Dispose();throw new IOException(Changed);}
-                return RegistryKey.FromHandle(h,RegistryView.Registry64);
-            }
-            internal void Delete(string path) {
-                // No recursive deletes. Extra values and children invalidate ownership.
-                if(RegDeleteKeyTransactedW(User,path,0x100,0,Handle,IntPtr.Zero)!=0)throw new IOException(Changed);
-            }
-        }
 
         static string Text(RegistryKey key,string name) {
             var value=key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
@@ -166,12 +88,12 @@ namespace ClearSweep
         string Marker(int i,string exe,string label,int mask) {
             return Owner+"|"+Digest(account+"\n"+Relative(i)+"\n"+Command(exe)+"\n"+label+"\n"+mask);
         }
-        static bool Reachable(Transaction tx,IntPtr hive,string prefix,int index) {
+        static bool Reachable(RegistryTransaction tx,IntPtr hive,string prefix,int index) {
             foreach(string p in Parents(index))
                 using(var parent=tx.Open(hive,prefix+@"\"+p))if(parent==null)return false;
             return true;
         }
-        Row Inspect(Transaction tx,int i) {
+        Row Inspect(RegistryTransaction tx,int i) {
             string relative=Relative(i);
             var row=new Row{kind=Kinds[i],key=@"HKCU\Software\Classes\"+relative,state="conflict",command="",label=""};
             bool shadow=false;
@@ -197,7 +119,7 @@ namespace ClearSweep
                 return row;
             }
         }
-        Report Snapshot(Transaction tx) {
+        Report Snapshot(RegistryTransaction tx) {
             using(var baseKey=tx.Open(User,root,account))if(baseKey==null)throw new IOException(Error);
             var rows=Enumerable.Range(0,3).Select(i=>Inspect(tx,i)).ToArray();
             string data=account+"\n"+target+"\n"+caption+"\n"+String.Join("\n",rows.Select(r=>
@@ -205,7 +127,7 @@ namespace ClearSweep
             return new Report{account=account,target=target,command=Command(target),caption=caption,rows=rows,revision=Digest(data)};
         }
 
-        void Enable(Transaction tx,int i) {
+        void Enable(RegistryTransaction tx,int i) {
             int mask=0,bit=1;
             foreach(var parent in Parents(i)) {
                 string name=root+@"\"+parent;
@@ -222,7 +144,7 @@ namespace ClearSweep
             }
             using(var command=tx.Create(path+@"\command"))command.SetValue("",Command(target));
         }
-        void Disable(Transaction tx,Row[] rows) {
+        void Disable(RegistryTransaction tx,Row[] rows) {
             var parents=new HashSet<string>();
             for(int i=0;i<rows.Length;i++) {
                 if(rows[i].command=="")continue;
@@ -242,7 +164,7 @@ namespace ClearSweep
         internal Action BeforeCommit,AfterFirst;
 #endif
         internal Report Run(string action,string revision) {
-            using(var tx=new Transaction()) {
+            using(var tx=new RegistryTransaction()) {
                 var state=Snapshot(tx);
                 if(action=="explorer-menu")return state;
                 if(revision!=state.revision)throw new IOException(Changed);
@@ -265,7 +187,7 @@ namespace ClearSweep
                 DesktopAccount.Require(account);
 #endif
                 tx.Commit();
-                using(var check=new Transaction()){
+                using(var check=new RegistryTransaction()){
                     var actual=Snapshot(check);
                     if(actual.revision!=written.revision)throw new IOException(Error);
                     return actual;

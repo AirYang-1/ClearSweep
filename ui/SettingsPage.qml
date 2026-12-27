@@ -552,7 +552,7 @@ Item {
                         color:!integration.menu.rows.length&&!backend.busy?appearance.palette.warning:appearance.palette.muted
                     }
                 }
-                SectionHeading { text: integration.trLabel("资源管理器与权限") }
+                SectionHeading { text: integration.trLabel("账户与权限") }
                 SettingsBlock {
                     SettingRow {
                         title: "操作账户"
@@ -565,8 +565,19 @@ Item {
                     Divider {}
                     SettingRow {
                         title: "按操作申请管理员权限"
-                        detail: appearance.localized("当前版本在启动时申请管理员权限", appearance.language)
-                        Caption { text: appearance.localized("三期规划", appearance.language) }
+                        detail: integration.trLabel(backend.machineActionsAvailable?
+                            "浏览、查询和当前用户操作无需提权。移除系统级孤立登记时逐项授权。":
+                            "管理系统级登记需要使用单文件 EXE。")
+                        Caption {
+                            objectName:"currentPrivilegeLevel"
+                            text:integration.trLabel(backend.elevatedSession?"管理员权限":"普通权限")
+                            color:backend.elevatedSession?appearance.palette.warning:appearance.palette.success
+                        }
+                    }
+                    Divider {}
+                    Caption {
+                        Layout.fillWidth:true;Layout.topMargin:9;Layout.bottomMargin:5
+                        text:integration.trLabel("安装器和卸载器可能自行请求授权。若 Windows 要求其他账户，请取消操作。")
                     }
                 }
             }

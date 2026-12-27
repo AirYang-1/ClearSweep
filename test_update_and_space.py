@@ -92,10 +92,13 @@ class BuildChannelTests(unittest.TestCase):
             root = Path(folder)
             path = root / "package-verification.json"
             report = dict(version=VERSION, sha256="0"*64, channel="release", dirty=False,
-                          payloadMatchesSource=True, layout="singlefile")
+                          payloadMatchesSource=True, layout="singlefile",adminManifest="asInvoker",uiManifest="asInvoker",
+                          hostInputsMatch=True)
             path.write_text(json.dumps(report), encoding="utf-8")
             require_release_verification(root, report["sha256"])
             for field, value in (("channel", "development"), ("dirty", True), ("sha256", "1"*64),
+                                 ("adminManifest","requireAdministrator"),("uiManifest","highestAvailable"),
+                                 ("hostInputsMatch",False),
                                  ("layout", "portable"), ("payloadMatchesSource", False), ("version", "0.0.1")):
                 path.write_text(json.dumps(dict(report, **{field:value})), encoding="utf-8")
                 with self.subTest(field=field), self.assertRaises(RuntimeError):

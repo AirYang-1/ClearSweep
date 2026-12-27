@@ -1,0 +1,267 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Principal;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+
+namespace ClearSweep
+{
+    internal static class MachineActions
+    {
+        internal static string NormalLaunchMessage() {
+            string language=System.Globalization.CultureInfo.CurrentUICulture.Name;
+            if(language.StartsWith("ja"))return "通常のデスクトップから ClearSweep を起動してください。管理者権限は必要な操作でのみ要求されます。";
+            if(language=="zh-TW"||language=="zh-HK")return "請從一般桌面開啟 ClearSweep。需要管理員權限時，軟體會單獨請求授權。";
+            if(language.StartsWith("zh"))return "请从普通桌面打开 ClearSweep。需要管理员权限时，软件会单独请求授权。";
+            return "Open ClearSweep from your regular desktop. Only specific system actions request elevation.";
+        }
+        internal const string Cancelled="已取消管理员授权，未更改目标。";
+        internal const string Unavailable="请使用本机固定磁盘上的 ClearSweep 单文件程序完成此操作。";
+        internal const string Invalid="系统操作核验失败。请刷新目标与账户后重试。";
+        internal const string Incomplete="无法确认系统操作结果。请先刷新核对，勿重复提交。";
+        internal const string Changed="系统登记已变化、包含子项或不再符合移除条件。";
+        const int Ready=1,Declined=2,Complete=3;
+        const string Prefix="ClearSweep.Confirm.";
+        [DllImport("kernel32.dll")] static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint id);
+        [DllImport("kernel32.dll")] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint id);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int MessageBoxW(IntPtr hwnd,string text,string title,uint flags);
+
+        static bool Administrator() {
+            using(var user=WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        // An environment value alone must never choose the executable receiving UAC.
+        // The native engine, Qt application, one-file bootloader and live host
+        // form one process family in the same desktop session.
+        static string HostFor(int pid,string expected) {
+            if(String.IsNullOrEmpty(expected))throw new IOException(Unavailable);
+            string ui="";
+            for(int level=0;level<3;level++) {
+                using(var child=Process.GetProcessById(pid))
+                using(var parent=Process.GetProcessById(UninstallWatch.ParentOf(pid))) {
+                    if(child.SessionId!=parent.SessionId||parent.StartTime>child.StartTime)throw new IOException(Unavailable);
+                    string image=parent.MainModule.FileName;
+                    if(level==0)ui=image;
+                    if(level==1&&!String.Equals(image,ui,StringComparison.OrdinalIgnoreCase))throw new IOException(Unavailable);
+                    if(level==2) {
+                        if(!String.Equals(image,expected,StringComparison.OrdinalIgnoreCase))throw new IOException(Unavailable);
+                        string path=Rescue.RequireExecutable(image);
+                        var version=FileVersionInfo.GetVersionInfo(path);
+                        if(new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed||
+                           version.ProductName!="ClearSweep"||version.OriginalFilename!="ClearSweep.exe")
+                            throw new IOException(Unavailable);
+                        return path;
+                    }
+                    pid=parent.Id;
+                }
+            }
+            throw new IOException(Unavailable);
+        }
+        internal static string HostPath() {
+            using(var current=Process.GetCurrentProcess())
+                return HostFor(current.Id,Environment.GetEnvironmentVariable("CLEARSWEEP_HOST"));
+        }
+        static byte[] Read(PipeStream pipe,int length,int timeout) {
+            byte[] bytes=new byte[length];
+            var clock=Stopwatch.StartNew();
+            for(int count=0;count<length;) {
+                var task=pipe.BeginRead(bytes,count,length-count,null,null);
+                using(var wait=task.AsyncWaitHandle) {
+                    if(!wait.WaitOne(Math.Max(0,timeout-(int)clock.ElapsedMilliseconds)))throw new IOException(Incomplete);
+                    int got=pipe.EndRead(task);
+                    if(got<=0)throw new IOException(Incomplete);
+                    count+=got;
+                }
+            }
+            return bytes;
+        }
+
+        internal static string Fingerprint(string sid,AppEntry app) {
+            using(var content=new MemoryStream())
+            using(var writer=new BinaryWriter(content,Encoding.UTF8,true))
+            using(var hash=SHA256.Create()) {
+                foreach(var value in new[]{sid,app.Id,app.Name,app.Publisher,app.Version,app.Location,app.Command,
+                    app.RegistryRevision,app.Category,app.ReadOnly.ToString(),app.MsiProduct})
+                    writer.Write(value??"");
+                writer.Flush();
+                return BitConverter.ToString(hash.ComputeHash(content.ToArray())).Replace("-","");
+            }
+        }
+        internal static AppEntry Match(string sid,string fingerprint,IEnumerable<AppEntry> apps) {
+            if(String.IsNullOrEmpty(sid)||String.IsNullOrEmpty(fingerprint))throw new IOException(Changed);
+            var entries=apps.Where(app=>app.Hive==RegistryHive.LocalMachine&&
+                (app.View==RegistryView.Registry32||app.View==RegistryView.Registry64)&&
+                (app.Category=="apps"||app.Category=="components")&&!app.ReadOnly&&
+                !String.IsNullOrEmpty(app.RegistryRevision)&&!String.IsNullOrWhiteSpace(app.Name)&&
+                !MsiDiagnostics.IsMsi(app)&&Fingerprint(sid,app)==fingerprint).Take(2).ToArray();
+            if(entries.Length!=1)throw new IOException(Changed);
+            return entries[0];
+        }
+        static AppEntry Lookup(string sid,string fingerprint) {
+            DesktopAccount.Require(sid);
+            var warnings=new List<string>();
+            var app=Match(sid,fingerprint,Inventory.Scan(warnings,true,false));
+            if(warnings.Count!=0||!Cleanup.IsOrphan(app))throw new IOException(Changed);
+            using(var hive=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,app.View))
+            using(var key=hive.OpenSubKey(app.Key)) {
+                if(key==null||key.SubKeyCount!=0)throw new IOException(Changed);
+            }
+            return app;
+        }
+        static string NameForDialog(string text) {
+            if(String.IsNullOrWhiteSpace(text)||text.Length>512||text.Any(c=>Char.IsControl(c)||
+                Char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format))throw new IOException(Changed);
+            return text;
+        }
+        static bool ConfirmOrphan(AppEntry app) {
+            string language=System.Globalization.CultureInfo.CurrentUICulture.Name;
+            string question=language.StartsWith("ja")?"バックアップ後、以下の孤立した登録だけを削除しますか？":
+                language=="zh-HK"||language=="zh-TW"?"備份後只移除以下孤立的解除安裝登錄項？":
+                language.StartsWith("zh")?"备份后仅移除以下孤立卸载登记？":
+                "Back up and remove only this orphaned uninstall entry?";
+            using(var user=WindowsIdentity.GetCurrent()) {
+                string text=question+"\n\n"+NameForDialog(user.Name)+"\n"+NameForDialog(app.Name)+
+                    "\n"+NameForDialog(app.NativeKey)+"\n"+app.View;
+                return MessageBoxW(IntPtr.Zero,text,"ClearSweep",0x00010000|0x00040000|0x00000100|0x30|0x01)==1;
+            }
+        }
+        static bool CommitOrphan(string sid,string fingerprint) {
+            var app=Lookup(sid,fingerprint);
+            using(var transaction=new RegistryTransaction()) {
+                if(!transaction.RemoveMachineLeaf(app))throw new IOException(Changed);
+                DesktopAccount.Require(sid);
+                transaction.Commit();
+            }
+            using(var hive=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,app.View))
+            using(var key=hive.OpenSubKey(app.Key))return key==null;
+        }
+        internal static bool IsWorker(string[] args) {
+            Guid id;
+            return args.Length==3&&args[0]=="--system-action"&&args[1]=="orphan"&&
+                Guid.TryParseExact(args[2],"N",out id)&&id!=Guid.Empty;
+        }
+        internal static int Serve(string[] args) {
+            if(!IsWorker(args)||!Administrator())return 10;
+            string sid=DesktopAccount.Require();
+            using(var pipe=new NamedPipeClientStream(".",Prefix+args[2],PipeDirection.InOut,PipeOptions.Asynchronous,
+                    TokenImpersonationLevel.Identification)) {
+                pipe.Connect(6000);
+                uint id;
+                if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out id))return 10;
+                HostFor(checked((int)id),System.Reflection.Assembly.GetExecutingAssembly().Location);
+                string fingerprint=Encoding.ASCII.GetString(Read(pipe,64,8000));
+                if(!ConfirmOrphan(Lookup(sid,fingerprint))) {
+                    pipe.WriteByte(Declined);
+                    return 0;
+                }
+                DesktopAccount.Require(sid);
+                pipe.WriteByte(Ready);
+                if(Read(pipe,1,60000)[0]!=Complete)return 10;
+                if(!CommitOrphan(sid,fingerprint))return 10;
+                pipe.WriteByte(Complete);
+                return 0;
+            }
+        }
+        static NamedPipeServerStream Open(string id,string sid) {
+            var acl=new PipeSecurity();
+            acl.SetAccessRuleProtection(true,false);
+            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),
+                PipeAccessRights.FullControl,AccessControlType.Deny));
+            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
+            return new NamedPipeServerStream(Prefix+id,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous,512,512,acl);
+        }
+        internal static bool Request(string sid,string fingerprint,Action<Action> prepare) {
+            DesktopAccount.Require(sid);
+            if(Administrator()||fingerprint.Length!=64)throw new IOException(Invalid);
+            string host=HostPath();
+            using(var image=File.Open(host,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                if(Util.AttributesOrMissing(host+".config").HasValue||HostPath()!=host)throw new IOException(Unavailable);
+                return Exchange(sid,fingerprint,prepare,id=>
+                    new ProcessStartInfo(host,"--system-action orphan "+id){
+                        UseShellExecute=true,Verb="runas",WorkingDirectory=Environment.SystemDirectory
+                    });
+            }
+        }
+        static bool Exchange(string sid,string fingerprint,Action<Action> prepare,Func<string,ProcessStartInfo> info) {
+            string id=Guid.NewGuid().ToString("N");
+            using(var pipe=Open(id,sid)) {
+                var connected=pipe.BeginWaitForConnection(null,null);
+                Process child;
+                try {child=Process.Start(info(id));}
+                catch(Win32Exception e){if(e.NativeErrorCode==1223)return false;throw new IOException(Invalid,e);}
+                if(child==null)throw new IOException(Invalid);
+                using(child)
+                using(var wait=connected.AsyncWaitHandle) {
+                    var clock=Stopwatch.StartNew();
+                    while(!wait.WaitOne(120))if(child.HasExited||clock.ElapsedMilliseconds>15000)throw new IOException(Invalid);
+                    pipe.EndWaitForConnection(connected);
+                    uint pid;
+                    if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out pid)||pid!=child.Id)throw new IOException(Invalid);
+                    DesktopAccount.Require(sid);
+                    byte[] data=Encoding.ASCII.GetBytes(fingerprint);
+                    pipe.Write(data,0,data.Length);
+                    int answer=Read(pipe,1,180000)[0];
+                    if(answer==Declined)return false;
+                    if(answer!=Ready)throw new IOException(Invalid);
+                    DesktopAccount.Require(sid);
+                    bool done=false;
+                    prepare(()=>{
+                        if(done)throw new IOException(Invalid);
+                        DesktopAccount.Require(sid);
+                        pipe.WriteByte(Complete);
+                        if(Read(pipe,1,30000)[0]!=Complete)throw new IOException(Incomplete);
+                        done=true;
+                    });
+                    if(!done)throw new IOException(Incomplete);
+                    return true;
+                }
+            }
+        }
+#if INVENTORY_FIXTURE
+        internal static bool Simulate(string sid,string mode,Action<Action> prepare) {
+            if(Administrator()||!new[]{"approve","decline","fail","cancel"}.Contains(mode))throw new IOException(Invalid);
+            return Exchange(sid,new string('A',64),prepare,id=>{
+                if(mode=="cancel")throw new Win32Exception(1223);
+                var file=System.Reflection.Assembly.GetExecutingAssembly().Location;
+                return new ProcessStartInfo(file,"--permission-fixture "+mode+" "+id){
+                    UseShellExecute=false,CreateNoWindow=true
+                };
+            });
+        }
+        internal static int SimulatedClient(string mode,string id) {
+            Guid guid;
+            if(Administrator()||!Guid.TryParseExact(id,"N",out guid))return 1;
+            using(var pipe=new NamedPipeClientStream(".",Prefix+id,PipeDirection.InOut,PipeOptions.Asynchronous,
+                    TokenImpersonationLevel.Identification)) {
+                pipe.Connect(6000);
+                uint server;
+                if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out server)||
+                   server!=UninstallWatch.ParentOf(Process.GetCurrentProcess().Id))return 1;
+                if(Encoding.ASCII.GetString(Read(pipe,64,8000))!=new string('A',64))return 1;
+                if(mode=="decline"){pipe.WriteByte(Declined);return 0;}
+                pipe.WriteByte(Ready);
+                if(Read(pipe,1,8000)[0]!=Complete||mode!="approve")return 1;
+                pipe.WriteByte(Complete);
+                return 0;
+            }
+        }
+#endif
+        internal static bool Remove(AppEntry app,Action<Action> prepare) {
+            string sid=DesktopAccount.Require();
+            string key=Fingerprint(sid,app);
+            Lookup(sid,key);
+            ScanExclusions.Load().RequireKey(app.NativeKey);
+            return Request(sid,key,prepare);
+        }
+    }
+}

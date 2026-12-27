@@ -23,6 +23,16 @@ internal static class InventoryVerification
     }
     static void Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--privileges") {
+            try {VerifyPermissions();}
+            catch(Exception error){Console.Error.WriteLine(error);Environment.ExitCode=1;}
+            return;
+        }
+        if(args.Length==3&&args[0]=="--permission-fixture") {
+            try {Environment.ExitCode=MachineActions.SimulatedClient(args[1],args[2]);}
+            catch(IOException){Environment.ExitCode=2;}
+            return;
+        }
         if(args.Length==1 && (args[0]=="--tracked" || args[0]=="--tracked-recycle")) {
             try { Bridge.VerifyTracking(args[0]=="--tracked-recycle"); }
             catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; }
@@ -773,6 +783,78 @@ internal static class InventoryVerification
                     Directory.Delete(folder);
                 }
             }
+        }
+    }
+
+    static void VerifyPermissions()
+    {
+        Action<Action,string> refused=(action,name)=>{
+            bool failed=false;try{action();}catch(IOException){failed=true;}
+            Check(failed,name);
+        };
+        string sid=DesktopAccount.Require();
+        string[] example={"--system-action","orphan",Guid.NewGuid().ToString("N")};
+        Check(MachineActions.IsWorker(example),"fixed request with one operation identifier");
+        foreach(var bad in new[]{new[]{"--system-action"},new[]{"--system-action","orphan","."},
+                new[]{"--system-action","orphan",Guid.Empty.ToString("N")},new[]{"--system-action","file",example[2]},
+                new[]{"--system-action","orphan",example[2],"extra"}})
+            Check(!MachineActions.IsWorker(bad),"reject noncanonical request");
+        Check(!DesktopHost.Elevated(),"non-elevated verification process");
+        Check(MachineActions.Serve(example)==10,"a normal process cannot serve a privileged request");
+        Check(DesktopHost.Quote("D:\\工具 与 空格\\")=="\"D:\\工具 与 空格\\\\\"","trailing slashes and spaces preserved");
+        Check(DesktopHost.Quote("A\"B")=="\"A\\\"B\"","embedded quotation round trip");
+        var app=Record(RegistryHive.LocalMachine,RegistryView.Registry64,Inventory.UninstallKey+@"\Example");
+        app.RegistryRevision="971";
+        var hash=MachineActions.Fingerprint(sid,app);
+        Check(hash.Length==64&&MachineActions.Match(sid,hash,new[]{app})==app,"bind one verified registration");
+        refused(()=>MachineActions.Match(sid,hash,new[]{app,app}),"no ambiguous matches");
+        refused(()=>MachineActions.Match(sid+"other",hash,new[]{app}),"another account cannot confirm");
+        app.RegistryRevision="972";
+        refused(()=>MachineActions.Match(sid,hash,new[]{app}),"reject changed registration revision");
+        app.RegistryRevision="971";app.Command+="extra";
+        refused(()=>MachineActions.Match(sid,hash,new[]{app}),"reject changed uninstall command");
+        app.ReadOnly=true;
+        refused(()=>MachineActions.Match(sid,MachineActions.Fingerprint(sid,app),new[]{app}),"reject system and protected records");
+        app.ReadOnly=false;app.Hive=RegistryHive.CurrentUser;
+        refused(()=>MachineActions.Match(sid,MachineActions.Fingerprint(sid,app),new[]{app}),"user registrations never cross the boundary");
+        app.Hive=RegistryHive.LocalMachine;app.MsiProduct="{3949AE86-CA29-4BFC-A998-19FDFD372AB2}";
+        refused(()=>MachineActions.Match(sid,MachineActions.Fingerprint(sid,app),new[]{app}),"MSI stays with Windows Installer");
+        bool prepared=false;
+        Check(!MachineActions.Simulate(sid,"cancel",commit=>prepared=true)&&!prepared,"Windows cancellation leaves target and backup untouched");
+        Check(!MachineActions.Simulate(sid,"decline",commit=>prepared=true)&&!prepared,"declining target confirmation does not prepare");
+        refused(()=>MachineActions.Simulate(sid,"fail",commit=>commit()),"missing final receipt is never success");
+        refused(()=>MachineActions.Simulate(sid,"approve",commit=>{throw new IOException("backup failed");}),"no commit after backup failure");
+        refused(()=>MachineActions.Simulate(sid,"approve",commit=>{}),"no success without a backup acknowledgement");
+        Check(MachineActions.Simulate(sid,"approve",commit=>{prepared=true;commit();})&&prepared,
+              "separate ordinary processes agree on request and sequential acknowledgements");
+        string fixture=@"Software\ClearSweepPrivilegeTest-"+Guid.NewGuid().ToString("N");
+        if(Registry.CurrentUser.OpenSubKey(fixture)!=null)throw new IOException("test key exists");
+        try {
+            app.MsiProduct="";app.Command="Example.exe";app.Key=fixture;
+            using(var test=Registry.CurrentUser.CreateSubKey(fixture)) {
+                test.SetValue("DisplayName",app.Name);
+                test.SetValue("Publisher",app.Publisher);
+                test.SetValue("DisplayVersion",app.Version);
+                test.SetValue("InstallLocation",app.Location);
+                test.SetValue("UninstallString",app.Command);
+                app.RegistryRevision=Inventory.RegistrationStamp(test).ToString();
+                using(var child=test.CreateSubKey("shared")){}
+            }
+            using(var tx=new RegistryTransaction())Check(!tx.VerifyLeaf(app),"never remove a key with children");
+            using(var test=Registry.CurrentUser.OpenSubKey(fixture,true)) {
+                test.DeleteSubKey("shared");
+                app.RegistryRevision=Inventory.RegistrationStamp(test).ToString();
+            }
+            using(var tx=new RegistryTransaction())Check(tx.VerifyLeaf(app),"can stage an exact leaf in the private test tree");
+            using(var test=Registry.CurrentUser.OpenSubKey(fixture))Check(test!=null,"abandoned transaction preserves original");
+            using(var tx=new RegistryTransaction()) {
+                Check(tx.VerifyLeaf(app),"recheck before commit");
+                tx.Commit();
+            }
+            using(var test=Registry.CurrentUser.OpenSubKey(fixture))Check(test==null,"only the private test leaf was removed");
+        } finally {
+            if(System.Text.RegularExpressions.Regex.IsMatch(fixture,@"^Software\\ClearSweepPrivilegeTest-[0-9a-f]{32}$"))
+                Registry.CurrentUser.DeleteSubKeyTree(fixture,false);
         }
     }
 

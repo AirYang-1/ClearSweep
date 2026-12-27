@@ -329,7 +329,7 @@ class InstallTracking(QObject):
         tr = self.owner.ui_text
         self.owner._confirm("tracking-launch",tr("打开已核对的安装包？"),
             "\n\n".join((self._package,size_text(self._baseline["proof"]["bytes"]),
-                          tr("请确认来源可信。安装器可能继承当前管理员权限，也可取消后自行安装。"),
+                          tr("请确认安装包来源。安装器可能单独请求管理员权限，也可取消后自行安装。"),
                           tr("完成或取消安装后，请返回比较变化。"))),session=self._session)
 
     @Slot()
@@ -458,6 +458,12 @@ class InstallTracking(QObject):
                 details.extend([tr("将启动此软件自带的卸载程序。后续选项由你确认。"),app["command"]])
             else:
                 title = tr("备份并移除这条记录？")
+                if app.get("hive")=="LocalMachine":
+                    if not self.owner.machineActionsAvailable:
+                        self.owner.information.emit(tr("按操作申请管理员权限"),
+                                                    tr("请使用本机固定磁盘上的 ClearSweep 单文件程序完成此操作。"))
+                        return
+                    details.append(tr("仅为这一条系统登记请求管理员权限。请使用当前桌面账户，在 Windows 授权后再次核对目标。"))
                 details.append(tr("先导出 .reg 备份，成功后移除孤立卸载记录。"))
         self._review = (self._report,uuid4().hex,action,payload,index)
         self.owner._confirm("tracking-action",title,"\n\n".join(details),token=self._review[1],

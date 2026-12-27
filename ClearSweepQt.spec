@@ -45,11 +45,11 @@ def keep(entry):
 a.binaries = [x for x in a.binaries if keep(x)]
 a.datas = [x for x in a.datas if keep(x)]
 pyz = PYZ(a.pure)
-# Only the isolated developer benchmark uses asInvoker; release verification enforces administrator.
+# The Qt payload only runs at the user's normal level, including in release builds.
 benchmark = os.environ.get("CLEARSWEEP_DEV_BENCHMARK") == "1"
 portable = os.environ.get("CLEARSWEEP_LAYOUT") == "onedir"
 options = dict(name="ClearSweep.StartupBench" if benchmark else "ClearSweep", debug=False,
-               strip=False, upx=False, console=False, uac_admin=not benchmark,
+               strip=False, upx=False, console=False, uac_admin=False,
                icon=str(root / "ClearSweep.ico"),version=str(root / "version_info.txt"))
 if portable:
     exe = EXE(pyz, a.scripts, [], exclude_binaries=True, **options)

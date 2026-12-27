@@ -887,8 +887,10 @@ namespace ClearSweep
                 catch(Exception e){throw new IOException("移入回收站未完成。\n路径："+path+"\n"+e.Message+"\n本次已完成 "+completed+" 个目录，已完成项可从回收站恢复。",e);}
             }
         }
-        public static string RemoveOrphan(AppEntry app, Action<string> verifyBackup = null)
+        public static string RemoveOrphan(AppEntry app, Action<string> verifyBackup = null, Action commitMachine = null)
         {
+            if((app.Hive==RegistryHive.LocalMachine)!=(commitMachine!=null))
+                throw new IOException("此项需要单独确认管理员权限。");
             ScanExclusions.Load().RequireKey(app.NativeKey);
             if(!IsOrphan(app)||!app.Key.StartsWith(Inventory.UninstallKey+"\\",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("当前状态不符合孤立卸载记录条件。");
             using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))
@@ -896,13 +898,19 @@ namespace ClearSweep
                 if(!MatchesRegistration(current,app))throw new InvalidOperationException("注册表项已改变。");
             }
             string file=ExportRegistry(app.NativeKey, app.View);
-            if (verifyBackup != null) verifyBackup(file);
-            return ScanExclusions.ProtectKey(app.NativeKey, () => {
-                if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
-                DesktopAccount.Require();
-                using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
-                return file;
-            });
+            // Keep the exact export readable and immutable until the receipt arrives.
+            using(var locked=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                if(locked.Length==0||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)
+                    throw new IOException("Windows 未能导出注册表备份。");
+                if (verifyBackup != null) verifyBackup(file);
+                return ScanExclusions.ProtectKey(app.NativeKey, () => {
+                    if(!IsOrphan(app))throw new InvalidOperationException("备份后登记已变化，已保留备份并取消移除。");
+                    DesktopAccount.Require();
+                    if(commitMachine!=null)commitMachine();
+                    else using(var root=RegistryKey.OpenBaseKey(app.Hive,app.View))root.DeleteSubKeyTree(app.Key);
+                    return file;
+                });
+            }
         }
         internal static string ExportRegistry(string key,RegistryView view)
         {
