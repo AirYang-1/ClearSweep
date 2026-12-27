@@ -3295,6 +3295,58 @@ LABELS.update({
     "搜索 INF、提供商、类别或版本": ("Search INF, provider, class or version", "INF・提供元・クラス・バージョンを検索"),
 })
 
+# Current-account package capability review
+LABELS.update({
+    "应用权限与通知": ("App permissions & alerts", "アプリの権限と通知"),
+    "只核对当前账户普通商店应用的软件包声明。访问授权、通知开关和后台运行限制请在 Windows 设置中确认。": ("Review declarations for regular Store apps in this account. Check actual permissions, notifications and background limits in Windows Settings.", "現在のアカウントの通常のストアアプリの宣言を確認します。実際の許可、通知とバックグラウンドの制限は Windows の設定で確認してください。"),
+    "正在核对当前账户的应用声明…": ("Reading app declarations for this account…", "このアカウントのアプリの宣言を確認中…"),
+    "部分软件包无法核对。数量仅含已读取的声明。": ("Some packages could not be checked. Counts include verified declarations only.", "一部のパッケージを確認できません。件数は確認できた宣言のみです。"),
+    "未找到原来版本的应用。请返回商店应用刷新清单后再试。": ("The original package version was not found. Refresh Store apps and try again.", "元のバージョンが見つかりません。ストアアプリの一覧を更新してください。"),
+    "搜索应用、权限或包系列": ("Find app, permission or package family", "アプリ、権限、パッケージ ファミリを検索"),
+    "权限类别": ("Access type", "権限の種類"),
+    "设备与位置": ("Devices & location", "デバイスと位置情報"),
+    "读取通知": ("Read notifications", "通知の読み取り"),
+    "后台任务声明": ("Background tasks", "バックグラウンド宣言"),
+    "摄像头": ("Camera", "カメラ"),
+    "麦克风": ("Microphone", "マイク"),
+    "位置访问": ("Location", "位置情報"),
+    "联系人": ("Contacts", "連絡先"),
+    "日历": ("Calendar", "カレンダー"),
+    "文件系统访问": ("File system access", "ファイル システムへのアクセス"),
+    "文档库": ("Documents", "ドキュメント"),
+    "图片库": ("Pictures", "ピクチャ"),
+    "视频库": ("Videos", "ビデオ"),
+    "音乐库": ("Music", "ミュージック"),
+    "声明仅说明软件包提出了这类需求。实际授权、使用记录与系统限制请在 Windows 中核对。": ("The package declares this capability. Check Windows for actual permission, usage and policy restrictions.", "パッケージで要求された機能を示します。実際の許可、使用履歴と制限は Windows で確認してください。"),
+    "后台任务声明不能说明应用正在运行。请在应用选项中查看后台权限。传统桌面软件还需核对自身设置和启动项。": ("A declaration does not indicate an active task. Check app options for background permissions. For desktop apps, also check their own settings and startup entries.", "宣言からタスクの実行状態は分かりません。アプリのオプションで権限を確認してください。デスクトップアプリは独自の設定とスタートアップも確認します。"),
+    "此处核对读取已有通知的声明。要调整哪些应用可以发送通知，请打开通知设置。": ("This capability concerns reading existing notifications. Choose which apps may send notifications in notification settings.", "既存の通知を読み取る宣言です。通知を送信できるアプリは通知設定で選択します。"),
+    "在通知设置中按应用调整横幅、声音和勿扰模式。软件包声明无法确定当前发送开关。": ("Adjust banners, sounds and Do not disturb in notification settings. App declarations cannot reveal the current switch.", "通知設定でバナー、サウンドと応答不可モードを調整します。現在の送信設定は宣言からは分かりません。"),
+    "未能读取此软件包的完整声明。请重新核对，或从已安装的应用中查找。": ("The package declarations were unavailable. Retry or look in Installed apps.", "パッケージの宣言を取得できませんでした。再確認するかインストール済みアプリで検索してください。"),
+    "以下是软件包声明。实际授权和后台限制由 Windows 管理。发送通知请单独查看通知设置。": ("These are package declarations. Windows manages access and background limits. Check outgoing alerts in notification settings.", "パッケージで宣言された項目です。許可とバックグラウンドの制限は Windows で管理されます。通知の送信は通知設定で確認してください。"),
+    "已声明": ("Declared", "宣言あり"),
+    "未见声明": ("No declaration found", "宣言なし"),
+    "本次核对范围": ("Review scope", "確認範囲"),
+    "未见所列声明": ("No listed declarations found", "対象の宣言なし"),
+    "声明此项的应用": ("Apps declaring this", "宣言のあるアプリ"),
+    "清单标识": ("Manifest identifier", "マニフェスト ID"),
+    "实际授权": ("Current access", "実際の許可"),
+    "请在系统中核对": ("Check in Windows", "Windows で確認"),
+    "发送通知": ("Send notifications", "通知の送信"),
+    "系统设置": ("System settings", "システム設定"),
+    "通知开关": ("Notification switch", "通知の設定"),
+    "已读取的软件包": ("Packages reviewed", "確認済みパッケージ"),
+    "权限设置": ("Privacy settings", "アクセス許可"),
+    "后台应用": ("Background apps", "バックグラウンド アプリ"),
+    "启动应用": ("Startup apps", "スタートアップ"),
+    "权限与后台": ("Access & background", "権限とバックグラウンド"),
+    "核对当前账户的软件包声明并定位此应用。": ("Review declarations for this account and locate this app.", "現在のアカウントの宣言を確認し、このアプリを表示します。"),
+})
+
+# Per-capability counts
+LABELS.update({
+    "%1 个应用": ("Apps · %1", "%1 個のアプリ"),
+})
+
 # These are complete messages from Backend._context_status, never substrings
 # inside an app name, a path, or a command.
 _INVENTORY = re.compile(r"([^·]+) · 显示 (\d+) / (\d+) 项 · (.+)")

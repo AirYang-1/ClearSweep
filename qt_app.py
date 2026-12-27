@@ -3891,6 +3891,19 @@ class Backend(QObject):
             self.openMaintenance(8)
             self._system_review.choose(key)
 
+    @Slot()
+    def reviewAppPermissions(self):
+        app=self._selected
+        if (self._page!=0 or self._busy or self._pending or self._picker.active or self._uninstall_queue.running
+                or self.queuePage or app.get("category")!="store" or app.get("readOnly") is not False
+                or not app.get("id") or not self._store_account_verified or not app.get("storeAccount")
+                or app["storeAccount"]!=self._session.process or app not in self._store
+                or not self._account_ok(system_review.READ,{})):
+            return
+        self.openSystemReview("permissions")
+        if self._system_review.key=="permissions":
+            self._system_review.refresh_for(app["id"])
+
     @Slot(int)
     def setMaintenanceMode(self, mode):
         if not self._busy and not self._pending and 0 <= mode <= 8 and mode != self._maintenance_mode:

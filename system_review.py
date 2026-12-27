@@ -8,13 +8,14 @@ from PySide6.QtGui import QGuiApplication
 import component_review as packages
 import update_review as updates
 import system_options as options
+import app_permissions as permissions
 import desktop_account
 import windows_tools
 
 READ = "system-review"
 EXTRA = "review-update-catalog"
 ACTIONS = {READ, packages.INSPECT, EXTRA}
-TOPICS = {"components":packages,"updates":updates,"options":options}
+TOPICS = {"components":packages,"updates":updates,"options":options,"permissions":permissions}
 IDLE = "系统检查 · 按 F5 重新核对当前范围"
 INVALID = "未取得完整的系统检查结果。请重试或打开 Windows 设置。"
 
@@ -69,6 +70,7 @@ class SystemReview(QObject):
         self._by_id={}
         self._visible=[]
         self._selected=None
+        self._focus=""
 
     def forget(self):
         self.pending=self.approval=None
@@ -138,9 +140,13 @@ class SystemReview(QObject):
 
     @Slot()
     def refresh(self):
+        self.refresh_for()
+
+    def refresh_for(self,target=""):
         if not self._available():
             return
         self.forget()
+        self._focus=target
         request=uuid4().hex
         self.pending=(READ,request)
         if not self.backend._submit(READ,topic=self.key,request=request):
@@ -230,9 +236,16 @@ class SystemReview(QObject):
             self._filter="all"
         self._rows=self.module.present(self.snapshot,self.catalog if self.key=="updates" else self.provisioned)
         self._by_id={r["id"].casefold():r for r in self._rows}
-        self._filter_rows()
+        target,self._focus=self._focus,""
+        if target:
+            self._selected=next((row for row in self._rows if row["id"]==target),None)
+            if not self._selected:
+                self._message=permissions.MISSING
+        self._filter_rows(allow_default=not target)
+        if target and self._selected:
+            self.revealRow.emit(self._visible.index(self._selected))
 
-    def _filter_rows(self):
+    def _filter_rows(self,*,allow_default=True):
         group=self._filter
         old=self._selected
         words=self.query.casefold().split()
@@ -240,7 +253,7 @@ class SystemReview(QObject):
                        (group=="all" or group==r["group"] or group in r.get("categories",()) or group=="provisioned" and r.get("planned"))
                        and (not words or self._matches(r,words))]
         self._selected=next((r for r in self._visible if old and r["id"]==old["id"]),
-                            self._visible[0] if self._visible else None)
+                            self._visible[0] if allow_default and self._visible else None)
         self.resultsChanged.emit()
         self.selectionChanged.emit()
         self.changed.emit()
@@ -250,6 +263,8 @@ class SystemReview(QObject):
         if row.get("localizeTitle"):
             tr=self.backend.ui_text
             terms+=" "+" ".join((tr(row["title"]),tr(row["tag"]),tr(row["reason"])))
+        if row.get("searchLabels"):
+            terms+=" "+" ".join(map(self.backend.ui_text,row["searchLabels"]))
         terms=terms.casefold()
         return all(word in terms for word in words)
 
@@ -272,7 +287,8 @@ class SystemReview(QObject):
     @Property("QVariantList",notify=resultsChanged)
     def rows(self):
         return [dict(id=r["id"],title=r["title"],subtitle=r["subtitle"],icon=r["icon"],
-                     tag=r["tag"],glyph=r.get("glyph","layers"),localizeTitle=r.get("localizeTitle",False))
+                     tag=r["tag"],glyph=r.get("glyph","layers"),localizeTitle=r.get("localizeTitle",False),
+                     appCount=r.get("appCount",-1))
                 for r in self._visible]
 
     @Property("QVariantMap",notify=selectionChanged)
@@ -333,7 +349,11 @@ class SystemReview(QObject):
     def openTool(self,key):
         if not self._available() or not any(t["key"]==key for t in self.destinations):
             return
-        if key=="app-options" and self.key=="components" and self.backend._account_ok(READ,{}):
+        if self.key=="permissions" and not self.backend._account_ok(READ,{}):
+            return
+        if key=="app-options" and self.key in ("components","permissions"):
+            if self.key=="components" and not self.backend._account_ok(READ,{}):
+                return
             try:
                 packages.open_options(self._selected)
             except OSError:
@@ -349,9 +369,12 @@ class SystemReview(QObject):
                                                   tr("请在 Windows 设置中查找更新历史或 Windows 安全中心。"))
         elif key in windows_tools.KEYS:
             self.backend.openSystemTool(windows_tools.KEYS.index(key))
-        elif self.key=="options":
+        elif self.key in ("options","permissions"):
             try:
-                options.open_settings(key)
+                if self.key=="permissions":
+                    permissions.open_settings(self._selected,key)
+                else:
+                    options.open_settings(key)
             except OSError:
                 tr=self.backend.ui_text
                 self.backend.operationFailed.emit(tr("无法打开 Windows 维护入口"),

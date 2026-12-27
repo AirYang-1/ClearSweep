@@ -97,6 +97,7 @@ def main():
     assert all(name in embedded.toc for name in ('appearance','app_meta','ui_strings')),'Missing settings/version/translation module'
     for module in ('config_history','explorer_integration','system_protection','model_families','search_index','windows_storage','privacy_review','scan_reminders',
                    'component_review','system_review','update_review','system_options','system_cards',
+                   'app_permissions',
                    'driver_packages','driver_backups','driver_review',
                    'activity_engine','folder_activity',
                    'model_service',

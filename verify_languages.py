@@ -3018,6 +3018,84 @@ def verify(root, temp, output, mode=""):
                 assert not backend.maintenanceRows
                 click("navPage0")
 
+    def permissions_flow():
+        import app_permissions as permissions
+        import system_review as system
+        from test_app_permissions import examples,package,store
+        prefs.setOption("fontScale",1.15)
+        view=backend.systemReview
+        with patch("qt_app.QThreadPool.globalInstance") as pool,patch("app_permissions.collect") as collect,\
+                patch("os.startfile") as launch,patch("windows_tools.launch") as tool,\
+                patch("store_apps._run",side_effect=AssertionError("real Appx request")),\
+                patch("qt_app.invoke",side_effect=AssertionError("real query")):
+            del backend._submit
+            jobs=pool.return_value.start
+            def resolve(data):
+                job=jobs.call_args.args[0]
+                assert job.action==system.READ and job.record is None
+                collect.return_value=permissions.classify(data)
+                job.run()
+                QTest.qWait(165)
+                assert view.ready and not backend.busy
+            for n,language in enumerate(("zh-CN","zh-TW","en-US","ja-JP")):
+                prefs.setOption("language",language)
+                prefs.selectTheme("sand" if n%2 else "smoke")
+                window.resize(840,700)
+                click("navPage0")
+                jobs.reset_mock()
+                search("appprivacy",prefs.ui_text(permissions.TITLE))
+                assert backend.page==7 and view.current=="permissions" and not view.ready
+                jobs.assert_not_called()
+                click("readSystemReview")
+                resolve(examples())
+                assert view.hasWarning and view.selected["id"]=="send"
+                click("systemReviewTool_notifications")
+                tool.assert_called_once()
+                tool.reset_mock()
+                click("reviewLinks")
+                click("reviewRelation_0")
+                assert view.selected["id"]==permissions.LISTENER
+                click("systemReviewTool_privacy")
+                launch.assert_called_once_with("ms-settings:privacy-notifications")
+                launch.reset_mock()
+                capture(language+"-small")
+                click("reviewLinks")
+                click("reviewRelation_0")
+                assert view.selected["id"]==package()["id"]
+                click("systemReviewFilter")
+                click("systemFilter_device")
+                assert len(view.rows)==1
+                click("systemReviewTool_app-options")
+                launch.assert_called_once_with("ms-settings:appsfeatures-app?"+package()["family"])
+                launch.reset_mock()
+                click("navPage0")
+                store(backend)
+                QTest.qWait(155)
+                capture(language+"-inspector")
+                click("reviewAppPermissions")
+                assert backend.page==7 and view.current=="permissions"
+                resolve(examples()[:2])
+                assert view.selected["id"]==package()["id"] and not view.hasWarning
+                assert find("systemReviewRows").property("currentIndex")==len(view.rows)-1
+                window.resize(1280,720)
+                QTest.qWait(120)
+                capture(language+"-desktop")
+                click("reviewLinks")
+                click("reviewRelation_0")
+                assert view.selected["id"]=="webcam"
+                click("navPage0")
+                click("reviewAppPermissions")
+                resolve([package(version="2.0.0.0")])
+                assert view.hasWarning and not view.selected and view.message==permissions.MISSING
+                QTest.keyClick(window,Qt.Key_F5)
+                QTest.qWait(120)
+                resolve([])
+                assert view.selected["id"]=="send" and not view.hasWarning
+                click("systemTopic")
+                click("topic_components")
+                assert not view.ready and view.current=="components"
+                click("navPage0")
+
     def index_flow():
         import search_index as ix
         from test_search_index import report
@@ -4207,6 +4285,12 @@ def verify(root, temp, output, mode=""):
             assert not warnings, warnings
             print("PASS: four-language driver evidence, verification, mismatches, cancellation and Windows recovery handoff")
             return
+        if mode == "--permissions":
+            permissions_flow()
+            assert not overflows, overflows
+            assert not warnings, warnings
+            print("PASS: permissions, notification settings, app links, Store inspector and changed package")
+            return
         if mode=="--index":
             index_flow()
             assert not overflows, overflows
@@ -4524,4 +4608,4 @@ if __name__ == "__main__":
         app.setFont(font)
         QQuickStyle.setStyle("Basic")
         verify(root, Path(directory), output, next((arg for arg in sys.argv[2:]
-               if arg in ("--review", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))
+               if arg in ("--review", "--permissions", "--drivers", "--system-options", "--update-status", "--components", "--model-service", "--folder-activity", "--reminders", "--privacy", "--managed", "--index", "--models", "--protection", "--explorer", "--evidence", "--services", "--usage", "--tracked-recovery", "--tracking-logs", "--tracking", "--backup-files", "--theme-dialog", "--themes", "--activity", "--target", "--explanation", "--guides", "--cli", "--diagnostics", "--scan", "--tools", "--windows-tools", "--shell", "--rescue", "--history", "--disk", "--storage", "--uninstall", "--account", "--startup-state", "--origins", "--batches", "--closing", "--dates", "--versions", "--export", "--preferences", "--coverage", "--build", "--release-build")), ""))

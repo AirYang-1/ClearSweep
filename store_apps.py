@@ -27,14 +27,16 @@ function Test-OrdinaryPackage($package) {
         $package.IsResourcePackage -eq $false -and $package.IsBundle -eq $false -and
         $package.IsDevelopmentMode -eq $false -and $package.IsPartiallyStaged -eq $false)
 }
-function Test-VisibleApplication([string]$id) {
-    $manifest = Get-AppxPackageManifest -Package $id
+function Test-VisibleManifest($manifest) {
     $apps = @($manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']") |
         Where-Object {
             $elements = $_.SelectNodes("./*[local-name()='VisualElements']")
             $_.GetAttribute('Id') -and !($elements | Where-Object { $_.GetAttribute('AppListEntry') -ieq 'none' })
         })
     return ($apps.Count -gt 0)
+}
+function Test-VisibleApplication([string]$id) {
+    return Test-VisibleManifest (Get-AppxPackageManifest -Package $id)
 }
 function Get-StoreRows($packages) {
     foreach ($package in $packages) {

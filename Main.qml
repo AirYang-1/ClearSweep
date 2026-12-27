@@ -836,6 +836,14 @@ ApplicationWindow {
                                 }
                             }
                             GlassButton {
+                                objectName:"reviewAppPermissions";visible:inspector.canRemoveStore
+                                Layout.bottomMargin:6
+                                text:"权限与后台";iconName:"eye";implicitHeight:37;Layout.fillWidth:true
+                                enabled:!backend.busy&&!backend.uninstallQueue.running
+                                onClicked:backend.reviewAppPermissions()
+                                DarkTip {visible:parent.hovered;text:win.uiText("核对当前账户的软件包声明并定位此应用。")}
+                            }
+                            GlassButton {
                                 objectName:"uninstallAction"
                                 text:inspector.storeApp?(inspector.canRemoveStore?"卸载商店应用":"打开 Windows 设置")
                                      :backend.selected.readOnly?"受保护项目（只读）":"卸载软件"

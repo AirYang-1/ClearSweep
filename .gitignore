@@ -56,6 +56,8 @@
 !/system_options.py
 !/system_cards.py
 !/test_system_options.py
+!/app_permissions.py
+!/test_app_permissions.py
 !/driver_packages.py
 !/driver_backups.py
 !/driver_review.py

@@ -37,7 +37,7 @@ ColumnLayout {
         target: page.review
         function onRestartSearch() { query.clear() }
         function onSelectionChanged() { page.showLinks=false; info.contentY = 0 }
-        function onRevealRow(index) { list.positionViewAtIndex(index, ListView.Center) }
+        function onRevealRow(index) { list.forceLayout(); list.positionViewAtIndex(index, ListView.Center) }
     }
     RowLayout {
         Layout.fillWidth: true; spacing: 8
@@ -241,7 +241,9 @@ ColumnLayout {
                     objectName: "systemReviewRow_"+index
                     width: Math.max(0,list.width-7); height: Math.ceil(58 * appearance.fontScale)
                     quiet:true; selected: modelData.id === page.chosen.id; focusPolicy: Qt.NoFocus
-                    Accessible.name: page.rowTitle(modelData) + " · " + page.label(modelData.tag) + "\n" + modelData.subtitle
+                    readonly property string badge: modelData.appCount>=0 ? page.label("%1 个应用").replace("%1",modelData.appCount)
+                                                                         : page.label(modelData.tag)
+                    Accessible.name: page.rowTitle(modelData) + " · " + badge + "\n" + modelData.subtitle
                     onClicked: page.pick(index)
                     RowLayout {
                         anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9; spacing: 9
@@ -271,7 +273,7 @@ ColumnLayout {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Copy {
-                                    Layout.fillWidth: false; text: page.label(record.modelData.tag)
+                                    Layout.fillWidth: false; text: record.badge
                                     font.pixelSize: Math.round(11 * appearance.fontScale)
                                     color: record.selected ? appearance.primaryForeground : appearance.palette.muted
                                     wrapMode: Text.NoWrap; elide: Text.ElideRight
@@ -352,7 +354,7 @@ ColumnLayout {
                             objectName: "reviewRelation_"+index
                             Layout.fillWidth:true; Layout.minimumWidth:0; padding:8
                             hoverEnabled:true; enabled:modelData.found && !backend.busy
-                            Accessible.name: page.label(modelData.title)+" · "+modelData.target
+                            Accessible.name: (modelData.display || page.label(modelData.title))+" · "+modelData.target
                             onClicked: page.review.jump(modelData.target)
                             background: Rectangle {
                                 radius:9; color:Qt.alpha(appearance.accentColor, related.hovered ? .14 : .05)
@@ -361,7 +363,7 @@ ColumnLayout {
                             }
                             contentItem: ColumnLayout {
                                 spacing:3
-                                Copy { text: page.label(related.modelData.title) }
+                                Copy { text: related.modelData.display || page.label(related.modelData.title) }
                                 Copy {
                                     text: related.modelData.target
                                     color: related.enabled ? appearance.primaryForeground : appearance.palette.muted
