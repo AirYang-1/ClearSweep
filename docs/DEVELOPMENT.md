@@ -22,6 +22,14 @@ py -3.14 -m venv .venv-qt
 
 每个开发批次只测试新增功能、修改的行为和受影响的调用入口。根据改动范围选择对应的测试类、测试方法或界面流程。涉及共用控件或操作引擎时，覆盖实际受影响的页面或操作。
 
+### 按软件核对高级残留证据
+
+[F090](FEATURE_MATRIX.md#f090) `advanced-evidence` 复用目标归属、扫描取消及排除规则，返回独立只读对象。非 MSI 项以本地安装目录为边界。复用服务依赖与运行状态，另查服务模块。交叉核对 32／64 位、用户与机器的 [COM 进程内](https://learn.microsoft.com/en-us/windows/win32/com/inprocserver32)和[进程外](https://learn.microsoft.com/en-us/windows/win32/com/localserver32)登记及[文件类型](https://learn.microsoft.com/en-us/windows/win32/shell/fa-file-types)的扩展名、打开命令、委托与 Shell 引用。合并同源同目标视图，过滤命令参数，不加载目标模块。
+
+对已核对的 MSI 安装，枚举[组件](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumcomponentsw)与[客户端](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msienumclientsw)，仅对匹配产品读取[组件位置](https://learn.microsoft.com/en-us/windows/win32/api/msi/nf-msi-msigetcomponentpathw)。组件阶段限 8 秒、10 万个组件及每组件 64 个客户端。目录外的软件归属索引按需构建一次。用户取消、只读范围不完整和目标已变化分开处理。
+
+定向复测 `VerifyInventory.ps1 -EvidenceOnly`、`test_qt.ScanLifecycleTests`、`test_compatibility.BridgeFailureTests` 以及 `verify_languages.py 输出目录 --evidence`、`--review`、`--scan`。
+
 ### 服务依赖与计划任务状态
 
 [F041](FEATURE_MATRIX.md#f041) 复用 `startup-origins` 读取和归属判断，增加仅包含服务、任务状态的独立查询范围。服务由 [Win32_Service](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-service) 提供状态，以最小查询权限读取 [服务配置](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-query_service_configw)，区分直接服务名与加载顺序组。反向索引只使用已读取的直接名称。
